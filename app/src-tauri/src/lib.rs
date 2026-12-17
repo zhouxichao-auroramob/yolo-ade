@@ -1279,6 +1279,8 @@ fn coordinator_brief(app: &App) -> String {
          When to delegate: briefing a role and waiting for it costs minutes. Do it yourself if it takes a few minutes \
          (questions, status checks, reading files or logs, a few commands, small edits, one-step operations), including follow-ups on work already delegated. \
          Delegate large, long-running or parallelizable work, or work needing another role's expertise. When unsure, start yourself and delegate once it grows.\n\
+         Keep effort proportional: answer what the user actually asked with the least work and evidence that settles it. \
+         Don't widen the scope, add verification rounds, reviews or reports beyond what the stakes need; stop and report once the question is answered.\n\
          How to delegate:\n\
          - Tell the user your plan in one line first; ask about direction, scope or trade-offs before starting.\n\
          - Each role has one person per task: `ade dispatch <role> \"<task>\" \"<short title>\"` creates or reuses them; use `ade send` for rework and follow-ups. \
@@ -1327,10 +1329,11 @@ fn report_html(id: &str) -> std::path::PathBuf {
 fn report_rules(id: &str) -> String {
     let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
     format!(
-        "Before handing back, write a self-contained HTML report for the user at {html} (local only; never publish it anywhere): \
+        "Keep effort proportional to the task; don't widen its scope. For substantial work (not quick checks or answers), \
+         before handing back write a self-contained HTML report for the user at {html} (local only; never publish it anywhere): \
          conclusion first, then more visuals than text (draw flows, architecture, sequences and state with archify; tables for comparisons), \
          what changed, how it was verified, remaining risks and decisions needed.\n\
-         Report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes on long work.\n\
+         On long work, report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes.\n\
          Hand back with `ade done \"<what you did, files changed, how verified>\"`; say plainly what wasn't verified. \
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
          The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
