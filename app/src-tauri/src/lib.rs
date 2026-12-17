@@ -815,6 +815,17 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
         return Err("远程机器上的任务，暂时不能在这里交叉评审".into());
     }
     let main = t.parent.clone().unwrap_or_else(|| t.id.clone());
+    // 同一件活最多审两轮（ADE 自己卡住，不靠说明）：从派这件活起算；用户自己点的不算
+    if !by_user {
+        let job = thread_of(app, &t.id).iter().rev().find(|x| x.kind == "dispatch").map_or(t.created_at, |x| x.at);
+        let key = format!("review-rounds:{}", t.id);
+        let (at, n) = app.store.setting(&key).and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<u32>().ok()?)))).unwrap_or((0, 0));
+        let n = if at == job { n } else { 0 };
+        if n >= 2 {
+            return Err("Already reviewed twice for this job. Don't review again: fix what's clearly needed and take any remaining disagreement and your recommendation to the user.".into());
+        }
+        let _ = app.store.set_setting(&key, &format!("{job}:{}", n + 1));
+    }
     let spec = spec.unwrap_or_else(|| review_spec(app, &main, &t.cli));
     let mark = || { let _ = app.store.set_setting(&format!("reviewed:{}", t.id), &yade_core::now_ms().to_string()); };
     if !valid_spec(&spec) {
@@ -1047,7 +1058,7 @@ struct StartReq {
 fn hand_to(handle: &tauri::AppHandle, app: &App, lead: &Task, title: &str, prompt: &str) -> Result<(), String> {
     thread_push(app, &lead.id, "main", "dispatch", prompt);
     let _ = app.store.set_setting(&format!("report:{}", lead.id), "");
-    let text = format!("主 agent 派来的新活{}：\n{prompt}", if title.is_empty() { String::new() } else { format!("「{title}」") });
+    let text = with_update(app, &lead.id, &format!("New job from the lead{}:\n{prompt}", if title.is_empty() { String::new() } else { format!(" \"{title}\"") }));
     if app.terminals.activity(&lead.id).is_some_and(|(alive, _)| alive) {
         progress::hand(&lead.id, text);
     } else {
@@ -1416,6 +1427,26 @@ fn coordinator_brief(app: &App) -> String {
     )
 }
 
+/// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
+const BRIEF_VERSION: u32 = 2;
+
+/// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
+fn with_update(app: &App, id: &str, text: &str) -> String {
+    let key = format!("brief-ver:{id}");
+    let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
+    if had >= BRIEF_VERSION || t.host.is_some() {
+        return text.to_string();
+    }
+    let _ = app.store.set_setting(&key, &BRIEF_VERSION.to_string());
+    let brief = match t.parent.as_deref() {
+        Some(_) if is_lead(app, id) => lead_brief(id),
+        Some(_) => worker_brief(id),
+        None => coordinator_brief(app),
+    };
+    format!("[ADE · Updated instructions. They replace the ones you got at the start; follow them from now on.]\n{}\n\n---\n{text}", with_style(app, Some(localize(app, brief))))
+}
+
 /// 回复给人看的写法：先说状态，再分点；要用户回的写成能点的选项
 fn reply_style(en: bool) -> String {
     let (lang, head, q) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」") };
@@ -1717,6 +1748,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         _ => (None, ""),
     };
     let brief = brief.map(|b| localize(app, b));
+    let _ = app.store.set_setting(&format!("brief-ver:{id}"), &BRIEF_VERSION.to_string());
     // 本机的 Claude：说明 + 回复写法放进系统提示
     let sys = (cli == "claude" && host.is_none()).then(|| with_style(app, brief.clone()));
     // Codex、Gemini 这些没有系统提示：说明拼在第一句话前面；本机的主任务（不管派不派活）再带上回复写法
@@ -2064,7 +2096,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                         let _ = handle.emit("tasks-changed", ());
                         return Ok("已交回。ADE 先让另一个模型交叉评审，审完连同评审意见一起给主 agent。先停下，有返工会发给你".into());
                     }
-                    Err(e) => progress::tell(up, Some(&me.id), format!("{}（ADE 自动交叉评审没起来：{e}。你自己验收，或者 ade review {} 再试）", report_note(&app, me, &r), short(&me.id))),
+                    Err(e) if e.starts_with("Already reviewed") => progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: this job was already reviewed twice. Verify it yourself; take open disagreements to the user.)", report_note(&app, me, &r))),
+                    Err(e) => progress::tell(up, Some(&me.id), format!("{} (Auto-review failed to start: {e}. Verify it yourself, or retry with ade review {}.)", report_note(&app, me, &r), short(&me.id))),
                 }
             } else if path == "done" && auto_review(&app, me, &tasks) {
                 // 小改动、没改文件的：不单独送审，攒到阶段成果再审
@@ -2290,8 +2323,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     let _ = handle.emit("tasks-changed", ());
                     return Ok(format!("{} 的终端之前闲着关了，已经接上它的对话把话发过去了", short(&t.id)));
                 }
-                app.terminals.write(&t.id, &text).map_err(err)?;
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                let sent = with_update(&app, &t.id, &text);
+                app.terminals.write(&t.id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
+                std::thread::sleep(std::time::Duration::from_millis(400));
                 app.terminals.write(&t.id, "\r").map_err(err)?;
                 Ok(format!("已发给 {}", short(&t.id)))
             }
@@ -3261,7 +3295,8 @@ async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Resul
             return Err("它在等你确认，先在上面选一下".to_string());
         }
         let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-        app.terminals.write(&id, &format!("\x1b[200~{clean}\x1b[201~")).map_err(err)?;
+        let sent = with_update(&app, &id, &clean);
+        app.terminals.write(&id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
         if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
             thread_push(&app, &id, "user", "send", &clean);
         }
