@@ -138,7 +138,8 @@ const isQ = t => {
   const q = t.split(/(?<=[?？])/).filter(x => /[?？]\s*$/.test(x)).at(-1);
   if (!q) return false;
   const last = q.split(/[，,。.;；]/).filter(x => x.trim()).at(-1) ?? q;
-  return !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥|\b(which|what|how|when|why|who|where)\b/i.test(last);
+  // 「先做 A，还是 B 一起做？」是二选一，是 / 不是答不了，也不给按钮
+  return !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥|还是|\b(which|what|how|when|why|who|where|or)\b/i.test(q);
 };
 const TODO_ACT = [_t('做完了'), _t('知道了'), _t('先不做')], TODO_ANS = [_t('是'), _t('不是'), _t('不确定')];
 S.todoPicks = {};   // 「消息 key」→ {「条-问」: 选的}
