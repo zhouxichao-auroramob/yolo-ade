@@ -201,12 +201,14 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
                 turn.ended = None;
             }
             17 => {
-                if let Some(text) = error_of(&r) {
+                let text = error_of(&r);
+                // 出错后 agy 这一轮就停了（不会再写「回完话」那一步）：算这一轮结束，不然页面一直「在干活」、
+                // 主 agent 也收不到「停下来了」。「API error (attempt 8)」这种是它自己在重试，不算停
+                let retrying = text.as_deref().is_some_and(|t| t.contains("(attempt"));
+                if let Some(text) = text {
                     turn.steps.push(Step { text, at: r.at() });
                 }
-                // 出错后 agy 这一轮就停了（不会再写「回完话」那一步）：算这一轮结束，不然页面一直「在干活」、
-                // 主 agent 也收不到「停下来了」。它自己接着重试的话，后面的步骤会把这个清掉
-                turn.ended = Some(r.at());
+                turn.ended = if retrying { None } else { Some(r.at()) };
             }
             15 => {
                 // 回了话、这一步已经做完（4 = 3）：算这一轮做完了；后面再调工具会再清掉
@@ -219,6 +221,11 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
             }
             _ => {}
         }
+    }
+    // Gemini 干活时常在两步之间先说一句「已修复 X，正在运行 Y」，那一下看着像这一轮回完话了，
+    // 紧接着又调工具。会话库还在写（8 秒内动过）就先不算结束，不然状态在「在干活 / 停下了」之间闪
+    if turn.ended.is_some() && crate::now_ms() - modified_ms(db) < 8_000 {
+        turn.ended = None;
     }
     turn
 }
