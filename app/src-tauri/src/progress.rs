@@ -118,7 +118,8 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
             forward_said(app, t, parent, &name);
         }
         let asking = crate::in_menu(app, &t.id);
-        if asking && !s.asking {
+        // 已经交回了的停在确认提示上：不用告诉主 agent（ADE 过一会儿会把它关掉），免得主 agent 让用户去点
+        if asking && !s.asking && !crate::report(app, &t.id).is_some_and(|r| r.kind == "done") {
             tell(parent, None, format!("{name} 在等用户确认（权限或选项）：用户会在 ADE 里点，不要替用户回答"));
         }
         s.asking = asking;

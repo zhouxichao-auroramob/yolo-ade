@@ -989,10 +989,19 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
         let now = yade_core::now_ms();
         for c in ov.conversations.iter().filter(|c| c.parent.is_some() && c.terminal && c.status != "busy") {
             let Some((true, last)) = app.terminals.activity(&c.id) else { continue };
+            let done = report(&app, &c.id).is_some_and(|r| r.kind == "done");
             if in_menu(&app, &c.id) {
+                // 已经交回了、又停在一个确认提示上（权限、选项）：活已经做完，这个提示不用人管，
+                // 关掉它的终端（对话都在），免得主 agent 让用户去点一个没意义的确认
+                if done && report(&app, &c.id).is_some_and(|r| now - r.at > 60_000) {
+                    REAPED.lock().unwrap().get_or_insert_with(Default::default).insert(c.id.clone());
+                    app.terminals.kill(&c.id);
+                    if let Some(up) = c.parent.as_deref() {
+                        progress::tell(up, None, format!("{} 已经交回了，之后停在一个确认提示上；活已经做完，ADE 把它的终端关了，不用让用户去确认", short(&c.id)));
+                    }
+                }
                 continue;
             }
-            let done = report(&app, &c.id).is_some_and(|r| r.kind == "done");
             if (done && now - last > 600_000) || now - last > 1_800_000 {
                 REAPED.lock().unwrap().get_or_insert_with(Default::default).insert(c.id.clone());
                 app.terminals.kill(&c.id);
