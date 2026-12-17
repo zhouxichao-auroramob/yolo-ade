@@ -1692,7 +1692,67 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             }
         });
     }
-    Ok(Started { id, typed: mode == Prompt::Type && !prompt.is_empty() })
+    // 第一句话：启动参数带不了的（Kimi）等它准备好再打；带了的，弹过确认框后没收到就补打
+    if !prompt.is_empty() && (host.is_none() || mode == Prompt::Type) {
+        redeliver_after_prompt(handle.state::<Shared>().inner().clone(), id.clone(), prompt.clone(), mode == Prompt::Type, 0);
+    }
+    Ok(Started { id, typed: false })
+}
+
+/// 第一次在某个目录里开，CLI 先问「信不信任这个目录」；用户确认以后，有的 CLI（Gemini）会把启动时带的第一句话丢掉，
+/// 然后干等着，看起来像卡住。确认框消失几秒后它还没收到这句话，就替它把这句话打进去（确认本身还是用户点，ADE 不替他答）
+/// always：启动时根本没带（Kimi 这种），等屏幕安静、没有确认框时打进去
+/// before：开之前对话里已经有几句用户的话（接着做的时候不是 0）
+fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool, before: usize) {
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let mut menu_gone_at: Option<std::time::Instant> = None;
+        let mut saw_menu = false;
+        while started.elapsed() < std::time::Duration::from_secs(900) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+                return;
+            }
+            let got = || app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.iter().filter(|m| m.role == "user").count() > before);
+            if in_menu(&app, &id) {
+                saw_menu = true;
+                menu_gone_at = None;
+                continue;
+            }
+            let quiet = app.terminals.activity(&id).is_some_and(|(_, last)| yade_core::now_ms() - last >= 1500);
+            if always && !saw_menu {
+                if quiet || started.elapsed() > std::time::Duration::from_secs(20) {
+                    type_into(&app, &id, &prompt);
+                    return;
+                }
+                continue;
+            }
+            if !saw_menu {
+                // 没弹确认框：正常收到了就不用管；两分钟都没弹也不管
+                if got() || started.elapsed() > std::time::Duration::from_secs(120) {
+                    return;
+                }
+                continue;
+            }
+            let gone = *menu_gone_at.get_or_insert_with(std::time::Instant::now);
+            if gone.elapsed() < std::time::Duration::from_secs(6) || app.terminals.activity(&id).is_some_and(|(_, last)| yade_core::now_ms() - last < 3000) {
+                continue;
+            }
+            if always || !got() {
+                type_into(&app, &id, &prompt);
+            }
+            return;
+        }
+    });
+}
+
+/// 把一段话贴进终端再回车（括号粘贴，多行不会被当成好几次回车）
+fn type_into(app: &App, id: &str, text: &str) {
+    let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
+    if app.terminals.write(id, &format!("\x1b[200~{clean}\x1b[201~")).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = app.terminals.write(id, "\r");
+    }
 }
 
 /// 一键导入：在登录 shell 里查本机每个模型怎么启动、走什么代理，装了的存下来。
@@ -2211,6 +2271,17 @@ fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
 
 /// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
 fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    let users = |a: &App| a.scanner.detail(&a.store, id).map_or(0, |d| d.messages.iter().filter(|m| m.role == "user").count());
+    let before = users(app);
+    let r = resume_inner(handle, app, id, cwd, prompt.clone(), fresh)?;
+    // 接着做时带的话，弹过确认框后没收到也补打一次
+    if let Some(p) = prompt.filter(|p| !p.is_empty()) {
+        redeliver_after_prompt(handle.state::<Shared>().inner().clone(), id.to_string(), p, false, before);
+    }
+    Ok(r)
+}
+
+fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     let id = id.to_string();
     let task = app.store.tasks().into_iter().find(|t| t.id == id);
     let row = task.as_ref().and_then(|t| app.store.project(&t.project));

@@ -1914,17 +1914,6 @@ function ensureTerm(id) {
 }
 
 // 不支持带着问题启动的模型：等它的界面安静 1.5 秒（最多 20 秒），再把问题输进去
-function typeWhenReady(id, t, prompt) {
-  let last = Date.now();
-  const sub = t.term.onWriteParsed(() => { last = Date.now(); });
-  const started = Date.now();
-  const timer = setInterval(() => {
-    if (Date.now() - last < 1500 && Date.now() - started < 20000) return;
-    clearInterval(timer); sub.dispose();
-    invoke('pty_write', {id, data: prompt}).then(() => setTimeout(() => invoke('pty_write', {id, data: '\r'}), 150));
-  }, 300);
-}
-
 function mountTerm(id, host) {
   const t = ensureTerm(id);
   host.append(t.el);
@@ -1989,7 +1978,6 @@ async function start(prompt) {
     const {id, typed} = await invoke('start_conversation', {req});
     closePop();
     const t = ensureTerm(id);
-    if (typed) typeWhenReady(id, t, prompt);
     S.tabs = S.tabs.filter(x => x !== 'new');
     lastOverview = '';
     await refreshOverview();
