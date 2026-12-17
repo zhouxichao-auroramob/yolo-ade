@@ -633,3 +633,8 @@ function _tb(s) {
   for (const [re, to] of EN_RE) s = s.replace(re, to);
   return s;
 }
+Object.assign(EN, {
+  [`按你建议的`]: `Go with your suggestion`, [`另一种`]: `The other one`, [`用另一种做法`]: `Use the other approach`,
+  [`（推荐）`]: ` (recommended)`, [`选`]: `Pick`, [`展开这`]: `Show these`, [`个问题`]: `questions`,
+});
+Object.assign(EN, { [`条里的`]: `, question` });

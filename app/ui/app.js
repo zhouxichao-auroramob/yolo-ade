@@ -166,9 +166,23 @@ function optsOf(text, sub) {
   if (eo) return [...eo, ...rec];
   if (isQ(text)) return TODO_ANS;
   if (/[?？]/.test(text)) return rec.length ? [...rec, ...(/另一种|另外一种|或者/.test(text) ? [{l: _t('另一种'), v: _t('用另一种做法')}] : [])] : null;
-  return sub ? null : TODO_ACT;
+  // 「做完了 / 知道了」只给真要你去做的事；要你确认、拍板、回答的，按钮答不了，不给
+  return sub || /确认|拍板|决定|定一下|回答|回复|回我|告诉我|选择|问题|意见|confirm|decide|answer|tell me/i.test(text) ? null : TODO_ACT;
 }
-S.todoPicks = {};   // 「消息 key」→ {「条-问」: 选的}
+// 「全球本地化那 6 个问题」：往前找列了正好这么多条的那条回复，能把那几个问题展开在这里点
+function earlierQs(text) {
+  const n = +(text.match(/(\d+)\s*个(问题|事|选择|决定|待定)/)?.[1] ?? 0);
+  if (n < 2) return null;
+  const ms = S.detail?.messages ?? [];
+  for (let i = ms.length - 2; i >= 0; i--) {
+    const m = ms[i]; if (m.role !== 'assistant') continue;
+    const b = todoOf(m.text), its = b ? todoItems(b) : [];
+    if (its.length === n) return {key: m.at + ':' + m.text.length, items: its};
+  }
+  return null;
+}
+S.todoPicks = {};
+S.todoExp = {};   // 「消息 key」→ 展开了前面问题的那几条   // 「消息 key」→ {「条-问」: 选的}
 function todoForm(key, items) {
   const picks = S.todoPicks[key] ?? {};
   // 选项是一句话（「X 还是 Y」）的，按钮放到这一条下面一行，放得下
@@ -178,17 +192,28 @@ function todoForm(key, items) {
     return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(o.tip ?? o.v)}">${esc(o.l)}</button>`).join('')}</span>`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
-  return `<div class="tform">${items.map((it, i) => {
+  const rows = items.map((it, i) => {
     const qs = it.subs.filter(q => optsOf(q, true));
-    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${qs.length ? '' : btns(`${i}`, optsOf(it.text))}</div>`;
+    const prev = !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
+    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length ? '' : btns(`${i}`, optsOf(it.text));
+    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
+    // 展开的那几个问题放在这一条下面，各自的选项照样点
+    if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p.text))}</div>`).join('');
     const subs = it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${btns(`${i}-${j}`, optsOf(q, true))}</div>`).join('');
     return head + subs;
-  }).join('')}<div class="tfoot ${items.reduce((n, it) => n + (it.subs.filter(q => optsOf(q, true)).length || (optsOf(it.text) ? 1 : 0)), 0) === 1 ? 'one' : ''}"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
+  }).join('');
+  // 只有一组按钮：点了就发，不用「发送」那一栏
+  const one = (rows.match(/class="tbtns/g) ?? []).length === 1;
+  return `<div class="tform">${rows}<div class="tfoot ${one ? 'one' : ''}"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
   const picks = S.todoPicks[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
   return Object.entries(picks).sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([k, v]) => {
+    if (k.includes(':')) {
+      const [i, j] = k.split(':').map(Number), p = earlierQs(items[i].text)?.items[j];
+      return `${_t(`第`)} ${items[i].n} ${_t(`条里的`)} ${p?.n ?? j + 1}：${v}`;
+    }
     const [i, j] = k.split('-').map(Number), it = items[i];
     return j == null ? `${_t(`第`)} ${it.n} ${_t(`条：`)}${v}` : `${_t(`第`)} ${it.n} ${_t(`条「`)}${short(it.subs[j])}」：${v}`;
   }).join('；');
@@ -2754,7 +2779,7 @@ document.addEventListener('click', async e => {
   if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -2883,6 +2908,12 @@ document.addEventListener('click', async e => {
       ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
     }
     if (td) { const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items); }
+    return;
+  }
+  if (d.texpand != null) {
+    const box = $('#todocard'), td = box?._todo; if (!td) return;
+    (S.todoExp[td.key] ??= new Set()).add(+d.texpand);
+    const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
     return;
   }
   if (d.tsend) {
