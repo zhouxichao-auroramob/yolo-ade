@@ -488,6 +488,12 @@ fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
                 add(format!("prompts:{}", f.file_stem().unwrap_or_default().to_string_lossy()), md_about(&f).1);
             }
         }
+        // Gemini（agy）：它自己的命令（技能由模型自己调，不用 / 打）
+        "agy" => {
+            for (n, d) in [("model", "换模型和档位"), ("btw", "顺口问一句，不打断它手上的活"), ("usage", "看额度用了多少"), ("clear", "清空这段对话，重新开始"), ("codesearch", "搜代码"), ("open", "打开一个文件"), ("credits", "看积分"), ("permissions", "看和改权限"), ("settings", "设置"), ("plugin", "插件")] {
+                add(n.into(), d.into());
+            }
+        }
         _ => {}
     }
     out
