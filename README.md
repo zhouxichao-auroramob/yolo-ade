@@ -3,8 +3,6 @@
 A macOS desktop app for running **Claude Code, Codex and Gemini (Antigravity CLI)** side by side. Organise work by project, let a lead agent hand tasks to "roles" (developer, PM, QA… each on whichever vendor's model you like), have every plan and code hand-back reviewed by a model from a *different* vendor, and watch conversations, progress, quotas and context usage in one window instead of a wall of terminals.
 
 > ADE = Agent Development Environment. Built with Rust (Tauri 2) and plain JavaScript — no frontend framework, no build step.
->
-> The UI is in Chinese.
 
 ## Why
 
@@ -130,38 +128,42 @@ On launch ADE writes a small script to `~/.yolo/ade/bin/ade` and puts that direc
 
 ```mermaid
 flowchart LR
-  subgraph UI["UI (app/ui, plain JS)"]
-    list["Task list / conversation / cards"]
+  subgraph UI["UI: app/ui, plain JS"]
+    list["Task list, conversation, cards"]
     xterm["xterm.js terminals"]
   end
-  subgraph Tauri["Desktop shell (app/src-tauri, Rust)"]
+  subgraph Shell["Desktop shell: app/src-tauri, Rust"]
     cmds["Tauri commands"]
-    pty["pty.rs pseudo-terminals"]
-    live["live.rs live status"]
-    progress["progress.rs update delivery"]
-    api["api.rs local API on 127.0.0.1"]
-    review["delegation / cross-review"]
+    pty["pty.rs: pseudo-terminals"]
+    live["live.rs: live status"]
+    progress["progress.rs: update delivery"]
+    api["api.rs: local API on 127.0.0.1"]
+    review["Delegation and cross-review"]
   end
-  subgraph Core["yade-core (Rust library)"]
-    readers["Log readers\ntranscript / codex_log / agy_log"]
-    store["store.rs (SQLite)"]
-    usage["usage / tokens"]
-    catalog["catalog / models (roles, models)"]
+  subgraph Core["yade-core: Rust library"]
+    readers["Log readers: transcript, codex_log, agy_log"]
+    store["store.rs: SQLite"]
+    usage["usage, tokens"]
+    catalog["catalog, models: roles and models"]
   end
-  CLIs["claude / codex / agy …\n(running in the pseudo-terminals)"]
-  logs[("Conversation logs\nwritten by each CLI")]
+  CLIs["claude, codex, agy: running in the pseudo-terminals"]
+  logs[("Conversation logs written by each CLI")]
 
-  list <-->|invoke / events| cmds
-  xterm <-->|keys / output| pty
+  list <-->|"invoke, events"| cmds
+  xterm <-->|"keys, output"| pty
   pty --> CLIs
-  CLIs -->|write| logs
-  CLIs -->|ade command (curl)| api
-  readers -->|read| logs
-  cmds --> readers & store & usage & catalog
+  CLIs -->|"write"| logs
+  CLIs -->|"ade command via curl"| api
+  readers -->|"read"| logs
+  cmds --> readers
+  cmds --> store
+  cmds --> usage
+  cmds --> catalog
   live --> readers
-  live -->|task-live events| list
-  api --> review --> pty
-  progress -->|typed into the lead's input| pty
+  live -->|"task-live events"| list
+  api --> review
+  review --> pty
+  progress -->|"typed into the lead's input"| pty
 ```
 
 ### Layout
@@ -204,7 +206,6 @@ Tauri merges it into `tauri.conf.json` at build time.
 ## Limitations
 
 - macOS on Apple silicon only; terminal and process handling rely on macOS APIs.
-- The UI is in Chinese.
 - Gemini (Antigravity) stores sessions in an undocumented format parsed from real data; CLI updates may require changes.
 - Conversation logs for Kimi and Cursor Agent aren't parsed yet — use their terminals.
 
