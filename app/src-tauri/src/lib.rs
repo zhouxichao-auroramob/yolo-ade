@@ -672,6 +672,9 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
          {subject}{focus}\n\
          做法：看实物，不要只看它的说法。交回的是图片 / 稿件就打开图片看，对照用户的要求和参考；是代码就看改动（git diff）、跑测试；是文档就对着数据和原文核对。\n\
          按严重程度列问题：必须改 / 建议改 / 可以不改；每条写依据（文件:行号、原文链接、命令输出）和具体怎么改。\n\
+         「必须改」只放真会出问题的：结果算错、钱或数据会丢、会崩溃、有安全漏洞、明显没满足用户的要求。风格、命名、假设出来的极端情况、锦上添花的，放「建议改」并写明不挡上线。\
+         不要为了找问题而找问题，也不要过度防御；上一轮已经说过、已经确认的，不要换个说法再提。没有必须改的就直接给「能过」。\n\
+         发现挡路的大问题、或者要用户拍板的取舍，马上 ade done 交回说清楚，不要一直往下挖。审的时间尽量控制在 20 分钟内。\n\
          最后给结论：能过 / 改完再过 / 方向有问题，一句话说理由。只审不改，不要动别人的文件。审完 ade done 交回。",
         cut(&asked, 3000)
     );
@@ -1160,6 +1163,8 @@ fn coordinator_brief(app: &App) -> String {
          - 每个大模块的代码做完：审代码质量（正确性、边界和异常、测试够不够、好不好维护），过了再交给测试；\n\
          - 美术稿、文案这类某个人交回的东西：ade review <他的编号> \"<重点>\"，审的是他交回的实物；\n\
          - 最后给用户汇总前：把整体产出再审一次（ade review 不带编号，审主任务，ADE 会把各角色交回的东西都给评审）。\n\
+         评审要等到阶段成果再做（方案定稿、一个完整的模块、合并提测前、最后汇总前），不要把功能切得很小、一个个送审；小改动攒起来一起审。\
+         同一件东西最多审两轮：第二轮还有「必须改」，把分歧、取舍和你的建议报给用户定，不要继续一轮轮审下去。评审提的「建议改」默认不做，除非很便宜或者用户要。\n\
          审出的问题让原来那个人改，改完再审到通过；给用户汇总时写清每个关口谁审的、结论是什么。测试也是等研发把一个比较完整的模块做完（不是每改一处）再交。小修改（改一两行、改文案）不用测试、不用评审。\n\
          派出去的人干活时会用 ade progress 报阶段进展，ADE 会转给你，不用回；有人很久没进展、别人都交了它还在磨，就 ade read 看看，必要时把活拆小或换个人。\n\
          派活用终端命令 ade：\n\
@@ -1279,6 +1284,13 @@ fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
         && !matches!(me.role.as_deref(), Some("交叉评审" | "评审" | "测试" | "助理"))
         && !is_reviewer(app, me)
         && app.store.setting(&format!("review-off:{}", main.id)).as_deref() != Some("1")
+}
+
+/// 交回的是不是阶段成果（方案、完整模块、合并提测这类），是才自动送交叉评审；修一两处的小改动攒着，到阶段成果再审
+fn milestone(text: &str) -> bool {
+    let low = text.to_lowercase();
+    text.chars().count() > 300
+        || ["方案", "设计", "prd", "阶段", "模块", "全部", "整体", "合并", "提测", "上线", "完整", "milestone", "plan", "design", "complete", "ready for review"].iter().any(|k| low.contains(k))
 }
 
 /// 这个人本身就是评审（ADE 开的交叉评审，或者主 agent ade review 派的）：它交回的是评审意见，不能再拿去评审，
@@ -1702,7 +1714,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
             thread_push(&app, &me.id, "kid", path, &text);
             // 方案、代码这类交回：ADE 自动交给交叉评审，评审交回时连同这份一起给主 agent（免得主 agent 没等评审就往下走）
-            if path == "done" && auto_review(&app, me, &tasks) {
+            let big = milestone(&text);
+            if path == "done" && auto_review(&app, me, &tasks) && big {
                 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard = LOCK.lock().unwrap();
                 match start_review(&handle, &app, &me.id, None, None, false) {
@@ -1714,6 +1727,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     }
                     Err(e) => progress::tell(up, Some(&me.id), format!("{}（ADE 自动交叉评审没起来：{e}。你自己验收，或者 ade review {} 再试）", report_note(&app, me, &r), short(&me.id))),
                 }
+            } else if path == "done" && auto_review(&app, me, &tasks) {
+                // 小改动：不单独送审，攒到阶段成果再审（用户 12-17：评审太碎、没完没了）
+                progress::tell(up, Some(&me.id), format!("{}（小改动，ADE 没单独送交叉评审；攒到阶段成果，比如一个完整模块或合并提测前，再 ade review）", report_note(&app, me, &r)));
             } else if is_reviewer(&app, me) && path == "done" {
                 // 评审交回：把它审的那几份交回一起带上
                 progress::tell(up, Some(&me.id), format!("{}{}", report_note(&app, me, &r), release_held(&app, &me.id)));
