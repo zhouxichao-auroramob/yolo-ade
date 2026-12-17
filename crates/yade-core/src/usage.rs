@@ -78,6 +78,22 @@ pub fn parse_codex(text: &str) -> Option<(Option<String>, Vec<Window>, Option<St
     Some((rl.get("plan_type").and_then(|p| p.as_str()).map(str::to_string), windows, credits))
 }
 
+/// codex app-server 的 account/rateLimits/read 返回的 rateLimits（驼峰写法）：服务端此刻的额度。
+/// 本地记录只在 Codex 下一次请求时才更新，用了免费重置后要靠这个马上看到变化
+pub fn parse_codex_live(rl: &Value) -> Vec<Window> {
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| {
+            let w = rl.get(*k)?;
+            Some(Window {
+                label: window_label(w.get("windowDurationMins")?.as_i64()?),
+                used: w.get("usedPercent")?.as_f64()?,
+                resets_at: w.get("resetsAt").and_then(ms),
+            })
+        })
+        .collect()
+}
+
 /// 最近几天的 Codex 记录，按修改时间从新到旧。目录是 年/月/日（补零的，按名字排就是时间顺序）；
 /// 只看最近 3 个日目录，不能按目录的修改时间筛（年、月目录只在新建子目录时才变）
 fn recent_codex_logs() -> Vec<PathBuf> {

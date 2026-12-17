@@ -12,6 +12,26 @@ const TIMEOUT: Duration = Duration::from_secs(150);
 const FRESH_MS: i64 = 15 * 60_000;
 
 static CACHE: Mutex<Option<(i64, Value)>> = Mutex::new(None);
+/// 服务端此刻的额度（读的时间、各窗口）：比本地记录新就用它
+static LIVE: Mutex<Option<(i64, Vec<yade_core::usage::Window>)>> = Mutex::new(None);
+
+pub fn live() -> Option<(i64, Vec<yade_core::usage::Window>)> {
+    LIVE.lock().unwrap().clone()
+}
+
+/// 读一次服务端额度：顺手记下此刻的用量和免费重置
+fn read_limits() -> Result<Value, String> {
+    let r = call("account/rateLimits/read", Value::Null)?;
+    if let Some(rl) = r.get("rateLimits") {
+        let w = yade_core::usage::parse_codex_live(rl);
+        if !w.is_empty() {
+            *LIVE.lock().unwrap() = Some((yade_core::now_ms(), w));
+        }
+    }
+    let v = r.get("rateLimitResetCredits").cloned().unwrap_or(json!({"availableCount": 0, "credits": []}));
+    *CACHE.lock().unwrap() = Some((yade_core::now_ms(), v.clone()));
+    Ok(v)
+}
 
 /// 起一个 app-server，发一个请求，拿到回复就关掉
 fn call(method: &str, params: Value) -> Result<Value, String> {
@@ -63,10 +83,7 @@ pub async fn codex_resets(force: bool) -> Result<Value, String> {
             }
         }
     }
-    let r = tauri::async_runtime::spawn_blocking(|| call("account/rateLimits/read", Value::Null)).await.map_err(|e| e.to_string())??;
-    let v = r.get("rateLimitResetCredits").cloned().unwrap_or(json!({"availableCount": 0, "credits": []}));
-    *CACHE.lock().unwrap() = Some((yade_core::now_ms(), v.clone()));
-    Ok(v)
+    tauri::async_runtime::spawn_blocking(read_limits).await.map_err(|e| e.to_string())?
 }
 
 /// 用掉一次：周额度清零。返回 reset（成功）/ nothingToReset / noCredit / alreadyRedeemed
@@ -77,5 +94,7 @@ pub async fn codex_reset_use(credit_id: String) -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())??;
     *CACHE.lock().unwrap() = None;
+    // 用完马上再读一次：用量条立刻变成重置后的样子（本地记录要等 Codex 下一次请求才更新）
+    let _ = tauri::async_runtime::spawn_blocking(read_limits).await;
     Ok(r.get("outcome").and_then(Value::as_str).unwrap_or("reset").to_string())
 }

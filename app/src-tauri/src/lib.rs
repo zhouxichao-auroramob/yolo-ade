@@ -1598,7 +1598,16 @@ async fn usage(app: State<'_, Shared>) -> Result<Vec<yade_core::usage::Usage>, S
     blocking(move || {
         let mut clis: Vec<String> = app.store.models().iter().filter(|m| m.host.is_none() && m.works != Some(false)).map(|m| m.cli().to_string()).collect();
         clis.dedup();
-        yade_core::usage::all(&clis)
+        let mut all = yade_core::usage::all(&clis);
+        // Codex：服务端读到的比本地记录新（比如刚用了免费重置），用服务端的
+        if let Some((at, w)) = codex_account::live() {
+            if let Some(u) = all.iter_mut().find(|u| u.cli == "codex" && u.at.is_none_or(|t| t < at)) {
+                u.windows = w;
+                u.at = Some(at);
+                u.note = None;
+            }
+        }
+        all
     })
     .await
 }
