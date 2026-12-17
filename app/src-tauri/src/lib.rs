@@ -568,6 +568,86 @@ fn apply_compact_env(pct: Option<u8>) {
 
 /// 上下文到了设定的比例、它又闲着：替它打 /compact（Claude、Codex、Gemini 都有这个命令）。
 /// 已经开着的终端没带上环境变量、Codex 和 Gemini 没有按比例的开关，都靠这个；同一个任务 10 分钟内只压一次
+/// 用 Claude Code 的 Haiku 跑一句话（起任务名这种小事）。在 ADE 自己的目录里跑，不混进用户的项目
+fn quick_model(prompt: &str) -> Option<String> {
+    use std::io::Read;
+    let dir = yade_core::store::workspace_root().join("run/quick");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut child = std::process::Command::new("/bin/zsh")
+        .args(["-l", "-i", "-c", "claude -p --model haiku \"$YADE_Q\""])
+        .env("YADE_Q", prompt)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if started.elapsed() > std::time::Duration::from_secs(120) => {
+                let _ = child.kill();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(300)),
+        }
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    let t = out.lines().map(str::trim).rfind(|l| !l.is_empty())?.trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」' | '《' | '》' | '*' | '`')).trim().to_string();
+    (!t.is_empty() && t.chars().count() <= 40).then_some(t)
+}
+
+/// 主任务的名字跟着它在做的事走：每压缩一次上下文，按最近的对话重新起个名字。用户自己改过名的不动
+fn start_retitler(app: Shared) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let now = yade_core::now_ms();
+        for t in app.store.tasks().into_iter().filter(|t| t.parent.is_none() && !t.archived) {
+            if app.store.setting(&format!("named:{}", t.id)).is_some() || is_reviewer(&app, &t) {
+                continue;
+            }
+            let Some(d) = app.scanner.detail(&app.store, &t.id) else { continue };
+            let Some(at) = d.messages.iter().rev().find(|m| m.role == "compact").map(|m| m.at) else { continue };
+            let key = format!("retitled:{}", t.id);
+            let done: i64 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(0);
+            // 第一次看到：只管 6 小时内压缩过的，免得一开机把所有老任务都改一遍
+            if at <= done || (done == 0 && now - at > 6 * 3_600_000) {
+                if done == 0 {
+                    let _ = app.store.set_setting(&key, &at.to_string());
+                }
+                continue;
+            }
+            let _ = app.store.set_setting(&key, &at.to_string());
+            let mut recent = String::new();
+            for m in d.messages.iter().rev().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant") {
+                if recent.chars().count() > 4000 {
+                    break;
+                }
+                let who = if m.role == "user" { "用户" } else { "agent" };
+                recent = format!("{who}：{}\n{recent}", yade_core::transcript::shorten(&m.text, 1200));
+            }
+            let ask = if english(&app) {
+                format!("Name this task based on the conversation below: 3-8 English words saying what is being handled now (object + action). Output only the name, no quotes or ending punctuation.\n\n{recent}")
+            } else {
+                format!("根据下面这段任务对话，给这个任务起个名字：10~20 个字的简体中文，说清楚现在在处理什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{recent}")
+            };
+            if let Some(name) = quick_model(&ask) {
+                // 起名字的这一会儿用户可能刚好自己改了名：那就不覆盖
+                if app.store.setting(&format!("named:{}", t.id)).is_none() {
+                    let _ = app.store.rename_task(&t.id, &name);
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(yade_core::store::workspace_root().join("run/retitle.log")) {
+                        let _ = writeln!(f, "{now} {} 压缩后改名：{} → {name}", short(&t.id), t.title);
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn start_compactor(app: Shared) {
     std::thread::spawn(move || {
         let mut last: std::collections::HashMap<String, i64> = Default::default();
@@ -2758,6 +2838,7 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
     match action.as_str() {
         "rename" => {
             let t = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or("名字不能空着")?;
+            let _ = app.store.set_setting(&format!("named:{id}"), "1");
             app.store.rename_task(&id, &t).map_err(err)
         }
         "archive" => app.store.set_task_archived(&id, true).map_err(err),
@@ -2871,6 +2952,9 @@ async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
         )?;
         let _ = app.store.set_setting(&format!("ask:{}", started.id), &asked);
         let _ = app.store.rename_task(&started.id, &old.title);
+        if app.store.setting(&format!("named:{id}")).is_some() {
+            let _ = app.store.set_setting(&format!("named:{}", started.id), "1");
+        }
         // 3. 派出去的人改挂过去，原任务归档，互相记一笔
         app.store.move_children(&id, &started.id).map_err(err)?;
         let _ = app.store.set_task_archived(&id, true);
@@ -3057,6 +3141,7 @@ pub fn run() {
             // 上下文到了设定比例就压缩
             apply_compact_env(compact_at(app.state::<Shared>().inner()));
             start_compactor(app.state::<Shared>().inner().clone());
+            start_retitler(app.state::<Shared>().inner().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             // 上次退出时还开着的 Claude 任务，接着原来的对话重新开起来
