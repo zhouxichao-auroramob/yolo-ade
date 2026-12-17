@@ -1230,12 +1230,12 @@ fn coordinator_brief(app: &App) -> String {
 
 /// 回复给人看的写法（用户 12-15 嫌回复又长又乱）
 const REPLY_STYLE: &str = "给用户的回复：用简体中文。第一句先说现在的状态和结论（做完了 / 在做 / 卡住了，一句话说清）。再分点说明：少用标题，最多两层；每点一两句，不写套话、不复述用户的话；命令、文件名、分支名用代码格式。\
-需要用户做事或拍板时，回复最后单独起一行写「**要你做的**」，下面最多 3 条、编号；每条写清要做什么或要定什么、你推荐哪个、用户怎么回（比如「回 1A」「回 2 说要不要」）。\
+需要用户做事或拍板时，回复最后单独起一行写「**要你做的**」，下面最多 3 条、编号；每条写清要做什么或要定什么、你推荐哪个；每条最后写「回「…」或「…」」，把用户能直接回的几句话放进「」里（ADE 会做成按钮，点了就把这句原样发给你），比如「回「1A」或「1B」」「回「2 带」或「2 不带」」；要用户写内容的就写「直接写…」（比如「直接写要留的行号」）。\
 还有活要做就直接接着做，不要先回一句「我接着做 / 剩下的我来」就停：回完话这一轮就结束了，说了要做的事其实没人做。只有全部做完、或者真需要用户的时候才停下来回复。";
 
 /// 英文界面用的回复写法（和上面那份一样的要求）
 const REPLY_STYLE_EN: &str = "Replies to the user: write in English. Start with one sentence on the current state and conclusion (done / in progress / stuck). Then explain in short points: few headings, at most two levels; one or two sentences per point, no filler, don't repeat the user's words; put commands, file names and branch names in code format. \
-When the user needs to do something or decide, end the reply with a separate line \"**For you**\" followed by at most 3 numbered items; for each, say what to do or decide, which option you recommend, and how to answer (e.g. \"reply 1A\"). \
+When the user needs to do something or decide, end the reply with a separate line \"**For you**\" followed by at most 3 numbered items; for each, say what to do or decide, which option you recommend, and end each item with the exact replies in quotes, e.g. Reply \"1A\" or \"1B\" (ADE turns them into buttons that send that text); when the user must write something, say \"Write …\" (e.g. \"Write the line numbers to keep\"). \
 If there's more work to do, keep doing it — don't reply \"I'll carry on\" and stop: once you reply the turn ends and nobody does what you promised. Only stop and reply when everything is done or you genuinely need the user.";
 
 /// 英文界面：上面的说明是中文写的，补一句让它对外说的话都用英文

@@ -1398,7 +1398,12 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 #todocard .trow.sub .tbtns.wide{padding-left:28px}
 #todocard .tbtns.wide button{max-width:100%;white-space:normal;text-align:left;line-height:1.45;padding:4px 11px}
 #todocard .trow.sub > i{width:18px;height:18px;font-size:11px;color:var(--muted);background:var(--wash)}
-/* 对话这一栏的宽度跟着窗口走：占内容区 82%，最窄 844、最宽 1100，免得一行太长不好读；消息、状态框、输入框都按内容区算，左右对齐 */
+/* 条目里写字的地方 */
+#todocard .trow:has(.tnote){flex-wrap:wrap}
+#todocard .tnote{flex:1 0 100%;margin:6px 0 2px 30px;max-width:calc(100% - 30px);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:13px;outline:none}
+#todocard .tnote:focus{border-color:var(--blue)}
+#todocard .trow.sub .tnote{margin-left:28px;max-width:calc(100% - 28px)}
+/* 对话这一栏的宽度跟着窗口走：窗口大就宽一些（两边别太空），占内容区 82%，最窄 844、最宽 1100，免得一行太长不好读；消息、状态框、输入框都按内容区算，左右对齐 */
 #work{container-type:inline-size}
 #work *{--readw:clamp(844px,82cqw,1100px)}
 /* 换厂商之前的对话：折起来放在最上面 */

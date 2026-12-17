@@ -131,47 +131,43 @@ function todoItems(body) {
   }
   return items;
 }
-// 能用 是 / 不是 回答的问题（「哪个 / 什么 / 多少 / 怎么」这类要写字回答，不给按钮）
-// 一条里任何一句以问号结尾就算在问（「要不要这样？我建议这样做，因为…。」后面跟着解释也算）；
-// 问的那句是「哪个 / 什么 / 多少」这种要写字回答的，不给按钮
-const isQ = t => {
-  const q = t.split(/(?<=[?？])/).filter(x => /[?？]\s*$/.test(x)).at(-1);
-  if (!q) return false;
-  const last = q.split(/[，,。.;；]/).filter(x => x.trim()).at(-1) ?? q;
-  // 「先做 A，还是 B 一起做？」是二选一，是 / 不是答不了，也不给按钮
-  return !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥|还是|\b(which|what|how|when|why|who|where|or)\b/i.test(q);
-};
-const TODO_ACT = [_t('做完了'), _t('知道了'), _t('先不做')], TODO_ANS = [_t('是'), _t('不是'), _t('不确定')];
-// 「X，还是 Y？」拆出两个选项：X 取冒号后面那段；没有冒号就取和 Y 一样多的几个分句（「排版，这次就做，还是先按英文、下一版再做」→「这次就做」）
-function eitherOr(text) {
-  const plain = text.replace(/`/g, '').replace(/\*\*/g, '').replace(/\n/g, ' ');
-  const s = plain.split(/(?<=[。？?！!])/).find(x => /[?？]\s*$/.test(x) && /还是|\bor\b/i.test(x));
-  if (!s) return null;
-  const at = s.search(/还是|\bor\b/i), word = s.slice(at).match(/^(还是|or)/i)[0];
-  let L = s.slice(0, at).replace(/[，,；;、\s]+$/, ''), R = s.slice(at + word.length).replace(/[?？]\s*$/, '').replace(/呢$/, '').trim();
-  const colon = Math.max(L.lastIndexOf('：'), L.lastIndexOf(':'));
-  if (colon >= 0) L = L.slice(colon + 1);
-  else { const n = R.split(/[，,]/).length; L = L.split(/[，,]/).slice(-n).join('，'); }
-  const tidy = x => x.replace(/[（(](我)?推荐(这个)?[)）]/, '').trim(), rec = x => /推荐/.test(x);
-  L = L.trim(); if (!L || !R) return null;
-  return [L, R].map(x => ({l: tidy(x) + (rec(x) ? _t('（推荐）') : ''), v: tidy(x)}));
+// 每条给什么按钮：只认 agent 自己写明的回法，不再按措辞猜（猜错了比没有按钮更糟）
+// - 「回「1A」或「1B」」/ Reply "1A" or "1B"：引号里的就是按钮，点了原样发
+// - [单选] 下面列的几行（- 只做最后一次整体评审）：每行一个按钮；带 {行号} 的选了要填
+// - A / B / C 几行：A / B / C
+// - [操作]：做完了
+// - 其他（[填写]、没写回法的）：一个输入框
+const OTHER = _t('其他…'), TAG_RE = /^\s*\[(单选|填写|操作|引用|choice|input|action|ref)\]\s*/i;
+const tagOf = t => (t.match(TAG_RE)?.[1] ?? '').toLowerCase();
+const untag = t => t.replace(TAG_RE, '');
+function replyOpts(text) {
+  const plain = text.replace(/`/g, '');
+  const m = plain.match(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/i);
+  if (!m) return null;
+  const qs = [...m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)].map(x => x[1].trim()).filter(Boolean);
+  return qs.length ? qs : null;
 }
-// 这一条给哪些按钮：列了 A/B/C 就是 A/B/C；「X 还是 Y」就是 X、Y；能用是 / 不是答的给是 / 不是；
-// 它给了建议的，多一个「按你建议的」；要你做的事给 做完了 / 知道了；要写字回答的不给（sub：小问题里不是问题的也不给）
-function optsOf(text, sub) {
-  const rec = /我?建议|推荐|recommend/i.test(text) ? [{l: _t('按你建议的'), v: _t('按你建议的')}] : [];
+// 要不要再给一个「其他…」：它说了「或说… / 或者写… / 直接写… / or tell me…」，或者本来就只有一个选项
+const wantsOther = t => /或(者)?(说|写|告诉|直接写)|直接写|\bor (tell|write|say)\b/i.test(t);
+function optsOf(it) {
+  const text = typeof it === 'string' ? it : it.text, subs = typeof it === 'string' ? [] : it.subs, tag = tagOf(text);
+  const other = [{l: OTHER, v: OTHER}];
+  if (tag === '单选' || tag === 'choice') {
+    const os = subs.map(x => ({l: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim() + (/推荐|recommended/i.test(x) ? _t('（推荐）') : ''), v: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim()}));
+    return os.length ? [...os, ...other] : null;
+  }
+  if (tag === '操作' || tag === 'action') return [{l: _t('做完了'), v: _t('做完了')}];
+  if (tag === '填写' || tag === 'input' || tag === '引用' || tag === 'ref') return null;
+  const said = replyOpts(text);
+  if (said) return [...said.map(q => ({l: q, v: q, raw: true})), ...(wantsOther(text) || said.length < 2 ? other : [])];
   const abc = choicesOf(text);
-  if (abc) return abc.map(o => ({l: `${o.letter}${o.rec ? _t('（推荐）') : ''}`, v: `${_t('选')} ${o.letter}：${o.title}`, tip: o.title}));
-  const eo = eitherOr(text);
-  if (eo) return [...eo, ...rec];
-  if (isQ(text)) return TODO_ANS;
-  if (/[?？]/.test(text)) return rec.length ? [...rec, ...(/另一种|另外一种|或者/.test(text) ? [{l: _t('另一种'), v: _t('用另一种做法')}] : [])] : null;
-  // 「做完了 / 知道了」只给真要你去做的事；要你确认、拍板、回答的，按钮答不了，不给
-  return sub || /确认|拍板|决定|定一下|回答|回复|回我|告诉我|选择|问题|意见|confirm|decide|answer|tell me/i.test(text) ? null : TODO_ACT;
+  if (abc) return [...abc.map(o => ({l: `${o.letter}${o.rec ? _t('（推荐）') : ''}`, v: `${_t('选')} ${o.letter}：${o.title}`, tip: o.title})), ...other];
+  return null;
 }
 // 「全球本地化那 6 个问题」：往前找列了正好这么多条的那条回复，能把那几个问题展开在这里点
 function earlierQs(text) {
-  const n = +(text.match(/(\d+)\s*个(问题|事|选择|决定|待定)/)?.[1] ?? 0);
+  const r = text.match(/第\s*(\d+)\s*[–\-~～到至]\s*(\d+)\s*(条|个|题)/);
+  const n = r ? +r[2] - +r[1] + 1 : +(text.match(/(\d+)\s*个(问题|事|选择|决定|待定)/)?.[1] ?? 0);
   if (n < 2) return null;
   const ms = S.detail?.messages ?? [];
   for (let i = ms.length - 2; i >= 0; i--) {
@@ -182,41 +178,61 @@ function earlierQs(text) {
   return null;
 }
 S.todoPicks = {};
-S.todoExp = {};   // 「消息 key」→ 展开了前面问题的那几条   // 「消息 key」→ {「条-问」: 选的}
+S.todoExp = {};
+S.todoNotes = {};   // 「消息 key」→ {「条-问」: 写的字}
+// 选了要再写几个字的：「其他…」，或者选项里带 {行号} 这种空
+const needNote = v => v === OTHER || /\{[^}]+\}/.test(v ?? '');
 function todoForm(key, items) {
-  const picks = S.todoPicks[key] ?? {};
+  const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {};
+  // 要写字的地方：没有按钮能答的条目直接给；选了「不是 / 不确定 / 另一种」也给（「有要留的，告诉我行号」）
+  const note = (k, text, opts) => {
+    const v = picks[k];
+    if (opts && !needNote(v)) return '';
+    const hole = v?.match(/\{([^}]+)\}/)?.[1];
+    const ask = text.replace(/`|\*\*/g, '').match(/(?:直接写|或(?:者)?(?:说|写|告诉我))([^。；;\n]{1,40})|\b(?:write|tell me)\s+([^.;\n]{1,60})/i);
+    const ph = hole ? `${_t('填')} ${hole}` : ask ? (ask[1] ?? ask[2]).trim() : _t('在这里回这一条');
+    return `<input class="tnote" data-tnote="${esc(key)}" data-tk="${k}" value="${esc(notes[k] ?? '')}" placeholder="${esc(ph)}">`;
+  };
   // 选项是一句话（「X 还是 Y」）的，按钮放到这一条下面一行，放得下
-  const btns = (k, opts) => {
-    if (!opts) return '';
+  const btns = (k, opts, text = '') => {
+    if (!opts) return note(k, text, null);
     const os = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o), wide = os.some(o => o.l.length > 6);
-    return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(o.tip ?? o.v)}">${esc(o.l)}</button>`).join('')}</span>`;
+    return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(o.tip ?? o.v)}">${esc(o.l)}</button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
   const rows = items.map((it, i) => {
-    const qs = it.subs.filter(q => optsOf(q, true));
+    const tag = tagOf(it.text), choice = tag === '单选' || tag === 'choice';
+    // 小问题自己写了回法的，各给各的按钮；[单选] 下面那几行是选项，不当小问题
+    const qs = choice ? [] : it.subs.filter(q => replyOpts(q));
     const prev = !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
-    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length ? '' : btns(`${i}`, optsOf(it.text));
-    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
+    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length ? '' : btns(`${i}`, optsOf(it), it.text);
+    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(untag(it.text)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
     // 展开的那几个问题放在这一条下面，各自的选项照样点
-    if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p.text))}</div>`).join('');
-    const subs = it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${btns(`${i}-${j}`, optsOf(q, true))}</div>`).join('');
+    if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p), p.text)}</div>`).join('');
+    const subs = choice ? '' : it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${replyOpts(q) ? btns(`${i}-${j}`, optsOf(q), q) : ''}</div>`).join('');
     return head + subs;
   }).join('');
   // 只有一组按钮：点了就发，不用「发送」那一栏
-  const one = (rows.match(/class="tbtns/g) ?? []).length === 1;
-  return `<div class="tform">${rows}<div class="tfoot ${one ? 'one' : ''}"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
+  const one = (rows.match(/class="tbtns/g) ?? []).length === 1 && !rows.includes('class="tnote"');
+  const n = new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())]).size;
+  return `<div class="tform">${rows}<div class="tfoot ${one ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
-  const picks = S.todoPicks[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
-  return Object.entries(picks).sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([k, v]) => {
+  const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
+  const keys = [...new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())])];
+  return keys.sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(k => {
+    const n = notes[k]?.trim(), pk = picks[k];
+    const v = pk === OTHER ? n : /\{[^}]+\}/.test(pk ?? '') ? pk.replace(/\{[^}]+\}/, n || '…') : pk && n ? `${pk}，${n}` : pk || n;
+    if (!v) return '';
     if (k.includes(':')) {
       const [i, j] = k.split(':').map(Number), p = earlierQs(items[i].text)?.items[j];
       return `${_t(`第`)} ${items[i].n} ${_t(`条里的`)} ${p?.n ?? j + 1}：${v}`;
     }
     const [i, j] = k.split('-').map(Number), it = items[i];
+    if (new RegExp(`^${it.n}(?!\\d)`).test(v)) return v;
     return j == null ? `${_t(`第`)} ${it.n} ${_t(`条：`)}${v}` : `${_t(`第`)} ${it.n} ${_t(`条「`)}${short(it.subs[j])}」：${v}`;
-  }).join('；');
+  }).filter(Boolean).join('；');
 }
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
@@ -235,6 +251,18 @@ function setTodo(d, c) {
   const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
   setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? _t('要你选') : _t('要你做的')}</b><span>${opts ? _t('点一个就发出去，也可以直接在下面写') : ''}</span><button class="link" data-todo-hide="${esc(key)}${_t(`" data-tip="收起">×`)}</button></div>${main}`);
 }
+document.addEventListener('input', e => {
+  const t = e.target; if (!t.matches?.('.tnote')) return;
+  (S.todoNotes[t.dataset.tnote] ??= {})[t.dataset.tk] = t.value;
+  const box = $('#todocard'), btn = box?.querySelector('[data-tsend]'), notes = S.todoNotes[t.dataset.tnote], picks = S.todoPicks[t.dataset.tnote] ?? {};
+  const n = new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())]).size;
+  if (btn) btn.disabled = !n;
+  const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
+});
+document.addEventListener('keydown', e => {
+  if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+  e.preventDefault(); $('#todocard [data-tsend]')?.click();
+});
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
 const isSlash = t => /^\/[A-Za-z][\w:.-]*(\s|$)/.test(t ?? '');
@@ -2954,12 +2982,15 @@ document.addEventListener('click', async e => {
     p[d.tk] === d.tv ? delete p[d.tk] : p[d.tk] = d.tv;
     const box = $('#todocard'), td = box?._todo;
     // 只有一处要回（一组按钮）：点了就发，不用再点「发送」
-    if (td && box.querySelectorAll('.tbtns').length === 1 && p[d.tk]) {
+    if (td && box.querySelectorAll('.tbtns').length === 1 && !box.querySelector('.tnote') && p[d.tk] && !needNote(p[d.tk])) {
       const ta = $('#reply'); if (!ta) return;
       const msg = todoReply(td.key, td.items); delete S.todoPicks[td.key];
       ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
     }
-    if (td) { const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items); }
+    if (td) {
+      const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+      if (needNote(p[d.tk])) box.querySelector(`.tnote[data-tk="${d.tk}"]`)?.focus();
+    }
     return;
   }
   if (d.earlier) {
@@ -2977,7 +3008,7 @@ document.addEventListener('click', async e => {
     const td = $('#todocard')?._todo, ta = $('#reply');
     if (!td || !ta) return;
     const msg = todoReply(td.key, td.items); if (!msg) return;
-    delete S.todoPicks[td.key];
+    delete S.todoPicks[td.key]; delete S.todoNotes[td.key];
     ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
   }
   if (d.quick) {
