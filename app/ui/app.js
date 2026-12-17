@@ -2520,16 +2520,36 @@ S.atts = {};   // 'new' 或任务 id → [{path, name}]
 const attKey = () => S.sel && S.sel !== 'new' ? S.sel : 'new';
 function attsHtml(key) {
   const list = S.atts[key] ?? [];
-  return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
+  return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}${a.tag ? `<b class="atag">${esc(a.tag.slice(1, -1))}</b>` : ''}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
 }
 function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
-function addAtt(path, name) { (S.atts[attKey()] ??= []).push({path, name: name || path.split('/').pop()}); renderAtts(); }
-// 发出去的话后面带上附件路径
+// 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
+function addAtt(path, name) {
+  const list = (S.atts[attKey()] ??= []);
+  const img = /\.(png|jpe?g|gif|webp|heic)$/i.test(name || path);
+  const n = list.filter(a => a.img === img).length + 1;
+  const tag = `[${img ? _t('图') : _t('文件')}${n}]`;
+  list.push({path, name: name || path.split('/').pop(), tag, img});
+  const ta = $('#reply') || $('#prompt');
+  if (ta) {
+    const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+    ta.value = ta.value.slice(0, a) + tag + ta.value.slice(b);
+    ta.setSelectionRange(a + tag.length, a + tag.length);
+    ta.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  renderAtts();
+}
+// 发出去：「[图1]」换成「[图1：路径]」；记号被删掉了的附件放在最后
 function withAtts(text) {
   const list = S.atts[attKey()] ?? [];
   if (!list.length) return text;
   delete S.atts[attKey()]; renderAtts();
-  return `${text}${_t(`\n\n附件（请打开看）：\n`)}${list.map(a => a.path).join('\n')}`;
+  const rest = [];
+  for (const a of list) {
+    if (a.tag && text.includes(a.tag)) text = text.split(a.tag).join(`[${a.tag.slice(1, -1)}：${a.path}]`);
+    else rest.push(a.path);
+  }
+  return rest.length ? `${text}${_t(`\n\n附件（请打开看）：\n`)}${rest.join('\n')}` : text;
 }
 document.addEventListener('paste', async e => {
   if (!e.target.matches?.('#prompt,#reply')) return;
@@ -2867,7 +2887,12 @@ document.addEventListener('click', async e => {
   const sr = e.target.closest('[data-stats-range]');
   if (sr) { try { localStorage.setItem('statsRange', sr.dataset.statsRange); } catch {} return renderPop(); }
   const ad = e.target.closest('[data-att-del]');
-  if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
+  if (ad) {
+    const [gone] = S.atts[attKey()]?.splice(+ad.dataset.attDel, 1) ?? [];
+    const ta = $('#reply') || $('#prompt');
+    if (gone?.tag && ta?.value.includes(gone.tag)) { ta.value = ta.value.split(gone.tag).join(''); ta.dispatchEvent(new Event('input', {bubbles: true})); }
+    return renderAtts();
+  }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
   const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');

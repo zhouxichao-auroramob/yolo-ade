@@ -643,3 +643,4 @@ Object.assign(EN, { [`之前用`]: `Earlier, with`, [`聊了`]: `—`, [`轮`]: 
 Object.assign(EN, { [`点一下跳回这句`]: `Click to jump back to it` });
 Object.assign(EN, { [`其他…`]: `Other…`, [`填`]: `Fill in`, [`做完了`]: `Done` });
 Object.assign(EN, { [`做了一段`]: `— a short stretch` });
+Object.assign(EN, { [`图`]: `img`, [`文件`]: `file` });
