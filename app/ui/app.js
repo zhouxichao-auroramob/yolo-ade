@@ -2040,6 +2040,8 @@ function showNewBtn() {
   // 上一次看到的离底距离：下面的状态框 / 卡片 / 输入框变高把对话区挤矮之前，人是不是在最底下
   let lastGap = 0;
   b.addEventListener('scroll', () => { if (holding || Date.now() - touched < 800) stick = gapOf(b) <= 40; lastGap = gapOf(b); showNewBtn(); });
+  // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
+  setInterval(() => { if (stick && !holding && Date.now() - touched > 1000 && gapOf(b) > 4) toBottom(b); }, 500);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
   const ro = new ResizeObserver(() => { if (stick || lastGap <= 40) { stick = true; toBottom(b); } lastGap = gapOf(b); });
