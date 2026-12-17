@@ -2101,12 +2101,18 @@ fn remember_running(app: &App) {
     let tasks = app.store.tasks();
     let mut ov = app.scanner.overview(&app.store);
     merge_terminals(app, &mut ov);
-    // 主任务都接回；子任务只要还没交回（停在半路、在等自己后台跑的命令、在等确认）也接回，交回了的不用
+    // 主任务：在干活、有后台命令、在等选菜单、或者 6 小时内动过的才接回（早就结束的不用拉起来，你再跟它说话时会自己接上）；
+    // 子任务只要还没交回（停在半路、在等自己后台跑的命令、在等确认）也接回，交回了的不用
+    let now = yade_core::now_ms();
     let keep = |id: &str| {
-        ov.conversations
-            .iter()
-            .find(|c| c.id == id)
-            .is_none_or(|c| c.parent.is_none() || c.status == "busy" || !c.jobs.is_empty() || in_menu(app, id) || report(app, id).is_none_or(|r| r.kind != "done"))
+        ov.conversations.iter().find(|c| c.id == id).is_none_or(|c| {
+            let active = c.status == "busy" || !c.jobs.is_empty() || in_menu(app, id);
+            if c.parent.is_none() {
+                active || now - c.last_at < 6 * 3600_000
+            } else {
+                active || report(app, id).is_none_or(|r| r.kind != "done")
+            }
+        })
     };
     let ids: Vec<String> = app
         .terminals
@@ -2135,13 +2141,17 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
             continue;
         }
         let Some(cwd) = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)) else { continue };
-        // ADE 关的时候它正干到一半：接回来直接让它接着做，不用人再去点
-        let unanswered = app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.last().is_some_and(|m| m.role == "user"));
+        // ADE 关的时候它正干到一半：接回来直接让它接着做，不用人再去点。
+        // 只对关的时候在干活的这么做：做完了的、在等你回复的，接回来停在输入框就行，不要再让它干活。
+        // 「最后一条是用户的话」也只认人说的，ADE 自己发的进展通知不算（以前把通知当成没回的话，做完的任务又被拉起来干活）
+        let was_busy = busy.contains(&id);
+        let unanswered = was_busy
+            && app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.last().is_some_and(|m| m.role == "user" && !m.text.starts_with("[ADE ·")));
         // 子任务：做完了要交回，不然主 agent 一直等、页面上一直是「停下了」（以前写「做完了就不用管」，它真就不交了）
         let kid = t.parent.is_some();
         let go = if unanswered {
             Some(format!("（ADE 刚重启，打断了你上一轮，{}上面那句话你还没回。先回答它，再接着做没做完的{}）", if kid { "" } else { "用户" }, if kid { "；做完了用 ade done 交回" } else { "" }))
-        } else if busy.contains(&id) {
+        } else if was_busy {
             Some(if kid {
                 "（ADE 刚重启，打断了你上一轮，后台跑着的命令也断了。没跑完的命令重新跑，接着做没做完的；做完了用 ade done 交回，已经都做完了就直接 ade done 交回）".to_string()
             } else {
