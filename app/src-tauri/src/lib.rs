@@ -1129,6 +1129,25 @@ pub(crate) fn reaped(id: &str) -> bool {
 /// 主任务不关。不然几十个做完的子任务一直开着，内存吃掉十几 G
 /// 模型连不上（接口报错、断流、限流、超时）停下来的：隔一会儿自动打「继续」，一直试，间隔从 1 分钟翻倍到最多 10 分钟。
 /// 没登录、没权限（401 / 403）这种重试没用，不试
+/// 模型出错后多久再探一次：像退火一样越来越稀，但一直探，不停。额度 / 容量这类从 5 分钟起，其他从 1 分钟起，翻倍，最多 30 分钟；带一点抖动，免得好几个任务同一刻一起撞
+fn probe_wait(n: u32, slow: bool, salt: &str) -> i64 {
+    let base: i64 = if slow { 300_000 } else { 60_000 };
+    let w = (base << n.min(6)).min(1_800_000);
+    let jitter = salt.bytes().fold(n as i64, |a, b| a.wrapping_mul(31).wrapping_add(b as i64)).rem_euclid(21) - 10;
+    w + w * jitter / 100
+}
+
+/// 只有登录、授权、钥匙不对这类得人去处理的不自动重试；额度、限流、容量、网络、5xx 都一直探
+pub(crate) fn needs_human(err: &str) -> bool {
+    let low = err.to_lowercase();
+    ["401", "403", "unauthorized", "forbidden", "not logged in", "please log in", "login required", "invalid api key", "api key not valid", "authentication"].iter().any(|m| low.contains(m))
+}
+
+pub(crate) fn slow_error(err: &str) -> bool {
+    let low = err.to_lowercase();
+    ["quota", "credit", "billing", "429", "rate limit", "usage limit", "resource_exhausted", "capacity", "exhausted"].iter().any(|m| low.contains(m))
+}
+
 fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
     use std::collections::HashMap;
     static TRIES: std::sync::Mutex<Option<HashMap<String, (u32, i64)>>> = std::sync::Mutex::new(None);
@@ -1145,16 +1164,16 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
                 .and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()))
                 .and_then(|s| s.strip_prefix("出错：").map(str::to_string))
         };
-        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).or_else(logged).filter(|e| {
-            let low = e.to_lowercase();
-            !["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m))
-        });
+        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).or_else(logged).filter(|e| !needs_human(e));
         let Some(err) = err.filter(|_| c.status != "busy" && !in_menu(app, &c.id)) else {
-            tries.remove(&c.id);
+            // 重试后它真的接着干起来、5 分钟没再出错，才从头算；刚打完「继续」那一会儿在忙不算好了
+            if tries.get(&c.id).is_some_and(|(_, last)| now - last > 300_000) {
+                tries.remove(&c.id);
+            }
             continue;
         };
         let (n, last) = tries.get(&c.id).copied().unwrap_or((0, 0));
-        let wait = (60_000i64 << n.min(4)).min(600_000);
+        let wait = probe_wait(n, slow_error(&err), &c.id);
         let typed = app.terminals.last_input(&c.id).unwrap_or(0);
         if now - last.max(typed) < wait {
             continue;
@@ -1194,11 +1213,11 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         let m = m.get_or_insert_with(Default::default);
         m.retain(|id, r| {
             let alive = app.terminals.activity(id).is_some_and(|(a, _)| a);
-            // 撑过 2 分钟算起来了；试满 5 次不再试
-            !(alive && now - r.started > 120_000) && r.tries < 5
+            // 撑过 2 分钟算起来了；没起来就一直隔着越来越长的时间再试（最多 30 分钟一次），不放弃
+            !(alive && now - r.started > 120_000)
         });
         m.iter()
-            .filter(|(id, r)| !app.terminals.activity(id).is_some_and(|(a, _)| a) && now - r.started >= 30_000i64 << r.tries.min(4))
+            .filter(|(id, r)| !app.terminals.activity(id).is_some_and(|(a, _)| a) && now - r.started >= probe_wait(r.tries, false, id).max(30_000).min(if r.tries == 0 { 30_000 } else { i64::MAX }))
             .map(|(id, r)| (id.clone(), r.cwd.clone(), r.prompt.clone(), r.tries))
             .collect()
     };
@@ -3431,6 +3450,20 @@ pub fn run() {
 #[cfg(test)]
 mod menu_tests {
     use super::*;
+
+    #[test]
+    fn retries_back_off_but_never_stop() {
+        // 普通出错：1 分钟起翻倍，封顶 30 分钟（±10% 抖动）
+        let w: Vec<i64> = (0..10).map(|n| probe_wait(n, false, "t")).collect();
+        assert!((54_000..=66_000).contains(&w[0]));
+        assert!(w.windows(2).take(5).all(|p| p[1] > p[0]));
+        assert!(w[9] <= 1_980_000 && w[9] >= 1_620_000);
+        // 额度 / 限流：5 分钟起
+        assert!(probe_wait(0, true, "t") >= 270_000);
+        assert!(slow_error("RESOURCE_EXHAUSTED: check quota") && !needs_human("RESOURCE_EXHAUSTED: check quota"));
+        assert!(needs_human("API Error: 401 unauthorized"));
+        assert!(!needs_human("API Error: 529 overloaded") && !slow_error("API Error: 529 overloaded"));
+    }
 
     #[test]
     fn counts_pending_decisions() {

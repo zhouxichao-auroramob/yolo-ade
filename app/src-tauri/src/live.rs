@@ -137,17 +137,13 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 let (problem, problem_kind) = if failed {
                     (steps.last().map(|s| {
                         let e = s.text.trim_start_matches("出错：");
-                        let low = e.to_lowercase();
-                        let manual = ["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m));
-                        format!("{e}{}", if manual { "（登录或额度的问题，ADE 不会自动重试，要你处理）" } else { "（停下来了，ADE 过一会儿会自动让它接着做）" })
+                        format!("{e}{}", retry_note(e, true))
                     }), Some("error"))
                 } else if ended.is_some() || moving || crate::menu_on_screen(&tail) {
                     (None, None)
                 } else if let Some(e) = error_line(&tail) {
                     // 跟 ADE 自动重试的规则一致：登录、额度类的不重试，要人处理
-                    let low = e.to_lowercase();
-                    let manual = ["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m));
-                    (Some(format!("{e}{}", if manual { "（登录或额度的问题，ADE 不会自动重试，要你处理）" } else { "（停下来后 ADE 会自动重试）" })), Some("error"))
+                    (Some(format!("{e}{}", retry_note(&e, false))), Some("error"))
                 } else if status.is_some() && (now - since) / 60_000 >= STALL_MIN {
                     // 它让跑的命令还在跑（循环生成图片、跑长测试）：记录不动是正常的，下面那条「后台在跑」写着在跑什么。
                     // 一条命令跑过半小时才提一句
@@ -271,5 +267,18 @@ mod tests {
         assert_eq!(error_line("■ stream error: stream disconnected before completion; retrying 3/5").as_deref(), Some("stream error: stream disconnected before completion; retrying 3/5"));
         // 回复正文里提到 error 不算
         assert_eq!(error_line("修好了 error handling 的问题\n❯ "), None);
+    }
+}
+
+/// 出错后 ADE 会怎么做（跟 retry_model_errors 的规则一致）
+fn retry_note(e: &str, stopped: bool) -> &'static str {
+    if crate::needs_human(e) {
+        "（登录或授权的问题，ADE 不会自动重试，要你处理）"
+    } else if crate::slow_error(e) {
+        "（额度或限流，ADE 会隔几分钟再试，越隔越久，一直试到恢复）"
+    } else if stopped {
+        "（停下来了，ADE 过一会儿会自动让它接着做，没好就越隔越久接着试）"
+    } else {
+        "（停下来后 ADE 会自动重试，没好就越隔越久接着试）"
     }
 }

@@ -646,3 +646,9 @@ Object.assign(EN, { [`做了一段`]: `— a short stretch` });
 Object.assign(EN, { [`图`]: `img`, [`文件`]: `file` });
 Object.assign(EN, { [`帮手`]: `Helper`, [`收起早做完的帮手`]: `Hide finished helpers`, [`个帮手早做完了`]: `more helpers finished earlier` });
 Object.assign(EN, { [`个帮手`]: `helpers`, [`展开帮手`]: `Show helpers`, [`收起帮手`]: `Hide helpers` });
+EN_RE.push(
+  [/（登录或授权的问题，ADE 不会自动重试，要你处理）/, ' (login or auth problem — ADE won\'t retry, needs you)'],
+  [/（额度或限流，ADE 会隔几分钟再试，越隔越久，一直试到恢复）/, ' (quota or rate limit — ADE keeps retrying, at growing intervals)'],
+  [/（停下来了，ADE 过一会儿会自动让它接着做，没好就越隔越久接着试）/, ' (stopped — ADE will make it continue, retrying at growing intervals)'],
+  [/（停下来后 ADE 会自动重试，没好就越隔越久接着试）/, ' (ADE will retry once it stops, at growing intervals)'],
+);
