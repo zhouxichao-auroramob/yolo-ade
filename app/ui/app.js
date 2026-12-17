@@ -744,7 +744,14 @@ function renderItems() {
   // 一个任务和它下面有事的角色是一组，组和组之间有分隔
   const tgroup = c => `<div class="tgroup">${item(c)}${kids(c.id)}</div>`;
   // 卡片下面只列「现在有事」的角色（在干活 / 在问你 / 出问题），一行一个；其余的在卡片第二行的小标签里
-  const kids = id => roleGroups(id).map(([r, g]) => roleLine(r, g)).join('');
+  // 6 小时前就做完的角色收起来，只留一行「还有 N 个早做完的」，点了再显示
+  const kids = id => {
+    const groups = roleGroups(id), showAll = S.showOld.has(id);
+    const old = groups.filter(([, g]) => g.every(staleKid));
+    const shown = showAll ? groups : groups.filter(([, g]) => !g.every(staleKid));
+    return shown.map(([r, g]) => roleLine(r, g)).join('')
+      + (old.length ? `<button class="rmore" data-kold="${id}">${showAll ? '收起早做完的' : `还有 ${old.length} 个早做完的`}</button>` : '');
+  };
 
   // 任务不多（≤3 个）时不分组：每行前面的图标已经说了状态，分组标题只是多占地方
   const few = top.filter(c => !c.archived).length <= 3;

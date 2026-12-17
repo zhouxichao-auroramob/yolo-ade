@@ -1374,3 +1374,5 @@ button.ctxhud:hover{color:var(--ink)}
 .cu-at{color:var(--weak);font-size:11.5px}
 #msgs .msg.imgs.mine,.msg.imgs.mine{justify-content:flex-end;margin-top:-4px}
 .msg.imgs.mine .imgcard{width:180px}.msg.imgs.mine .imgcard img{height:130px}
+.rmore{display:block;margin:0 0 2px 22px;padding:3px 8px;font-size:11.5px;color:var(--weak);border-radius:6px;text-align:left}
+.rmore:hover{color:var(--muted);background:var(--hover)}
