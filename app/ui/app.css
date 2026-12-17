@@ -1445,3 +1445,6 @@ button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-l
 .sendbtn{position:relative}
 .sendbtn.busy::after{position:absolute;left:50%;top:50%;margin:-7px 0 0 -7px;width:14px;height:14px}
 .sendbtn.busy svg{opacity:0}
+/* 「我先睡了」 */
+.bar .mpill.away{margin-right:6px;display:inline-flex;align-items:center;gap:4px}
+.bar .mpill.away svg{width:13px;height:13px}

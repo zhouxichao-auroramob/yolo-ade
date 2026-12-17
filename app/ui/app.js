@@ -142,9 +142,10 @@ const tagOf = t => (t.match(TAG_RE)?.[1] ?? '').toLowerCase();
 const untag = t => t.replace(TAG_RE, '');
 function replyOpts(text) {
   const plain = text.replace(/`/g, '');
-  const m = plain.match(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/i);
-  if (!m) return null;
-  const qs = [...m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)].map(x => x[1].trim()).filter(Boolean);
+  // 「要抽查回「1A」，直接提测回「1B」」这种分开写的也都算：每一处「回「…」」都收进来
+  const qs = [];
+  for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/gi))
+    for (const x of m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)) if (x[1].trim() && !qs.includes(x[1].trim())) qs.push(x[1].trim());
   return qs.length ? qs : null;
 }
 // 要不要再给一个「其他…」：它说了「或说… / 或者写… / 直接写… / or tell me…」，或者本来就只有一个选项
@@ -264,12 +265,27 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); $('#todocard [data-tsend]')?.click();
 });
 // 点了会去做事的按钮：转个圈、点第二下不算，直到界面重画（新的按钮）或者 2.5 秒
-const BUSY_SEL = '[data-send],[data-start],[data-tsend],[data-tpick],[data-todo-pick],[data-task-act],[data-ask-submit],[data-cli-upd],[data-key-press],[data-quick],[data-create],[data-texpand],[data-hfold],[data-codex-reset-ok]';
+const BUSY_SEL = '[data-away],[data-send],[data-start],[data-tsend],[data-tpick],[data-todo-pick],[data-task-act],[data-ask-submit],[data-cli-upd],[data-key-press],[data-quick],[data-create],[data-texpand],[data-hfold],[data-codex-reset-ok]';
 document.addEventListener('click', e => {
   const b = e.target.closest?.(BUSY_SEL); if (!b || b.disabled) return;
   if (b.classList.contains('busy')) { e.stopImmediatePropagation(); e.preventDefault(); return; }
   b.classList.add('busy'); setTimeout(() => b.classList.remove('busy'), 2500);
 }, true);
+// 「我先睡了」：一下把常用的托付交代发出去（不碰线上；按最佳实践自己处理）。右键可以改这句话
+const AWAY_DEFAULT = '我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置';
+const awayText = () => { try { return localStorage.getItem('away-text') || _t(AWAY_DEFAULT); } catch { return _t(AWAY_DEFAULT); } };
+const awayBtn = id => `<button class="mpill away" data-away="${id}" data-tip="${esc(awayText())}" data-tip-sub="${esc(_t('右键改这句话'))}">${icon('moon')}${_t('我先睡了')}</button>`;
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-away]'); if (!b) return;
+  const ta = $('#reply'); if (!ta) return;
+  ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + awayText(); sendReply(b.dataset.away);
+});
+document.addEventListener('contextmenu', e => {
+  const b = e.target.closest?.('[data-away]'); if (!b) return;
+  e.preventDefault();
+  const t = prompt(_t('点「我先睡了」时发的话：'), awayText());
+  if (t != null) { try { t.trim() ? localStorage.setItem('away-text', t.trim()) : localStorage.removeItem('away-text'); } catch {} b.dataset.tip = awayText(); }
+});
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
 const isSlash = t => /^\/[A-Za-z][\w:.-]*(\s|$)/.test(t ?? '');
@@ -1022,7 +1038,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
+        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -2113,8 +2129,15 @@ document.addEventListener('click', e => {
   }
 });
 // 消息：连着的几段回复合成一条（只有一个「Claude 几点」）。按组认：前面一样的组留着，只换掉后面不一样的
+// 用户的话前面带了 ADE 的说明更新（「[ADE · Updated instructions…] … --- 你的话」）：只显示你的话；Claude Code 包的粘贴标记也去掉
+function ownWords(t) {
+  t = t.replace(/<\/?pasted_content[^>]*>/g, '').trim();
+  if (t.startsWith('[ADE · Updated instructions')) { const i = t.lastIndexOf('\n---\n'); t = i >= 0 ? t.slice(i + 5).trim() : ''; }
+  return t;
+}
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
+  d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40);
   const groups = [];
   for (const m of d.messages) {
@@ -2935,7 +2958,7 @@ document.addEventListener('click', async e => {
   }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -3059,9 +3082,16 @@ document.addEventListener('click', async e => {
     const box = $('#todocard'), td = box?._todo;
     // 只有一处要回（一组按钮）：点了就发，不用再点「发送」
     if (td && box.querySelectorAll('.tbtns').length === 1 && !box.querySelector('.tnote') && p[d.tk] && !needNote(p[d.tk])) {
-      const ta = $('#reply'); if (!ta) return;
-      const msg = todoReply(td.key, td.items); delete S.todoPicks[td.key];
-      ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
+      const msg = todoReply(td.key, td.items);
+      clearTimeout(S.todoTimer);
+      const foot = box.querySelector('.tfoot');
+      if (foot) { foot.classList.remove('one'); foot.innerHTML = `<span>${_t('已选')} ${esc(msg)} · ${_t('2 秒后发出')}</span><button class="link" data-tundo>${_t('撤销')}</button>`; }
+      S.todoTimer = setTimeout(() => {
+        const ta = $('#reply'); if (!ta || $('#todocard')?._todo?.key !== td.key) return;
+        delete S.todoPicks[td.key];
+        ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; sendReply(td.id);
+      }, 2000);
+      return;
     }
     if (td) {
       const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
@@ -3077,6 +3107,13 @@ document.addEventListener('click', async e => {
   if (d.texpand != null) {
     const box = $('#todocard'), td = box?._todo; if (!td) return;
     (S.todoExp[td.key] ??= new Set()).add(+d.texpand);
+    const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+    return;
+  }
+  if ('tundo' in d) {
+    clearTimeout(S.todoTimer);
+    const box = $('#todocard'), td = box?._todo; if (!td) return;
+    delete S.todoPicks[td.key];
     const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
     return;
   }

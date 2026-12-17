@@ -652,3 +652,5 @@ EN_RE.push(
   [/（停下来了，ADE 过一会儿会自动让它接着做，没好就越隔越久接着试）/, ' (stopped — ADE will make it continue, retrying at growing intervals)'],
   [/（停下来后 ADE 会自动重试，没好就越隔越久接着试）/, ' (ADE will retry once it stops, at growing intervals)'],
 );
+Object.assign(EN, { [`已选`]: `Picked`, [`2 秒后发出`]: `sending in 2 s`, [`撤销`]: `Undo` });
+Object.assign(EN, { [`我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置`]: `I'm going offline. Handle things with best practices and don't touch production code or config.`, [`我先睡了`]: `I'm off`, [`右键改这句话`]: `Right-click to edit the message`, [`点「我先睡了」时发的话：`]: `Message sent by "I'm off":` });
