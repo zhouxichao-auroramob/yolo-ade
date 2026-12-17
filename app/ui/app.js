@@ -972,7 +972,7 @@ function renderBody() {
   b.dataset.key = key;
   const bg = d.background.length ? `<details class="bg"><summary>${_t(`飞书后台处理　最近`)} ${d.background.length} ${_t(`次（共`)} ${c.background_runs} ${_t(`次）`)}</summary>${
     d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || _t('没有回复内容')).replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
-  if (firstOpen) b.innerHTML = `<div class="page"><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div id="earlier"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
+  if (firstOpen) b.innerHTML = `<div class="page"><div id="stickq" hidden></div><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div id="earlier"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
   setHtml($('#head'), headHtml(d));
   const tc = $('#tabs .tabctx'); if (tc && !tc.querySelector('.taginput')) setHtml(tc, tabCtx());
   setHtml($('#bgbox'), bg);
@@ -2052,6 +2052,33 @@ async function renderEarlier(c) {
     ${open ? `<div class="earlierbody">${body(p)}</div>` : ''}
     <div class="earlierline"><span>${_t('从这里起换成')} ${esc(modelName(i + 1 < parts.length ? parts[i + 1].cli : c.cli))} ${_t('接着做')}</span></div></div>`).join(''));
 }
+// 往下翻过了自己说的话：最上面钉一条「你刚才说的」，长的只显示两行、能展开，点字跳回原处
+let stickAt = null;
+function updStick() {
+  const bar = $('#stickq'), body = $('#body'); if (!bar || !body) return;
+  const top = body.getBoundingClientRect().top;
+  const past = [...document.querySelectorAll('#msgs .msg.user')].filter(u => u.getBoundingClientRect().bottom < top + 4).at(-1);
+  if (!past) { stickAt = null; bar.hidden = true; return; }
+  const text = past.querySelector('.bubble')?.innerText.trim() ?? '';
+  if (!text) { bar.hidden = true; return; }
+  if (stickAt !== past || bar.hidden) {
+    stickAt = past; bar.hidden = false; bar.classList.remove('open');
+    bar.innerHTML = `<div class="sq"><span class="sqt" data-sq-jump title="${esc(_t('点一下跳回这句'))}">${esc(text)}</span><button class="link" data-sq-more hidden>${_t('展开')}</button></div>`;
+    const t = bar.querySelector('.sqt'), more = bar.querySelector('[data-sq-more]');
+    if (t.scrollHeight > t.clientHeight + 2) more.hidden = false;
+  }
+}
+document.addEventListener('scroll', e => { if (e.target.id === 'body') requestAnimationFrame(updStick); }, true);
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-sq-more]')) {
+    const bar = $('#stickq'), open = bar.classList.toggle('open');
+    e.target.closest('[data-sq-more]').textContent = open ? _t('收起') : _t('展开'); return;
+  }
+  if (e.target.closest('[data-sq-jump]') && stickAt?.isConnected) {
+    const body = $('#body'), off = stickAt.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    body.scrollTo({top: body.scrollTop + off - 12, behavior: 'smooth'});
+  }
+});
 // 消息：连着的几段回复合成一条（只有一个「Claude 几点」）。按组认：前面一样的组留着，只换掉后面不一样的
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
