@@ -203,6 +203,14 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     said = None;
                 }
             }
+            // 它在干活时用户又说的话：Claude Code 不记成一条用户消息，而是记成 queued_command 附件，插在被它读到的那个位置
+            Some("attachment") if v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
+                && v.pointer("/attachment/commandMode").and_then(Value::as_str).is_none_or(|m| m == "prompt") =>
+            {
+                if let Some(t) = v.pointer("/attachment/prompt").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                    messages.push(Message { role: "user".into(), text: strip_image_tags(t), at });
+                }
+            }
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
                 let before = v.pointer("/compactMetadata/preTokens").and_then(Value::as_u64);
                 messages.push(compact_note(at, before));
@@ -553,6 +561,24 @@ mod tests {
         let (msgs, _, _) = read_window(&p, 4 << 20, 50);
         let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
         assert_eq!(roles, vec![("user", "已经完成了"), ("user-image", "/tmp/up/粘贴的图片.png")]);
+    }
+
+    #[test]
+    fn message_sent_mid_turn_is_shown_where_it_was_read() {
+        let dir = std::env::temp_dir().join(format!("yade-midturn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        std::fs::write(&p, concat!(
+            r#"{"type":"user","timestamp":"2026-12-17T12:00:00Z","message":{"role":"user","content":"查一下填充率"}}"#, "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-17T12:10:00Z","message":{"model":"x","content":[{"type":"text","text":"先看截图。"}]}}"#, "\n",
+            r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-17T12:20:22Z","content":"看一下 ArrowTemplate"}"#, "\n",
+            r#"{"type":"attachment","timestamp":"2026-12-17T12:20:20Z","attachment":{"type":"queued_command","prompt":"看一下 ArrowTemplate","commandMode":"prompt","origin":{"kind":"human"}}}"#, "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-17T12:20:30Z","message":{"model":"x","content":[{"type":"text","text":"好，看 ArrowTemplate。"}]}}"#, "\n",
+        )).unwrap();
+        let (msgs, _, _) = read_window(&p, 1 << 20, 100);
+        let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
+        assert_eq!(roles, vec![("user", "查一下填充率"), ("assistant", "先看截图。"), ("user", "看一下 ArrowTemplate"), ("assistant", "好，看 ArrowTemplate。")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
