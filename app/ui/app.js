@@ -263,6 +263,13 @@ document.addEventListener('keydown', e => {
   if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
   e.preventDefault(); $('#todocard [data-tsend]')?.click();
 });
+// 点了会去做事的按钮：转个圈、点第二下不算，直到界面重画（新的按钮）或者 2.5 秒
+const BUSY_SEL = '[data-send],[data-start],[data-tsend],[data-tpick],[data-todo-pick],[data-task-act],[data-ask-submit],[data-cli-upd],[data-key-press],[data-quick],[data-create],[data-texpand],[data-hfold],[data-codex-reset-ok]';
+document.addEventListener('click', e => {
+  const b = e.target.closest?.(BUSY_SEL); if (!b || b.disabled) return;
+  if (b.classList.contains('busy')) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+  b.classList.add('busy'); setTimeout(() => b.classList.remove('busy'), 2500);
+}, true);
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
 const isSlash = t => /^\/[A-Za-z][\w:.-]*(\s|$)/.test(t ?? '');
@@ -2030,13 +2037,20 @@ function showNewBtn() {
   ['wheel', 'touchmove', 'keydown'].forEach(ev => b.addEventListener(ev, mark, {passive: true}));
   b.addEventListener('pointerdown', () => { holding = true; mark(); }, {passive: true});
   window.addEventListener('pointerup', () => { if (holding) { holding = false; mark(); } }, {passive: true});
-  b.addEventListener('scroll', () => { if (holding || Date.now() - touched < 800) stick = gapOf(b) <= 40; showNewBtn(); });
+  // 上一次看到的离底距离：下面的状态框 / 卡片 / 输入框变高把对话区挤矮之前，人是不是在最底下
+  let lastGap = 0;
+  b.addEventListener('scroll', () => { if (holding || Date.now() - touched < 800) stick = gapOf(b) <= 40; lastGap = gapOf(b); showNewBtn(); });
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
-  const ro = new ResizeObserver(follow);
+  const ro = new ResizeObserver(() => { if (stick || lastGap <= 40) { stick = true; toBottom(b); } lastGap = gapOf(b); });
   ro.observe(b);
   let watched = null;
-  const watchPage = () => { const pg = b.firstElementChild; if (pg && pg !== watched) { if (watched) ro.unobserve(watched); ro.observe(pg); watched = pg; } };
+  const below = new Set();
+  const watchPage = () => {
+    const pg = b.firstElementChild; if (pg && pg !== watched) { if (watched) ro.unobserve(watched); ro.observe(pg); watched = pg; }
+    // 对话区下面那几块（状态、要你做的、输入框）变高也要贴底
+    for (const el of ['#live', '#todocard', '#resume'].map(q => $(q)).filter(Boolean)) if (!below.has(el)) { below.add(el); ro.observe(el); }
+  };
   new MutationObserver(() => { watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
   watchPage();
 }

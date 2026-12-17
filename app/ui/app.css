@@ -1439,3 +1439,9 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 .rline .hfold svg{width:11px;height:11px}
 .rline .hfold:hover{background:var(--wash);color:var(--ink)}
 .rline .hfold + time{margin-left:6px}
+/* 点过、正在处理的按钮 */
+button.busy,[data-hfold].busy{pointer-events:none;opacity:.75}
+button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-left:6px;vertical-align:-1px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.sendbtn{position:relative}
+.sendbtn.busy::after{position:absolute;left:50%;top:50%;margin:-7px 0 0 -7px;width:14px;height:14px}
+.sendbtn.busy svg{opacity:0}
