@@ -146,16 +146,40 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
     // 它最近用 Read 打开的图片：紧跟着 Claude Code 会塞一条「[Image: original …]」的隐藏说明，换成这张图
     let mut last_img: Option<String> = None;
     for line in &lines {
-        // 几百 KB 以上的一行是工具结果（图片、大文件），不是人说的话，也不是回复：不解析，省时间
-        if line.len() > 262_144 {
-            continue;
-        }
+        // 几百 KB 以上的一行多半是带图的：工具结果里的截图，或者用户贴的图。先把图片数据去掉再看，
+        // 用户贴图那条消息不能因为大就丢了（以前整行跳过，用户的话就没了）
+        let small;
+        let line: &str = if line.len() > 262_144 {
+            small = strip_image_data(line);
+            if small.len() > 262_144 {
+                continue;
+            }
+            &small
+        } else {
+            line
+        };
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let at = timestamp(&v);
         match v.get("type").and_then(Value::as_str) {
-            // Claude Code 自己塞的隐藏消息（isMeta）：不是谁说的话。看图的那条换成「看了这张图」
+            // Claude Code 自己塞的隐藏消息（isMeta）：不是谁说的话。
+            // 「[Image: source: 路径]」是用户贴的图（紧跟在用户那句话后面）；只有尺寸说明的是它用 Read 打开的图
             Some("user") if v.get("isMeta").and_then(Value::as_bool) == Some(true) => {
-                if user_text(&v).is_none() {
+                let raw = raw_text(&v);
+                let src: Vec<String> = raw.lines().filter_map(|l| l.trim().strip_prefix("[Image: source: ").and_then(|x| x.strip_suffix(']'))).map(|x| x.trim().to_string()).collect();
+                if !src.is_empty() {
+                    let mine = messages.last().is_some_and(|m: &Message| m.role == "user" && (at - m.at).abs() < 5_000);
+                    // 图直接摆出来了，那句「（贴了一张图）」就不要了
+                    if mine {
+                        if let Some(m) = messages.last_mut().filter(|m| m.text.ends_with("张图）")) {
+                            if let Some(i) = m.text.rfind("（贴了") {
+                                m.text = m.text[..i].trim_end().to_string();
+                            }
+                        }
+                    }
+                    for p in src {
+                        messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at });
+                    }
+                } else if user_text(&v).is_none() {
                     if let Some(p) = last_img.take() {
                         messages.push(Message { role: "image".into(), text: p, at });
                     }
@@ -173,6 +197,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 } else if let Some(t) = user_text(&v).filter(|t| is_skill_load(t)) {
                     messages.push(Message { role: "skill".into(), text: t, at });
                 } else if let Some(t) = user_text(&v).filter(|t| is_real_prompt(t)) {
+                    last_img = None;
                     messages.push(Message { role: "user".into(), text: t, at });
                     tools.clear();
                     said = None;
@@ -319,7 +344,7 @@ fn user_text(v: &Value) -> Option<String> {
         .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|b| b.get("text").and_then(Value::as_str))
-        .map(|t| unwrap_pasted(t).lines().filter(|l| !is_image_note(l)).collect::<Vec<_>>().join("\n"))
+        .map(|t| unwrap_pasted(t).lines().filter(|l| !is_image_note(l)).map(strip_image_tags).collect::<Vec<_>>().join("\n"))
         .filter(|t| !t.trim().is_empty())
         .collect();
     let text = text.join("\n").trim().to_string();
@@ -345,6 +370,48 @@ fn unwrap_pasted(t: &str) -> String {
         out.replace_range(i..i + j + 1, "");
     }
     out.trim().to_string()
+}
+
+/// 行里夹着的「[Image #7]」去掉
+fn strip_image_tags(l: &str) -> String {
+    let mut out = l.to_string();
+    while let Some(i) = out.find("[Image #") {
+        let Some(j) = out[i..].find(']') else { break };
+        out.replace_range(i..i + j + 1, "");
+    }
+    out.trim().to_string()
+}
+
+/// 消息里所有文字块原样拼起来（不去掉图片说明）
+fn raw_text(v: &Value) -> String {
+    match v.pointer("/message/content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// 去掉一行里的 base64 图片数据（Claude 的 "data":"……"、Codex 的 "image_url":"data:image/…"），剩下的 JSON 照样能解析
+pub(crate) fn strip_image_data(line: &str) -> String {
+    let out = strip_after(line, "\"data\":\"");
+    strip_after(&out, "\"image_url\":\"")
+}
+
+fn strip_after(line: &str, key: &str) -> String {
+    let mut out = String::with_capacity(4096);
+    let mut rest = line;
+    while let Some(i) = rest.find(key) {
+        let start = i + key.len();
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail.find('"').unwrap_or(tail.len());
+        if end < 1000 {
+            out.push_str(&tail[..end]);
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn is_image_path(p: &str) -> bool {
@@ -472,6 +539,21 @@ fn last_sentences(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_message_with_big_pasted_image_is_kept() {
+        let dir = std::env::temp_dir().join(format!("yade-bigimg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let big = "A".repeat(400_000);
+        let line1 = format!(r#"{{"type":"assistant","timestamp":"2026-12-16T10:00:00Z","message":{{"model":"x","content":[{{"type":"tool_use","name":"Read","input":{{"file_path":"/tmp/old.png"}}}}]}}}}"#);
+        let line2 = format!(r#"{{"type":"user","timestamp":"2026-12-16T10:00:05Z","message":{{"role":"user","content":[{{"type":"text","text":"[Image #7] 已经完成了"}},{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{big}"}}}}]}}}}"#);
+        let line3 = r#"{"type":"user","isMeta":true,"timestamp":"2026-12-16T10:00:05Z","message":{"role":"user","content":[{"type":"text","text":"[Image: source: /tmp/up/粘贴的图片.png]"}]}}"#;
+        std::fs::write(&p, format!("{line1}\n{line2}\n{line3}\n")).unwrap();
+        let (msgs, _, _) = read_window(&p, 4 << 20, 50);
+        let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
+        assert_eq!(roles, vec![("user", "已经完成了"), ("user-image", "/tmp/up/粘贴的图片.png")]);
+    }
 
     #[test]
     fn meta_image_note_becomes_image() {

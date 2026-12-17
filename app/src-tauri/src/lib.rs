@@ -493,6 +493,23 @@ fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
     out
 }
 
+/// 各 CLI 的版本和最近一次检查 / 升级结果
+#[tauri::command]
+fn cli_updates(app: State<'_, Shared>) -> (Vec<updater::CliUpd>, bool) {
+    (updater::list(&app), updater::auto_on(&app))
+}
+
+/// 手动检查更新：cli 不填就是这台机器上全部
+#[tauri::command]
+fn update_cli(handle: tauri::AppHandle, app: State<'_, Shared>, host: Option<String>, cli: Option<String>) {
+    updater::update_now(handle, app.inner().clone(), host, cli);
+}
+
+#[tauri::command]
+fn set_cli_autoupdate(app: State<'_, Shared>, on: bool) -> Result<(), String> {
+    app.store.set_setting("cli-autoupdate", if on { "1" } else { "0" }).map_err(err)
+}
+
 #[tauri::command]
 fn get_compact_at(app: State<'_, Shared>) -> Option<u8> {
     compact_at(&app)
@@ -2925,6 +2942,9 @@ pub fn run() {
             slash_commands,
             switch_vendor,
             get_compact_at,
+            cli_updates,
+            update_cli,
+            set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, pty_write, pty_resize, pty_snapshot

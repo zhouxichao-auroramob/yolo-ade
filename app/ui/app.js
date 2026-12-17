@@ -79,6 +79,31 @@ function todoOf(text) {
   });
   return at < 0 ? null : lines.slice(at + 1).join('\n').trim() || null;
 }
+// ---------- 各 CLI 的版本和升级：模型页顶上一节，能手动检查更新、开关自动更新 ----------
+S.cliUpd = null; S.cliAuto = true;
+function loadCliUpd() { invoke('cli_updates').then(([l, on]) => { S.cliUpd = l; S.cliAuto = on; if (S.pop?.kind === 'models') renderPop(); }).catch(() => {}); }
+T.event.listen('cli-update', ({payload: u}) => {
+  if (!S.cliUpd) return loadCliUpd();
+  const i = S.cliUpd.findIndex(x => x.cli === u.cli && (x.host ?? null) === (u.host ?? null));
+  if (i >= 0) S.cliUpd[i] = {...S.cliUpd[i], ...u, name: S.cliUpd[i].name}; else S.cliUpd.push(u);
+  if (S.pop?.kind === 'models') renderPop();
+});
+function cliUpdHtml(host) {
+  if (!S.cliUpd) { loadCliUpd(); return ''; }
+  const list = S.cliUpd.filter(u => (u.host ?? null) === host);
+  if (!list.length) return '';
+  const res = u => u.state === 'running' ? '<span class="cu-run"><i class="spin"></i>正在检查 / 升级</span>'
+    : u.state === 'waiting' ? '<span class="cu-run" data-tip="升级时会换掉 Codex 的文件，正在跑的 Codex 会报错">等本机 Codex 任务闲下来再升</span>'
+    : u.result === 'upgraded' ? `<span class="cu-ok">从 ${esc(u.from || '?')} 升到了 ${esc(u.version || '?')}</span>`
+    : u.result === 'latest' ? '<span class="cu-ok">已是最新</span>'
+    : u.result === 'failed' ? `<span class="cu-bad" data-tip="${esc(u.detail || '')}">升级失败${u.detail ? '：' + esc(u.detail.split('\n').filter(Boolean).at(-1).slice(0, 60)) : ''}</span>`
+    : '<span class="cu-none">还没检查过</span>';
+  const rows = list.map(u => `<div class="cu-row"><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span>${res(u)}<span class="cu-at">${u.checked_at && u.state === 'idle' ? when(u.checked_at) : ''}</span>
+      <button class="ghost sm" data-cli-upd="${esc(u.cli)}" data-cli-host="${esc(host ?? '')}" ${u.state !== 'idle' ? 'disabled' : ''}>检查更新</button></div>`).join('');
+  const any = list.some(u => u.state !== 'idle');
+  return `<div class="cu"><div class="cu-head"><b>CLI 版本</b><label class="cu-auto"><input type="checkbox" data-cli-auto ${S.cliAuto ? 'checked' : ''}>自动更新（每 6 小时）</label>
+      <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}>全部检查更新</button></div>${rows}</div>`;
+}
 // 回复里列了 A / B / C 几个选项（「**A. 卸掉 1.0.8 再装（推荐）**：代价是…」）：拆出来做成能点的选项
 function choicesOf(text) {
   const out = [];
@@ -94,6 +119,40 @@ function choicesOf(text) {
   }
   return out.length >= 2 ? out : null;
 }
+// 「要你做的」拆成一条条：每条下面的「- 问题？」是这一条里要回答的小问题
+function todoItems(body) {
+  const items = [];
+  for (const l of body.split('\n')) {
+    const n = l.match(/^\s*(\d+)[.、)）]\s*(.+)$/), b = l.match(/^\s*[-*•]\s*(.+)$/);
+    if (n) items.push({n: +n[1], text: n[2].replace(/\*\*/g, '').trim(), subs: []});
+    else if (b && items.length) items.at(-1).subs.push(b[1].replace(/\*\*/g, '').trim());
+    else if (l.trim() && items.length && !items.at(-1).subs.length) items.at(-1).text += ' ' + l.trim();
+  }
+  return items;
+}
+// 能用 是 / 不是 回答的问题（「哪个 / 什么 / 多少 / 怎么」这类要写字回答，不给按钮）
+const isQ = t => /[?？]\s*$/.test(t) && !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥/.test(t.split(/[，,。]/).at(-1) ?? t);
+const TODO_ACT = ['做完了', '知道了', '先不做'], TODO_ANS = ['是', '不是', '不确定'];
+S.todoPicks = {};   // 「消息 key」→ {「条-问」: 选的}
+function todoForm(key, items) {
+  const picks = S.todoPicks[key] ?? {};
+  const btns = (k, opts) => `<span class="tbtns">${opts.map(o => `<button class="${picks[k] === o ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${o}">${o}</button>`).join('')}</span>`;
+  const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
+  return `<div class="tform">${items.map((it, i) => {
+    const qs = it.subs.filter(isQ);
+    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${qs.length ? '' : btns(`${i}`, isQ(it.text) ? TODO_ANS : TODO_ACT)}</div>`;
+    const subs = it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${isQ(q) ? btns(`${i}-${j}`, TODO_ANS) : ''}</div>`).join('');
+    return head + subs;
+  }).join('')}<div class="tfoot"><span>${Object.keys(picks).length ? `选了 ${Object.keys(picks).length} 项` : '点选后发送，也可以直接在下面写'}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}>发送</button></div></div>`;
+}
+// 把点选的拼成一句回复
+function todoReply(key, items) {
+  const picks = S.todoPicks[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
+  return Object.entries(picks).sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([k, v]) => {
+    const [i, j] = k.split('-').map(Number), it = items[i];
+    return j == null ? `第 ${it.n} 条：${v}` : `第 ${it.n} 条「${short(it.subs[j])}」：${v}`;
+  }).join('；');
+}
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
   const m = d.messages?.at(-1), key = m ? m.at + ':' + m.text.length : '';
@@ -104,7 +163,10 @@ function setTodo(d, c) {
   box.hidden = !body && !opts;
   if (box.hidden) return setHtml(box, '');
   const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`选 ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? '<em>推荐</em>' : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
-  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? '要你选' : '要你做的'}</b><span>${opts ? '点一个就发出去，也可以直接在下面写' : '直接在下面回，比如「1 选 A」'}</span><button class="link" data-todo-hide="${esc(key)}" data-tip="收起">×</button></div>${pick}${body ? `<div class="bubble ${opts ? 'q' : ''}">${md(body)}</div>` : ''}`);
+  const items = !opts && body ? todoItems(body) : [];
+  box._todo = {key, items, id: c.id};
+  const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
+  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? '要你选' : '要你做的'}</b><span>${opts ? '点一个就发出去，也可以直接在下面写' : ''}</span><button class="link" data-todo-hide="${esc(key)}" data-tip="收起">×</button></div>${main}`);
 }
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
@@ -532,7 +594,7 @@ function popHtml(kind) {
     const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : '这台电脑'}　${busy ? (S.trying.size ? `还有 ${S.trying.size} 个在试` : '正在查装了哪些…') : tried ? `${okCount} 个能用` : `${list.length} 个模型`}</span>
       <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? '检测中…' : all.length || h ? '重新检测' : '一键导入'}</button>
       ${h ? `<button class="link danger" data-remove-host="${esc(id)}">移除</button>` : ''}</div>`;
-    return `<div class="pop-title">模型</div>${head}${actions}
+    return `<div class="pop-title">模型</div>${head}${actions}${cliUpdHtml(id || null)}
       <div class="pop-body">${rows || `<div class="empty">${busy ? '正在给每个模型发一句话试，要十几秒到一分钟…' : hidden.length ? '这台机器上的模型现在都用不了' : h ? '这台机器上没找到模型' : '还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。'}</div>`}</div>
       ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">另有 ${hidden.length} 个装了但用不了，没列出来：${hidden.map(m => `${esc(m.name)}（${esc(m.fail || '没回复')}）`).join('；')}</div>` : ''}
  <div class="pop-note">${busy || tried || !list.length ? '每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。' : '这些是旧的检测结果，点「重新检测」真试一遍。'}启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。</div>`;
@@ -823,6 +885,10 @@ function renderBody() {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="接着跟它说…（回车发送，Shift+回车换行）"></textarea>
         <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}" data-tip="发送" data-tip-sub="回车">${icon('up')}</button></div></div></div>`;
+      // 没发出去的草稿：换回这个任务时原样放回去
+      const ta = $('#reply'), dr = drafts()[c.id];
+      if (ta && dr) { ta.value = dr; autoGrow(ta); }
+      renderAtts();
     }
     loadTaskOpts(c);
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
@@ -1861,7 +1927,7 @@ function renderMsgs(d, c, fresh) {
   for (const m of d.messages) {
     const g = groups.at(-1);
     const role = m.role === 'user' && m.text.startsWith('[ADE · ') ? 'note' : m.role;
-    if (g && ((role === 'assistant' && g.role === 'assistant') || (role === 'image' && g.role === 'image'))) { g.parts.push(m); g.key += '|' + keyOf(m); }
+    if (g && ((role === 'assistant' && g.role === 'assistant') || (role === 'image' && g.role === 'image') || (role === 'user-image' && g.role === 'user-image'))) { g.parts.push(m); g.key += '|' + keyOf(m); }
     else groups.push({role, at: m.at, parts: [m], key: keyOf(m)});
   }
   const keys = groups.map(g => g.key);
@@ -1888,6 +1954,8 @@ function renderMsgs(d, c, fresh) {
     }
     // 上下文压缩的那一处：一条居中的分隔线，上面是压缩前的
     // 它打开看过的图：直接摆缩略图，点了在抽屉里看大图
+    // 用户自己贴的图：跟在用户那句话下面、靠右
+    if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
     if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}看了 ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(g.parts[0].text)}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
@@ -2176,15 +2244,22 @@ function pendHtml(id) {
   const p = pending[id]; if (!p) return '';
   return `<div class="msg user pending"><div class="who">你　<time>发送中…</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
 }
+// 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
+function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
+function saveDraft(id, text) {
+  const all = drafts();
+  if (text.trim()) all[id] = text; else delete all[id];
+  localStorage.setItem('drafts', JSON.stringify(all));
+}
 function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); stick = true; follow(); }
 async function sendReply(id) {
   const ta = $('#reply');
   if (!ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
   const raw = ta.value, text = withAtts(ta.value.trim());
   const c = convOf(id) ?? S.detail?.conversation;
-  if (asking?.id === id) { ta.value = ''; autoGrow(ta); return answerAsking(text); }
+  if (asking?.id === id) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); return answerAsking(text); }
   // 回车后马上上屏、拉到底，不等终端和对话记录
-  pending[id] = {text, at: Date.now()}; ta.value = ''; autoGrow(ta); showPending(id);
+  pending[id] = {text, at: Date.now()}; ta.value = ''; saveDraft(id, ''); autoGrow(ta); showPending(id);
   try {
     if (c?.terminal) await invoke('send_to_task', {id, text});
     else {
@@ -2197,7 +2272,7 @@ async function sendReply(id) {
   } catch (e) {
     // 没发出去：话放回输入框，别丢
     delete pending[id]; showPending(id);
-    if (!ta.value) { ta.value = raw; autoGrow(ta); }
+    if (!ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); }
     toast(String(e));
   }
 }
@@ -2369,7 +2444,7 @@ function syncSendBtn() {
   b.dataset.tip = stop ? '打断它手上这一步' : '发送'; b.dataset.tipSub = stop ? '' : '回车';
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
-document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') syncSendBtn(); });
+document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
 document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') setTimeout(() => { if (!document.activeElement?.matches?.('#reply,#prompt')) slashClose(); }, 150); });
 
 
@@ -2588,7 +2663,7 @@ document.addEventListener('click', async e => {
   if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -2692,6 +2767,25 @@ document.addEventListener('click', async e => {
       toast('交接好了，新任务在读交接说明，接着做');
     } catch (err) { closeModal(); toast(String(err)); }
     return;
+  }
+  if ('cliUpd' in d) {
+    invoke('update_cli', {host: d.cliHost || null, cli: d.cliUpd || null});
+    (S.cliUpd ?? []).filter(u => (u.host ?? '') === (d.cliHost || '') && (!d.cliUpd || u.cli === d.cliUpd)).forEach(u => { u.state = 'running'; });
+    return renderPop();
+  }
+  if (d.tpick) {
+    const p = S.todoPicks[d.tpick] ??= {};
+    p[d.tk] === d.tv ? delete p[d.tk] : p[d.tk] = d.tv;
+    const box = $('#todocard'), td = box?._todo;
+    if (td) { const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items); }
+    return;
+  }
+  if (d.tsend) {
+    const td = $('#todocard')?._todo, ta = $('#reply');
+    if (!td || !ta) return;
+    const msg = todoReply(td.key, td.items); if (!msg) return;
+    delete S.todoPicks[td.key];
+    ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
   }
   if (d.todoPick) {
     const ta = $('#reply'); if (!ta) return;
@@ -2889,3 +2983,9 @@ refreshOverview().then(() => {
   new ResizeObserver(place).observe($('#rail')); new ResizeObserver(place).observe($('#items'));
 })();
 
+
+// 模型页「自动更新」开关
+document.addEventListener('change', e => {
+  const t = e.target.closest?.('[data-cli-auto]');
+  if (t) invoke('set_cli_autoupdate', {on: t.checked}).then(() => { S.cliAuto = t.checked; toast(t.checked ? '自动更新开了：每 6 小时检查一次' : '自动更新关了，要升级就点「检查更新」'); });
+});

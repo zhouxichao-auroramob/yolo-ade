@@ -39,7 +39,96 @@ fn refresh_missing_variants(handle: &tauri::AppHandle, app: &Shared) {
     }
 }
 
+/// 每台机器每个 CLI 最近一次检查 / 升级的情况：页面「CLI 版本」一节显示，也能手动点
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+pub struct CliUpd {
+    pub host: Option<String>,
+    pub cli: String,
+    pub name: String,
+    pub version: Option<String>,
+    /// idle / running（在升）/ waiting（Codex 等本机任务闲下来）
+    pub state: String,
+    /// latest（已是最新）/ upgraded / failed；没检查过是 None
+    pub result: Option<String>,
+    pub from: Option<String>,
+    /// 失败时命令输出的最后几行
+    pub detail: Option<String>,
+    pub checked_at: Option<i64>,
+}
+
+fn key(host: &Option<String>, cli: &str) -> String {
+    format!("{}|{cli}", host.as_deref().unwrap_or("local"))
+}
+
+fn load_all(app: &Shared) -> std::collections::HashMap<String, CliUpd> {
+    app.store.setting("cli-upd").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+fn save(handle: &tauri::AppHandle, app: &Shared, u: &CliUpd) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap();
+    let mut all = load_all(app);
+    all.insert(key(&u.host, &u.cli), u.clone());
+    let _ = app.store.set_setting("cli-upd", &serde_json::to_string(&all).unwrap_or_default());
+    let _ = handle.emit("cli-update", u);
+}
+
+/// 正在升的（同一个 CLI 不重复跑）
+static RUNNING: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+/// 页面要的列表：每台机器上装了的每个 CLI，带最近一次的结果
+pub fn list(app: &Shared) -> Vec<CliUpd> {
+    let all = load_all(app);
+    let running = RUNNING.lock().unwrap().clone().unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    app.store
+        .models()
+        .into_iter()
+        .filter(|m| m.kind != "none" && models::update_command(m.cli()).is_some())
+        .filter(|m| seen.insert(key(&m.host, m.cli())))
+        .map(|m| {
+            let k = key(&m.host, m.cli());
+            let mut u = all.get(&k).cloned().unwrap_or_default();
+            u.host = m.host.clone();
+            u.cli = m.cli().to_string();
+            u.name = models::display_name(m.cli()).to_string();
+            u.version = u.version.or(m.version.clone());
+            if !running.contains(&k) && u.state != "idle" {
+                u.state = "idle".into(); // 上次升到一半 ADE 关了
+            }
+            u
+        })
+        .collect()
+}
+
+pub fn auto_on(app: &Shared) -> bool {
+    app.store.setting("cli-autoupdate").as_deref() != Some("0")
+}
+
+/// 手动点「检查更新」：一个或全部（host 为 None 是本机）
+pub fn update_now(handle: tauri::AppHandle, app: Shared, host: Option<String>, cli: Option<String>) {
+    std::thread::spawn(move || {
+        let h = host.as_deref().and_then(|id| app.store.host(id));
+        if host.is_some() && h.is_none() {
+            return;
+        }
+        let clis: Vec<String> = match cli {
+            Some(c) => vec![c],
+            None => app.store.models().into_iter().filter(|m| m.host == host && m.kind != "none").map(|m| m.cli().to_string()).collect(),
+        };
+        std::thread::scope(|s| {
+            for c in clis {
+                let (h, host, handle, app) = (h.clone(), host.clone(), &handle, &app);
+                s.spawn(move || update_one(handle, app, h.as_ref(), host, &c));
+            }
+        });
+    });
+}
+
 fn run_once(handle: &tauri::AppHandle, app: &Shared) {
+    if !auto_on(app) {
+        return;
+    }
     let mut machines: Vec<Option<models::Host>> = vec![None];
     machines.extend(app.store.hosts().into_iter().map(Some));
     // 每台机器、每个 CLI 同时升；哪个升完哪个马上生效，不等慢的
@@ -58,21 +147,67 @@ fn run_once(handle: &tauri::AppHandle, app: &Shared) {
 /// 升一个 CLI；版本变了就刷新它的型号、告诉页面，Claude 还要把本机空闲的任务换到新版本
 fn update_one(handle: &tauri::AppHandle, app: &Shared, h: Option<&models::Host>, host_id: Option<String>, cli: &str) {
     let Some(cmd) = models::update_command(cli) else { return };
+    let k = key(&host_id, cli);
+    if !RUNNING.lock().unwrap().get_or_insert_with(Default::default).insert(k.clone()) {
+        return; // 已经在升了
+    }
+    struct Done(String);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            if let Some(s) = RUNNING.lock().unwrap().as_mut() {
+                s.remove(&self.0);
+            }
+        }
+    }
+    let _done = Done(k);
     let version = || models::run_on(h, &format!("{cli} --version 2>&1 | head -1"), 30).and_then(|o| models::pick_version(&o));
+    let mut u = CliUpd { host: host_id.clone(), cli: cli.into(), name: models::display_name(cli).into(), state: "running".into(), ..Default::default() };
     let before = version();
+    u.version = before.clone();
     if before.is_none() {
+        u.state = "idle".into();
+        u.result = Some("failed".into());
+        u.detail = Some(format!("读不到 {cli} 的版本（{cli} --version 没反应），可能没装好或者登录 shell 里找不到"));
+        u.checked_at = Some(yade_core::now_ms());
+        save(handle, app, &u);
         return;
     }
     // 本机的 Codex 用 npm 升级，升的那几十秒里文件会被换掉，正在跑的 Codex 跑命令会报「host executable was not found」：
     // 等本机的 Codex 任务都闲下来（最多等 1 小时）再升
-    if cli == "codex" && h.is_none() {
+    if cli == "codex" && h.is_none() && codex_busy(app) {
+        u.state = "waiting".into();
+        save(handle, app, &u);
         let deadline = std::time::Instant::now() + Duration::from_secs(3600);
         while std::time::Instant::now() < deadline && codex_busy(app) {
             std::thread::sleep(Duration::from_secs(30));
         }
     }
-    models::run_on(h, &format!("{cmd} 2>&1 | tail -3"), 900);
+    u.state = "running".into();
+    save(handle, app, &u);
+    // 退出码和输出都留下：失败了页面上能看到原因。stdin 是空的，要确认的升级命令会直接拿到 EOF 结束
+    let out = models::run_on(h, &format!("out=$({cmd} 2>&1); rc=$?; printf '%s\\n' \"$out\" | tail -8; echo \"@@EXIT|$rc\""), 900);
     let after = version();
+    u.state = "idle".into();
+    u.checked_at = Some(yade_core::now_ms());
+    u.version = after.clone().or(before.clone());
+    let rc = out.as_deref().and_then(|o| o.lines().rev().find_map(|l| l.strip_prefix("@@EXIT|"))).and_then(|x| x.trim().parse::<i32>().ok());
+    let tail = || out.as_deref().map(|o| o.lines().filter(|l| !l.starts_with("@@EXIT|")).collect::<Vec<_>>().join("\n").trim().to_string()).filter(|t| !t.is_empty());
+    if after.is_some() && after != before {
+        u.result = Some("upgraded".into());
+        u.from = before.clone();
+    } else if out.is_none() {
+        u.result = Some("failed".into());
+        u.detail = Some(match h {
+            Some(x) => format!("连不上 {}，或者升级命令 15 分钟没跑完", x.name),
+            None => "升级命令 15 分钟没跑完，被停掉了".into(),
+        });
+    } else if rc != Some(0) || after.is_none() {
+        u.result = Some("failed".into());
+        u.detail = tail().or(Some(format!("升级命令退出码 {}", rc.map_or("未知".into(), |r| r.to_string()))));
+    } else {
+        u.result = Some("latest".into());
+    }
+    save(handle, app, &u);
     if after.is_none() || after == before {
         return;
     }

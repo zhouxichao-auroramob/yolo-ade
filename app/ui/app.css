@@ -1346,3 +1346,31 @@ button.ctxhud:hover{color:var(--ink)}
 .rline.quiet .kst{font-weight:400}
 .rline.quiet .kst.done{color:var(--green)}
 .rline.quiet .rw,.rline.quiet time{opacity:.8}
+/* 「要你做的」每条都能点选 */
+#todocard .tform{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+#todocard .trow{display:flex;align-items:flex-start;gap:10px;padding:7px 4px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+#todocard .trow:first-child{border-top:0}
+#todocard .trow > i{flex:none;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:12px;font-weight:600;color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,transparent);margin-top:1px}
+#todocard .trow .tt{flex:1;min-width:0;font-size:13px;line-height:1.65}
+#todocard .trow .tt code{font-size:12px}
+#todocard .trow.sub{padding-left:34px;border-top:0;padding-top:3px}
+#todocard .trow.sub .tt{color:var(--muted);font-size:12.5px}
+#todocard .tbtns{flex:none;display:inline-flex;gap:4px}
+#todocard .tbtns button{padding:2px 9px;border:1px solid var(--line);border-radius:12px;font-size:12px;color:var(--muted);background:var(--bg)}
+#todocard .tbtns button:hover{border-color:var(--blue);color:var(--ink)}
+#todocard .tbtns button.on{border-color:var(--blue);background:var(--wash);color:var(--blue)}
+#todocard .tfoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding-top:8px;font-size:12px;color:var(--weak)}
+/* 模型页：CLI 版本 */
+.cu{margin:6px 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px}
+.cu-head{display:flex;align-items:center;gap:12px;padding-bottom:6px;font-size:12px;color:var(--muted)}
+.cu-head b{font-size:13px;color:var(--ink);font-weight:500}
+.cu-auto{display:inline-flex;align-items:center;gap:5px;margin-left:auto;cursor:pointer}
+.cu-row{display:grid;grid-template-columns:110px 90px 1fr auto auto;align-items:center;gap:10px;padding:6px 0;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);font-size:12.5px}
+.cu-row b{font-weight:500}
+.cu-row .ver{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted)}
+.cu-row > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cu-ok{color:var(--green)}.cu-bad{color:var(--red)}.cu-none{color:var(--weak)}
+.cu-run{color:var(--blue);display:inline-flex;align-items:center;gap:6px}
+.cu-at{color:var(--weak);font-size:11.5px}
+#msgs .msg.imgs.mine,.msg.imgs.mine{justify-content:flex-end;margin-top:-4px}
+.msg.imgs.mine .imgcard{width:180px}.msg.imgs.mine .imgcard img{height:130px}

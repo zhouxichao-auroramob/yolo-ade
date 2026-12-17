@@ -238,10 +238,21 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
             continue;
         }
         // 只解析消息、工具调用、模型那几种行；几百 KB 的工具输出不解析
-        if line.len() > 262_144 || !(line.contains("\"response_item\"") || line.contains("\"turn_context\"")) {
+        if !(line.contains("\"response_item\"") || line.contains("\"turn_context\"")) {
             continue;
         }
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        // 很大的一行多半带图（用户贴的图、截图）：去掉图片数据再看，用户的话不能因为大就丢了
+        let small;
+        let line: &str = if line.len() > 262_144 {
+            small = crate::transcript::strip_image_data(&line);
+            if small.len() > 262_144 {
+                continue;
+            }
+            &small
+        } else {
+            &line
+        };
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
         let Some(p) = v.get("payload") else { continue };
         if v.get("type").and_then(Value::as_str) == Some("turn_context") {
