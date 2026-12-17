@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod codex_log;
 pub mod model;
 pub mod models;
+pub mod prompts;
 pub mod relay;
 pub mod sessions;
 pub mod store;

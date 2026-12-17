@@ -493,6 +493,12 @@ fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
     out
 }
 
+/// 输入框里的常用的话：你最近 30 天最常发的几句
+#[tauri::command]
+async fn top_prompts() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| yade_core::prompts::top(5)).await.unwrap_or_default()
+}
+
 /// 各 CLI 的版本和最近一次检查 / 升级结果
 #[tauri::command]
 fn cli_updates(app: State<'_, Shared>) -> (Vec<updater::CliUpd>, bool) {
@@ -2962,6 +2968,7 @@ pub fn run() {
             switch_vendor,
             get_compact_at,
             cli_updates,
+            top_prompts,
             update_cli,
             set_cli_autoupdate,
             set_compact_at,

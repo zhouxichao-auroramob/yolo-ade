@@ -890,8 +890,9 @@ function renderBody() {
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="接着跟它说…（回车发送，Shift+回车换行）"></textarea>
+      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="接着跟它说…（回车发送，Shift+回车换行）"></textarea>
         <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}" data-tip="发送" data-tip-sub="回车">${icon('up')}</button></div></div></div>`;
+      renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
       if (ta && dr) { ta.value = dr; autoGrow(ta); }
@@ -2251,6 +2252,14 @@ function pendHtml(id) {
   const p = pending[id]; if (!p) return '';
   return `<div class="msg user pending"><div class="who">你　<time>发送中…</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
 }
+// 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
+S.quick = null;
+function renderQuick() {
+  const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
+  if (!S.quick) { invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {}); return; }
+  box.hidden = !!ta?.value.trim() || !S.quick.length;
+  box.innerHTML = S.quick.map(q => `<button data-quick="${esc(q)}" data-tip="点一下就发出去">${esc(q)}</button>`).join('');
+}
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
 function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
 function saveDraft(id, text) {
@@ -2451,7 +2460,7 @@ function syncSendBtn() {
   b.dataset.tip = stop ? '打断它手上这一步' : '发送'; b.dataset.tipSub = stop ? '' : '回车';
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
-document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
+document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); const qp = $('#qprompts'); if (qp) qp.hidden = !!e.target.value.trim() || !S.quick?.length; const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
 document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') setTimeout(() => { if (!document.activeElement?.matches?.('#reply,#prompt')) slashClose(); }, 150); });
 
 
@@ -2670,7 +2679,7 @@ document.addEventListener('click', async e => {
   if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -2793,6 +2802,10 @@ document.addEventListener('click', async e => {
     const msg = todoReply(td.key, td.items); if (!msg) return;
     delete S.todoPicks[td.key];
     ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
+  }
+  if (d.quick) {
+    const ta = $('#reply'), id = S.detail?.conversation?.id; if (!ta || !id) return;
+    ta.value = d.quick; return sendReply(id);
   }
   if (d.todoPick) {
     const ta = $('#reply'); if (!ta) return;
