@@ -642,3 +642,4 @@ Object.assign(EN, { [`补充一句（可以不填）`]: `Add a note (optional)`,
 Object.assign(EN, { [`之前用`]: `Earlier, with`, [`聊了`]: `—`, [`轮`]: `rounds`, [`展开看`]: `Show`, [`从这里起换成`]: `From here on:`, [`接着做`]: `takes over` });
 Object.assign(EN, { [`点一下跳回这句`]: `Click to jump back to it` });
 Object.assign(EN, { [`其他…`]: `Other…`, [`填`]: `Fill in`, [`做完了`]: `Done` });
+Object.assign(EN, { [`做了一段`]: `— a short stretch` });

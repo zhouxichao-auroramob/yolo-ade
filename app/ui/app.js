@@ -2067,7 +2067,8 @@ async function renderEarlier(c) {
     S.earlier[c.id] = await invoke('earlier_parts', {id: c.id}).catch(() => []);
     if (S.detail?.conversation?.id !== c.id) return;
   }
-  const parts = S.earlier[c.id];
+  // 之前那段一句话都没有（刚开就换了）就不摆出来
+  const parts = S.earlier[c.id].filter(p => p.messages.some(m => m.role === 'user' || m.role === 'assistant'));
   if (!parts.length) return setHtml(box, '');
   const open = S.earlierOpen.has(c.id);
   const rounds = p => p.messages.filter(m => m.role === 'user' && !m.text.startsWith('[ADE · ')).length;
@@ -2076,7 +2077,7 @@ async function renderEarlier(c) {
     ? `<div class="msg user"><div class="bubble">${esc(m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text)}</div></div>`
     : `<div class="msg assistant"><div class="body">${md(m.text)}</div></div>`).join('');
   setHtml(box, parts.map((p, i) => `<div class="earlier">
-    <button class="earlierhead" data-earlier="${c.id}">${icon(open ? 'chevron' : 'right')}${_t('之前用')} ${esc(who(p))} ${_t('聊了')} ${rounds(p)} ${_t('轮')}<span>${open ? _t('收起') : _t('展开看')}</span></button>
+    <button class="earlierhead" data-earlier="${c.id}">${icon(open ? 'chevron' : 'right')}${_t('之前用')} ${esc(who(p))} ${rounds(p) ? `${_t('聊了')} ${rounds(p)} ${_t('轮')}` : _t('做了一段')}<span>${open ? _t('收起') : _t('展开看')}</span></button>
     ${open ? `<div class="earlierbody">${body(p)}</div>` : ''}
     <div class="earlierline"><span>${_t('从这里起换成')} ${esc(modelName(i + 1 < parts.length ? parts[i + 1].cli : c.cli))} ${_t('接着做')}</span></div></div>`).join(''));
 }
