@@ -861,7 +861,16 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
     let mut tries = TRIES.lock().unwrap();
     let tries = tries.get_or_insert_with(HashMap::new);
     for c in ov.conversations.iter().filter(|c| c.terminal && c.host.is_none()) {
-        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).filter(|e| {
+        // 屏幕上的报错；Gemini 的报错只记在它的会话库里（屏幕上不一定有），也看
+        let logged = || {
+            (c.cli == "agy")
+                .then(|| app.store.tasks().into_iter().find(|t| t.id == c.id))
+                .flatten()
+                .and_then(|t| yade_core::agy_log::find(&t.id, t.created_at, &t.title))
+                .and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()))
+                .and_then(|s| s.strip_prefix("出错：").map(str::to_string))
+        };
+        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).or_else(logged).filter(|e| {
             let low = e.to_lowercase();
             !["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m))
         });

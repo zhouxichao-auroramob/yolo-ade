@@ -224,8 +224,13 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
     }
     // Gemini 干活时常在两步之间先说一句「已修复 X，正在运行 Y」，那一下看着像这一轮回完话了，
     // 紧接着又调工具。会话库还在写（8 秒内动过）就先不算结束，不然状态在「在干活 / 停下了」之间闪
-    if turn.ended.is_some() && crate::now_ms() - modified_ms(db) < 8_000 {
+    let quiet = crate::now_ms() - modified_ms(db);
+    if turn.ended.is_some() && quiet < 8_000 {
         turn.ended = None;
+    }
+    // 最后一步是「API error (attempt N)」、之后 90 秒什么都没写：它自己重试也放弃了，这一轮停了
+    if turn.ended.is_none() && quiet > 90_000 && turn.steps.last().is_some_and(|s| s.text.starts_with("出错：") && s.text.contains("(attempt")) {
+        turn.ended = turn.steps.last().map(|s| s.at);
     }
     turn
 }

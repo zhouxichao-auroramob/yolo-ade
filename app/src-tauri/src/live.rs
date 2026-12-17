@@ -135,7 +135,12 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 // 这一轮是出错停下的（Gemini 的出错记在会话里、屏幕上不一定有）：直接说出错了
                 let failed = ended.is_some() && steps.last().is_some_and(|s| s.text.starts_with("出错："));
                 let (problem, problem_kind) = if failed {
-                    (steps.last().map(|s| format!("{}（这一轮停在这里了，跟它说「继续」或者换个说法让它接着做）", s.text.trim_start_matches("出错："))), Some("error"))
+                    (steps.last().map(|s| {
+                        let e = s.text.trim_start_matches("出错：");
+                        let low = e.to_lowercase();
+                        let manual = ["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m));
+                        format!("{e}{}", if manual { "（登录或额度的问题，ADE 不会自动重试，要你处理）" } else { "（停下来了，ADE 过一会儿会自动让它接着做）" })
+                    }), Some("error"))
                 } else if ended.is_some() || moving || crate::menu_on_screen(&tail) {
                     (None, None)
                 } else if let Some(e) = error_line(&tail) {
