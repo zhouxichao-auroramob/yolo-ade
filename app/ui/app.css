@@ -1392,3 +1392,8 @@ button.ctxhud:hover{color:var(--ink)}
 .msg.brief .bq strong{color:var(--ink)}
 #todocard .tfoot.one{display:none}
 a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed color-mix(in srgb,var(--blue) 60%,transparent);cursor:pointer}a.tid:hover code{background:var(--wash)}
+/* 选项是一句话：放到这一条下面，一行排不下就换行 */
+#todocard .trow:has(.tbtns.wide){flex-wrap:wrap}
+#todocard .tbtns.wide{flex:1 0 100%;flex-wrap:wrap;padding-left:30px;margin-top:6px}
+#todocard .trow.sub .tbtns.wide{padding-left:0}
+#todocard .tbtns.wide button{max-width:100%;white-space:normal;text-align:left;line-height:1.45;padding:4px 11px}
