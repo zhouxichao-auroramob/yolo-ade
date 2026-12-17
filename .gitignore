@@ -1,0 +1,12 @@
+target/
+app/node_modules/
+# 本机自己的：内部设计稿、评审记录，不开源
+docs/
+.claude/
+scripts/
+# 预编译的命令行（构建时生成）
+app/src-tauri/binaries/
+# 本机签名和 App 标识（每个人自己配，见 README「签名」）
+app/src-tauri/tauri.macos.conf.json
+.DS_Store
+*.dmg

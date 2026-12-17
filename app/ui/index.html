@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YOLO ADE</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <nav id="rail"></nav>
+  <section id="items">
+    <header class="colhead" id="colhead"></header>
+    <div class="chips" id="chips"></div>
+    <div id="list"></div>
+  </section>
+  <main id="work">
+    <div class="tabs" id="tabs"></div>
+    <div id="body"></div>
+    <div id="live" hidden></div>
+    <div id="resume" hidden></div>
+    <div id="drawer" hidden><div class="dgrip" title="拖动调高度"></div>
+      <div class="dbar"><span id="dtitle">终端</span><span class="sub" id="dsub"></span><span style="flex:1"></span>
+        <button class="icon-btn" data-drawer-new data-tip="重开一个">↻</button><button class="icon-btn" data-drawer data-tip="收起" data-tip-sub="⌘J">✕</button></div>
+      <div id="dhost"></div></div>
+  </main>
+</div>
+<div id="modal" hidden></div>
+<div id="pop" hidden></div>
+<div id="tip" hidden></div>
+<div id="pick" class="pk" hidden></div>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="vendor/icons.js"></script>
+<script src="vendor/brands.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

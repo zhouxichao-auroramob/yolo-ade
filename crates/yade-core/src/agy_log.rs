@@ -1,0 +1,399 @@
+//! Gemini（agy）的会话记录：~/.gemini/antigravity-cli/conversations/<会话>.db（SQLite），
+//! steps 表一行一步，内容是 protobuf。认得的几种：
+//! - 14 用户的话：19.2 是原文
+//! - 15 模型这一轮：20.1 是回给人的话（只调工具时是空的），20.3 是思考摘要
+//! - 132 调工具：5.4.2 工具名，5.4.3 参数（JSON，里面常有 toolSummary）
+//! - 17 出错（连不上模型之类），原文在某个字符串字段里
+//!
+//! 每步的开始时间在 5.1.1（秒），结束在 5.8.1。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use crate::model::{Activity, Message, Step, Turn};
+use crate::transcript::shorten;
+
+static FOUND: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+
+fn dir() -> PathBuf {
+    crate::home().join(".gemini/antigravity-cli/conversations")
+}
+
+fn map_file() -> PathBuf {
+    crate::store::workspace_root().join("run/agy-sessions.json")
+}
+
+/// protobuf 里的一个字段：路径（字段号一层层）和值
+enum Val {
+    Int(u64),
+    Str(String),
+}
+
+fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
+    let (mut r, mut s) = (0u64, 0);
+    loop {
+        let c = *b.get(*i)?;
+        *i += 1;
+        r |= ((c & 0x7f) as u64) << s;
+        if c < 0x80 {
+            return Some(r);
+        }
+        s += 7;
+        if s > 63 {
+            return None;
+        }
+    }
+}
+
+/// 不知道 schema，按「能整段解成子消息就当子消息，否则当字符串」往下拆
+fn walk(b: &[u8], path: &mut Vec<u32>, out: &mut Vec<(Vec<u32>, Val)>, depth: usize) -> bool {
+    let mut i = 0;
+    while i < b.len() {
+        let Some(k) = varint(b, &mut i) else { return false };
+        let (field, wire) = ((k >> 3) as u32, k & 7);
+        if field == 0 {
+            return false;
+        }
+        match wire {
+            0 => {
+                let Some(v) = varint(b, &mut i) else { return false };
+                path.push(field);
+                out.push((path.clone(), Val::Int(v)));
+                path.pop();
+            }
+            2 => {
+                let Some(l) = varint(b, &mut i) else { return false };
+                let Some(v) = b.get(i..i + l as usize) else { return false };
+                i += l as usize;
+                path.push(field);
+                let mut sub = vec![];
+                if depth < 10 && v.len() > 1 && walk(v, path, &mut sub, depth + 1) {
+                    out.extend(sub);
+                } else if let Ok(s) = std::str::from_utf8(v) {
+                    out.push((path.clone(), Val::Str(s.to_string())));
+                }
+                path.pop();
+            }
+            1 => i += 8,
+            5 => i += 4,
+            _ => return false,
+        }
+    }
+    i == b.len()
+}
+
+struct Row {
+    kind: i64,
+    fields: Vec<(Vec<u32>, Val)>,
+}
+
+impl Row {
+    fn str(&self, p: &[u32]) -> Option<&str> {
+        self.fields.iter().find_map(|(k, v)| match v {
+            Val::Str(s) if k == p => Some(s.as_str()),
+            _ => None,
+        })
+    }
+    fn int(&self, p: &[u32]) -> Option<u64> {
+        self.fields.iter().find_map(|(k, v)| match v {
+            Val::Int(n) if k == p => Some(*n),
+            _ => None,
+        })
+    }
+    fn at(&self) -> i64 {
+        self.int(&[5, 1, 1]).map_or(0, |s| s as i64 * 1000)
+    }
+    fn longest(&self) -> Option<&str> {
+        self.fields.iter().filter_map(|(_, v)| if let Val::Str(s) = v { Some(s.as_str()) } else { None }).max_by_key(|s| s.len())
+    }
+}
+
+fn rows(db: &Path) -> Vec<Row> {
+    let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX) else {
+        return vec![];
+    };
+    let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    let Ok(mut st) = c.prepare("select step_type, step_payload from steps order by idx") else { return vec![] };
+    st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)))
+        .map(|it| {
+            it.flatten()
+                .map(|(kind, p)| {
+                    let mut fields = vec![];
+                    walk(&p.unwrap_or_default(), &mut vec![], &mut fields, 0);
+                    Row { kind, fields }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 一次工具调用写成一步：优先用它自己写的 toolSummary，没有就「运行 xxx」「读 xxx」
+fn describe(r: &Row) -> Option<String> {
+    let name = r.str(&[5, 4, 2])?;
+    let args: Value = r.str(&[5, 4, 3]).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let summary = s("toolSummary");
+    Some(match name {
+        "run_command" => format!("运行 {}", shorten(s("CommandLine"), 100)),
+        "read_file" | "view_file" => format!("读 {}", shorten(s("Path").rsplit('/').next().unwrap_or(""), 80)),
+        "write_file" | "edit_file" => format!("改 {}", shorten(s("Path").rsplit('/').next().unwrap_or(""), 80)),
+        "search_web" => format!("搜索 {}", shorten(s("query"), 80)),
+        _ if !summary.is_empty() => shorten(summary, 100),
+        _ => name.to_string(),
+    })
+}
+
+fn error_of(r: &Row) -> Option<String> {
+    let e = r.longest()?;
+    let e = e.split(": request failed").next().unwrap_or(e);
+    Some(format!("出错：{}", shorten(e, 80)))
+}
+
+/// 用户的话：ADE 放在前面的说明不算，只留「用户的需求：」后面那段
+fn user_words(t: &str) -> String {
+    let t = ["用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
+    t.trim().to_string()
+}
+
+/// 消息、最近的步骤（Gemini 的记录里没有型号名，型号由 ADE 自己记）
+pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    let mut messages = vec![];
+    let mut steps: Vec<String> = vec![];
+    for r in rows(db) {
+        match r.kind {
+            14 => {
+                let t = user_words(r.str(&[19, 2]).unwrap_or(""));
+                if !t.is_empty() {
+                    messages.push(Message { role: "user".into(), text: t, at: r.at() });
+                    steps.clear();
+                }
+            }
+            15 => {
+                if let Some(t) = r.str(&[20, 1]).map(str::trim).filter(|t| !t.is_empty()) {
+                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at: r.at() });
+                }
+            }
+            132 => steps.extend(describe(&r)),
+            17 => steps.extend(error_of(&r)),
+            _ => {}
+        }
+    }
+    if messages.len() > limit {
+        messages.drain(..messages.len() - limit);
+    }
+    let activity = Activity { doing: steps.last().cloned(), said: None, recent: steps.iter().rev().skip(1).take(4).cloned().collect() };
+    (messages, activity, None)
+}
+
+/// 最后一句用户的话之后：几点开始、做过的步骤；最后一步是模型回了话（不再调工具）就算这一轮做完了
+pub fn steps_since_prompt(db: &Path) -> Turn {
+    let mut turn = Turn::default();
+    for r in rows(db) {
+        match r.kind {
+            14 => turn = Turn { started: Some(r.at()), ended: None, steps: vec![] },
+            132 => {
+                if let Some(text) = describe(&r) {
+                    turn.steps.push(Step { text, at: r.at() });
+                }
+                turn.ended = None;
+            }
+            17 => {
+                if let Some(text) = error_of(&r) {
+                    turn.steps.push(Step { text, at: r.at() });
+                }
+                // 出错后 agy 这一轮就停了（不会再写「回完话」那一步）：算这一轮结束，不然页面一直「在干活」、
+                // 主 agent 也收不到「停下来了」。它自己接着重试的话，后面的步骤会把这个清掉
+                turn.ended = Some(r.at());
+            }
+            15 => {
+                // 回了话、这一步已经做完（4 = 3）：算这一轮做完了；后面再调工具会再清掉
+                // 回了话、这一步做完了（4 = 3）、而且没再调工具（20.7 是这一步要调的工具）：这一轮才算做完。
+                // 先说一句再调工具的，中间那一下不能算做完，不然页面在「在干活 / 等你回复」之间来回跳
+                let said = r.str(&[20, 1]).is_some_and(|t| !t.trim().is_empty());
+                let calls = r.fields.iter().any(|(k, _)| k.len() >= 2 && k[0] == 20 && k[1] == 7);
+                let end = r.int(&[5, 8, 1]).map(|s| s as i64 * 1000);
+                turn.ended = if said && !calls && r.int(&[4]) == Some(3) { end.or(Some(r.at())) } else { None };
+            }
+            _ => {}
+        }
+    }
+    turn
+}
+
+pub fn turn_done(db: &Path) -> bool {
+    steps_since_prompt(db).ended.is_some()
+}
+
+/// 会话的「最后改动」：SQLite 开着 WAL 时写在 -wal 里，主文件不变
+pub fn modified_ms(db: &Path) -> i64 {
+    let m = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    m(db).max(m(&PathBuf::from(format!("{}-wal", db.display()))))
+}
+
+/// 这个任务对应的 Gemini 会话：记过就用记下的；没记过按开始时间（第一句话的时间）和第一句话里的标题对，对上了记下来
+pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
+    let mut found = FOUND.lock().unwrap();
+    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    if let Some(p) = map.get(task) {
+        return Some(p.clone());
+    }
+    let taken: Vec<PathBuf> = map.values().cloned().collect();
+    let hint: String = title.chars().take(16).collect();
+    let mut cands: Vec<(bool, i64, PathBuf)> = std::fs::read_dir(dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db") && !taken.contains(p) && modified_ms(p) >= since_ms - 60_000)
+        .filter_map(|p| {
+            let first = rows_head(&p)?;
+            // 子任务的标题是 ADE 起的，不一定在第一句话里：对不上标题时只认开始时间挨得很近的
+            let named = hint.chars().count() >= 4 && first.1.contains(&hint);
+            let near = first.0 >= since_ms - 15_000 && first.0 <= since_ms + if named { 180_000 } else { 60_000 };
+            near.then_some((!named, first.0, p))
+        })
+        .collect();
+    cands.sort();
+    let p = cands.into_iter().next()?.2;
+    map.insert(task.to_string(), p.clone());
+    if let Ok(t) = serde_json::to_string(map) {
+        let _ = std::fs::write(map_file(), t);
+    }
+    Some(p)
+}
+
+/// 第一句用户的话：几点、原文
+fn rows_head(db: &Path) -> Option<(i64, String)> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let p: Vec<u8> = c.query_row("select step_payload from steps where step_type = 14 order by idx limit 1", [], |r| r.get(0)).ok()?;
+    let mut fields = vec![];
+    walk(&p, &mut vec![], &mut fields, 0);
+    let r = Row { kind: 14, fields };
+    Some((r.at(), r.str(&[19, 2]).unwrap_or("").to_string()))
+}
+
+/// 当前会话占了多少上下文：gen_metadata 从后往前第一行有数的，1.9.10.1 是送进去的 token 数、1.9.10.4 是上限
+pub fn context_of(db: &Path) -> Option<crate::model::ContextUse> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    let mut st = c.prepare("select data from gen_metadata order by idx desc limit 20").ok()?;
+    let rows = st.query_map([], |r| r.get::<_, Option<Vec<u8>>>(0)).ok()?;
+    for data in rows.flatten().flatten() {
+        let mut f = vec![];
+        walk(&data, &mut vec![], &mut f, 0);
+        let r = Row { kind: 0, fields: f };
+        if let (Some(used), Some(window)) = (r.int(&[1, 9, 10, 1]).filter(|n| *n > 0), r.int(&[1, 9, 10, 4]).filter(|n| *n > 0)) {
+            return Some(crate::model::ContextUse { used, window });
+        }
+    }
+    None
+}
+
+/// 这个会话用了多少 token：gen_metadata 一行是一次调模型。1.4.2 新输入、1.4.5 读缓存、1.4.3 输出、1.4.9 思考（按输出算），
+/// 1.19 是型号；第 2 个字段是这次调用对应的步骤号（打包的变长整数），取第一步的时间
+pub fn usage(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
+    let mut out = crate::tokens::ByModel::new();
+    let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return out };
+    let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    // 步骤号 → 时间
+    let mut at: HashMap<u64, i64> = HashMap::new();
+    if let Ok(mut st) = c.prepare("select idx, step_payload from steps") {
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)));
+        for (idx, p) in rows.into_iter().flatten().flatten() {
+            let mut f = vec![];
+            walk(&p.unwrap_or_default(), &mut vec![], &mut f, 0);
+            at.insert(idx as u64, Row { kind: 0, fields: f }.at());
+        }
+    }
+    let last = at.values().copied().max().unwrap_or(0);
+    let Ok(mut st) = c.prepare("select data from gen_metadata order by idx") else { return out };
+    let rows = st.query_map([], |r| r.get::<_, Option<Vec<u8>>>(0));
+    for data in rows.into_iter().flatten().flatten().flatten() {
+        // 第 2 个字段（步骤号）是打包的变长整数，walk 会把它当字符串或子消息，这里自己读
+        let mut first_step = None;
+        let mut i = 0;
+        while i < data.len() {
+            let Some(k) = varint(&data, &mut i) else { break };
+            match k & 7 {
+                0 => {
+                    if varint(&data, &mut i).is_none() {
+                        break;
+                    }
+                }
+                2 => {
+                    let Some(l) = varint(&data, &mut i) else { break };
+                    let end = i + l as usize;
+                    if k >> 3 == 2 {
+                        let mut j = i;
+                        first_step = varint(&data[..end.min(data.len())], &mut j);
+                    }
+                    i = end;
+                }
+                1 => i += 8,
+                5 => i += 4,
+                _ => break,
+            }
+        }
+        let mut f = vec![];
+        walk(&data, &mut vec![], &mut f, 0);
+        let r = Row { kind: 0, fields: f };
+        let n = |p: &[u32]| r.int(p).unwrap_or(0);
+        let t = crate::tokens::Tokens { input: n(&[1, 4, 2]), output: n(&[1, 4, 3]) + n(&[1, 4, 9]), cache_read: n(&[1, 4, 5]), cache_write: 0 };
+        if t.input + t.output + t.cache_read == 0 {
+            continue;
+        }
+        let model = r.str(&[1, 19]).unwrap_or("gemini").to_string();
+        let when = first_step.and_then(|s| at.get(&s).copied()).filter(|a| *a > 0).unwrap_or(last);
+        crate::tokens::put(&mut out, &model, when, &t, tz_ms);
+    }
+    out
+}
+
+/// agy --conversation 要用的会话编号：就是文件名
+pub fn conversation_id(db: &Path) -> Option<String> {
+    db.file_stem().and_then(|s| s.to_str()).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_nested_strings() {
+        // 字段 20 { 1: "你好" }，字段 5 { 1 { 1: 100 } }
+        let inner = [0x0a, 6, 0xe4, 0xbd, 0xa0, 0xe5, 0xa5, 0xbd];
+        let mut b = vec![0xa2, 0x01, inner.len() as u8];
+        b.extend(inner);
+        b.extend([0x2a, 4, 0x0a, 2, 0x08, 100]);
+        let mut f = vec![];
+        assert!(walk(&b, &mut vec![], &mut f, 0));
+        let r = Row { kind: 15, fields: f };
+        assert_eq!(r.str(&[20, 1]), Some("你好"));
+        assert_eq!(r.at(), 100_000);
+    }
+
+    #[test]
+    fn reads_real_agy_usage() {
+        // 最近动过的会话里第一个有用量的（刚开的会话还没调过模型，没有用量）
+        let Ok(d) = std::fs::read_dir(dir()) else { return };
+        let mut dbs: Vec<_> = d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db")).collect();
+        dbs.sort_by_key(|p| std::cmp::Reverse(modified_ms(p)));
+        let Some((p, u)) = dbs.into_iter().take(10).map(|p| { let u = crate::tokens::total(&usage(&p, 8 * 3600 * 1000)); (p, u) }).find(|(_, u)| u.all.input + u.all.cache_read > 0) else { return };
+        eprintln!("agy usage {:?} context {:?}", u.all, context_of(&p));
+        assert!(u.all.input + u.all.cache_read > 0, "{p:?} 读不出用量");
+    }
+
+    #[test]
+    fn reads_real_agy_conversation() {
+        // 本机有 Gemini 会话时，最新那个能读出用户的话
+        let Some(p) = std::fs::read_dir(dir()).ok().and_then(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db")).max_by_key(|p| modified_ms(p))) else { return };
+        let (m, _, _) = read(&p, 60);
+        assert!(m.iter().any(|m| m.role == "user"), "{p:?} 读不出用户的话");
+    }
+}
+
+
+

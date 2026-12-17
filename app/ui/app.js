@@ -1,0 +1,2891 @@
+// YOLO ADE 界面：只负责显示，所有数据都通过 invoke 从 Rust 拿。
+// 刷新策略：窗口可见时，列表每 4 秒拉一次；打开的任务在跑时每 2 秒拉一次，否则每 8 秒。
+
+const T = window.__TAURI__;
+const invoke = T.core.invoke;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const S = {
+  project: null,        // 当前项目目录
+  tag: null,            // 中栏按标签筛选
+  tabs: [],             // 打开的标签：任务 id，或 'new'（新任务）
+  sel: null,            // 当前标签
+  set: null,            // 设置区展开哪一项
+  theme: 'dark',
+  overview: null,
+  detail: null,
+  catalog: null,
+  root: '~/.yolo/ade',  // 不选目录时项目放在这里
+  models: [],           // 导入过的本机模型
+  importing: false,     // false，或正在检测的机器：'' 本机 / 机器 id / 'new' 新加的
+  hosts: [],            // 远程机器
+  addingHost: false,
+  hostDraft: {name: '', target: '', port: '22'},  // 添加机器时填的内容，连不上也留着
+  hostError: null,
+  popMachine: '',       // 模型面板当前看哪台机器
+  openModel: null,      // 模型面板里展开的那一行
+  editRole: null,       // 正在编辑的角色
+  coord: null,          // 新任务用的模型（左下角选的，记住）
+  taskSpec: {},         // 任务 id → 这个任务现在用的模型（任务页左下角改）
+  live: {},             // 任务 id → 后端推来的实时进展 {status, steps}
+  usage: null,          // 各账号用量
+  trying: new Set(),    // 正在发一句话试的模型 id
+  git: {},              // 项目目录 → 是不是 git 仓库、有没有远端
+  handoff: {},          // 项目目录 → 远程机器上的交接状态
+  threads: {},          // 主任务 id → {子任务 id: 和主 agent 的来往}
+  mate: null,           // 右边抽屉正在看哪个人和主 agent 的来往
+  perm: {},             // 任务 id → 权限模式（'new' 是新任务输入框的）
+  kidSpec: {},          // 主任务 id → 子任务一律用的模型（null 跟主 agent）
+  revSpec: {},          // 主任务 id → 交叉评审一律用的模型（没有就用和被审的不一样的）
+  showOld: new Set(),   // 这些主任务下面，早做完的人也列出来
+  skillOpen: null,      // 技能面板里展开的那个
+  skillText: {},        // 技能名 → SKILL.md 全文
+};
+// 状态只看模型的进程：在干活 / 进程开着在等输入 / 进程不在了（关掉、ADE 重启过）。没在跑的照样能在输入框里接着说
+// 列表按这几种分组；子任务另有「交回了」「在问主任务」「停下了」
+const STATUS = {attn: '要你处理', busy: '在干活', bgrun: '后台在跑', wait: '等子任务', idle: '等你回复', ended: '没在跑'};
+const STATUS_ALL = {...STATUS, handed: '交回了', asking: '在问主任务', stopped: '停下了'};
+// 显示用的状态：主任务自己停了、但子任务还在干 → 等子任务（它在等子任务交回，不是在等你）；
+// 子任务交回了 / 在问主任务 / 停下了没交回，各自标出来
+function shownStatus(c, all) {
+  if (c.attention) return 'attn';
+  // 这一轮说完了，但它让跑的命令还在后台跑：不是停了
+  if (c.status !== 'busy' && c.jobs?.length) return 'bgrun';
+  if (!c.parent && all.some(k => k.attention && (k.parent === c.id || all.find(x => x.id === k.parent)?.parent === c.id))) return 'attn';
+  if (c.status === 'idle' && all.some(k => k.parent === c.id && !k.archived && k.status === 'busy')) return 'wait';
+  if (c.parent && c.status !== 'busy') return c.report ? (c.report.kind === 'ask' ? 'asking' : 'handed') : c.status === 'idle' ? 'stopped' : c.status;
+  return c.status;
+}
+// 项目头像上的点：有要你处理的 → 橙；有在干活的 → 蓝；有开着等你回复的 → 绿；都没在跑 → 灰
+function projectDot(p) {
+  const cs = (S.overview?.conversations ?? []).filter(c => c.project === p.id && !c.archived);
+  if (cs.some(c => c.attention || c.status === 'attn')) return 'attn';
+  if (cs.some(c => c.status === 'busy' || c.status === 'wait')) return 'run';
+  if (cs.some(c => c.terminal || c.status === 'idle')) return 'idle';
+  return 'done';
+}
+// 项目头像右下角只标两种：在干活 = 蓝色胶囊里三个点在跳；要你处理 = 橙色「!」（优先）；其余不显示
+const avaBadge = st => st === 'run' ? '<b class="badge run"><i class="pulse"></i></b>' : st === 'attn' ? '<b class="badge attn">!</b>' : '';
+// 它在后台跑着的命令：跑的是什么、跑了多久（页面上看得到，不用去终端找）
+// 最新一条回复最后的「要你做的」：钉在输入框上面，不用在长回复里找该干啥（回复照常全文显示）。
+// 只在它这一轮说完、你还没回、没在问选项时出现；点 × 收起这一条
+const todoHidden = new Set();
+function todoOf(text) {
+  const lines = text.split('\n'); let code = false, at = -1;
+  lines.forEach((l, i) => {
+    if (/^\s*```/.test(l)) code = !code;
+    else if (!code && /^\s*(#{1,4}\s*)?(\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的)\s*[:：]?\s*(\*\*)?\s*[:：]?\s*$/.test(l)) at = i;
+  });
+  return at < 0 ? null : lines.slice(at + 1).join('\n').trim() || null;
+}
+// 回复里列了 A / B / C 几个选项（「**A. 卸掉 1.0.8 再装（推荐）**：代价是…」）：拆出来做成能点的选项
+function choicesOf(text) {
+  const out = [];
+  for (const l of text.split('\n')) {
+    const m = l.match(/^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:方案|选项)?\s*([A-F])\s*[.、．:：)）]\s*(.+)$/);
+    if (!m) continue;
+    const letter = m[1], rest = m[2];
+    if (letter.charCodeAt(0) - 65 !== out.length) { if (letter === 'A') out.length = 0; else continue; }
+    // 粗体部分是标题，后面是说明
+    const b = rest.match(/^(.*?)\*\*\s*[:：]?\s*(.*)$/) ?? rest.match(/^(.{2,40}?)[：:]\s*(.+)$/);
+    const title = (b ? b[1] : rest).replace(/\*\*/g, '').replace(/[:：]\s*$/, '').trim();
+    out.push({letter, title: title.replace(/[（(]推荐[)）]/, '').trim(), desc: (b ? b[2] : '').replace(/\*\*/g, '').trim(), rec: /推荐/.test(title)});
+  }
+  return out.length >= 2 ? out : null;
+}
+function setTodo(d, c) {
+  const box = $('#todocard'); if (!box) return;
+  const m = d.messages?.at(-1), key = m ? m.at + ':' + m.text.length : '';
+  const ok = m?.role === 'assistant' && c.status !== 'busy' && !pending[c.id] && !todoHidden.has(key);
+  const body = ok ? todoOf(m.text) : null;
+  // 有选项、又在问你（有「要你做的」或者最后一句是问句）：做成能点的选项
+  const opts = ok && (body || /[?？]\s*$/.test(m.text.trim())) ? choicesOf(m.text) : null;
+  box.hidden = !body && !opts;
+  if (box.hidden) return setHtml(box, '');
+  const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`选 ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? '<em>推荐</em>' : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
+  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? '要你选' : '要你做的'}</b><span>${opts ? '点一个就发出去，也可以直接在下面写' : '直接在下面回，比如「1 选 A」'}</span><button class="link" data-todo-hide="${esc(key)}" data-tip="收起">×</button></div>${pick}${body ? `<div class="bubble ${opts ? 'q' : ''}">${md(body)}</div>` : ''}`);
+}
+// ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
+S.slash = {};   // 「工具|目录」→ [{name, desc}]
+const isSlash = t => /^\/[A-Za-z][\w:.-]*(\s|$)/.test(t ?? '');
+async function loadSlash(cli, cwd) {
+  const k = cli + '|' + (cwd ?? '');
+  if (!S.slash[k]) S.slash[k] = await invoke('slash_commands', {cli, cwd: cwd ?? null}).catch(() => []);
+  return S.slash[k];
+}
+let slash = null;   // {ta, list, i}
+function slashCmds(ta) {
+  if (ta.id === 'prompt') { const cli = (S.coord ?? {cli: 'claude'}).cli, cwd = S.overview?.projects.find(p => p.id === S.project)?.path; loadSlash(cli, cwd); return S.slash[cli + '|' + (cwd ?? '')] ?? []; }
+  const c = S.detail?.conversation; return c ? S.slash[c.cli + '|' + (c.cwd ?? '')] ?? [] : [];
+}
+function slashUpdate(ta) {
+  const v = ta.value, m = v.match(/^\/([\w:.-]*)$/);
+  // 只在开头打 / 、还在打第一个词的时候提示（「/Users/…」这种路径后面跟着 /，不会出）
+  if (!m || ta.selectionStart !== v.length) return slashClose();
+  const q = m[1].toLowerCase(), all = slashCmds(ta);
+  const list = [...all.filter(c => c.name.toLowerCase().startsWith(q)), ...all.filter(c => !c.name.toLowerCase().startsWith(q) && (c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q)))].slice(0, 8);
+  if (!list.length) return slashClose();
+  slash = {ta, list, i: Math.min(slash?.ta === ta ? slash.i : 0, list.length - 1)};
+  slashRender();
+}
+function slashRender() {
+  let el = $('#slashpop'); if (!el) { el = Object.assign(document.createElement('div'), {id: 'slashpop'}); document.body.append(el); }
+  el.innerHTML = slash.list.map((c, i) => `<button class="${i === slash.i ? 'on' : ''}" data-slash="${i}"><code>/${esc(c.name)}</code><span>${esc(c.desc)}</span></button>`).join('')
+    + '<div class="slashtip">↑↓ 选　回车 / Tab 填进去　Esc 关</div>';
+  const r = slash.ta.getBoundingClientRect();
+  el.style.left = r.left + 'px'; el.style.width = Math.min(r.width, 640) + 'px';
+  el.style.bottom = (innerHeight - r.top + 6) + 'px'; el.hidden = false;
+}
+function slashClose() { slash = null; const el = $('#slashpop'); if (el) el.hidden = true; }
+function slashPick(i) {
+  const c = slash?.list[i]; if (!c) return;
+  const ta = slash.ta; ta.value = '/' + c.name + ' '; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  slashClose(); autoGrow(ta);
+}
+// 弹层开着时吃掉 ↑↓ / 回车 / Tab / Esc；Shift+回车照常换行
+function slashKey(e) {
+  if (!slash || e.target !== slash.ta) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); slash.i = (slash.i + (e.key === 'ArrowDown' ? 1 : -1) + slash.list.length) % slash.list.length; slashRender(); return true; }
+  if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); slashPick(slash.i); return true; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); slashClose(); return true; }
+  return false;
+}
+document.addEventListener('mousedown', e => { const b = e.target.closest('#slashpop [data-slash]'); if (b) { e.preventDefault(); slashPick(+b.dataset.slash); } });
+
+// 当前会话占了多少上下文：输入框底栏右边一小块，快满了变橙（满了 CLI 会自动压缩，之前的细节只剩摘要）
+function ctxHtml(x) {
+  if (!x?.window) return '';
+  const pct = Math.min(100, Math.round(x.used / x.window * 100));
+  const k = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1000) + 'k';
+  const at = S.compactAt;
+  return `<button class="ctxhud ${pct >= (at || 80) ? 'hot' : ''}" data-ctx-menu data-tip="上下文用了 ${k(x.used)} / ${k(x.window)}" data-tip-sub="${at ? `用到 ${at}% 自动压缩` : '快满了才自动压缩'}，压缩后之前的细节它只记得摘要。点了改"><i style="width:${pct}%"></i><b>上下文 ${pct}%</b></button>`;
+}
+// 点上下文：选用到多少就压缩（所有任务一个设置），或者现在就压
+function ctxMenu(el) {
+  document.querySelector('.menu')?.remove();
+  const r = el.getBoundingClientRect(), at = S.compactAt ?? null;
+  const opts = [[null, '各家默认（快满了才压）'], [50, '用到 50% 就压'], [60, '用到 60% 就压'], [70, '用到 70% 就压'], [80, '用到 80% 就压'], [90, '用到 90% 就压']];
+  const m = Object.assign(document.createElement('div'), {className: 'menu ctxmenu'});
+  m.innerHTML = `<div class="mhead">什么时候自动压缩（所有任务）</div>`
+    + opts.map(([v, l]) => `<button data-ctx-at="${v ?? ''}" class="${v === at ? 'on' : ''}">${l}${v === at ? icon('check') : ''}</button>`).join('')
+    + `<div class="msep"></div><button data-ctx-now>现在就压缩这个任务</button>`;
+  document.body.append(m);
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
+  m.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    m.remove();
+    if ('ctxNow' in b.dataset) {
+      const id = S.detail?.conversation?.id, ta = $('#reply');
+      if (!id || !ta) return;
+      if (S.detail.conversation.status === 'busy') return toast('它在干活，等这一轮停下来再压');
+      ta.value = '/compact'; return sendReply(id);
+    }
+    const v = b.dataset.ctxAt ? +b.dataset.ctxAt : null;
+    try {
+      await invoke('set_compact_at', {pct: v}); S.compactAt = v;
+      setHtml($('#ctxhud'), ctxHtml(S.detail?.context));
+      toast(v ? `上下文用到 ${v}% 就压缩：Claude 新开的终端自己压；已经开着的、Codex、Gemini 由 ADE 在它闲下来时替它压` : '改回各家默认：快满了才压');
+    } catch (err) { toast(String(err)); }
+  });
+}
+// 最后一条回复说要接着做（「我这边继续 / 剩下的我来 / 你不用管」），可这一轮已经停了、也没有在跑的人和命令、没在问你
+function saidWillGoOn(c) {
+  if (c.status === 'busy' || c.status === 'bgrun' || c.status === 'wait' || c.jobs?.length) return false;
+  const m = S.detail?.conversation?.id === c.id ? S.detail.messages?.at(-1) : null;
+  if (m?.role !== 'assistant' || todoOf(m.text)) return false;
+  const tail = m.text.slice(-400), end = m.text.trim().slice(-80);
+  if (/[?？]/.test(end) || /等你|你确认|你定/.test(end)) return false;
+  return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail);
+}
+// 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
+const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? '没动静' : '出错了'}</span>` : ''; };
+const probText = L => L.problem_kind === 'stall' ? L.problem : '出错了：' + L.problem;
+function jobsHtml(c) {
+  const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
+  if (!jobs.length) return '';
+  return `<div class="jobbar">${icon('terminal')}<div class="jl"><b>后台在跑 ${jobs.length} 条命令</b>${jobs.map(j => `<div class="jr"><code title="${esc(j.cmd)}">${esc(j.cmd)}</code><span>已跑 ${dur(j.secs * 1000)}</span></div>`).join('')}</div><button class="ghost sm" data-drawer>看终端</button></div>`;
+}
+// 要你处理的：新冒出来的弹一下（同一件事只弹一次）
+const attnSeen = new Map();
+function noticeAttention(convs) {
+  for (const c of convs.filter(c => c.attention)) {
+    if (attnSeen.get(c.id) === c.attention) continue;
+    attnSeen.set(c.id, c.attention);
+    const who = c.parent ? `「${c.role || '子任务'}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
+    toast(`${who} 要你处理：${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
+  }
+  for (const id of [...attnSeen.keys()]) if (!convs.some(c => c.id === id && c.attention)) attnSeen.delete(id);
+}
+// 「去处理」：到那个任务，页面上认得出的确认就在输入框上面闪一下；认不出的直接打开它的终端去点
+async function goAttention(id) {
+  if (S.sel !== id) await open(id);
+  menuSig = null; await pollMenu(id);
+  const card = $('#menucard');
+  if (card && !card.hidden) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
+  else await toggleDrawer(true);
+}
+// 一个任务连同它派出去的人里，要你处理的
+const attnOf = c => (S.overview?.conversations ?? []).filter(x => x.attention && (x.id === c.id || x.parent === c.id || convOf(x.parent)?.parent === c.id));
+function attnBanner(c) {
+  const list = attnOf(c); if (!list.length) return '';
+  return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>要你处理</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || '子任务')}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}">去处理</button></div>`).join('')}</div></div>`;
+}
+// 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
+// 在干活不用图标：一个实心点加一圈慢慢散开的光（「正在进行」），比 14px 的小图形干净
+const stIcon = st => `<span class="st ${st}" data-tip="${STATUS_ALL[st] ?? ''}">${st === 'busy' ? '<i class="pulse"></i>' : icon('st-' + st)}</span>`;
+
+// 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
+const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
+
+// ---------- 时间 ----------
+function when(ms) {
+  if (!ms) return '';
+  const d = new Date(ms), now = new Date(), diff = (now - d) / 1000;
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  const hm = d.toTimeString().slice(0, 5);
+  if (d.toDateString() === now.toDateString()) return hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`;
+  return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ---------- 简单 Markdown：代码块、标题、列表、行内代码、加粗 ----------
+const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="#" data-url="$2" data-tip="$2">$1</a>')
+  .replace(/(^|[\s（(：:，,、])(https?:\/\/[^\s<>"）)，。、]+)/g, '$1<a href="#" data-url="$2">$2</a>')
+  // [文字](<带空格的路径>)：尖括号是 Markdown 的写法，不是路径的一部分（esc 之后是 &lt; &gt;）
+  .replace(/\[([^\]]+)\]\(&lt;((?!https?:)(?:(?!&gt;).)+)&gt;\)/g, '<a href="#" data-file="$2">$1</a>')
+  .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+)\)/g, '<a href="#" data-file="$2">$1</a>')
+  .replace(/(^|[\s（(：:，,、`>])((?:\/|~\/)[^\s<>"`）)，。、；]+\.(?:md|txt|json|ya?ml|toml|csv|log|html?|png|jpe?g|gif|webp|svg|mp4|webm|mov))(?=$|[\s<）)，。、；`])/gi, '$1<a href="#" data-file="$2">$2</a>');
+// 够用的 Markdown：标题（两级）、列表、表格、引用、分隔线、代码块
+// 主任务派活的原话：「----」包起来的是引用（用户的要求、它交回的原话），排成引用块；「做法：」这类开头加粗
+function briefMd(t) {
+  let inQ = false;
+  return t.split('\n').map(l => {
+    if (/^\s*-{3,}\s*$/.test(l)) { inQ = !inQ; return ''; }
+    if (inQ) return '> ' + l;
+    const m = l.match(/^([^：:~/]{2,12})[：:]\s*(.*)$/);
+    return m && !/^\s|^https?$/.test(m[1]) ? `**${m[1].trim()}**：${m[2]}` : l;
+  }).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+function md(text) {
+  const out = [];
+  String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
+    if (i % 2) { out.push(`<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`); return; }
+    let para = [], list = null, table = null, quote = [], m;
+    const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
+    const flushL = () => {
+      if (list) out.push(`<${list.t}${list.start > 1 ? ` start="${list.start}"` : ''}>${list.items.map(x => `<li>${inline(x)}</li>`).join('')}</${list.t}>`);
+      list = null;
+    };
+    const flushT = () => {
+      if (table) {
+        const cells = r => r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => inline(c.trim()));
+        const [head, ...rows] = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
+        out.push(`<div class="tbl"><table><thead><tr>${cells(head).map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      }
+      table = null;
+    };
+    const flushQ = () => { if (quote.length) out.push(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`); quote = []; };
+    const flush = () => { flushP(); flushL(); flushT(); flushQ(); };
+    // 有序列表被缩进的子项打断后，接着原来的编号
+    const item = (t, x, n) => { flushP(); flushT(); flushQ(); if (list?.t !== t) { flushL(); list = {t, items: [], start: n ?? 1}; } list.items.push(x); };
+    for (const line of part.split('\n')) {
+      if (!line.trim()) flush();
+      else if (/^\s*\|.*\|\s*$/.test(line)) { flushP(); flushL(); flushQ(); (table ??= []).push(line); }
+      else if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) { flush(); out.push('<hr>'); }
+      else if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); out.push(m[1].length <= 2 ? `<h3>${inline(m[2])}</h3>` : `<h4>${inline(m[2])}</h4>`); }
+      else if ((m = line.match(/^\s*>\s?(.*)/))) { flushP(); flushL(); flushT(); quote.push(m[1]); }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) item('ul', m[1]);
+      else if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)/))) item('ol', m[2], +m[1]);
+      else { flushL(); flushT(); flushQ(); para.push(line); }
+    }
+    flush();
+  });
+  return out.join('');
+}
+
+// ---------- 外观 ----------
+function applyTheme(t) {
+  S.theme = t;
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  for (const x of terms.values()) x.term.options.theme = termTheme();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(S.theme));
+
+function toggleFocus(on = !document.body.classList.contains('focus')) {
+  document.body.classList.toggle('focus', on);
+  renderTabs();
+}
+
+// ---------- 数据 ----------
+const projectOf = id => S.overview?.projects.find(p => p.id === id);
+// 「在干活」才算在跑；进程开着在等你的不算
+const busyIn = id => S.overview?.conversations.filter(c => c.project === id && c.status === 'busy').length ?? 0;
+const convOf = id => S.overview?.conversations.find(c => c.id === id);
+let lastOverview = '';
+
+async function refreshOverview() {
+  try {
+    const ov = await invoke('overview');
+    const shown = ov.conversations.map(c => shownStatus(c, ov.conversations));
+    ov.conversations.forEach((c, i) => { c.status = shown[i]; });
+    S.overview = ov;
+    noticeAttention(ov.conversations);
+    // 「要你处理」横条跟着总览刷：处理完了马上消失，不等页面重画
+    const sc = S.sel && convOf(S.sel); if (sc && $('#attnbox')) setHtml($('#attnbox'), attnBanner(sc));
+    if (sc && $('#feedbox') && S.detail?.conversation?.id === sc.id) setHtml($('#feedbox'), feedHtml({...S.detail.conversation, jobs: sc.jobs, status: sc.status}));
+    if (!projectOf(S.project)) S.project = ov.projects[0]?.id ?? null;
+    // 刚打开 ADE：直接打开当前项目最近的任务
+    if (!S.booted) {
+      S.booted = true;
+      const t = !S.sel && latestTask(S.project);
+      if (t) { S.tabs.push(t); S.sel = t; lastDetail = ''; setTimeout(refreshDetail); }
+    }
+    document.body.classList.toggle('no-project', !ov.projects.length);
+    const key = JSON.stringify([ov.projects, ov.conversations, S.project]);
+    if (key !== lastOverview) { lastOverview = key; renderRail(); renderItems(); renderTabs(); }
+    if (!ov.projects.length && !S.sel) renderBody();
+  } catch (e) { toast('读取任务失败：' + e); }
+}
+
+let lastDetail = '';
+async function refreshDetail() {
+  if (!S.sel || S.sel === 'new') { S.detail = null; lastDetail = ''; renderBody(); return; }
+  try {
+    const d = await invoke('conversation', {id: S.sel});
+    const o = convOf(d.conversation.id);
+    d.conversation.report = o?.report ?? null;
+    d.conversation.status = shownStatus(d.conversation, S.overview?.conversations ?? []);
+    // 刚发的话在对话记录里出现了：去掉「发送中」那条
+    const pd = pending[d.conversation.id];
+    if (pd && (d.messages ?? []).some(m => m.role === 'user' && m.at >= pd.at - 5000)) { delete pending[d.conversation.id]; stick = true; }
+    if (pd && (d.messages ?? []).some(m => m.role === 'command' && m.at >= pd.at - 5000)) delete pending[d.conversation.id];
+    if (pd && Date.now() - pd.at > (isSlash(pd.text) ? 10000 : 120000)) delete pending[d.conversation.id];
+    const key = JSON.stringify(d);
+    if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); return; }
+    lastDetail = key; S.detail = d; renderBody();
+    const main = d.conversation.parent ?? d.conversation.id;
+    if (kidsOf(main).length) loadThreads(main);
+    const pp = projectOf(d.conversation.project)?.path;
+    if (pp && !S.git[pp]) loadGit(pp).then(() => { $('#body').dataset.key = ''; renderBody(); });
+    else if (pp) pollHandoff(pp);
+  } catch (e) { toast('读取任务失败：' + e); }
+}
+
+
+// ---------- 左栏 ----------
+// 展开和收起用同一套结构，只动宽度：头像、图标的位置不变，文字淡出，所以收起有动画、不跳。
+// 收起后悬停显示提示；设置都在点击处旁边弹出，不占右边的标签页。
+
+// nx-riskcontrol → NR，yolo → YO：两个字母，同前缀的项目也分得开
+function initials(name) {
+  const parts = name.split(/[-_\s.]+/).filter(Boolean);
+  const s = parts.length > 1 ? [...parts[0]][0] + [...parts[1]][0] : [...name].slice(0, 2).join('');
+  return s.toUpperCase();
+}
+// 按名字固定一个色相，同一个项目每次颜色都一样
+const hue = name => [...name].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
+
+function railMin() { try { return localStorage.getItem('rail-min') === '1'; } catch { return false; } }
+function toggleRail() {
+  const on = !document.body.classList.contains('rail-min');
+  document.body.classList.toggle('rail-min', on);
+  try { localStorage.setItem('rail-min', on ? '1' : '0'); } catch {}
+  hideTip(); closePop();
+}
+
+// 左栏的顺序：存下来的顺序（可以拖、可以夹分割线），没排过的新项目放最上面
+S.rail = [];
+invoke('get_rail').then(r => { S.rail = Array.isArray(r) ? r : []; renderRail(); }).catch(() => {});
+function railItems() {
+  const ps = S.overview?.projects ?? [];
+  const known = new Set(S.rail.filter(x => x.p).map(x => x.p));
+  // 后端按加进来的先后给，倒过来就是新的在上面
+  const fresh = ps.filter(p => !known.has(p.id)).reverse().map(p => ({p: p.id}));
+  return [...fresh, ...S.rail.filter(x => x.d || ps.some(p => p.id === x.p))];
+}
+function saveRail(items) { S.rail = items; renderRail(); invoke('set_rail', {items}).catch(e => toast(String(e))); }
+function renderRail() {
+  const ov = S.overview; if (!ov) return;
+  const rows = railItems().map(x => {
+    if (x.d) return `<div class="rdiv" data-rail-key="d:${esc(x.d)}" data-div-menu="${esc(x.d)}">${x.label ? `<span>${esc(x.label)}</span>` : ''}<i></i></div>`;
+    const p = projectOf(x.p);
+    return `
+    <button class="row ${S.project === p.id ? 'on' : ''}" data-rail-key="p:${esc(p.id)}" data-project="${esc(p.id)}" data-tip-min="${esc(p.name)}" data-tip-sub="${esc((p.host ? (hostOf(p.host)?.name ?? '远程') + '：' : '') + p.path_display)}">
+      <span class="ava" style="--h:${hue(p.name)}">${esc(initials(p.name))}${avaBadge(projectDot(p))}</span>
+      <span class="name">${esc(p.name)}</span>${p.host ? `<span class="hostb">${esc(hostOf(p.host)?.name ?? '远程')}</span>` : ''}${p.feishu ? '<span class="fs">飞书</span>' : ''}<span class="count">${busyIn(p.id) || ''}</span>
+      <span class="more" data-project-menu="${esc(p.id)}" data-tip="更多">${icon('more')}</span>
+    </button>`;
+  }).join('');
+  $('#rail').innerHTML = `<div class="rail-inner">
+    <div class="brand">
+      <button class="logo-btn" data-rail-open data-tip-min="展开侧栏" data-tip-sub="⌘B"><span class="logo"><svg viewBox="0 0 64 64">${ICONS.logo}</svg></span>${icon('side-open', 'open')}</button>
+      <span class="bn">YOLO ADE</span>
+      <button class="icon-btn rail-close" data-rail data-tip="收起侧栏" data-tip-sub="⌘B">${icon('side-close')}</button>
+    </div>
+    <div class="rail-scroll"><div class="group"><span class="lbl">项目</span></div>${rows}
+      <button class="row add" data-add-project data-tip-min="添加项目"><span class="ava ghost">${icon('plus')}</span><span class="name">添加项目</span></button></div>
+    <section id="settings">${settingsList()}</section></div>`;
+}
+
+const THEMES = [['dark', '深色'], ['light', '浅色'], ['system', '跟随系统']];
+
+function settingsList() {
+  const c = S.catalog;
+  const rows = [
+    ['models', 'cpu', '模型', S.models.length ? `能用 ${S.models.filter(usable).length} 个` : '还没导入'],
+    ['roles', 'user', '角色', c ? `${c.roles.length} 个` : ''],
+    ['skills', 'book', '技能', c ? `${c.skills.length} 个` : ''],
+    ['stats', 'chart', '用量', S.stats ? `今天 ${tok(tokSum(S.stats.total.today))}` : ''],
+    ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], '外观', THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
+  ];
+  return rows.map(([k, ic, label, sum]) =>
+    `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
+}
+const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
+
+// ---------- 悬停提示：0.3 秒出现；收起的左栏里显示项目名和目录 ----------
+let tipTimer = null;
+function tipTarget(el) {
+  const min = document.body.classList.contains('rail-min');
+  return el?.closest?.(min ? '[data-tip],[data-tip-min]' : '[data-tip]');
+}
+function showTip(el) {
+  const text = el.dataset.tip ?? el.dataset.tipMin, sub = el.dataset.tipSub;
+  const tip = $('#tip');
+  tip.innerHTML = esc(text) + (sub ? `<span>${esc(sub)}</span>` : '');
+  tip.hidden = false;
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  const inRail = el.closest('#rail') && !el.dataset.tip;
+  let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : r.left + r.width / 2 - w / 2;
+  let top = inRail ? r.top + r.height / 2 - h / 2 : r.bottom + 6;
+  if (top + h > innerHeight - 6) top = r.top - h - 6;
+  tip.style.left = Math.max(6, Math.min(left, innerWidth - w - 6)) + 'px';
+  tip.style.top = Math.max(6, top) + 'px';
+  tip.classList.toggle('side', !!inRail);
+}
+function hideTip() { clearTimeout(tipTimer); $('#tip').hidden = true; }
+document.addEventListener('mouseover', e => {
+  const el = tipTarget(e.target);
+  if (!el) return;
+  if (el.contains(e.relatedTarget)) return;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => el.isConnected && el.matches(':hover') && showTip(el), 300);
+});
+document.addEventListener('mouseout', e => { const el = tipTarget(e.target); if (el && !el.contains(e.relatedTarget)) hideTip(); });
+document.addEventListener('mousedown', hideTip, true);
+
+// ---------- 弹出面板：贴着点击的位置出现 ----------
+function popHtml(kind) {
+  const c = S.catalog;
+  if (kind === 'usage') return usagePop();
+  if (kind === 'stats') return statsHtml();
+  if (kind === 'review') return reviewHtml();
+  if (kind === 'handoff') {
+    const c = S.detail?.conversation;
+    return `<div class="pop-title">交给别的机器接着做</div>
+      <div class="pop-note">交出去之前，Claude 会先写一份交接说明（做到哪了、下一步干啥），跟代码一起推到任务分支上。那台机器拉下来接着干，每干完一轮自动提交一次。你随时可以收回来。</div>
+      <div class="pop-body">${S.hosts.map(h => {
+        const ms = S.models.filter(m => m.host === h.id).map(m => m.name).join('、');
+        return `<button class="pr rrow" data-hand="send" data-host="${esc(h.id)}"><div class="l1"><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span><span class="st">交出去 →</span></div><div class="sub">${esc(ms || '还没查过模型')}</div></button>`;
+      }).join('')}</div>
+      <div class="pop-note">${c?.terminal ? '点了之后，Claude 会在终端里开始写交接说明，你可以看着它写。' : '这个任务已经停了，会先把它重新打开，再让它交接。'}需要线上权限、本机账号才能做的事，它会留给你来做。</div>`;
+  }
+  if (kind === 'theme') return `<div class="pop-title">外观</div>${THEMES.map(([k, l]) =>
+    `<button class="nav ${S.theme === k ? 'on' : ''}" data-theme="${k}"><span class="sw sw-${k}"></span>${l}${S.theme === k ? '<span class="sum">已选</span>' : ''}</button>`).join('')}`;
+  if (kind === 'models') {
+    const tabs = [['', '本机'], ...S.hosts.map(h => [h.id, h.name])];
+    if (!tabs.some(t => t[0] === S.popMachine) && !S.addingHost) S.popMachine = '';
+    const head = `<div class="mtabs">${tabs.map(([id, n]) => `<button class="${!S.addingHost && S.popMachine === id ? 'on' : ''}" data-machine="${esc(id)}">${esc(n)}</button>`).join('')}
+      <button class="${S.addingHost ? 'on' : ''}" data-new-host>${icon('plus')}远程机器</button></div>`;
+    if (S.addingHost) {
+      const d = S.hostDraft;
+      return `<div class="pop-title">模型</div>${head}<div class="pop-body">
+        <div class="hostform"><input id="hname" placeholder="名字，比如 Mac mini" value="${esc(d.name)}"><input id="htarget" placeholder="用户名@IP，比如 me@192.168.1.20" value="${esc(d.target)}"><input id="hport" placeholder="端口" value="${esc(d.port)}">
+          <button class="primary" data-add-host ${S.importing !== false ? 'disabled' : ''}>${S.importing === 'new' ? '正在连接…' : S.hostError ? '再试一次' : '连接'}</button></div>
+        ${S.hostError ? hostErrorBox(S.hostError) : '<div class="sub pad">用你配好的 SSH 免密登录，ADE 不保存密码。那台机器上的模型和代理，都按它自己的设置来。</div>'}</div>`;
+    }
+    const id = S.popMachine, h = hostOf(id);
+    const busy = S.importing === id;
+    const all = S.models.filter(m => (m.host ?? '') === id && m.kind !== 'none');
+    const list = all.filter(usable), hidden = all.filter(m => !usable(m));
+    const tried = list.some(m => m.works === true);
+    const rows = list.map(m => {
+      const open = S.openModel === m.id;
+      const state = busy && (S.trying.has(m.id) || !S.trying.size) ? '<span class="trying"><i class="spin"></i>正在试</span>'
+        : m.works ? '<span class="ok">● 能用</span>' : '<span class="no" data-tip="还没真试过，点「重新检测」">—</span>';
+      const detail = open ? `<div class="mdetail">
+          <div>启动：${esc(m.launch)}${m.path ? `，${esc(m.path)}` : ''}</div>
+          <div>代理：${m.proxy ? `${esc(m.proxy)}，来自 ${esc(m.proxy_from)}` : '不走代理'}</div>
+          ${m.precheck ? `<div>启动前先跑：${esc(m.precheck)}</div>` : ''}
+          <div>测试地址：${esc(m.endpoint || '—')}</div>
+          ${m.works ? `<div>试了一句，正常回复${m.actual_model ? `（实际模型 ${esc(m.actual_model.replace(/\[.*\]$/, ''))}）` : ''}</div>` : ''}</div>` : '';
+      return `<button class="mrow ${open ? 'open' : ''}" data-model-row="${esc(m.id)}"><b>${esc(m.name)}</b><span class="ver">${esc(m.version || '')}</span>
+        <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : '直连')}</span>${state}</button>${detail}`;
+    }).join('');
+    const okCount = list.filter(m => m.works).length;
+    const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : '这台电脑'}　${busy ? (S.trying.size ? `还有 ${S.trying.size} 个在试` : '正在查装了哪些…') : tried ? `${okCount} 个能用` : `${list.length} 个模型`}</span>
+      <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? '检测中…' : all.length || h ? '重新检测' : '一键导入'}</button>
+      ${h ? `<button class="link danger" data-remove-host="${esc(id)}">移除</button>` : ''}</div>`;
+    return `<div class="pop-title">模型</div>${head}${actions}
+      <div class="pop-body">${rows || `<div class="empty">${busy ? '正在给每个模型发一句话试，要十几秒到一分钟…' : hidden.length ? '这台机器上的模型现在都用不了' : h ? '这台机器上没找到模型' : '还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。'}</div>`}</div>
+      ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">另有 ${hidden.length} 个装了但用不了，没列出来：${hidden.map(m => `${esc(m.name)}（${esc(m.fail || '没回复')}）`).join('；')}</div>` : ''}
+ <div class="pop-note">${busy || tried || !list.length ? '每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。' : '这些是旧的检测结果，点「重新检测」真试一遍。'}启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。</div>`;
+  }
+  if (kind === 'roles') {
+    if (S.editRole) return roleForm(S.editRole);
+    const order = r => r.models.length ? r.models.map(m => esc(shortSpec(m))).join(' → ') : '跟主 agent 一样';
+    return `<div class="pop-title">角色<span class="sub">${c ? c.roles.length : 0} 个</span><button class="primary" data-role-new>${icon('plus')}新建角色</button></div>
+      <div class="pop-note">每个角色按顺序用模型，第一个用不了就换下一个。</div>
+      <div class="pop-body">${(c?.roles ?? []).map(r => `<button class="pr rrow" data-role-edit="${esc(r.name)}"><div class="l1"><b>${esc(r.name)}</b>
+        ${r.builtin ? (r.file ? '<span class="tag">改过</span>' : '') : '<span class="tag">自建</span>'}<span class="st order">${order(r)}</span></div><div class="sub">${esc(r.duty)}</div></button>`).join('')}</div>`;
+  }
+  if (kind === 'skills') return skillsHtml(c);
+  return '';
+}
+
+// 技能：同名的只列一次（Claude Code、Codex 各有一份的算一个）；点一下在下面展开它的说明全文
+function mergedSkills(c) {
+  const m = new Map();
+  for (const k of c?.skills ?? []) {
+    const x = m.get(k.name) ?? {name: k.name, description: k.description, dirs: {}, };
+    x.dirs[k.source] = k.dir; if (!x.description) x.description = k.description;
+    m.set(k.name, x);
+  }
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function skillsHtml(c) {
+  const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
+  const fix = missing ? `<div class="skfix"><span>有 ${missing} 个只装在 Claude Code 或 Codex 一边</span><button class="primary sm" data-skill-unify>补齐，两边都能用</button></div>` : '';
+  return `<div class="pop-title">技能<span class="sub">${list.length} 个，Claude Code 和 Codex 都能用；点一个看它怎么用</span></div><div class="pop-body">${fix}${
+    list.map(k => {
+      const on = S.skillOpen === k.name, t = S.skillText[k.name];
+      const one = !k.dirs.claude ? '只有 Codex 有' : !k.dirs.codex ? '只有 Claude Code 有' : '';
+      return `<div class="pr sk${on ? ' on' : ''}" data-skill="${esc(k.name)}"><div class="l1"><b>${esc(k.name)}</b>${one ? `<span class="tag">${one}</span>` : ''}<span class="skarrow">${icon('right')}</span></div><div class="sub clamp">${esc(k.description)}</div></div>`;
+    }).join('')}</div>`;
+}
+async function toggleSkill(name) {
+  if (S.skillOpen === name && !$('#fileview')?.hidden) { S.skillOpen = null; closeFile(); return renderPop(); }
+  S.skillOpen = name; renderPop();
+  const k = mergedSkills(S.catalog).find(x => x.name === name);
+  const dir = k.dirs.claude || k.dirs.codex, show = t => {
+    openSide(name, tilde(dir), t == null ? '<div class="sub">读取中…</div>' : md(t.replace(/^---[\s\S]*?\n---\n?/, '')));
+    $('#fileview').classList.add('skill');
+  };
+  show(S.skillText[name]);
+  if (S.skillText[name] != null) return;
+  try { S.skillText[name] = (await invoke('read_text_file', {path: dir + '/SKILL.md'})).text; }
+  catch (e) { S.skillText[name] = String(e); }
+  if (S.skillOpen === name) show(S.skillText[name]);
+}
+
+// 放在锚点右侧，底边对齐锚点（设置在左下角，往上长）；放不下就往左、往下挪
+// 列表重绘后原来的锚点元素会被换掉，按名字重新找
+function popAnchor() {
+  const a = S.pop.anchor;
+  if (a.isConnected) return a;
+  // 交叉评审的按钮在标签栏里，标签栏重画后按任务 id 再找一次
+  if (S.pop.kind === 'review') return $(`#tabs [data-review="${S.review?.id}"]`) || $(`[data-review="${S.review?.id}"]`) || a;
+  return $(`#rail [data-pop="${S.pop.key}"]`) || $(`[data-pop="${S.pop.key}"]`) || a;
+}
+
+// 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
+const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme'];
+
+function placePop(anchor = popAnchor()) {
+  const pop = $('#pop');
+  if (pop.classList.contains('drawer')) { pop.style.left = $('#rail').getBoundingClientRect().right + 'px'; pop.style.top = '0px'; return; }
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const inRail = anchor.closest('#rail');
+  let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : r.left;
+  let top = inRail ? r.bottom - h : r.bottom + 6;
+  left = Math.max(8, Math.min(left, innerWidth - w - 8));
+  top = Math.max(8, Math.min(top, innerHeight - h - 8));
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+}
+
+function openPop(kind, anchor) {
+  if (S.pop?.kind === kind && S.pop.key === anchor.dataset.pop) return closePop();
+  S.pop = {kind, anchor, key: anchor.dataset.pop};
+  const pop = $('#pop');
+  pop.className = 'pop pop-' + kind + (DRAWERS.includes(kind) ? ' drawer' : '');
+  fillPop(); pop.hidden = false;
+  placePop(anchor); renderSettings();
+  if (kind === 'usage') loadCodexResets();
+}
+// 抽屉右上角多一个关闭按钮
+function fillPop() {
+  const pop = $('#pop');
+  pop.innerHTML = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="关闭" data-tip-sub="Esc">${icon('x')}</button>` : '');
+}
+function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
+// 抽屉右上角的关闭按钮
+
+function closePop() {
+  if (!S.pop) return;
+  if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }
+  S.pop = null; $('#pop').hidden = true; renderSettings();
+}
+addEventListener('resize', () => S.pop && placePop());
+
+// ---------- 中栏 ----------
+// 派出去的人：左边列表里一行，点了右边抽屉看他和主 agent 的来往（页面不换）；写清状态、第几轮、一共多久
+function kidItem(c) {
+  const f = mateFacts(c), all = S.overview?.conversations ?? [];
+  return `<button class="item child kid ${S.mate === c.id ? 'on' : ''}" data-mate="${c.id}">
+    <div class="l1">${stIcon(shownStatus(c, all))}<span class="t">${esc(c.title)}</span>${probBadge(c.id)}</div>
+    <div class="l2"><span class="kst ${f.cls}">${f.state}</span><span>第 ${f.rounds} 轮</span>${(() => { const n = (S.overview?.conversations ?? []).filter(x => x.parent === c.id).length; return n ? `<span>带 ${n} 个帮手</span>` : ''; })()}${
+      f.busy ? `<span>共 <time data-tick="${f.from}">${dur(f.to - f.from)}</time></span>` : `<span>共 ${dur(f.to - f.from)}</span>`}<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span></div>
+    <div class="l3">${esc(f.last || ' ')}</div>
+  </button>`;
+}
+// 以前的任务标题可能就是一串路径：只留文件名
+function niceTitle(t) {
+  const s = (t || '').trim();
+  return /^(~\/|\/|\.\/)\S+$/.test(s) ? '看 ' + (s.replace(/\/+$/, '').split('/').pop() || s) : s;
+}
+function item(c, child) {
+  if (child) return kidItem(c);
+  // 任务在项目的子目录里时标出来
+  const sub = c.cwd && c.cwd !== c.project && c.cwd.startsWith(c.project + '/') ? c.cwd.slice(c.project.length + 1) : '';
+  // 会话名（如 nx-riskcontrol-98）和子目录重复时只留子目录
+  const showName = c.name && !c.parent && !(sub && c.name.toLowerCase().startsWith(sub.split('/').pop().toLowerCase()));
+  const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
+  return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
+    <div class="l1">${stIcon(c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? '<span class="fs">飞书</span>' : ''}</div>
+    <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>在 ${esc(hostOf(c.host)?.name ?? '远程')} 上</span>` : ''}${c.background_runs ? `<span>飞书后台 ${c.background_runs} 次</span>` : ''}${c.jobs?.length ? `<span class="jobs">后台 ${c.jobs.length} 条命令</span>` : ''}${c.status === 'busy' && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time>${when(c.last_at)}</time>`}</div>
+  </button>`;
+}
+
+function renderItems() {
+  const ov = S.overview; if (!ov) return;
+  const p = projectOf(S.project);
+  if (!p) {
+    $('#colhead').innerHTML = '<div class="tt"><h2>任务</h2></div>';
+    $('#chips').hidden = true;
+    setHtml($('#list'), '<div class="empty">先在左边建个项目</div>');
+    return;
+  }
+  let convs = ov.conversations.filter(c => c.project === p.id);
+  $('#colhead').innerHTML = `<div class="tt"><h2>${esc(p.name)}</h2><small ${p.dirs?.length ? `data-tip="${esc(['项目目录 ' + p.path_display, ...p.dirs].join('　'))}"` : ''}>${p.host ? esc(hostOf(p.host)?.name ?? '远程') + '：' : ''}${esc(p.path_display)}${p.dirs?.length ? `　+${p.dirs.length} 个关联目录` : ''}</small></div>
+    <button class="icon-btn newbtn" data-new data-tip="新任务" data-tip-sub="⌘N">${icon('plus')}</button>`;
+  const tags = [...new Set(convs.flatMap(c => c.tags))].sort();
+  $('#chips').innerHTML = tags.map(t => `<button class="chip ${S.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+  $('#chips').hidden = !tags.length;
+  if (S.tag) convs = convs.filter(c => c.tags.includes(S.tag));
+  const top = convs.filter(c => !c.parent || !convs.some(x => x.id === c.parent));
+  // 一个任务和它下面有事的角色是一组，组和组之间有分隔
+  const tgroup = c => `<div class="tgroup">${item(c)}${kids(c.id)}</div>`;
+  // 卡片下面只列「现在有事」的角色（在干活 / 在问你 / 出问题），一行一个；其余的在卡片第二行的小标签里
+  const kids = id => roleGroups(id).map(([r, g]) => roleLine(r, g)).join('');
+
+  // 任务不多（≤3 个）时不分组：每行前面的图标已经说了状态，分组标题只是多占地方
+  const few = top.filter(c => !c.archived).length <= 3;
+  const html = Object.entries(STATUS).map(([st, label]) => {
+    const list = top.filter(c => c.status === st && !c.archived);
+    if (few) return list.map(c => tgroup(c)).join('');
+    return list.length ? `<div class="gtitle">${stIcon(st)}${label}<span>${list.length}</span></div>` + list.map(c => tgroup(c)).join('') : '';
+  }).join('');
+  const arch = top.filter(c => c.archived);
+  const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}已归档<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
+  // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
+  const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>新任务</span><kbd>⌘N</kbd></button>`;
+  setHtml($('#list'), (html + archHtml || `<div class="empty">还没有任务</div>`) + newRow);
+}
+
+// ---------- 右栏 ----------
+function tabTitle(id) {
+  if (id === 'new') return '新任务';
+  return convOf(id)?.title ?? '任务';
+}
+
+// 项目里最近动过的一个任务（不算归档的和子任务）
+const latestTask = project => (S.overview?.conversations ?? [])
+  .filter(c => c.project === project && !c.archived && !c.parent)
+  .sort((a, b) => b.last_at - a.last_at)[0]?.id;
+
+// 当前项目开着的标签页（「新任务」跟着当前项目走）
+// 子任务在主任务的标签页里打开：它属于哪个标签页
+const tabOf = id => { const p = convOf(id)?.parent; return p && convOf(p) ? p : id; };
+const projectTabs = () => S.tabs.filter(id => id === 'new' || (convOf(id)?.project ?? S.project) === S.project);
+
+// ---------- 交叉评审：换一个模型独立审这个任务（主任务或子任务）的产出，审完交回给主 agent ----------
+function reviewDefault(cli) {
+  const others = S.models.filter(m => usable(m) && !m.host && cliOf(m) !== cli);
+  const pick = others.find(m => cliOf(m) === (cli === 'codex' ? 'claude' : 'codex')) ?? others[0] ?? S.models.find(m => usable(m) && !m.host);
+  return pick ? {cli: cliOf(pick), model: pick.default_variant ?? null, effort: 'high', host: null} : {cli: 'claude', model: null, effort: 'high', host: null};
+}
+async function reviewPop(id, anchor) {
+  const c = convOf(id); if (!c) return;
+  const main = c.parent ?? c.id;
+  // 这个任务选过评审模型就用选过的（输入框下面「交叉评审」那个胶囊是同一个设置）
+  if (!S.revSpec[main]) { const saved = await invoke('get_review_spec', {id: main}).catch(() => null); if (saved) S.revSpec[main] = {...saved, forced: true}; }
+  S.review = {id, main, spec: S.revSpec[main]?.forced ? (({forced, ...x}) => x)(S.revSpec[main]) : reviewDefault(c.cli)};
+  openPop('review', anchor);
+}
+function reviewHtml() {
+  const r = S.review, c = r && convOf(r.id); if (!c) return '';
+  return `<div class="pop-title">交叉评审</div><div class="pop-body review">
+    <div class="sub">换一个模型独立审「${esc(c.parent ? subTitle(c) : c.title)}」的产出（它用的是 ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}）。审的人会自己看文件和改动，按「必须改 / 建议改」列问题，审完交回给主 agent。</div>
+    <div class="rline"><span>用哪个模型审</span>${pill(r.spec, 'review')}</div>
+    <div class="foot"><button class="primary" data-review-go="${c.id}">开始评审</button></div></div>`;
+}
+async function startReview(id) {
+  try {
+    const kid = await invoke('cross_review', {target: id, spec: S.review.spec});
+    closePop(); closePick();
+    toast('交叉评审派出去了，审完会交回给主 agent');
+    lastOverview = ''; await refreshOverview(); ensureTerm?.(kid);
+  } catch (e) { toast(String(e)); }
+}
+
+// 当前任务的状态、标签、交接按钮放在标签栏右边，正文里只留标题
+function tabCtx() {
+  const c = S.detail?.conversation;
+  if (!c || S.sel !== c.id) return '';
+  const p = projectOf(c.project);
+  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}">＋ 标签</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}" data-tip="换一个模型审它的产出">交叉评审</button>`}${handoffButton(c, p)}`;
+}
+function renderTabs() {
+  // 正在标签栏里改标签：先不重画，免得打的字没了
+  if (document.activeElement?.classList.contains('taginput') && document.activeElement.closest('#tabs')) return;
+  S.tabs = S.tabs.filter(id => id === 'new' || convOf(id) || terms.has(id));
+  const mine = projectTabs();
+  if (S.sel && !mine.includes(tabOf(S.sel))) S.sel = mine.at(-1) || null;
+  const focus = document.body.classList.contains('focus');
+  // 只换变了的那一块：整条重画的话，鼠标按下和松开之间刚好刷新一次，按钮被换掉，这次点击就丢了
+  const bar = $('#tabs');
+  if (!bar.querySelector(':scope > .tablist')) bar.innerHTML = '<div class="tablist"></div><div class="tabctx"></div><div class="tabtools"></div>';
+  setHtml(bar.querySelector('.tablist'), `${mine.map(id => {
+    const kid = S.sel !== id && convOf(S.sel)?.parent === id ? convOf(S.sel) : null;
+    return `<button class="${S.sel === id || kid ? 'on' : ''}" data-open="${id}" title="${esc(tabTitle(id))}"><span class="t">${esc(tabTitle(id))}</span>${kid ? `<span class="tkid">› ${esc(kid.role || '子任务')}</span>` : ''}${kid ? `<span class="x" data-tip="回到主任务">${icon('x')}</span>` : `<span class="x" data-close="${id}" data-tip="关闭">${icon('x')}</span>`}</button>`;
+  }).join('')}`);
+  setHtml(bar.querySelector('.tabctx'), tabCtx());
+  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}" data-drawer data-tip="终端" data-tip-sub="⌘J">${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? '退出专注' : '专注模式'}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
+}
+// 子任务的标题去掉前面的「角色：」
+const subTitle = c => c.role && c.title.startsWith(c.role + '：') ? c.title.slice(c.role.length + 1) : c.title;
+
+function renderBody() {
+  const b = $('#body'), live = $('#live'), resume = $('#resume');
+  if (document.activeElement?.classList.contains('taginput')) return; // 正在改标签时不打断
+  // 输入框只在不是任务页时藏起来；任务页刷新时一直在，不然对话区会先变高再变矮，WebView 会把中间那一下画出来（页面跳）
+  live.hidden = true;
+  const noTask = () => { resume.hidden = true; };
+  if (!S.overview) { noTask(); b.innerHTML = '<div class="welcome">加载中…</div>'; return; }
+  if (!S.overview.projects.length) {
+    noTask();
+    if (b.dataset.key !== 'welcome') { b.dataset.key = 'welcome'; b.innerHTML = welcome(); mountProjectForm(); }
+    return;
+  }
+  if (S.sel === 'new') {
+    noTask();
+    if (b.dataset.key !== 'new') { b.dataset.key = 'new'; b.innerHTML = composePage(); $('#prompt')?.focus(); }
+    return;
+  }
+  const d = S.detail;
+  // 没开任务：右边就是输入框，直接打字开新任务（每个项目一份，轮询刷新时不重画、打的字不丢）
+  if (!S.sel) {
+    const k = 'home:' + S.project;
+    noTask();
+    if (b.dataset.key !== k) { b.dataset.key = k; b.innerHTML = composePage(); $('#prompt')?.focus(); }
+    return;
+  }
+  if (!d) return;
+
+  const c = d.conversation;
+  const key = c.id;
+  if (!$('#drawer').hidden) followDrawer();
+
+  // 只改变了的地方：换任务才整页重画；同一个任务里消息只往后加，标题、进展有变化才换，页面不跳
+  const firstOpen = b.dataset.key !== key;
+  if (firstOpen) stick = true;
+  b.dataset.key = key;
+  const bg = d.background.length ? `<details class="bg"><summary>飞书后台处理　最近 ${d.background.length} 次（共 ${c.background_runs} 次）</summary>${
+    d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || '没有回复内容').replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
+  if (firstOpen) b.innerHTML = `<div class="page"><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
+  setHtml($('#head'), headHtml(d));
+  const tc = $('#tabs .tabctx'); if (tc && !tc.querySelector('.taginput')) setHtml(tc, tabCtx());
+  setHtml($('#bgbox'), bg);
+  renderMsgs(d, c, firstOpen);
+  setHtml($('#pendbox'), pendHtml(c.id));
+  setHtml($('#attnbox'), attnBanner(c));
+
+  resume.hidden = false;
+  // 本机的任务底下一直有输入框：在跑就打进它的终端，停了就接上之前的对话再说；它在终端里问选项时，选项出在输入框上面
+  if (!c.host) {
+    if (resume.dataset.key !== c.id) {
+      resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
+      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="接着跟它说…（回车发送，Shift+回车换行）"></textarea>
+        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}" data-tip="发送" data-tip-sub="回车">${icon('up')}</button></div></div></div>`;
+    }
+    loadTaskOpts(c);
+    // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
+    setHtml($('#feedbox'), feedHtml(c));
+    setHtml($('#ctxhud'), ctxHtml(d.context));
+    setTodo(d, c);
+    if (c.terminal) pollMenu(c.id); else $('#menucard').hidden = true;
+    syncSendBtn();
+    follow();
+    return;
+  }
+  resume.dataset.key = ''; resume.className = '';
+  // 只剩远程机器上的任务走到这里
+  resume.innerHTML = c.terminal ? `<span>这个任务在 ${esc(hostOf(c.host)?.name ?? '远程机器')} 上跑，在下面的终端里跟它说（⌘J）。</span>`
+    : `<span>这个任务在 ${esc(hostOf(c.host)?.name ?? '远程机器')} 上，已经结束。</span>`;
+  follow();
+}
+
+const tilde = p => { const h = S.overview?.projects.find(x => p?.startsWith(x.path)); return h ? p.replace(h.path, h.path_display) : p; };
+
+// 交接按钮：Claude 任务、项目是带远端的 git 仓库、加过远程机器、装了 mini-handoff 才能用
+function handoffButton(c, p) {
+  if (!S.hosts.length || p?.host || c.host) return '';
+  const g = S.git[p?.path];
+  const why = !g ? '正在检查这个项目…'
+    : !g.handoff ? '没装 mini-handoff'
+    : !g.repo ? '这个项目不是 git 仓库，交接要靠 git 同步代码，交不了'
+    : !g.remote ? '这个仓库没配远端（origin），代码推不上去，交不了'
+    : (c.cli || 'claude') !== 'claude' ? '目前只有 Claude 的任务能交接（交接说明得由它来写）' : '';
+  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}交给${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : '其他机器'}</button>`;
+}
+
+// 远程机器上这个仓库的交接状态条
+function handoffBar(c, p) {
+  const st = S.handoff[p?.path];
+  if (!st || !st.show) return '';
+  const h = hostOf(st.host);
+  return `<div class="hbar ${st.running ? 'run' : ''}"><div class="t"><b>${st.running ? `正在 ${esc(h?.name)} 上接着做` : `${esc(h?.name)} 停下了${st.status ? `（${esc({working: '还没做完', paused: '暂停了', done: '做完了', blocked: '卡住了'}[st.status] ?? st.status)}）` : ''}`}</b>
+      <span class="sub">${esc(st.last || '')}</span>${st.branch ? `<div class="sub">${esc(st.branch)}</div>` : ''}</div>
+    <div class="ops"><button class="primary sm" data-hand="take" data-host="${esc(st.host)}">收回本机</button>
+      ${st.running ? `<button class="ghost sm" data-hand="take-wait" data-host="${esc(st.host)}">跑完这轮再收</button><button class="ghost sm" data-hand="stop" data-host="${esc(st.host)}">暂停</button>` : ''}
+      <button class="link" data-hand="log" data-host="${esc(st.host)}">看日志</button></div></div>`;
+}
+
+// 一个人的工作区头部：他是谁、在干嘛；手上这件、同时在做的、交回过的（点了换到那件的对话）、他找的帮手
+function personHead(c, parent, d) {
+  const all = S.overview?.conversations ?? [];
+  // 帮手的工作区：上一级是他的负责人
+  const boss = parent.parent ? parent : null, main = boss ? convOf(boss.parent) : parent;
+  const role = c.role || '子任务';
+  const g = boss ? all.filter(x => x.parent === boss.id) : kidsOf(main.id).filter(k => (k.role || '子任务') === role);
+  const f = mateFacts(c), L = S.live[c.id];
+  const now = f.busy && L?.started ? `　本轮 <time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : '';
+  const others = g.filter(k => k.id !== c.id);
+  const busyOthers = others.filter(k => k.status === 'busy' || k.report?.kind === 'ask');
+  const doneOthers = others.filter(k => !busyOthers.includes(k));
+  const chip = k => `<button class="jchip" data-open="${k.id}">${stIcon(shownStatus(k, all))}${esc(subTitle(k))}</button>`;
+  const helpers = all.filter(x => x.parent === c.id);
+  return `<div class="crumbs"><button class="crumb" data-open="${main.id}">${icon('left')}<span>${esc(main.title)}</span></button>${boss ? `<span class="crumbrole">›</span><button class="crumb" data-open="${boss.id}"><span>${esc(boss.role || '')}</span></button>` : ''}</div>
+    <div class="phead"><b class="prole">${esc(boss ? role + ' 的帮手' : role)}</b><span class="kst ${f.cls}">${f.state}</span><span class="pm">第 ${f.rounds} 轮　${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}${now}</span></div>
+    <div class="pjob"><span class="pl">手上这件</span><b>${esc(subTitle(c))}</b></div>
+    ${busyOthers.length ? `<div class="pjob"><span class="pl">同时在做</span><span class="jchips">${busyOthers.map(chip).join('')}</span></div>` : ''}
+    ${doneOthers.length ? `<details class="pjob pdone"><summary><span class="pl">交回过</span>${doneOthers.length} 件 ${icon('right')}</summary><span class="jchips">${doneOthers.map(chip).join('')}</span></details>` : ''}
+    ${helpers.length ? `<div class="pjob"><span class="pl">他的帮手</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
+}
+
+// ---------- 主任务的「协作」：每个角色现在怎样；展开是主 agent 和各个人的来往，按时间倒着排 ----------
+function collabOpen() { try { return localStorage.getItem('collab-open') === '1'; } catch { return false; } }
+function collabHtml(c) {
+  const groups = roleGroups(c.id); if (!groups.length) return '';
+  const all = S.overview?.conversations ?? [];
+  const summary = groups.map(([r, g]) => {
+    const cur = currentOf(g), f = mateFacts(cur);
+    // 在返工：写上主 agent 最后让他改什么
+    const why = f.state === '在返工' ? (f.th.filter(x => x.who !== 'kid').at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 18) : '';
+    return `<button class="cchip" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(r)}</b><span class="kst ${f.cls}">${f.state}</span>${why ? `<em>${esc(why)}…</em>` : ''}</button>`;
+  }).join('');
+  const open = collabOpen();
+  let list = '';
+  if (open) {
+    const ev = groups.flatMap(([r, g]) => g.flatMap(k => (S.threads[c.id]?.[k.id] ?? []).map(it => ({...it, role: r, kid: k}))))
+      .sort((a, b) => b.at - a.at).slice(0, 12);
+    const arrow = it => it.who === 'kid' ? `<b>${esc(it.role)}</b> → 主 agent` : it.who === 'user' ? `你 → <b>${esc(it.role)}</b>` : `主 agent → <b>${esc(it.role)}</b>`;
+    const verb = it => it.who === 'kid' ? (KIND[it.kind] ?? '说') : it.kind === 'dispatch' ? '派活' : '让他改';
+    list = `<div class="clist">${ev.map(it => `<button class="cev" data-open="${it.kid.id}"><time>${hm(it.at)}</time><span class="ca">${arrow(it)}</span><span class="cv">${verb(it)}</span><span class="ct">${esc(briefless(it.text).replace(/\s+/g, ' ').slice(0, 90))}</span></button>`).join('') || '<div class="sub">还没有来往</div>'}</div>`;
+  }
+  return `<div class="collab${open ? ' open' : ''}"><div class="crow"><button class="ctoggle" data-collab>${icon('right')}协作</button><span class="cchips">${summary}</span></div>${list}</div>`;
+}
+// 派活时 ADE 在前面加的「你在这个任务里的角色是…」去掉，只看真正派的活
+const briefless = t => t.startsWith('你在这个任务里的角色是') && t.includes('\n\n') ? t.slice(t.indexOf('\n\n') + 2) : t;
+const hm = at => { const d = new Date(at), t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return new Date().toDateString() === d.toDateString() ? t : `${d.getMonth() + 1}-${d.getDate()} ${t}`; };
+
+function headHtml(d) {
+  const c = d.conversation, p = projectOf(c.project);
+  const meta = [p?.name, c.host && `在 ${hostOf(c.host)?.name ?? '远程机器'} 上`, c.name, c.cli !== 'claude' ? modelName(c.cli) : d.model?.replace(/^claude-/, ''), c.feishu && `飞书分身：${c.feishu}`].filter(Boolean).map(esc).join('　');
+  // 以前存的标题截过（带「…」）：用第一句话写全
+  const first = d.messages.find(m => m.role === 'user')?.text.split('\n')[0];
+  const title = c.title.endsWith('…') && first?.startsWith(c.title.slice(0, -1)) ? first : c.title;
+  const parent = c.parent && convOf(c.parent);
+  if (parent) return personHead(c, parent, d);
+  // 标题在标签页上、各人的状态在左栏：页面顶上不再重复，只留要操作的（交接到别的机器时的条）
+  void title; void meta;
+  return handoffBar(c, p);
+}
+
+const cliOf = m => m.id.split('@')[0];
+const modelName = cli => S.models.find(m => cliOf(m) === cli)?.name ?? {claude: 'Claude Code', codex: 'Codex', agy: 'Gemini（Antigravity）', gemini: 'Gemini CLI', kimi: 'Kimi', 'cursor-agent': 'Cursor Agent'}[cli] ?? cli;
+const hostOf = id => S.hosts.find(h => h.id === id);
+// 某个项目能用的模型：本机项目用本机的，远程项目用那台机器的
+// 真发一句话试过、回不上来的模型不显示（没登录、额度用完、中转成了别家模型…）
+const usable = m => m.kind !== 'none' && m.works !== false;
+
+
+// ---------- 「用哪个模型」：CLI + 型号 + 档位 + 机器，新任务和角色都用这一套 ----------
+const modelOf = (cli, host) => S.models.find(m => cliOf(m) === cli && (m.host ?? null) === (host ?? null));
+// 型号的显示名：列表里有就用列表的；claude-fable-5-2 这种自己填的完整型号转成「Fable 5.2」
+const prettyModel = id => {
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?$/.exec(id ?? '');
+  if (/^(opus|sonnet|haiku|fable)$/.test(id ?? '')) return id[0].toUpperCase() + id.slice(1);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}` : id;
+};
+// 列表里找这个型号；老设置里存的是别名（opus），对到同一系列最新的那个
+const findVariant = (variants, id) => id && (variants.find(x => x.id === id) ?? variants.find(x => x.id.includes(`-${id}-`)));
+const variantName = (s) => findVariant(modelOf(s.cli, s.host)?.variants ?? [], s.model)?.name || prettyModel(s.model);
+// 老数据里角色的模型只存了名字（"codex"），统一成 {cli}
+const normCatalog = c => ({...c, roles: (c?.roles ?? []).map(r => ({...r, models: (r.models ?? []).map(m => typeof m === 'string' ? {cli: m} : m)}))});
+const specLabel = s => [modelName(s.cli), s.model && variantName(s), s.effort, s.host && (hostOf(s.host)?.name ?? s.host)].filter(Boolean).join(' · ');
+
+// ---------- 选模型：一个胶囊「Opus 5.5 高」，点开是一张小卡片：大字档位 + 滑块，点型号名换模型 ----------
+const EFFORT_CN = {none: '不思考', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: '全力'};
+const effortCN = e => EFFORT_CN[e] ?? e;
+
+// 这个用法现在的型号、能选的档位、生效的档位（没选就是 CLI 自己的默认）
+function specInfo(s) {
+  const m = modelOf(s.cli, s.host), variants = m?.variants ?? [];
+  const vid = s.model ?? m?.default_variant ?? null;
+  const v = findVariant(variants, vid);
+  // 自己填的型号不在列表里：档位按同一个 CLI 的第一项来
+  const efforts = v?.efforts ?? (vid && variants[0]?.efforts) ?? (variants.length === 1 ? variants[0].efforts : []);
+  const eff = s.effort ?? m?.default_effort ?? null;
+  const name = (v?.id ? v.name : null) || (vid ? prettyModel(vid) : modelName(s.cli));
+  return {variants, efforts, eff, name};
+}
+// 「Opus 5.5 高」：只写模型和档位，不写厂商、CLI 名
+function shortSpec(s) {
+  const {eff, name} = specInfo(s);
+  return eff ? `${name} ${effortCN(eff)}` : name;
+}
+function pill(s, key) {
+  const {eff, name} = specInfo(s);
+  const host = s.host && (hostOf(s.host)?.name ?? s.host);
+  return `<button class="mpill" data-pick="${key}">${host ? `<span class="mh">${esc(host)}</span>` : ''}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button>`;
+}
+// ---------- 权限模式（只有 Claude Code 和 Codex 有）、子任务一律用的模型 ----------
+const PERMS = [
+  ['auto', '自动', '安全的直接做，有风险的才问你'],
+  ['manual', '先问我', '改文件、跑命令前都先问'],
+  ['acceptEdits', '自动改文件', '改文件不问，跑命令还是先问', ['claude', 'agy']],
+  ['plan', '只出方案', '只看不改，先给方案'],
+  ['bypassPermissions', '全放开', '什么都不问，直接做（小心）'],
+];
+function permPill(id, cli) {
+  if (!['claude', 'codex', 'agy'].includes(cli)) return '';
+  const p = PERMS.find(x => x[0] === (S.perm[id] ?? (cli === 'agy' ? 'bypassPermissions' : 'auto')));
+  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}" data-tip="权限模式">${icon('shield')}${p[1]}</button>`;
+}
+function permMenu(btn) {
+  document.querySelector('.menu')?.remove();
+  const id = btn.dataset.perm, cur = S.perm[id] ?? (btn.dataset.cli === 'agy' ? 'bypassPermissions' : 'auto');
+  const m = Object.assign(document.createElement('div'), {className: 'menu permmenu'});
+  m.innerHTML = PERMS.filter(x => !x[3] || x[3].includes(btn.dataset.cli)).map(x => `<button data-perm-set="${x[0]}" data-perm-id="${id}" class="${x[0] === cur ? 'on' : ''}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')
+    + (id === 'new' ? '' : '<div class="mnote">正在跑的任务：下次接着跑时生效；现在就要换，在终端里按 Shift+Tab</div>');
+  const r = btn.getBoundingClientRect();
+  m.style.left = r.left + 'px'; m.style.bottom = (innerHeight - r.top + 6) + 'px';
+  document.body.append(m);
+}
+// 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
+function revPill(id) {
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">${icon('check')}交叉评审：关</button>`;
+  const s = S.revSpec[id];
+  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">${icon('check')}交叉评审：另一个模型</button>`;
+  const {eff, name} = specInfo(s);
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}" data-tip="交叉评审一律用这个">${icon('check')}交叉评审：${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-rev-reset="${id}" data-tip="改回默认：用和被审的不一样的模型">${icon('x')}</button></span>`;
+}
+function kidPill(id) {
+  const s = S.kidSpec[id];
+  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}" data-tip="派出去的人用什么模型">${icon('users')}子任务：跟主 agent</button>`;
+  const {eff, name} = specInfo(s);
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}" data-tip="派出去的人一律用这个">${icon('users')}子任务：${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-kid-reset="${id}" data-tip="改回跟主 agent">${icon('x')}</button></span>`;
+}
+async function loadTaskOpts(c) {
+  loadSlash(c.cli, c.cwd);
+  try {
+    const [perm, kid, rev] = await Promise.all([invoke('task_perm', {id: c.id}), c.parent ? null : invoke('get_kid_spec', {id: c.id}), c.parent ? null : invoke('get_review_spec', {id: c.id})]);
+    if (rev) S.revSpec[c.id] = {...rev, forced: true}; else if (!S.revSpec[c.id]?.forced) delete S.revSpec[c.id];
+    if (!c.parent) (S.revOff ??= {})[c.id] = await invoke('get_review_off', {id: c.id}).catch(() => false);
+    const rp = $('#rvpick'); if (rp) rp.innerHTML = revPill(c.id);
+    S.perm[c.id] = perm;
+    if (kid) S.kidSpec[c.id] = {...kid, forced: true}; else if (!S.kidSpec[c.id]?.forced) delete S.kidSpec[c.id];
+    const pp = $('#ppick'); if (pp) pp.innerHTML = permPill(c.id, c.cli);
+    const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(c.id);
+  } catch {}
+}
+
+// 任务自己的模型（左下角那个胶囊改的就是它）
+function taskSpec(c) {
+  return S.taskSpec[c.id] ??= {cli: c.cli || 'claude', model: c.model ?? null, effort: c.effort ?? null, host: c.host ?? null};
+}
+function specTarget(key) {
+  if (key === 'coord') return S.coord;
+  // 子任务一律用的模型：第一次点开从主 agent 的模型起步
+  if (key.startsWith('rev:')) { const id = key.slice(4), c = convOf(id); return S.revSpec[id] ??= {...reviewDefault(c?.cli ?? 'claude')}; }
+  if (key.startsWith('kid:')) { const id = key.slice(4), c = convOf(id); return S.kidSpec[id] ??= c ? {cli: c.cli, model: c.model ?? null, effort: c.effort ?? null, host: null} : {cli: 'claude', model: null, effort: null, host: null}; }
+  if (key === 'review') return S.review?.spec;
+  if (key.startsWith('task:')) return S.taskSpec[key.slice(5)];
+  if (key.startsWith('role:')) return S.editRole?.models[+key.slice(5)];
+}
+
+let pk = null;   // {key, anchor, view: 'effort' | 'models'}
+function openPick(key, anchor) {
+  if (pk?.key === key) return closePick();
+  if (key.startsWith('role:')) syncRoleForm();
+  pk = {key, anchor, view: 'effort'};
+  renderPick();
+}
+function closePick() { pk = null; $('#pick').hidden = true; }
+function renderPick() {
+  const el = $('#pick'), s = pk && specTarget(pk.key);
+  if (!s) return closePick();
+  el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
+    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}">不交叉评审</button><span>方案、代码交回后不再自动审</span></div>` : '');
+  el.hidden = false;
+  // 贴着胶囊放：下面放得下放下面，放不下放上面
+  const a = (pk.anchor.isConnected ? pk.anchor : $(`[data-pick="${pk.key}"]`) ?? pk.anchor).getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(a.left, innerWidth - w - 8)) + 'px';
+  el.style.top = (a.bottom + 8 + h < innerHeight ? a.bottom + 8 : Math.max(8, a.top - h - 8)) + 'px';
+}
+function pickEffort(s) {
+  const {efforts, eff, name} = specInfo(s);
+  const i = efforts.indexOf(eff), n = efforts.length;
+  const frac = n > 1 && i >= 0 ? i / (n - 1) : 0;
+  return `<div class="pk-head"><span></span>
+      <div class="pk-title"><b>${eff ? esc(effortCN(eff)) : '默认'}</b><button class="pk-model" data-pk-view="models">${esc(name)}${icon('right')}</button></div>
+      <button class="icon-btn" data-pk-reset data-tip="恢复默认">${icon('reset')}</button></div>
+    ${n > 1 ? `<div class="pk-slider ${i < 0 ? 'unset' : ''}" data-pk-slider style="--p:${frac}">
+        <i class="fill"></i>${efforts.map((e, j) => `<span class="dot ${j <= i ? 'on' : ''}" style="--x:${j / (n - 1)}"></span>`).join('')}<i class="knob"></i></div>`
+      : `<div class="pk-none">这个模型不分档位</div>`}`;
+}
+function pickModels(s) {
+  const machines = [['', '本机'], ...S.hosts.map(h => [h.id, h.name])];
+  const inTask = pk.key.startsWith('task:');
+  // 本机的主任务也能选别家：选了就走交接（开新任务接着做），不是当场换
+  const tc = inTask ? convOf(pk.key.slice(5)) : null, canSwitch = tc && !tc.parent && !tc.host;
+  const clis = inTask && !canSwitch ? [s.cli] : [...new Set(S.models.filter(m => usable(m) && (m.host ?? '') === (s.host ?? '')).map(cliOf))];
+  const cur = specInfo(s);
+  const rows = clis.map(cli => {
+    const vs = modelOf(cli, s.host)?.variants?.filter(v => v.id) ?? [];
+    const list = vs.length ? vs : [{id: '', name: '默认'}];
+    // 自己填过、不在列表里的型号也列出来
+    const custom = s.cli === cli && s.model && !findVariant(vs, s.model) ? [{id: s.model, name: prettyModel(s.model)}] : [];
+    return `<div class="pk-group">${esc(modelName(cli))}</div>` + [...list, ...custom].map(v => {
+      const on = s.cli === cli && ((s.model ?? '') === v.id || findVariant(vs, s.model)?.id === v.id || (!s.model && v.name === cur.name));
+      return `<button class="pk-row ${on ? 'on' : ''}" data-pk-model="${esc(cli)}|${esc(v.id)}">${esc(v.name || v.id)}${on ? icon('check') : ''}</button>`;
+    }).join('') + (pk.custom === cli
+      ? `<div class="pk-custom"><input id="pkcustom" data-cli="${esc(cli)}" placeholder="填完整型号，比如 claude-fable-5-2" autocomplete="off" spellcheck="false"></div>`
+      : `<button class="pk-row more" data-pk-custom="${esc(cli)}">其它型号…</button>`);
+  }).join('');
+  return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">选模型</b><span></span></div>
+    ${inTask ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
+    <div class="pk-list">${rows || '<div class="pk-none">这台机器上没有能用的模型</div>'}</div>`;
+}
+// 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
+function pickChanged() {
+  if (pk.key === 'coord') invoke('set_coordinator', {spec: S.coord}).catch(e => toast(String(e)));
+  // 交叉评审弹窗里选的模型：记成这个任务的评审模型，下次直接用
+  if (pk.key === 'review' && S.review?.main) {
+    const main = S.review.main, spec = {...S.review.spec, host: null};
+    S.revSpec[main] = {...spec, forced: true};
+    invoke('set_review_spec', {id: main, spec}).catch(e => toast(String(e)));
+    document.querySelectorAll('#rvpick').forEach(el => { el.innerHTML = revPill(main); });
+  }
+  if (pk.key.startsWith('rev:')) {
+    const id = pk.key.slice(4);
+    S.revSpec[id].forced = true;
+    const {forced, ...spec} = S.revSpec[id];
+    invoke('set_review_spec', {id, spec: {...spec, host: null}}).catch(e => toast(String(e)));
+    document.querySelectorAll('#rvpick').forEach(el => { el.innerHTML = revPill(id); });
+    return renderPick();
+  }
+  if (pk.key.startsWith('kid:')) {
+    const id = pk.key.slice(4);
+    S.kidSpec[id].forced = true;
+    const {forced, ...spec} = S.kidSpec[id];
+    invoke('set_kid_spec', {id, spec: {...spec, host: null}}).catch(e => toast(String(e)));
+    document.querySelectorAll('#kpick').forEach(el => { el.innerHTML = kidPill(id); });
+    return renderPick();
+  }
+  if (pk.key.startsWith('task:')) {
+    const s = specTarget(pk.key);
+    invoke('set_task_model', {id: pk.key.slice(5), model: s.model, effort: s.effort}).then(toast).catch(e => toast(String(e)));
+  }
+  document.querySelectorAll(`[data-pick="${pk.key}"]`).forEach(b => { b.outerHTML = pill(specTarget(pk.key), pk.key); });
+  renderPick();
+}
+function setEffortAt(x) {
+  const s = specTarget(pk.key), {efforts} = specInfo(s), r = $('#pick [data-pk-slider]').getBoundingClientRect();
+  const j = Math.round(Math.min(1, Math.max(0, (x - r.left) / r.width)) * (efforts.length - 1));
+  if (s.effort !== efforts[j]) { s.effort = efforts[j]; pickChanged(); }
+}
+// 自己填型号：一个词（字母、数字和 . _ : / - [ ]），回车生效
+document.addEventListener('keydown', e => {
+  if (e.target.id !== 'pkcustom' || e.key !== 'Enter' || composing(e)) return;
+  e.preventDefault();
+  const v = e.target.value.trim(), s = specTarget(pk.key);
+  if (!/^[A-Za-z0-9._:\/\[\]-]{1,80}$/.test(v)) return toast('型号只能是一个词，比如 claude-fable-5-2');
+  s.cli = e.target.dataset.cli; s.model = v; pk.custom = null; pk.view = 'effort';
+  if (s.effort && !specInfo(s).efforts.includes(s.effort)) s.effort = null;
+  pickChanged();
+});
+document.addEventListener('pointerdown', e => {
+  const sl = e.target.closest('#pick [data-pk-slider]'); if (!sl) return;
+  e.preventDefault(); setEffortAt(e.clientX);
+  const move = ev => setEffortAt(ev.clientX);
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-pick],[data-pk-view],[data-pk-reset],[data-pk-model],[data-pk-host],[data-pk-custom]');
+  if (!t) { if (pk && !e.target.closest('#pick')) closePick(); return; }
+  const d = t.dataset;
+  if (d.pick) { e.stopPropagation(); return openPick(d.pick, t); }
+  if (!pk) return;
+  const s = specTarget(pk.key);
+  if (d.pkView) { pk.view = d.pkView; return renderPick(); }
+  if (d.pkCustom) { pk.custom = d.pkCustom; renderPick(); return $('#pkcustom')?.focus(); }
+  if ('pkReset' in d) { s.effort = null; return pickChanged(); }
+  if ('pkHost' in d) {
+    s.host = d.pkHost || null;
+    if (!modelOf(s.cli, s.host)) s.cli = cliOf(S.models.find(m => usable(m) && (m.host ?? null) === s.host) ?? {id: 'claude'});
+    s.model = null; s.effort = null; return pickChanged();
+  }
+  if (d.pkModel) {
+    const [cli, id] = d.pkModel.split('|');
+    const tc = pk.key.startsWith('task:') ? convOf(pk.key.slice(5)) : null;
+    if (tc && cli !== tc.cli) {
+      // 换厂商：各家的对话接不上，只能交接，先问一句
+      const to = {cli, model: id || null, effort: null, host: null};
+      closePick();
+      return modal(`<h3>换成 ${esc(modelName(cli))} 接着做？</h3>
+        <p>各家的对话记录接不上，所以是<b>交接</b>：</p>
+        <ul class="swlist"><li>ADE 把最初的要求、最近的对话、派出去的人、代码现状写成交接说明</li>
+        <li>用 ${esc(modelName(cli))} 开一个新任务读交接、接着做（之前的细节它只知道交接里写的）</li>
+        <li>派出去的人转到新任务下；这个任务停下、归档，对话都还在，随时能回来看</li></ul>
+        <div class="actions"><button class="ghost" data-close-modal>先不换</button><button class="primary" data-switch-go="${tc.id}" data-switch-spec="${esc(JSON.stringify(to))}">换</button></div>`);
+    }
+    s.cli = cli; s.model = id || null;
+    const ok = specInfo(s).efforts;
+    if (s.effort && !ok.includes(s.effort)) s.effort = null;
+    pk.view = 'effort'; return pickChanged();
+  }
+}, true);
+
+// ---------- 用量：顶上一个小表，显示最紧张的那个账号；点开看各账号 ----------
+const maxUsed = () => Math.max(-1, ...(S.usage ?? []).flatMap(u => u.windows.map(w => w.used)));
+const level = p => p >= 85 ? 'hot' : p >= 60 ? 'warm' : '';
+// 顶上直接摆出各账号：标志 + 最紧的那个额度用了多少；点开看每个窗口和重置时间
+// 各家标志直接内嵌 SVG（页面的安全策略不让加载 data: 图片）；跟着字色的部分（Cursor、Kimi）随文字颜色
+const brand = cli => BRANDS[cli] ? BRANDS[cli].replace('<svg ', '<svg class="vlogo" ') : icon('cpu');
+function hudButton() {
+  const list = (S.usage ?? []).filter(u => u.windows.length);
+  if (!list.length) return `<button class="tool hud" data-pop="usage" data-tip="各账号用量">${icon('gauge')}</button>`;
+  return `<button class="tool hud" data-pop="usage">${list.map(u => {
+    const top = u.windows.reduce((a, w) => w.used > a.used ? w : a);
+    const tip = `${modelName(u.cli)}：${u.windows.map(w => `${w.label} ${Math.round(w.used)}%`).join('，')}`;
+    return `<span class="hu ${level(top.used)}" data-tip="${esc(tip)}">${brand(u.cli)}<span>${Math.round(top.used)}%</span></span>`;
+  }).join('')}</button>`;
+}
+function resetText(t) {
+  if (!t) return '';
+  const mins = Math.round((t - Date.now()) / 60000);
+  if (mins <= 0) return '已重置';
+  if (mins < 60) return `${mins} 分钟后重置`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)} 小时后重置`;
+  const d = new Date(t);
+  return `周${'日一二三四五六'[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 重置`;
+}
+// token 数：1.2M、345K
+const tok = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+const tokSum = t => t.input + t.output + t.cache_read + t.cache_write;
+// 用量弹窗顶上：在 ADE 里开的任务今天、全部用了多少 token，点进统计面板
+function adeTokensHtml() {
+  const a = S.stats; if (!a) return '';
+  return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>YOLO ADE 里用掉的 token</b><span class="sub">今天 ${tok(tokSum(a.total.today))}　近 7 天 ${tok(tokSum(a.total.week))}　全部 ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
+}
+// 用量统计面板：顶上切 今天 / 近 7 天 / 全部，下面所有数字跟着变
+const RANGES = [['today', '今天'], ['week', '近 7 天'], ['all', '全部']];
+function statsRange() { try { return localStorage.getItem('statsRange') || 'today'; } catch { return 'today'; } }
+const PARTS = [['input', '输入'], ['output', '输出'], ['cache_write', '写缓存'], ['cache_read', '读缓存']];
+function statsHtml() {
+  const a = S.stats, r = statsRange();
+  const seg = `<div class="seg">${RANGES.map(([k, l]) => `<button class="${r === k ? 'on' : ''}" data-stats-range="${k}">${l}</button>`).join('')}</div>`;
+  if (!a) return `<div class="pop-title">用量统计${seg}</div><div class="pop-body"><div class="empty">在算…</div></div>`;
+  const T = a.total[r], all = tokSum(T) || 1, pct = v => Math.round(v / all * 100);
+  const fresh = T.input + T.output + T.cache_write;
+  const kpis = `<div class="kpis4">
+    <div class="kpi main"><span class="kl">合计</span><b>${tok(tokSum(T))}</b><span class="ks">${a.top.filter(t => tokSum(t[r])).length} 个任务用过</span></div>
+    <div class="kpi"><span class="kl">新算的</span><b>${tok(fresh)}</b><span class="ks">输入 ${tok(T.input)} · 输出 ${tok(T.output)} · 写缓存 ${tok(T.cache_write)}</span></div>
+    <div class="kpi"><span class="kl">读缓存</span><b>${tok(T.cache_read)}</b><span class="ks">占 ${pct(T.cache_read)}%，便宜得多</span></div>
+    <div class="kpi"><span class="kl">输出</span><b>${tok(T.output)}</b><span class="ks">模型写出来的</span></div></div>`;
+  const mix = `<div class="mix">${PARTS.map(([k]) => `<i class="p-${k}" style="width:${pct(T[k])}%"></i>`).join('')}</div>
+    <div class="mixl">${PARTS.map(([k, l]) => `<span><i class="p-${k}"></i>${l} ${tok(T[k])}<em>${pct(T[k])}%</em></span>`).join('')}</div>`;
+  // 趋势：今天按小时，近 7 天 / 全部按天
+  const series = r === 'today' ? a.hours : a.days.slice(r === 'week' ? -7 : 0);
+  const max = Math.max(1, ...series.map(([, t]) => tokSum(t)));
+  const label = at => { const d = new Date(at); return r === 'today' ? `${d.getHours()} 点` : `${d.getMonth() + 1}-${d.getDate()}`; };
+  const every = r === 'today' ? 3 : r === 'week' ? 1 : 5;
+  const bars = series.map(([at, t], i) => {
+    const h = v => (v / max * 100).toFixed(1), f = t.input + t.output + t.cache_write;
+    return `<div class="bar" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}（新算的 ${tok(f)}，读缓存 ${tok(t.cache_read)}）`)}"><div class="stack"><i class="c" style="height:${h(t.cache_read)}%"></i><i class="f" style="height:${h(f)}%"></i></div><span>${i % every === 0 || i === series.length - 1 ? label(at) : ''}</span></div>`;
+  }).join('');
+  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? '今天每小时' : r === 'week' ? '最近 7 天' : '最近 30 天'}<span class="legend"><i class="f"></i>新算的<i class="c"></i>读缓存</span><span class="cmax">最高 ${tok(max)}</span></div><div class="chart">${bars}</div></div>`;
+  // 按工具、按项目：份额条
+  const share = (title, rows, name) => {
+    const list = rows.map(([k, v]) => [k, tokSum(v[r])]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]);
+    return `<div class="card"><div class="ctitle">${title}</div>${list.length ? list.map(([k, n]) => `<div class="share"><span class="sn">${name(k)}</span><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span><b>${tok(n)}</b><em>${pct(n)}%</em></div>`).join('') : '<div class="empty sm">没有</div>'}</div>`;
+  };
+  // 按项目在下面的「按项目、任务」里，这里只放按工具
+  // 这段时间没用、但近 7 天用过的工具也写出来，免得以为没统计
+  const idleTools = r === 'week' || r === 'all' ? [] : a.tools.filter(([, v]) => !tokSum(v[r]) && tokSum(v.week)).map(([k]) => modelName(k));
+  const grid = share('按工具', a.tools, k => `${brand(k)}${esc(modelName(k))}`).replace(/<\/div>$/, idleTools.length ? `<div class="sub snote">今天没用：${esc(idleTools.join('、'))}（看近 7 天有）</div></div>` : '</div>');
+  // 按模型：哪个模型花了多少（Claude 每条回复记着模型，Codex 每一轮记着）
+  const mrows = (a.models ?? []).map(([k, v]) => [k, v[r]]).filter(([, u]) => tokSum(u)).sort((x, y) => tokSum(y[1]) - tokSum(x[1]));
+  const byModel = `<div class="card"><div class="ctitle">按模型</div>
+    <div class="trow thead"><span>模型</span><span>输入</span><span>输出</span><span>读缓存</span><span>合计</span></div>
+    ${mrows.map(([k, u]) => { const n = tokSum(u); return `<div class="trow"><span class="tn"><span class="t mname">${brand(/^claude|^<|opus|sonnet|haiku|fable/i.test(k) ? 'claude' : /^gpt|^o\d|codex/i.test(k) ? 'codex' : '')}${esc(/^gpt/i.test(k) ? k.replace(/^gpt/i, 'GPT').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase()) : prettyModel(k))}</span><span class="sub">${esc(k)}</span></span>
+      <span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(n)}</b><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span></span></div>`; }).join('') || '<div class="empty sm">这段时间没有</div>'}</div>`;
+  // 按项目 → 任务：项目一行（合计），展开是它的任务；主任务的合计含它派出去的人，人缩进列在下面
+  const used = a.top.filter(t => tokSum(t[r]));
+  const add = (x, y) => ({input: x.input + y.input, output: x.output + y.output, cache_read: x.cache_read + y.cache_read, cache_write: (x.cache_write ?? 0) + (y.cache_write ?? 0)});
+  const zero = {input: 0, output: 0, cache_read: 0, cache_write: 0};
+  const groups = new Map();
+  for (const t of used) {
+    const g = groups.get(t.project) ?? {name: t.project, u: zero, mains: new Map()};
+    g.u = add(g.u, t[r]);
+    const mainId = t.parent && used.some(x => x.id === t.parent) ? t.parent : t.id;
+    const m = g.mains.get(mainId) ?? {main: null, kids: [], u: zero};
+    if (mainId === t.id) m.main = t; else m.kids.push(t);
+    m.u = add(m.u, t[r]);
+    g.mains.set(mainId, m); groups.set(t.project, g);
+  }
+  const gl = [...groups.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u));
+  const cells = (u, bar) => `<span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(tokSum(u))}</b>${bar ? `<span class="sbar"><i style="width:${(tokSum(u) / all * 100).toFixed(1)}%"></i></span>` : ''}</span>`;
+  const taskRow = (t, u, cls, extra = '') => `<button class="trow ${cls}" data-open="${t.id}"><span class="tn"><span class="t">${esc(t.title)}</span><span class="sub">${brand(t.cli)}${esc(modelName(t.cli))}${extra}</span></span>${cells(u)}</button>`;
+  const table = `<div class="card"><div class="ctitle">按项目、任务<span class="cmax">主任务的数含它派出去的人；点任务打开</span></div>
+    <div class="trow thead"><span>项目 / 任务</span><span>输入</span><span>输出</span><span>读缓存</span><span>合计</span></div>
+    ${gl.map((g, i) => `<details class="pgrp" data-key="p:${esc(g.name || '')}"${(S.statsOpen.get('p:' + (g.name || '')) ?? i < 3) ? ' open' : ''}><summary class="trow prow"><span class="tn"><span class="t">${icon('right')}${esc(g.name || '（没有项目）')}</span><span class="sub">${g.mains.size} 个任务${(() => { const n = [...g.mains.values()].reduce((a, m) => a + m.kids.length, 0); return n ? `，派出去 ${n} 人` : ''; })()}</span></span>${cells(g.u, true)}</summary>${
+      [...g.mains.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u)).map(m => {
+        const kids = m.kids.sort((x, y) => tokSum(y[r]) - tokSum(x[r])).map(k => taskRow(k, k[r], 'krow')).join('');
+        if (!m.main) return kids;
+        if (!m.kids.length) return taskRow(m.main, m.main[r], 'mainrow');
+        // 主任务带着它派出去的人：默认收起，点箭头或空白处展开；点任务名打开任务
+        return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　派出去 ${m.kids.length} 人，自己 ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
+      }).join('')}</details>`).join('') || '<div class="empty sm">这段时间没有任务用过</div>'}</div>`;
+  const note = `<div class="sub snote">只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。${a.missing ? `另有 ${a.missing} 个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。` : ''}</div>`;
+  return `<div class="pop-title">用量统计${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
+}
+function usagePop() {
+  const list = S.usage ?? [];
+  return `<div class="pop-title">用量</div><div class="pop-body">${adeTokensHtml()}${list.map(u => `<div class="urow"><div class="uh">${brand(u.cli)}<b>${esc(modelName(u.cli))}</b>${u.plan ? `<span class="tag">${esc(u.plan)}</span>` : ''}${u.at ? `<span class="sub">${esc(when(u.at))}的数据</span>` : ''}</div>
+      ${u.windows.map(w => `<div class="ubar ${level(w.used)}"><span class="l">${esc(w.label)}</span><span class="bar"><i style="width:${Math.min(100, w.used)}%"></i></span><span class="p">${Math.round(w.used)}%</span><span class="r">${esc(resetText(w.resets_at))}</span></div>`).join('')}
+      ${u.cli === 'codex' ? resetsHtml() : ''}${u.note ? `<div class="sub">${esc(u.note)}</div>` : ''}</div>`).join('') || '<div class="empty">还没有模型</div>'}</div>`;
+}
+// 用量表里各组展开 / 收起：记住，定时重画时不变
+S.statsOpen = new Map();
+document.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('details.pgrp,details.mgrp') && d.dataset.key) S.statsOpen.set(d.dataset.key, d.open); }, true);
+// 点的那一下就把新状态记下：抽屉里别的点击会重画，等浏览器自己切换时元素已经被换掉了，状态会丢（点了合不上）
+document.addEventListener('click', e => {
+  const sm = e.target.closest('details.pgrp > summary, details.mgrp > summary');
+  if (!sm || e.target.closest('[data-open]')) return;
+  const d = sm.parentElement; if (d.dataset.key) S.statsOpen.set(d.dataset.key, !d.open);
+}, true);
+// Codex 送的免费重置：有就列出来，点「重置」先确认再用
+function resetsHtml() {
+  const r = S.codexResets;
+  if (r === undefined) return '';
+  if (r?.error) return `<div class="sub">免费重置：读不到（${esc(r.error)}）</div>`;
+  const list = (r?.credits ?? []).filter(c => c.status === 'available');
+  if (!list.length) return `<div class="sub">免费重置：没有</div>`;
+  return list.map(c => `<div class="ureset">${icon('reset')}<span>免费重置 · ${esc(c.title || 'Full reset')}${c.expiresAt ? `<em>${esc(new Date(c.expiresAt * 1000).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'}))} 前有效</em>` : ''}</span><button class="primary sm" data-codex-reset="${esc(c.id)}">重置</button></div>`).join('');
+}
+async function loadCodexResets(force) {
+  if (!(S.usage ?? []).some(u => u.cli === 'codex')) return;
+  try { S.codexResets = await invoke('codex_resets', {force: !!force}); } catch (e) { S.codexResets = {error: String(e)}; }
+  if (S.pop?.kind === 'usage') renderPop();
+}
+function askCodexReset(id) {
+  const w = (S.usage ?? []).find(u => u.cli === 'codex')?.windows?.[0];
+  closePop();
+  modal(`<h3>用掉这次免费重置？</h3><div class="meta" style="margin-top:8px">Codex 的周额度会清零重来${w ? `（现在用了 ${Math.round(w.used)}%，原本 ${esc(resetText(w.resets_at))}）` : ''}。这次机会只有一次，用了就没了。</div>
+    <div class="foot"><button class="ghost" data-close-modal>先不用</button><button class="primary" data-codex-reset-ok="${esc(id)}">重置</button></div>`);
+}
+async function useCodexReset(id) {
+  const b = $('[data-codex-reset-ok]'); if (b) { b.disabled = true; b.textContent = '在重置…'; }
+  try {
+    const out = await invoke('codex_reset_use', {creditId: id});
+    closeModal();
+    toast({reset: 'Codex 周额度已重置', nothingToReset: '现在没用掉额度，不用重置（次数没扣）', noCredit: '这次重置已经没了', alreadyRedeemed: '这次重置之前已经用过了'}[out] ?? `结果：${out}`);
+  } catch (e) { closeModal(); toast('重置没成功：' + e); }
+  S.codexResets = undefined; await refreshUsage(); loadCodexResets(true);
+}
+async function refreshUsage() {
+  if (document.hidden) return;
+  S.usage = await invoke('usage').catch(() => S.usage);
+  S.stats = await invoke('ade_stats', {tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => S.stats);
+  renderSettings();
+  if (S.pop?.kind === 'stats') renderPop();
+  renderTabs(); if (S.pop?.kind === 'usage') renderPop();
+}
+
+// ---------- 新任务：输入框 + 左下角选模型（记住上次选的，存在 S.coord） ----------
+function refreshPick() { const b = $('#mpick'); if (b) b.innerHTML = pill(S.coord ?? {cli: 'claude'}, 'coord'); }
+
+
+function composePage() {
+  const p = projectOf(S.project);
+  if (p && !p.host && !S.git[p.path]) loadGit(p.path);
+  return `<div class="compose-page"><h3>${S.sel === 'new' ? '新任务' : esc(p?.name ?? '新任务')}</h3>
+    <div class="grow"></div>
+    <div class="hints">${['看一下这个项目的结构，讲给我听', '排查一个问题：', '整理一下最近的改动，写个说明'].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+    <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="想让它做什么？（回车开始，Shift+回车换行）"></textarea>
+      <div class="bar"><span id="mpick">${pill(S.coord ?? {cli: 'claude'}, 'coord')}</span><span id="ppick">${permPill('new', (S.coord ?? {cli: 'claude'}).cli)}</span><span style="flex:1"></span>
+        <button class="sendbtn" data-start="prompt" data-tip="开始" data-tip-sub="回车">${icon('up')}</button></div></div>
+</div>`;
+}
+
+
+// 有从没真试过的模型（老版本导入的），打开时自动试一遍，只这一次；一台一台来
+let checkedOnce = false;
+async function checkUntested() {
+  if (checkedOnce) return;
+  checkedOnce = true;
+  const machines = [...new Set(S.models.filter(m => m.kind !== 'none' && m.works == null).map(m => m.host ?? ''))];
+  for (const h of machines) if (!h || hostOf(h)) await importModels(h, true);
+}
+
+async function importModels(host, quiet) {
+  S.importing = host; renderPop();
+  try {
+    S.models = await invoke('import_models', {host: host || null});
+    const here = S.models.filter(m => (m.host ?? '') === (host || '') && m.kind !== 'none');
+    const bad = here.filter(m => !usable(m)).length;
+    toast(`${quiet ? `自动试了一遍${host ? hostOf(host)?.name ?? '' : '本机'}的模型` : '试完了'}：${here.length - bad} 个能用${bad ? `，${bad} 个用不了已隐藏` : ''}`);
+  } catch (e) { toast('检测失败：' + e); }
+  S.importing = false; S.trying = new Set(); renderPop(); renderSettings();
+  // 新任务页只换模型那一行，正在打的字不丢
+  refreshPick();
+}
+
+// 连不上时按原因给出下一步；需要输密码、确认指纹的，一键在系统终端里打开
+function hostErrorBox({kind, raw}) {
+  const d = S.hostDraft;
+  const tips = {
+    AUTH: ['这台机器还没给你开免密登录', `点「在终端里配置」，会打开系统终端运行 <code>ssh-copy-id -p ${esc(d.port)} ${esc(d.target)}</code>，输一次那台机器的登录密码就行。弄好了回来点「再试一次」。`, '在终端里配置'],
+    HOSTKEY: ['第一次连这台机器，要先确认它的指纹', '点「在终端里确认」，看到 “Are you sure you want to continue connecting” 时输入 yes 回车。弄好了回来点「再试一次」。', '在终端里确认'],
+    HOSTKEY_CHANGED: ['这台机器的指纹变了', '可能重装过系统或换了机器。确认是你自己的机器后，点下面按钮清掉旧记录、重新确认一次。', '在终端里处理'],
+    NET: ['连不到这个地址', '看看：地址写对了没有；那台机器开着没有；Tailscale 这类组网工具连上没有；那台机器的「系统设置 → 通用 → 共享 → 远程登录」打开没有。'],
+    FORMAT: ['地址格式不对', '写成 用户名@IP，比如 me@192.168.1.20。'],
+    SHELL: ['连上了，但那台机器的环境不对', '那台机器的登录 shell 得是 zsh（macOS 默认就是）。'],
+  }[kind] ?? ['连接失败', '看下面 ssh 报的原始错误。'];
+  return `<div class="herr"><b>${tips[0]}</b><p>${tips[1]}</p>${tips[2] ? `<button class="ghost sm" data-fix-host="${kind}">${tips[2]}</button>` : ''}
+    <div class="raw">${esc(raw)}</div></div>`;
+}
+
+async function addHost() {
+  syncHostDraft();
+  const {name, target} = S.hostDraft, port = parseInt(S.hostDraft.port, 10) || 22;
+  if (!target) { $('#htarget').focus(); return toast('填一下 用户名@IP'); }
+  S.importing = 'new'; S.hostError = null; renderPop();
+  try {
+    S.models = await invoke('add_host', {name, target, port});
+    S.hosts = await invoke('hosts');
+    S.addingHost = false; S.hostDraft = {name: '', target: '', port: '22'};
+    toast('连上了，那台机器上的模型也查好了');
+    refreshProjectForm(); renderRail();
+  } catch (e) {
+    const [kind, ...rest] = String(e).split('|');
+    S.hostError = rest.length ? {kind, raw: rest.join('|')} : {kind: 'OTHER', raw: String(e)};
+  }
+  S.importing = false; S.trying = new Set(); renderPop(); renderSettings();
+}
+
+function syncHostDraft() {
+  if (!$('#htarget')) return;
+  S.hostDraft = {name: $('#hname').value.trim(), target: $('#htarget').value.trim(), port: $('#hport').value.trim() || '22'};
+}
+
+async function fixHost(kind) {
+  syncHostDraft();
+  try {
+    await invoke('fix_host_in_terminal', {kind, target: S.hostDraft.target, port: parseInt(S.hostDraft.port, 10) || 22});
+    toast('终端已经打开了，弄好了回来点「再试一次」');
+  } catch (e) { toast(String(e)); }
+}
+
+function removeHost(id) {
+  const h = hostOf(id);
+  closePop();
+  modal(`<h3>移除「${esc(h?.name)}」？</h3><div class="meta" style="margin-top:8px">只是 ADE 不再连它，那台机器上的东西都不动。以后想用，再加回来就行。</div>
+    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" style="background:var(--red)" data-remove-host-ok="${esc(id)}">移除</button></div>`);
+}
+
+async function removeHostNow(id) {
+  closeModal();
+  await invoke('remove_host', {id});
+  S.hosts = await invoke('hosts'); S.models = await invoke('local_models');
+  renderSettings(); renderRail(); refreshProjectForm();
+}
+
+// ---------- 角色编辑 ----------
+const ALL_CLIS = ['claude', 'codex', 'agy', 'gemini', 'kimi', 'cursor-agent'];
+function roleForm(r) {
+  return `<div class="pop-title">${r.isNew ? '新建角色' : `编辑「${esc(r.old)}」`}</div><div class="pop-body rform">
+    <label>名字<input id="rname" value="${esc(r.name)}" placeholder="比如：数据分析"></label>
+    <label>一句话职责<input id="rduty" value="${esc(r.duty)}" placeholder="比如：拉数、出报表、找异常"></label>
+    <div class="lbl">用哪些模型<span class="sub">　从上往下用，第一个用不了就换下一个</span></div>
+    <div class="morder">${r.models.map((m, i) => `<div class="mo"><span class="n">${i + 1}</span>${pill(m, 'role:' + i)}<span class="mo-cli">${specInfo(m).name === modelName(m.cli) ? '' : esc(modelName(m.cli))}</span>
+        <span class="ops"><button data-mo-up="${i}" ${i ? '' : 'disabled'} data-tip="上移">↑</button><button data-mo-down="${i}" ${i < r.models.length - 1 ? '' : 'disabled'} data-tip="下移">↓</button><button data-mo-del="${i}" data-tip="去掉">✕</button></span></div>`).join('') || '<div class="sub">没选：跟这个任务的主 agent 用一样的模型（工具、型号、档位都一样）</div>'}
+      <button class="ghost sm moadd" data-mo-add>${icon('plus')}再加一个</button></div>
+    <label>详细说明<textarea id="rprompt" rows="4" placeholder="开任务时会加在你的问题前面，比如：先看 README 和 docs/，改代码前先讲方案">${esc(r.prompt)}</textarea></label>
+    <div class="foot">${r.isNew ? '' : r.builtin ? (r.file || r.custom ? '<button class="link danger" data-role-del>恢复默认</button>' : '') : '<button class="link danger" data-role-del>删除角色</button>'}
+      <span style="flex:1"></span><button class="ghost" data-role-cancel>取消</button><button class="primary" data-role-save>保存</button></div></div>`;
+}
+function syncRoleForm() {
+  const r = S.editRole; if (!r || !$('#rname')) return;
+  r.name = $('#rname').value; r.duty = $('#rduty').value; r.prompt = $('#rprompt').value;
+}
+async function saveRole() {
+  syncRoleForm();
+  const r = S.editRole;
+  if (!r.name.trim()) { $('#rname').focus(); return toast('给角色起个名字'); }
+  try {
+    await invoke('save_role', {old: r.isNew ? null : r.old, name: r.name, duty: r.duty, prompt: r.prompt, models: r.models});
+    S.editRole = null; await reloadCatalog(); toast('已保存');
+  } catch (e) { toast('保存失败：' + e); }
+}
+async function deleteRole() {
+  const r = S.editRole;
+  await invoke('delete_role', {name: r.old});
+  S.editRole = null; await reloadCatalog(); toast(r.builtin ? '已恢复默认' : '已删除');
+}
+async function reloadCatalog() {
+  S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); renderSettings();
+}
+// 按角色的模型顺序，挑这个项目那台机器上第一个装了且通的
+
+// ---------- 交接动作 ----------
+// 交出去、收回来要写交接文档、核对改动，交给任务里的 Claude（它装了 mini-handoff）；暂停、看日志 ADE 直接跑 handoff.sh
+async function tellClaude(c, text) {
+  if (c.terminal) {
+    await invoke('pty_write', {id: c.id, data: text});
+    setTimeout(() => invoke('pty_write', {id: c.id, data: '\r'}), 200);
+  } else {
+    await invoke('resume_conversation', {id: c.id, cwd: c.cwd, prompt: text});
+    ensureTerm(c.id);
+  }
+  lastOverview = ''; lastDetail = ''; $('#body').dataset.key = '';
+  await refreshOverview(); refreshDetail();
+}
+
+async function handoffAction(action, hostId) {
+  const c = S.detail?.conversation, p = projectOf(c?.project), h = hostOf(hostId);
+  if (!c || !h) return;
+  const env = `（运行 handoff.sh 时加环境变量 HANDOFF_MINI=${h.target}）`;
+  closePop();
+  try {
+    if (action === 'send') {
+      await tellClaude(c, `用 mini-handoff 把这个任务交给 ${h.name}${env}：按 SKILL 的模板写好 .handoff/HANDOFF.md，再 handoff.sh send，最后告诉我提交号和那边开始了没有。`);
+      toast(`已经让 Claude 去交接给 ${h.name} 了`);
+      setTimeout(() => pollHandoff(p.path, true), 20000);
+    } else if (action === 'take' || action === 'take-wait') {
+      await tellClaude(c, `用 mini-handoff 把 ${h.name} 上的活收回本机${env}${action === 'take-wait' ? '，等它跑完当前这轮再收（take -w）' : ''}：按 SKILL 的「收回来」核实它做的改动，然后跟我汇报做了什么、有没有卡住、接下来本机做什么。`);
+      toast('已经让 Claude 去收回了');
+    } else if (action === 'stop') {
+      toast(`正在暂停 ${h.name}…`);
+      const out = await invoke('handoff', {project: p.path, host: hostId, action: 'stop'});
+      toast(out.includes('已停') ? `${h.name} 已暂停` : '暂停了'); pollHandoff(p.path, true);
+    } else if (action === 'log') {
+      const out = await invoke('handoff', {project: p.path, host: hostId, action: 'log'});
+      modal(`<h3>${esc(h.name)} 的交接日志</h3><pre class="hlog">${esc(out.trim() || '还没有日志')}</pre><div class="foot"><button class="primary" data-close-modal>关闭</button></div>`);
+    }
+  } catch (e) { toast(String(e)); }
+}
+
+// 读那台机器上这个仓库的交接状态（handoff.sh status 的输出）
+function parseHandoff(out, host) {
+  const lines = out.trim().split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length || lines[0].includes('没有') || /错误|error/i.test(lines[0])) return {host, show: false};
+  const front = k => lines.find(l => l.startsWith(k + ':'))?.slice(k.length + 1).trim();
+  const running = lines[0] === '运行中';
+  const branch = lines.find(l => l.startsWith('--- 分支'))?.replace(/^--- 分支:\s*/, '分支 ');
+  const last = lines.slice(1).filter(l => !l.startsWith('---') && !/^(owner|status|branch|updated):/.test(l) && !/^(tail|zsh|fatal|bash|cd):/.test(l)).pop();
+  const owner = front('owner');
+  return {host, running, branch, last, status: front('status'), show: running || (owner && owner !== 'local')};
+}
+
+const handoffPolled = {};
+async function pollHandoff(project, force) {
+  const g = S.git[project];
+  if (!g?.repo || !g.remote || !g.handoff || !S.hosts.length) return;
+  if (!force && Date.now() - (handoffPolled[project] || 0) < 30000) return;
+  handoffPolled[project] = Date.now();
+  for (const h of S.hosts) {
+    const out = await invoke('handoff', {project, host: h.id, action: 'status'}).catch(() => '');
+    const st = parseHandoff(out, h.id);
+    if (st.show || S.handoff[project]?.host === h.id) S.handoff[project] = st;
+    if (st.show) break;
+  }
+  if (S.detail && projectOf(S.detail.conversation.project)?.path === project) { $('#head') && ($('#head').innerHTML = headHtml(S.detail)); }
+}
+
+async function loadGit(project) {
+  if (!project || S.git[project] || S.overview?.projects.some(p => p.path === project && p.host)) return;
+  S.git[project] = await invoke('git_info', {project}).catch(() => ({repo: false, remote: false, handoff: false}));
+  pollHandoff(project, true);
+}
+
+const expandHome = d => d.startsWith('~/') && S.home ? S.home + d.slice(1) : d;
+
+async function pickDirInto(list, rerender) {
+  const paths = await invoke('pick_folders').catch(e => { toast(String(e)); return []; });
+  for (const p of paths) if (!list.includes(p)) list.push(p);
+  rerender();
+}
+
+// ---------- 底部终端：每个项目一个普通 shell，⌘J 开关 ----------
+let drawerId = null;
+function drawerHeight(h) {
+  if (h) { document.documentElement.style.setProperty('--drawer', h + 'px'); try { localStorage.setItem('drawer-h', h); } catch {} }
+}
+// 开着在 ADE 里跑的任务时，抽屉里是它的终端（模型本身的界面）；否则是项目的 shell
+function drawerTask() {
+  const c = S.sel && S.detail?.conversation;
+  return c && c.id === S.sel && c.terminal ? c : null;
+}
+async function toggleDrawer(show = $('#drawer').hidden) {
+  const dr = $('#drawer');
+  if (!show) { dr.hidden = true; renderTabs(); return; }
+  const p = projectOf(S.project);
+  if (!p) { dr.hidden = true; return toast('先建一个项目'); }
+  if (p.host && !drawerTask()) { dr.hidden = true; return toast('远程项目暂时开不了终端'); }
+  dr.hidden = false; renderTabs();
+  await mountDrawer(p);
+}
+async function mountDrawer(p, fresh) {
+  const c = drawerTask();
+  try {
+    if (fresh && !c) { terms.delete(`shell:${p.path}`); }
+    const id = c ? c.id : await invoke('open_shell', {project: p.path});
+    $('#dtitle').textContent = c ? `终端 · ${c.title}` : `终端 · ${p.name}`;
+    $('#dsub').textContent = c ? `就是 ${modelName(c.cli || 'claude')} 自己的窗口，在这里打字和在终端里用它一样` : p.path_display;
+    $('[data-drawer-new]').hidden = !!c;
+    if (drawerId !== id || fresh) { $('#dhost').innerHTML = ''; drawerId = id; }
+    mountTerm(id, $('#dhost'));
+  } catch (e) { toast('打不开终端：' + e); }
+}
+// 换项目、换任务时，开着的抽屉跟着换
+function followDrawer() {
+  const p = projectOf(S.project), c = drawerTask();
+  if ($('#drawer').hidden || !p) return;
+  const want = c ? c.id : p.host ? null : `shell:${p.path}`;
+  if (!want) { $('#drawer').hidden = true; return; }
+  if (drawerId !== want) mountDrawer(p);
+}
+// 拖上边沿调高度
+document.addEventListener('mousedown', e => {
+  if (!e.target.classList.contains('dgrip')) return;
+  e.preventDefault();
+  const startY = e.clientY, startH = $('#drawer').offsetHeight;
+  const move = ev => drawerHeight(Math.max(120, Math.min(innerHeight - 160, startH + startY - ev.clientY)));
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
+
+
+// 新建项目：只要名字；代码目录可以一次选好几个，第一个是主目录，其余是关联目录；不选就放在 ~/.yolo/ade/<名字>
+let pickedHost = null, pickedDirs = [];
+function projectForm(inModal) {
+  return `<div class="pform">
+    <label class="fl"><span>项目名</span><input id="pname" placeholder="比如：风控看板、新的小游戏" maxlength="40" autocomplete="off"></label>
+    <div class="fl"><span>代码在哪<em>（可选）</em></span><div id="pdirs">${dirList(pickedDirs, 'pd')}</div>
+      <p class="hint" id="phint"></p></div>
+    <div class="foot">${inModal ? '<button class="ghost" data-close-modal>取消</button>' : ''}<button class="primary" data-create>创建项目</button></div></div>`;
+}
+// 目录列表（新建项目和「关联目录」弹窗共用），kind 区分是哪张表；新建项目时第一个是主目录
+function dirList(dirs, kind) {
+  const main = kind === 'pd';
+  return `<div class="dlist">${dirs.map((d, i) => `<div class="drow">${icon('folder')}<code>${esc(d)}</code>${main && dirs.length > 1 ? (i === 0 ? '<span class="dmain">主目录</span>' : `<button class="link" data-pd-main="${i}">设为主目录</button>`) : ''}<button class="link danger" data-${kind}-del="${i}">去掉</button></div>`).join('')}
+    <button class="ghost sm" data-${kind}-add data-tip="按住 ⌘ 可以一次选好几个">${icon('folder')}${dirs.length ? '再选' : '选文件夹'}</button></div>`;
+}
+
+function updateWhere() {
+  const hint = $('#phint'); if (!hint) return;
+  $('#pdirs').innerHTML = dirList(pickedDirs, 'pd');
+  const name = $('#pname')?.value.trim() || '项目名';
+  const clash = pickedDirs[0] ? dirClash(pickedDirs[0]) : {};
+  hint.textContent = !pickedDirs.length ? `不选就在 ${S.root}/${name} 新建一个。前端、后端分开放的，一次把几个文件夹都选上（按住 ⌘），任务里都能改。`
+    : clash.same ? `项目「${clash.same.name}」也用这个文件夹。可以再建一个，两个项目的任务各管各的，改的是同一份代码。`
+    : clash.inside ? `这个文件夹在项目「${clash.inside.name}」里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`
+    : clash.contains ? `项目「${clash.contains.name}」在这个文件夹里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`
+    : pickedDirs.length > 1 ? '任务在主目录里开，其他几个目录也都能改。ADE 只显示你在这里新开的任务，以前的会话不会混进来。'
+    : 'ADE 只显示你在这里新开的任务，以前的会话不会混进来。';
+}
+
+// 选的文件夹和已有项目的关系：同一个（不让建）、在某个项目里面、包含某个项目
+function dirClash(dir) {
+  const d = dir.replace(/\/+$/, ''), ps = (S.overview?.projects || []).filter(p => !p.host);
+  return {
+    same: ps.find(p => p.path === d),
+    inside: ps.find(p => d.startsWith(p.path + '/')),
+    contains: ps.find(p => p.path.startsWith(d + '/')),
+  };
+}
+function mountProjectForm() { pickedHost = null; pickedDirs = []; updateWhere(); $('#pname')?.focus(); }
+// 机器列表变了：重画表单，已经填的名字留着
+function refreshProjectForm() {
+  const name = $('#pname')?.value;
+  if (name === undefined) return;
+  if ($('#modal').hidden) { $('#body').dataset.key = ''; renderBody(); } else { modal(`<h3>新建项目</h3>${projectForm(true)}`); }
+  $('#pname').value = name; updateWhere();
+}
+
+async function createProject() {
+  const name = $('#pname').value.trim();
+  if (!name && !pickedDirs.length) { $('#pname').focus(); return toast('先给项目起个名字'); }
+  try {
+    const btn = $('[data-create]'); btn.disabled = true; btn.textContent = '创建中…';
+    const id = await invoke('create_project', {name, dir: pickedDirs[0] ?? null, host: null, dirs: pickedDirs.slice(1)});
+    pickedHost = null; pickedDirs = []; closeModal();
+    S.project = id; lastOverview = '';
+    await refreshOverview();
+    S.sel = null; renderTabs(); $('#body').dataset.key = ''; renderBody();
+  } catch (e) {
+    toast('创建失败：' + e);
+    const btn = $('[data-create]'); if (btn) { btn.disabled = false; btn.textContent = '创建项目'; }
+  }
+}
+
+function welcome() {
+  return `<div class="welcome"><h3>先建个项目</h3>
+    <p class="lead">起个名字就行，目录可以不选。建好之后说说要做什么，ADE 会叫模型来做。</p>${projectForm(false)}</div>`;
+}
+
+// ---------- 内置终端 ----------
+const terms = new Map(); // 任务 id → {term, fit, el, queue, opened}
+
+function termTheme() {
+  const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  return {
+    background: v('--bg'), foreground: v('--ink'), cursor: v('--blue'), cursorAccent: v('--bg'), selectionBackground: dark ? '#2a3a6a' : '#c9d6ff',
+    ...(dark ? {} : {black: '#1f2329', brightBlack: '#8f959e', white: '#8f959e', brightWhite: '#646a73', yellow: '#b26a00', brightYellow: '#9a6700'}),
+  };
+}
+
+function ensureTerm(id) {
+  let t = terms.get(id);
+  if (t) return t;
+  const term = new Terminal({fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "PingFang SC", monospace', fontSize: 13, lineHeight: 1.2, cursorBlink: true, scrollback: 5000, theme: termTheme()});
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  const el = Object.assign(document.createElement('div'), {className: 'termbox'});
+  t = {term, fit, el, queue: [], opened: false};
+  terms.set(id, t);
+  term.onData(data => invoke('pty_write', {id, data}).catch(() => {}));
+  term.onResize(({cols, rows}) => invoke('pty_resize', {id, cols, rows}).catch(() => {}));
+  // 先重放已有输出，再接后面的事件：按 seq 去重，不重不漏
+  invoke('pty_snapshot', {id}).then(snap => {
+    const seq = snap ? snap[1] : 0;
+    if (snap) term.write(snap[0]);
+    t.queue.filter(p => p.seq > seq).forEach(p => term.write(p.data));
+    t.queue = null;
+  });
+  let pending = false;
+  new ResizeObserver(() => {
+    if (pending || !t.el.isConnected) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; try { t.fit.fit(); } catch {} });
+  }).observe(el);
+  return t;
+}
+
+// 不支持带着问题启动的模型：等它的界面安静 1.5 秒（最多 20 秒），再把问题输进去
+function typeWhenReady(id, t, prompt) {
+  let last = Date.now();
+  const sub = t.term.onWriteParsed(() => { last = Date.now(); });
+  const started = Date.now();
+  const timer = setInterval(() => {
+    if (Date.now() - last < 1500 && Date.now() - started < 20000) return;
+    clearInterval(timer); sub.dispose();
+    invoke('pty_write', {id, data: prompt}).then(() => setTimeout(() => invoke('pty_write', {id, data: '\r'}), 150));
+  }, 300);
+}
+
+function mountTerm(id, host) {
+  const t = ensureTerm(id);
+  host.append(t.el);
+  if (!t.opened) { t.term.open(t.el); t.opened = true; }
+  requestAnimationFrame(() => { try { t.fit.fit(); } catch {} t.term.focus(); });
+}
+
+T.event.listen('pty-output', ({payload: p}) => {
+  const t = terms.get(p.id);
+  if (!t) return;
+  if (t.queue) t.queue.push(p); else t.term.write(p.data);
+});
+// 检测时每试完一个模型推一次：换上这台机器的最新列表，还在试的打转
+// 后台的事（比如 CLI 自动升级了）告诉一声
+T.event.listen('notice', ({payload}) => toast(String(payload)));
+T.event.listen('models-progress', ({payload: p}) => {
+  const host = p.host ?? '';
+  S.models = S.models.filter(m => (m.host ?? '') !== host).concat(p.models);
+  S.trying = new Set(p.trying);
+  renderPop(); renderSettings();
+  refreshPick();
+});
+
+T.event.listen('pty-exit', ({payload: p}) => {
+  if (p.id.startsWith('shell:')) { terms.get(p.id)?.term.write('\r\n\x1b[90m—— shell 已退出，点右上角 ↻ 重开 ——\x1b[0m\r\n'); return; }
+  terms.get(p.id)?.term.write('\r\n\x1b[90m—— 已退出 ——\x1b[0m\r\n');
+  lastOverview = ''; refreshOverview(); refreshDetail();
+});
+
+// ---------- 交互 ----------
+function open(id) {
+  const tab = tabOf(id);
+  S.tabs = S.tabs.filter(x => tabOf(x) === x || x === tab);   // 以前单开的子任务标签页收掉
+  if (!S.tabs.includes(tab)) S.tabs.push(tab);
+  if (S.tabs.length > 8) S.tabs.splice(S.tabs.findIndex(x => x !== tab), 1);
+  S.sel = id; lastDetail = '';
+  renderItems(); renderTabs(); refreshDetail();
+}
+
+// 新任务：没开着任务时右边本来就是输入框，聚焦它；开着任务时开一个「新任务」标签
+function newTask() {
+  if (!S.sel && $('#prompt')) return $('#prompt').focus();
+  open('new');
+}
+
+async function start(prompt) {
+  if (!S.project) return;
+  prompt = withAtts(prompt);
+  try {
+    const p = projectOf(S.project), d = S.coord, h = d && !p?.host && hostOf(d.host);
+    let remote = null;
+    if (h) remote = await prepareRemote(p, h);
+    if (h && !remote) return;
+    const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? ((d?.cli ?? S.coord?.cli) === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
+    const {id, typed} = await invoke('start_conversation', {req});
+    closePop();
+    const t = ensureTerm(id);
+    if (typed) typeWhenReady(id, t, prompt);
+    S.tabs = S.tabs.filter(x => x !== 'new');
+    lastOverview = '';
+    await refreshOverview();
+    open(id);
+  } catch (e) { toast('启动失败：' + e); }
+}
+
+// 远程跑之前：在那台机器上把仓库 clone / 更新到同一个分支。返回准备结果；准备不了返回 null
+async function prepareRemote(p, h) {
+  const btn = $('[data-start="prompt"]'), label = btn?.textContent;
+  document.querySelectorAll('[data-start]').forEach(b => b.disabled = true);
+  if (btn) btn.textContent = `正在准备 ${h.name} 上的代码…`;
+  try {
+    const r = await invoke('prepare_remote', {project: p.id, host: h.id});
+    const repo = r.dir.split('/handoff/')[1]?.split('/')[0] ?? '';
+    const stop = {busy: `${h.name} 上这个仓库正在交接跑，先「收回本机」或「暂停」再开`, clone: `${h.name} 拉不下这个仓库，看看那台机器有没有这个 git 地址的权限`}[r.state];
+    if (stop) { toast(stop); return null; }
+    const notes = [
+      {dirty: `${h.name} 的 ~/handoff/${repo} 里有没提交的改动，没切分支，接着用那边现在的代码（${r.head}）`,
+       nobranch: `${r.branch} 分支还没推到 origin，${h.name} 上用的是 ${r.head}`,
+       diverged: `${h.name} 上的 ${r.branch} 和 origin 分叉了，没动它，用的是那边现在的代码（${r.head}）`}[r.state],
+      (r.local_dirty || r.local_ahead) && `本机还有 ${[r.local_dirty && `${r.local_dirty} 个文件没提交`, r.local_ahead && `${r.local_ahead} 个提交没推送`].filter(Boolean).join('、')}，${h.name} 上看不到`,
+    ].filter(Boolean);
+    if (notes.length) toast(notes.join('；'));
+    return r;
+  } catch (e) { toast('准备不了：' + e); return null; }
+  finally { document.querySelectorAll('[data-start]').forEach(b => b.disabled = false); if (btn) btn.textContent = label; }
+}
+
+// 内容没变就不碰 DOM（避免闪、避免打断正在点的东西）
+let stick = true;
+// 任务页的对话区是「倒着排」的（flex-direction: column-reverse）：滚动起点就是最底下，新内容来了浏览器自己贴底，
+// 不靠脚本追（WebView 里尺寸变化通知会晚一拍，脚本追底会跳）。这里的「离底多远」两种排法都算对
+const gapOf = b => b.classList.contains('chat') ? Math.abs(Math.min(0, b.scrollTop)) : b.scrollHeight - b.scrollTop - b.clientHeight;
+const toBottom = b => { b.scrollTop = b.classList.contains('chat') ? 0 : b.scrollHeight; };
+function follow() { const b = $('#body'); if (stick && b) toBottom(b); }
+// 往上翻着看的时候来了新内容：输入框上面出一个「有新内容」，点了回到底部、接着贴底
+function showNewBtn() {
+  const b = $('#body'), rb = $('#resume .rbox'); if (!b || !rb) return;
+  const away = gapOf(b) > 120;
+  let n = $('#newbtn');
+  if (!away) { n?.remove(); return; }
+  if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}回到最新</button>`); n = $('#newbtn'); n.onclick = () => { stick = true; toBottom(b); n.remove(); }; }
+}
+{
+  const b = $('#body');
+  // 只有人自己滚（滚轮、触控板、按键、拖滚动条）才改「贴底」；页面重画时内容一缩一涨引起的滚动不算，不然新内容来了不往下跟
+  let touched = 0, holding = false;
+  const mark = () => { touched = Date.now(); };
+  ['wheel', 'touchmove', 'keydown'].forEach(ev => b.addEventListener(ev, mark, {passive: true}));
+  b.addEventListener('pointerdown', () => { holding = true; mark(); }, {passive: true});
+  window.addEventListener('pointerup', () => { if (holding) { holding = false; mark(); } }, {passive: true});
+  b.addEventListener('scroll', () => { if (holding || Date.now() - touched < 800) stick = gapOf(b) <= 40; showNewBtn(); });
+  // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
+  // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
+  const ro = new ResizeObserver(follow);
+  ro.observe(b);
+  let watched = null;
+  const watchPage = () => { const pg = b.firstElementChild; if (pg && pg !== watched) { if (watched) ro.unobserve(watched); ro.observe(pg); watched = pg; } };
+  new MutationObserver(() => { watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
+  watchPage();
+}
+// 只在内容真的变了才换（每秒走的计时不算变化，由计时器自己更新），免得刷新太勤把正要点的按钮换掉
+function setHtml(el, html) {
+  if (!el) return;
+  const key = html.replace(/(data-tick="\d+"[^>]*>)[^<]*/g, '$1');
+  if (el.dataset.html !== key) { el.dataset.html = key; el.innerHTML = html; }
+}
+// 消息：连着的几段回复合成一条（只有一个「Claude 几点」）。按组认：前面一样的组留着，只换掉后面不一样的
+function renderMsgs(d, c, fresh) {
+  const box = $('#msgs'); if (!box) return;
+  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40);
+  const groups = [];
+  for (const m of d.messages) {
+    const g = groups.at(-1);
+    const role = m.role === 'user' && m.text.startsWith('[ADE · ') ? 'note' : m.role;
+    if (g && ((role === 'assistant' && g.role === 'assistant') || (role === 'image' && g.role === 'image'))) { g.parts.push(m); g.key += '|' + keyOf(m); }
+    else groups.push({role, at: m.at, parts: [m], key: keyOf(m)});
+  }
+  const keys = groups.map(g => g.key);
+  const old = fresh ? [] : (box._keys ?? []);
+  if (!keys.length) {
+    box._keys = [];
+    return setHtml(box, c.terminal ? '' : `<div class="empty">${!['claude', 'codex', 'agy'].includes(c.cli) ? `${esc(modelName(c.cli))} 的对话记录还读不了，在下面的终端里看（⌘J）` : '还没有消息'}</div>`);
+  }
+  if (!old.length) { box.innerHTML = ''; delete box.dataset.html; }
+  let same = 0;
+  while (same < old.length && same < keys.length && old[same] === keys[same]) same++;
+  // 只有最后一条变了（它正在往下写）：原地换内容，不删节点重建（选中的字、代码块滚到哪、展开状态都不丢）
+  const inPlace = old.length === keys.length && same === keys.length - 1 && box.children.length === keys.length;
+  if (!inPlace) while (box.children.length > same) box.lastElementChild.remove();
+  const parts = groups.slice(same).map((g, j) => {
+    // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
+    if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
+    if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
+    // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
+    if (g.role === 'skill') {
+      const t = g.parts[0].text, dir = (t.match(/^Base directory for this skill:\s*(\S+)/) ?? [])[1] ?? '', name = dir.split('/').filter(Boolean).pop() || '技能';
+      (box._skill ??= {})[g.key] = {name, dir, body: t.replace(/^Base directory for this skill:[^\n]*\n?/, '')};
+      return `<div class="msg skillnote"><button class="skillchip" data-skill-msg="${esc(g.key)}" data-tip="${esc(dir)}">${icon('book')}<span>用了技能「${esc(name)}」</span><em>看说明</em></button></div>`;
+    }
+    // 上下文压缩的那一处：一条居中的分隔线，上面是压缩前的
+    // 它打开看过的图：直接摆缩略图，点了在抽屉里看大图
+    if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}看了 ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
+    if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(g.parts[0].text)}</span></div>`;
+    const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
+    // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
+    if (g.role === 'note' && !c.parent) return `<div class="msg note gone" hidden></div>`;
+    if (g.role === 'note') {
+      const convs = S.overview?.conversations ?? [];
+      const body = text.replace(/^\[ADE · [^\]]*\]\s*/, '');
+      const items = body.split(/；(?=[0-9a-f]{8}「)/).map(it => {
+        // 阶段进展：「研发」（f25e313e）阶段进展：……（不用回……）
+        const pg = it.match(/^「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*阶段进展[：:]\s*/);
+        if (pg) {
+          const k = convs.find(c => c.id.startsWith(pg[2])), txt = it.slice(pg[0].length).replace(/（不用回[^）]*）\s*$/, '');
+          return `<button class="nitem" data-report="${pg[2]}">${stIcon('busy')}<b>「${esc(pg[1])}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}阶段进展</b><span class="nt">${esc(txt.replace(/\s+/g, ' ').slice(0, 140))}</span></button>`;
+        }
+        const m = it.match(/^([0-9a-f]{8})「([^」]*)」\s*(交回了|在问|停下来了|的终端关了|在等用户确认)/);
+        if (!m) return `<div class="nitem"><span class="nt">${esc(it.slice(0, 140))}</span></div>`;
+        const [, short, role, what] = m, rest = it.slice(m[0].length).replace(/^[：:（(，,]\s*/, '').replace(/（验收：.*$|（ade send.*$|（ade read.*$|[：:]\s*ade read.*$/, '').replace(/[）)]\s*$/, '');
+        const st = what === '交回了' ? 'handed' : what === '在问' ? 'asking' : 'ended';
+        const k = convs.find(c => c.id.startsWith(short));
+        return `<button class="nitem" data-report="${short}" data-tip="点一下在右边看「${esc(role)}」和主 agent 的来往">${stIcon(st)}<b>「${esc(role)}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}${what}</b><span class="nt">${esc(rest.replace(/\s+/g, ' ').slice(0, 120))}</span></button>`;
+      }).join('');
+      // 同一种超过 3 条：并成一行「17 个停下来了：研发 9 · 评审 5」，点开看每一条
+      const parts = body.split(/；(?=[0-9a-f]{8}「)/);
+      const kindOf = it => it.match(/^[0-9a-f]{8}「([^」]*)」\s*(交回了|在问|停下来了|的终端关了|在等用户确认)/);
+      const kinds = new Map();
+      parts.forEach((it, i) => { const m = kindOf(it); if (m) kinds.set(m[2], [...(kinds.get(m[2]) ?? []), [m[1], i]]); });
+      const htmlItems = items.split(/(?=<(?:button|div) class="nitem")/);
+      const big = [...kinds].filter(([, v]) => v.length > 3), bigIdx = new Set(big.flatMap(([, v]) => v.map(x => x[1])));
+      const merged = big.map(([what, v]) => {
+        // 停下来的按原因数（重启打断 / 出错 / 说完没交回），别的按角色数
+        const why = i => { const t = parts[i]; return /ADE 重启/.test(t) ? '重启打断' : /出错了/.test(t) ? '出错' : /就停了|没交回/.test(t) && !/可能做完忘了说/.test(t) ? '说完没交回' : null; };
+        const keyOf = what === '停下来了' && v.some(x => why(x[1])) ? x => why(x[1]) ?? '原因不明' : x => x[0];
+        const by = [...v.reduce((m, x) => m.set(keyOf(x), (m.get(keyOf(x)) ?? 0) + 1), new Map())].map(([r, n]) => `${esc(r)} ${n}`).join(' · ');
+        const st = what === '交回了' ? 'handed' : what === '在问' ? 'asking' : 'ended';
+        return `<details class="nmany"><summary class="nitem">${stIcon(st)}<b>${v.length} 个${what}</b><span class="nt">${by}</span><span class="nmore">展开</span></summary>${v.map(x => htmlItems[x[1]]).join('')}</details>`;
+      }).join('');
+      const rest = htmlItems.filter((_, i) => !bigIdx.has(i)).join('');
+      // 紧凑：不单列标题，一条一行，时间放第一行右边
+      return `<div class="msg note" data-tip="ADE 转给主 agent 的子任务进展"><time class="ntime" data-at="${g.at}">${when(g.at)}</time>${merged}${rest}</div>`;
+    }
+    // 长的话也整段显示，不折成「查看全文」
+    // 回复不折叠：长回复也整段摆出来，靠排版（小标题分段、列表、表格）读，不用一条条点「展开」
+    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}主任务派的活　<time data-at="${g.at}">${when(g.at)}</time></div><div class="bubble">${md(briefMd(text))}</div></div>`;
+    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? '你' : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time></div>
+      <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
+  });
+  if (inPlace) {
+    const t = document.createElement('template'); t.innerHTML = parts.join('');
+    const next = t.content.firstElementChild, cur = box.lastElementChild;
+    if (next && cur && cur.className === next.className) { if (cur.innerHTML !== next.innerHTML) cur.innerHTML = next.innerHTML; }
+    else if (next && cur) cur.replaceWith(next);
+  } else box.insertAdjacentHTML('beforeend', parts.join(''));
+  box._keys = keys;
+}
+
+// 它在干活时，消息下面像 Claude Code 终端那样一条条出它做的步骤，最下面是正在转的那一行
+// 主任务下面按角色分组（按第一次派活的先后）；一个角色就是一个人（以前一件活开一个子任务的，也并在这个角色下面）
+function roleGroups(main) {
+  // 以前开的交叉评审没记下角色名：按标题认出来
+  const roleOf = k => k.role || (/^(交叉评审|审 )/.test(k.title || '') ? '交叉评审' : '子任务');
+  return [...kidsOf(main).reduce((m, k) => m.set(roleOf(k), [...(m.get(roleOf(k)) ?? []), k]), new Map())];
+}
+// 这个角色眼下在做的那件：在干活的里最新动过的 → 在问的 → 最近交回 / 动过的
+function currentOf(g) {
+  const t = k => k.report?.at || k.last_at;
+  return [...g].sort((a, b) => (b.status === 'attn') - (a.status === 'attn') || (b.status === 'busy') - (a.status === 'busy') || (b.report?.kind === 'ask') - (a.report?.kind === 'ask') || t(b) - t(a))[0];
+}
+// 左栏一个角色一行：「研发 在返工 +2」/ 在做的那件；点了进他的工作区
+// 角色现在有没有事要显示成一行：在干活、在问、要你处理、出了问题
+function roleHot(k) {
+  const f = mateFacts(k);
+  return ['busy', 'ask', 'attn'].includes(f.cls) || !!S.live[k.id]?.problem;
+}
+// 卡片第二行的角色小标签：圆点颜色就是状态；有事的排前面，最多 4 个，多了 +N
+function roleChips(main) {
+  const groups = roleGroups(main);
+  if (!groups.length) return '';
+  const rank = {attn: 0, ask: 1, busy: 2, done: 3};
+  // 有事的角色下面已经单独一行了，标签里只放其余的（做完的、停了的）
+  const list = groups.map(([r, g]) => { const k = currentOf(g), f = mateFacts(k); return {r, k, f}; })
+    .filter(x => !roleHot(x.k)).sort((a, b) => (rank[a.f.cls] ?? 4) - (rank[b.f.cls] ?? 4));
+  if (!list.length) return '';
+  const shown = list.slice(0, 3), more = list.length - shown.length;
+  return `<span class="rchips">${shown.map(({r, k, f}) => `<span class="rchip ${f.cls}" data-open="${k.id}" data-tip="${esc(r)}：${esc(f.state)}" data-tip-sub="${esc(subTitle(k))}"><i></i>${esc(r)}</span>`).join('')}</span>${more ? `<span class="rchip more" data-rmore="${main}" data-tip="还有 ${more} 个角色">+${more}</span>` : ''}`;
+}
+// 有事的角色：一行「● 研发 在干活 · IAA 接线与 Uno 契约设计 …… 2 分 41 秒」
+function roleLine(role, g) {
+  const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];
+  const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
+  const busy = g.filter(k => k.status === 'busy').length;
+  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} 件` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${time}</button>`;
+}
+function roleRow(main, role, g) {
+  const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur);
+  const busy = g.filter(k => k.status === 'busy').length;
+  const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
+  const L = S.live[cur.id];
+  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
+    <div class="l1">${stIcon(shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} 件">+${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
+    <div class="l2"><span class="t">${esc(subTitle(cur))}</span></div>
+  </button>`;
+}
+// 一个角色派了好几件（以前一件活开一个子任务）：并成一行，点了右边抽屉列出这几件
+function roleItem(main, role, g) {
+  const all = S.overview?.conversations ?? [];
+  const busy = g.filter(k => k.status === 'busy').length, done = g.filter(k => k.report?.kind === 'done').length;
+  const latest = [...g].sort((a, b) => (b.report?.at || b.last_at) - (a.report?.at || a.last_at))[0];
+  const st = busy ? 'busy' : g.some(k => k.report?.kind === 'ask') ? 'asking' : done === g.length ? 'handed' : shownStatus(latest, all);
+  const on = S.mate === 'role:' + main + ':' + role;
+  return `<button class="item child kid ${on ? 'on' : ''}" data-role-group="${main}" data-role="${esc(role)}">
+    <div class="l1">${stIcon(st)}<span class="t">${esc(role)}：${g.length} 件活</span></div>
+    <div class="l2">${busy ? `<span class="kst busy">${busy} 件在干活</span>` : ''}${done ? `<span class="kst done">${done} 件交回了</span>` : ''}<span>最近 ${when(latest.report?.at || latest.last_at)}</span></div>
+    <div class="l3">最近：${esc(subTitle(latest))}</div>
+  </button>`;
+}
+function openRoleGroup(main, role) {
+  const all = S.overview?.conversations ?? [];
+  const g = kidsOf(main).filter(k => (k.role || '子任务') === role).sort((a, b) => (b.status === 'busy') - (a.status === 'busy') || (b.report?.at || b.last_at) - (a.report?.at || a.last_at));
+  const row = k => { const f = mateFacts(k); return `<div class="grow" role="button" data-mate="${k.id}"><div class="g1">${stIcon(shownStatus(k, all))}<span class="gt">${esc(subTitle(k))}</span><span class="gm"><b class="kst ${f.cls}">${f.state}</b>第 ${f.rounds} 轮　${when(k.report?.at || k.last_at)}</span></div><div class="gl">${esc(f.last)}</div></div>`; };
+  const live = g.filter(k => !staleKid(k)), old = g.filter(staleKid);
+  openSide(`「${role}」${g.length} 件活`, '', `<div class="sub" style="margin-bottom:10px">以前主 agent 每件活开一个子任务；以后同一个角色只有一个人，活都交给他。点一件看它和主 agent 的来往。</div>
+    <div class="glist">${live.map(row).join('')}</div>${old.length ? `<details class="gold"><summary>6 小时前就做完的 ${old.length} 件</summary><div class="glist">${old.map(row).join('')}</div></details>` : ''}`);
+  S.mate = 'role:' + main + ':' + role; $('#fileview').classList.add('mate'); renderItems();
+}
+// 和眼下的活没关系了：没在干活、没在问、6 小时没动静（交回、来往、对话都算动静）
+function staleKid(k) {
+  if (k.status === 'busy' || k.report?.kind === 'ask') return false;
+  const th = S.threads[k.parent]?.[k.id] ?? [];
+  const last = Math.max(k.last_at || 0, k.report?.at || 0, th.at(-1)?.at || 0);
+  return Date.now() - last > 6 * 3600_000;
+}
+function kidFolded(id) { try { return JSON.parse(localStorage.getItem('kid-fold') || '[]').includes(id); } catch { return false; } }
+function toggleKids(id) {
+  try {
+    const v = new Set(JSON.parse(localStorage.getItem('kid-fold') || '[]'));
+    v.has(id) ? v.delete(id) : v.add(id);
+    localStorage.setItem('kid-fold', JSON.stringify([...v]));
+  } catch {}
+  renderItems();
+}
+// 每个角色派了几个子 agent（在干活的另算）：「研发 3（2 个在干活）· 产品 1」
+function roleCounts(ks) {
+  const m = new Map();
+  for (const k of ks) { const r = k.role || '子任务', x = m.get(r) ?? {n: 0, busy: 0}; x.n++; if (k.status === 'busy') x.busy++; m.set(r, x); }
+  return [...m].map(([r, x]) => `<span class="rc"><b>${esc(r)}</b>${x.n} 人${x.busy ? `<em>${x.busy} 个在干活</em>` : ''}</span>`).join('');
+}
+// 派出去的人：顶上一排，按派出去的先后排；每人一张小卡片：在干嘛、第几轮、一共多久、最近一次来往。点一下右边抽屉看来往
+const kidsOf = id => (S.overview?.conversations ?? []).filter(x => x.parent === id && !x.archived).sort((a, b) => (a.created_at || a.last_at) - (b.created_at || b.last_at));
+const KIND = {dispatch: '派活', send: '发来', progress: '阶段进展', done: '交回', ask: '提问'};
+function whoSaid(it) {
+  if (it.who === 'kid') return it.kind === 'reply' ? '它回复' : KIND[it.kind] ?? '它说';
+  if (it.who === 'user') return it.kind === 'dispatch' ? '你派的' : '你说';
+  return it.kind === 'dispatch' ? '主 agent 派活' : '主 agent 让它改';
+}
+function mateFacts(k) {
+  const th = S.threads[k.parent]?.[k.id] ?? [], L = S.live[k.id], r = k.report;
+  const rounds = th.filter(x => x.who !== 'kid').length || 1;
+  const from = th[0]?.at ?? k.created_at ?? k.last_at;
+  const busy = k.status === 'busy';
+  const to = busy || !r ? Date.now() : r.at;
+  // 交回后主 agent 验收没过、让它改：又开始干活，写「在返工」，别像是莫名其妙又动起来了
+  // 在干活优先：交回后又接了新活（或交回的报告还没清），图标在转、文字也得是在干活
+  const [cls, state] = k.status === 'attn' ? ['attn', '要你处理'] : busy ? ['busy', rounds > 1 ? '在返工' : '在干活'] : r?.kind === 'done' ? ['done', '交回了'] : r?.kind === 'ask' ? ['ask', '在问'] : k.jobs?.length ? ['busy', `后台在跑 ${k.jobs.length} 条`] : k.terminal ? ['idle', '停下了'] : ['ended', '没在跑'];
+  const lastIt = th.at(-1);
+  // 最近一次来往；它在干活且最后一句是派给它的，就写它眼下在做什么
+  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `正在：${L?.problem ? probText(L) : L?.steps?.at(-1)?.text ?? '在想…'}`
+    : lastIt ? `${whoSaid(lastIt)}：${lastIt.text.replace(/\s+/g, ' ')}` : '';
+  return {th, rounds, from, to, cls, state, last, busy};
+}
+// 一个人和主 agent 的来往：右边抽屉里按时间排，长的只露开头，点开看全文
+const mateMsgs = {};   // 子任务 id → 它的对话（只用它自己说的话）
+async function loadMateMsgs(id) {
+  try { const d = await invoke('conversation', {id}); mateMsgs[id] = d.messages ?? []; refreshMate(); } catch {}
+}
+// 来往记录 + 它每一轮最后的回复（两次派活/返工之间，它说的最后一段）
+function mateTimeline(k, th) {
+  const said = (mateMsgs[k.id] ?? []).filter(m => m.role === 'assistant' && m.text.trim());
+  const cuts = th.filter(x => x.who !== 'kid').map(x => x.at).concat([Infinity]);
+  const replies = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const last = said.filter(m => m.at > cuts[i] && m.at < cuts[i + 1]).at(-1);
+    // 已经有交回 / 提问的那一轮，就不再重复列它的回复
+    if (last && !th.some(x => x.who === 'kid' && x.kind !== 'progress' && x.at > cuts[i] && x.at < cuts[i + 1])) replies.push({at: last.at, who: 'kid', kind: 'reply', text: last.text});
+  }
+  return [...th, ...replies].sort((a, b) => a.at - b.at);
+}
+function mateHtml(k) {
+  const f = mateFacts(k), L = S.live[k.id];
+  const items = mateTimeline(k, f.th).map(it => {
+    const long = it.text.length > 360;
+    const body = long ? `<details class="tlong"><summary>${esc(it.text.replace(/\s+/g, ' ').slice(0, 200))}…<span class="more">展开</span></summary><div class="tx">${md(it.text)}</div></details>` : `<div class="tx">${md(it.text)}</div>`;
+    return `<div class="ti ${it.who} k-${it.kind}"><div class="tw"><b>${whoSaid(it)}</b><time data-at="${it.at}">${when(it.at)}</time></div>${body}</div>`;
+  }).join('') || '<div class="sub">还没有来往记录</div>';
+  const now = f.busy ? `<div class="ti now"><div class="tw"><b>正在干活</b>${L?.started ? `<time data-tick="${L.started}">这一轮 ${dur(Date.now() - L.started)}</time>` : ''}</div>
+    <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || '在想…'}</div></div>` : '';
+  const all = S.overview?.conversations ?? [];
+  const helpers = all.filter(x => x.parent === k.id);
+  const help = helpers.length ? `<div class="helpers"><div class="hh">他找的帮手 ${helpers.length} 个</div>${helpers.map(h => `<div class="grow" role="button" data-mate="${h.id}"><div class="g1">${stIcon(shownStatus(h, all))}<span class="gt">${esc(subTitle(h))}</span><span class="gm">${esc(mateFacts(h).state)}</span></div></div>`).join('')}</div>` : '';
+  return `${help}<div class="mfacts"><span class="mst ${f.cls}">${f.state}</span>第 ${f.rounds} 轮　从派出去到现在 ${dur(f.to - f.from)}　${esc(shortSpec({cli: k.cli, model: k.model, effort: k.effort, host: k.host}))}</div><div class="thread">${items}${now}</div>`;
+}
+function openMate(id) {
+  const k = convOf(id); if (!k) return;
+  openSide(`「${k.role || '子任务'}」${subTitle(k)}`, '和主 agent 的来往', mateHtml(k),
+    `${k.report?.html ? `<button class="primary sm" data-open-report="${esc(k.report.html)}">看 HTML 汇报</button>` : ''}<button class="ghost sm" data-pop="review" data-review="${k.id}">交叉评审</button><button class="ghost sm" data-file-close data-open="${k.id}">进到它的对话</button>`);
+  $('#fileview').classList.add('mate'); S.mate = id;
+  loadMateMsgs(id);
+  renderItems();
+  const main = k.parent; if (main) loadThreads(main, true);
+}
+// 抽屉开着：有新来往或进展就换里面的内容，不动滚动位置
+function refreshMate() {
+  const v = $('#fileview'); if (!S.mate || !v || v.hidden || !v.classList.contains('mate')) return;
+  const k = convOf(S.mate); if (!k) return;
+  const body = v.querySelector('.fvbody .bubble'); if (!body) return;
+  const html = mateHtml(k); if (body.dataset.html === html) return;
+  const open = [...body.querySelectorAll('details[open]')].map(d => [...body.querySelectorAll('details')].indexOf(d));
+  body.dataset.html = html; body.innerHTML = html;
+  const ds = body.querySelectorAll('details'); open.forEach(i => ds[i] && (ds[i].open = true));
+}
+let threadsAt = 0;
+async function loadThreads(id, force) {
+  if (!force && Date.now() - threadsAt < 3000) return;
+  threadsAt = Date.now();
+  try {
+    const list = await invoke('team_threads', {parent: id});
+    S.threads[id] = Object.fromEntries(list);
+    renderItems(); refreshMate();
+    if (S.mate) loadMateMsgs(S.mate);
+    if (S.detail?.conversation.id === id) setHtml($('#head'), headHtml(S.detail));
+  } catch {}
+}
+
+// 进展面板：固定三行高（状态一行 + 最近两步），在干活、做完了、出错都在这三行里换内容，高度不变
+function feedHtml(c) {
+  const L = S.live[c.id];
+  if (!c.terminal || asking?.id === c.id) return '';
+  const now = Date.now(), busy = c.status === 'busy';
+  // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
+  const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
+  const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>后台在跑${jobs.length > 1 ? ` ${jobs.length} 条` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
+  const list = (L?.steps ?? []).slice(jobs.length ? -1 : -2);
+  const steps = (jobs.length ? [0] : [0, 1]).map(i => {
+    const st = list[i];
+    if (!st) return '<div class="dstep empty"></div>';
+    const next = list[i + 1]?.at ?? L?.ended, ms = (next ?? now) - st.at;
+    return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(st.text)}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
+  }).join('');
+  const count = L?.count ? `<span class="dn">${L.count} 步</span>` : '';
+  let head;
+  if (L?.problem) {
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}打断</button>` : ''}</div>`;
+  } else if (busy) {
+    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(L?.status || '在想…')}</span>${L?.started ? `<span class="dn">已经跑了 <b data-tick="${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">${icon('stop')}打断</button></div>`;
+  } else if (saidWillGoOn(c)) {
+    // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">它说要接着做，但这一轮已经停了，现在没人在做</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}让它接着做</button></div>`;
+  } else if (L?.started && L?.ended) {
+    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">这一轮做完了</span><span class="dn">用了 <b>${dur(L.ended - L.started)}</b></span>${count}</div>`;
+  } else {
+    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? '这一轮说完了，后台命令还在跑' : '在等你说话'}</span></div>`;
+  }
+  return `<div class="dock">${head}${steps}${jobRow}</div>`;
+}
+T.event.listen('task-live', ({payload: p}) => {
+  const hadProblem = S.live[p.id]?.problem;
+  S.live[p.id] = p;
+  if (hadProblem !== p.problem) renderItems();
+  const sc = S.detail?.conversation;
+  if (convOf(p.id)?.parent) renderItems();
+  if (S.mate === p.id) refreshMate();
+  if (S.sel !== p.id) return;
+  // 对话记录有新内容：马上刷新消息；否则只换进展那一块
+  if (p.grew) { lastDetail = ''; return refreshDetail(); }
+  const c = S.detail?.conversation; if (!c || c.id !== p.id) return;
+  setHtml($('#feedbox'), feedHtml(c));
+  follow();
+});
+
+// 输入框里的话打进它的终端
+// 刚发出去、对话记录里还没有的话：先显示在消息下面（灰一点），记录里有了就去掉
+const pending = {};
+function pendHtml(id) {
+  const p = pending[id]; if (!p) return '';
+  return `<div class="msg user pending"><div class="who">你　<time>发送中…</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
+}
+function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); stick = true; follow(); }
+async function sendReply(id) {
+  const ta = $('#reply');
+  if (!ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
+  const raw = ta.value, text = withAtts(ta.value.trim());
+  const c = convOf(id) ?? S.detail?.conversation;
+  if (asking?.id === id) { ta.value = ''; autoGrow(ta); return answerAsking(text); }
+  // 回车后马上上屏、拉到底，不等终端和对话记录
+  pending[id] = {text, at: Date.now()}; ta.value = ''; autoGrow(ta); showPending(id);
+  try {
+    if (c?.terminal) await invoke('send_to_task', {id, text});
+    else {
+      // 停了：接上之前的对话，这句话作为第一句
+      const note = await invoke('resume_conversation', {id, cwd: c.cwd, prompt: text});
+      ensureTerm(id); if (note) toast(note);
+      lastOverview = ''; await refreshOverview();
+    }
+    lastDetail = ''; setTimeout(refreshDetail, 600);
+  } catch (e) {
+    // 没发出去：话放回输入框，别丢
+    delete pending[id]; showPending(id);
+    if (!ta.value) { ta.value = raw; autoGrow(ta); }
+    toast(String(e));
+  }
+}
+// 它在问你：Claude 用提问工具问的（从对话记录读，选项原样列出来），或者终端里的确认菜单（信任目录、允许执行…）。
+// 卡片出在输入框上面，点选项就答；想自己写，直接在输入框里写
+let menuSig = null, asking = null;
+async function pollMenu(id) {
+  const [q, m] = await Promise.all([invoke('pending_question', {id}).catch(() => null), invoke('term_menu', {id}).catch(() => null)]);
+  const card = $('#menucard'); if (!card || S.sel !== id) return;
+  const sig = id + JSON.stringify(q ?? m ?? null);
+  if (sig === menuSig) return; menuSig = sig;
+  asking = q ? {id, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
+  card.hidden = !q && !m;
+  $('#reply') && ($('#reply').placeholder = q ? '选一个，或者直接写你的回答（回车发送）' : '接着跟它说…（回车发送，Shift+回车换行）');
+  if (q) { setHtml($('#feedbox'), ''); return renderAsking(); }
+  // 认识的问题和选项显示中文，鼠标停上去看原文；问的是哪条命令、哪些改动也列出来
+  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}">它在问：${esc(m.title || '要你选一下')}</span></div>
+    ${m.detail.length ? `<pre class="mdetail">${esc(m.detail.join('\n'))}</pre>` : ''}
+    <div class="opts">${m.options.length ? m.options.map(([k, l], i) => `<button class="ghost sm" data-menu="${id}" data-key="${esc(k)}" title="${esc(l)}">${esc(m.shown[i] ?? l)}</button>`).join('')
+      : `<button class="primary sm" data-key-press="enter" data-id="${id}">确认（回车）</button><button class="ghost sm" data-key-press="esc" data-id="${id}">取消（Esc）</button>`}</div>`;
+  if (m && !m.options.length) invoke('term_screen', {id}).then(t => { const c = $('#menucard'); if (t && c && S.sel === id && !c.querySelector('.mscreen')) c.querySelector('.opts')?.insertAdjacentHTML('beforebegin', `<pre class="mdetail mscreen">${esc(t)}</pre>`); });
+}
+function renderAsking() {
+  const a = asking, multi = a.questions.length > 1;
+  const done = a.picks.filter(p => p != null).length;
+  // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
+  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>它在问你${multi ? ` ${a.questions.length} 个问题` : ''}</span></div>` + a.questions.map((q, qi) => `<div class="ask">
+      <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
+      <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${a.picks[qi] === oi ? 'on' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
+    + `<div class="askfoot"><span>${multi ? `已选 ${done} / ${a.questions.length}，` : '点一个就发出去，'}也可以直接在下面写</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}>提交</button>` : ''}</div>`;
+}
+function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
+async function answerAsking(text) {
+  const a = asking; if (!a) return;
+  lockCard();
+  // 自己写的话，算第一个还没选的问题的回答
+  const free = text ? Math.max(0, a.picks.findIndex(p => p == null)) : -1;
+  const answers = a.questions.map((q, i) => i === free ? {pick: null, text} : {pick: a.picks[i], text: null});
+  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => pollMenu(a.id), 1500); }
+  catch (e) { toast(String(e)); menuSig = null; pollMenu(a.id); }
+}
+async function chooseMenu(id, key) {
+  lockCard();
+  try { await invoke('choose_menu', {id, key}); menuSig = null; setTimeout(() => pollMenu(id), 600); } catch (e) { toast(String(e)); menuSig = null; pollMenu(id); }
+}
+// ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
+S.atts = {};   // 'new' 或任务 id → [{path, name}]
+const attKey = () => S.sel && S.sel !== 'new' ? S.sel : 'new';
+function attsHtml(key) {
+  const list = S.atts[key] ?? [];
+  return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}<span>${esc(a.name)}</span><button data-att-del="${i}" data-tip="去掉">${icon('x')}</button></span>`).join('');
+}
+function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
+function addAtt(path, name) { (S.atts[attKey()] ??= []).push({path, name: name || path.split('/').pop()}); renderAtts(); }
+// 发出去的话后面带上附件路径
+function withAtts(text) {
+  const list = S.atts[attKey()] ?? [];
+  if (!list.length) return text;
+  delete S.atts[attKey()]; renderAtts();
+  return `${text}\n\n附件（请打开看）：\n${list.map(a => a.path).join('\n')}`;
+}
+document.addEventListener('paste', async e => {
+  if (!e.target.matches?.('#prompt,#reply')) return;
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) {
+    const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.readAsDataURL(f); });
+    const name = f.name && f.name !== 'image.png' ? f.name : `粘贴的图片-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+    try { addAtt(await invoke('save_paste', {name, data}), name); } catch (err) { toast(String(err)); }
+  }
+});
+// 从 Finder 拖文件进来：直接用原来的路径
+T.event.listen('tauri://drag-drop', ({payload}) => {
+  if (!$('#prompt,#reply') || !(payload?.paths?.length)) return;
+  payload.paths.forEach(p => addAtt(p));
+  ($('#reply') || $('#prompt'))?.focus();
+});
+
+// 回复里提到的文件在 ADE 里打开：盖在右边工作区上面，.md 按排版显示，Esc 或「返回」关掉
+async function openFile(path) {
+  // file:///Users/… 这种链接：去掉前缀，%E6… 这种编码还原成中文
+  if (/^file:\/\//i.test(path)) { path = path.replace(/^file:\/\/(localhost)?/i, ''); try { path = decodeURI(path); } catch {} }
+  path = path.trim().replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
+  const base = S.detail?.conversation?.cwd || '';
+  const full = path.startsWith('/') || path.startsWith('~/') ? path : `${base}/${path.replace(/^\.\//, '')}`;
+  if (/\.html?$/i.test(full)) return openHtml(full);
+  if (/\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(full)) return openMedia(full);
+  try {
+    const f = await invoke('read_text_file', {path: full});
+    const name = f.path.split('/').pop();
+    openSide(name, f.path.replace(/^\/Users\/[^/]+/, '~'), /\.md$/i.test(name) ? md(f.text) : `<pre>${esc(f.text)}</pre>`);
+  } catch (e) { toast(String(e)); }
+}
+// 图片、视频：宽抽屉里直接看（adefile:// 读本机文件），点图片看原尺寸
+function openMedia(full) {
+  const abs = full.startsWith('~/') && S.home ? S.home + full.slice(1) : full;
+  const name = abs.split('/').pop(), src = `adefile://localhost${encodeURI(abs)}?t=${Date.now()}`;
+  openSide(name, abs.replace(/^\/Users\/[^/]+/, '~'), '');
+  const v = $('#fileview'); v.classList.add('wide', 'mediaview');
+  const body = v.querySelector('.fvbody');
+  body.innerHTML = /\.(mp4|webm|mov)$/i.test(abs)
+    ? `<video src="${esc(src)}" controls autoplay muted loop></video>`
+    : `<img src="${esc(src)}" alt="${esc(name)}">`;
+  const m = body.firstElementChild;
+  m.addEventListener('error', () => { body.innerHTML = `<div class="empty">打不开：${esc(abs)}（文件不在了，或者不在家目录 / 临时目录下）</div>`; });
+  if (m.tagName === 'IMG') m.addEventListener('click', () => m.classList.toggle('full'));
+}
+// HTML 汇报：宽抽屉里原样打开（脚本、图表都能跑）；还没生成就等着，生成了自动打开，改了自动刷新
+let htmlWatch = null;
+async function openHtml(full) {
+  const name = full.split('/').pop(), sub = full.replace(/^\/Users\/[^/]+/, '~');
+  openSide(name, sub, '', `<button class="ghost sm" data-html-reload>刷新</button><button class="ghost sm" data-open-report="${esc(full)}">在浏览器打开</button>`);
+  const v = $('#fileview'); v.classList.add('wide', 'htmlview');
+  const body = v.querySelector('.fvbody');
+  const abs = full.startsWith('~/') ? null : full;
+  let shown = null;
+  const show = mt => {
+    const src = `adefile://localhost${encodeURI(abs ?? full)}?t=${mt}`;
+    body.innerHTML = `<iframe class="htmlframe" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals" src="${esc(src)}"></iframe>`;
+    shown = mt;
+  };
+  const tick = async () => {
+    if (!v.classList.contains('htmlview') || v.hidden) { clearInterval(htmlWatch); htmlWatch = null; return; }
+    const mt = await invoke('file_mtime', {path: full}).catch(() => null);
+    if (mt == null) { if (shown == null) body.innerHTML = `<div class="htmlwait">${icon('file')}<b>还没生成</b><span>它写好了这里会自动打开，不用关掉</span></div>`; return; }
+    if (mt !== shown) show(mt);
+  };
+  clearInterval(htmlWatch); htmlWatch = setInterval(tick, 2000); await tick();
+  v.querySelector('[data-html-reload]')?.addEventListener('click', () => { shown = null; tick(); });
+}
+// 右边滑出来的抽屉：看文件、看子任务交回的全文；Esc 或 ✕ 关掉，不离开当前任务
+function openSide(title, sub, html, extra = '') {
+  let v = $('#fileview');
+  if (!v) { $('#work').insertAdjacentHTML('beforeend', '<div id="fileview"></div>'); v = $('#fileview'); }
+  v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview'); S.mate = null;
+  $('#scrim') || $('#work').insertAdjacentHTML('beforeend', '<div id="scrim"></div>'); $('#scrim').hidden = false;
+  v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span><span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="关闭" data-tip-sub="Esc">${icon('x')}</button></div>
+    <div class="fvbody"><div class="bubble">${html}</div></div>`;
+  v.hidden = false; v.querySelector('.fvbody').scrollTop = 0;
+}
+// 子任务交回 / 提问的全文（存下来的原话，有换行和格式）
+function openReport(short) {
+  const k = (S.overview?.conversations ?? []).find(c => c.id.startsWith(short));
+  if (!k) return toast('找不到这个子任务了');
+  openMate(k.id);
+}
+function closeFile() {
+  const v = $('#fileview');
+  if (v?.classList.contains('skill') && S.skillOpen) { S.skillOpen = null; if (S.pop?.kind === 'skills') renderPop(); }
+  if (v) { v.hidden = true; v.classList.remove('mate', 'skill'); }
+  if ($('#scrim')) $('#scrim').hidden = true; if (S.mate) { S.mate = null; renderItems(); } }
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('#fileview') && !$('#fileview').hidden) { closeFile(); e.stopPropagation(); } }, true);
+
+// 时长：12 秒、3 分 5 秒、1 小时 12 分
+function dur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`;
+}
+// 进展里的时长每秒走一下
+setInterval(() => { if (!document.hidden) document.querySelectorAll('[data-tick]').forEach(e => { e.textContent = dur(Date.now() - +e.dataset.tick); }); }, 1000);
+
+function syncSendBtn() {
+  const b = $('#sendbtn'), ta = $('#reply'); if (!b || !ta) return;
+  const c = S.detail?.conversation, stop = c?.terminal && c.status === 'busy' && !ta.value.trim();
+  if (b.classList.contains('stop') === !!stop) return;
+  b.classList.toggle('stop', !!stop);
+  b.innerHTML = icon(stop ? 'stop' : 'up');
+  b.dataset.tip = stop ? '打断它手上这一步' : '发送'; b.dataset.tipSub = stop ? '' : '回车';
+}
+function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
+document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') syncSendBtn(); });
+document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') setTimeout(() => { if (!document.activeElement?.matches?.('#reply,#prompt')) slashClose(); }, 150); });
+
+
+// 在原地把「＋ 标签」换成输入框，回车保存，Esc 取消
+function editTags(btn, id) {
+  const c = convOf(id);
+  const input = Object.assign(document.createElement('input'), {className: 'taginput', value: c.tags.join(' '), placeholder: '多个标签用空格隔开，比如：排查 杂事'});
+  btn.replaceWith(input); input.focus(); input.select();
+  let done = false;
+  const save = async ok => {
+    if (done) return; done = true;
+    if (ok) await invoke('set_tags', {id, tags: input.value.split(/[\s,，]+/).filter(Boolean)});
+    input.blur();
+    lastOverview = ''; lastDetail = ''; $('#body').dataset.key = '';
+    await refreshOverview(); refreshDetail();
+  };
+  input.addEventListener('keydown', e => { e.stopPropagation(); if (composing(e)) return; if (e.key === 'Enter') save(true); if (e.key === 'Escape') save(false); });
+  input.addEventListener('blur', () => save(true));
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = Object.assign(document.createElement('textarea'), {value: text});
+    document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  toast('已复制');
+}
+
+// 同一时间只留一条提示，新的顶掉旧的
+function toast(text) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = Object.assign(document.createElement('div'), {className: 'toast', textContent: text});
+  document.body.append(t); setTimeout(() => t.remove(), 2600);
+}
+
+function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="dialog">${html}</div>`; m.hidden = false; }
+function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+
+function addProjectDialog() {
+  if ($('#body #pname')) { $('#pname').focus(); return; }   // 欢迎页上就有这张表
+  modal(`<h3>新建项目</h3>${projectForm(true)}`);
+  mountProjectForm();
+}
+
+function projectMenu(path, x, y) {
+  document.querySelector('.menu')?.remove();
+  const m = Object.assign(document.createElement('div'), {className: 'menu'});
+  m.innerHTML = `<button data-dirs="${esc(path)}">关联目录…</button><button data-rename="${esc(path)}">重命名</button><button data-div-add="${esc(path)}">在下面加分割线</button><button class="danger" data-remove="${esc(path)}">从 ADE 移出</button>`;
+  m.style.left = x + 'px'; m.style.top = y + 'px';
+  document.body.append(m);
+}
+
+// 分割线：加在某个项目下面；双击或右键改字（可以不写字）、删掉
+function addDivider(after) {
+  const items = railItems(), i = items.findIndex(x => x.p === after), id = 'd' + Date.now().toString(36);
+  items.splice(i + 1, 0, {d: id, label: ''});
+  saveRail(items); setTimeout(() => editDivider(id), 50);
+}
+function editDivider(id) {
+  document.querySelector('.menu')?.remove();
+  const el = $(`[data-rail-key="d:${id}"]`), cur = S.rail.find(x => x.d === id)?.label ?? '';
+  if (!el) return;
+  el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}" placeholder="分割线上的字（可以不写）" maxlength="20">`;
+  const inp = el.querySelector('input'); inp.focus(); inp.select();
+  const done = keep => { if (inp._done) return; inp._done = true; saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) done(true); if (e.key === 'Escape') done(false); });
+  inp.addEventListener('blur', () => done(true));
+}
+function dividerMenu(id, x, y) {
+  document.querySelector('.menu')?.remove();
+  const m = Object.assign(document.createElement('div'), {className: 'menu'});
+  m.innerHTML = `<button data-div-edit="${esc(id)}">改分割线上的字</button><button class="danger" data-div-del="${esc(id)}">删掉分割线</button>`;
+  m.style.left = x + 'px'; m.style.top = y + 'px';
+  document.body.append(m);
+}
+document.addEventListener('contextmenu', e => {
+  const d = e.target.closest('[data-div-menu]');
+  if (d) { e.preventDefault(); dividerMenu(d.dataset.divMenu, e.clientX, e.clientY); }
+});
+document.addEventListener('dblclick', e => { const d = e.target.closest('[data-div-menu]'); if (d) editDivider(d.dataset.divMenu); });
+
+// 拖动排序：按住项目或分割线上下拖，松手就排好（不用浏览器自带的拖放，Tauri 接管了文件拖放）
+let railDrag = null, railDragged = 0;
+document.addEventListener('pointerdown', e => {
+  const row = e.target.closest('#rail [data-rail-key]');
+  if (!row || e.button !== 0 || e.target.closest('.more,input') || document.body.classList.contains('rail-collapsed')) return;
+  railDrag = {key: row.dataset.railKey, y: e.clientY, on: false, row};
+});
+document.addEventListener('pointermove', e => {
+  if (!railDrag) return;
+  if (!railDrag.on && Math.abs(e.clientY - railDrag.y) < 5) return;
+  railDrag.on = true; railDrag.row.classList.add('dragging'); document.body.classList.add('rail-dragging');
+  const rows = [...document.querySelectorAll('#rail [data-rail-key]')];
+  rows.forEach(r => r.classList.remove('drop-before', 'drop-after'));
+  const over = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
+  if (over && over !== railDrag.row) {
+    const b = over.getBoundingClientRect(), before = e.clientY < b.top + b.height / 2;
+    over.classList.add(before ? 'drop-before' : 'drop-after');
+    railDrag.target = {key: over.dataset.railKey, before};
+  } else railDrag.target = null;
+});
+document.addEventListener('pointerup', () => {
+  const d = railDrag; railDrag = null;
+  document.body.classList.remove('rail-dragging');
+  if (!d?.on) return;
+  railDragged = Date.now();
+  if (!d.target) return renderRail();
+  const items = railItems(), key = x => x.p ? 'p:' + x.p : 'd:' + x.d;
+  const from = items.findIndex(x => key(x) === d.key), moved = items.splice(from, 1)[0];
+  const to = items.findIndex(x => key(x) === d.target.key);
+  items.splice(d.target.before ? to : to + 1, 0, moved);
+  saveRail(items);
+});
+// 拖完松手不算点击
+document.addEventListener('click', e => { if (Date.now() - railDragged < 300 && e.target.closest('#rail')) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+let editDirs = null;   // {project, dirs}
+function dirsDialog(path) {
+  document.querySelector('.menu')?.remove();
+  const p = projectOf(path);
+  editDirs = {project: path, dirs: [...(p.dirs || [])]};
+  renderDirsDialog();
+}
+function renderDirsDialog() {
+  const p = projectOf(editDirs.project);
+  modal(`<h3>「${esc(p.name)}」的关联目录</h3><div class="meta" style="margin:6px 0 12px">项目目录是 ${esc(p.path_display)}。加在这里的目录，以后新开的任务都能改。</div>
+    <div id="edirs">${dirList(editDirs.dirs, 'ed')}</div>
+    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-ed-save>保存</button></div>`);
+}
+
+function renameDialog(path) {
+  const p = projectOf(path);
+  modal(`<h3>重命名项目</h3><input id="rename" class="taginput" style="width:100%;margin-top:12px;font-size:14px;padding:6px 10px" value="${esc(p.name)}">
+    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-rename-ok="${esc(path)}">保存</button></div>`);
+  $('#rename').select();
+}
+
+function removeDialog(path) {
+  const p = projectOf(path);
+  modal(`<h3>从 ADE 移出「${esc(p.name)}」？</h3><div class="meta" style="margin-top:8px">只是在 ADE 里不显示了，任务列表也会一起清掉。文件和模型自己的会话记录都不会删。</div>
+    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" style="background:var(--red)" data-remove-ok="${esc(path)}">移出</button></div>`);
+}
+
+document.addEventListener('click', async e => {
+  if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
+  const fv = $('#fileview');
+  if (fv && !fv.hidden && !e.target.closest('#fileview,[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
+  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
+  const oh = e.target.closest('[data-open-report]');
+  if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
+  if (e.target.closest('[data-skill-unify]')) {
+    try { const n = await invoke('unify_skills'); toast(n ? `补齐了 ${n} 个，两边都能用了` : '两边已经都有了'); S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); } catch (err) { toast(String(err)); }
+    return;
+  }
+  const sk = e.target.closest('[data-skill]');
+  if (sk && !e.target.closest('.skbody')) return toggleSkill(sk.dataset.skill);
+  const ko = e.target.closest('[data-kold]');
+  if (ko) { e.stopPropagation(); const id = ko.dataset.kold; S.showOld.has(id) ? S.showOld.delete(id) : S.showOld.add(id); return renderItems(); }
+  if (e.target.closest('[data-collab]')) {
+    try { localStorage.setItem('collab-open', collabOpen() ? '0' : '1'); } catch {}
+    const c = S.detail?.conversation; if (c) setHtml($('#head'), headHtml(S.detail));
+    return;
+  }
+  const ag = e.target.closest('[data-attn-go]');
+  if (ag) { e.stopPropagation(); goAttention(ag.dataset.attnGo); return; }
+  const cr = e.target.closest('[data-codex-reset]');
+  if (cr) { e.stopPropagation(); askCodexReset(cr.dataset.codexReset); return; }
+  const cro = e.target.closest('[data-codex-reset-ok]');
+  if (cro) { e.stopPropagation(); useCodexReset(cro.dataset.codexResetOk); return; }
+  const kf = e.target.closest('[data-kfold]');
+  if (kf) { e.stopPropagation(); return toggleKids(kf.dataset.kfold); }
+  const pb = e.target.closest('[data-perm]');
+  if (pb) { e.stopPropagation(); return permMenu(pb); }
+  const ps = e.target.closest('[data-perm-set]');
+  if (ps) {
+    const id = ps.dataset.permId, perm = ps.dataset.permSet;
+    S.perm[id] = perm; document.querySelector('.menu')?.remove();
+    document.querySelectorAll(`[data-perm="${id}"]`).forEach(b => { b.outerHTML = permPill(id, b.dataset.cli); });
+    if (id !== 'new') invoke('set_task_perm', {id, perm}).then(toast).catch(err => toast(String(err)));
+    return;
+  }
+  const rgp = e.target.closest('[data-role-group]');
+  if (rgp) { e.stopPropagation(); const k = 'role:' + rgp.dataset.roleGroup + ':' + rgp.dataset.role; return S.mate === k && !$('#fileview')?.hidden ? closeFile() : openRoleGroup(rgp.dataset.roleGroup, rgp.dataset.role); }
+  const skm = e.target.closest('[data-skill-msg]');
+  if (skm) { const x = $('#msgs')?._skill?.[skm.dataset.skillMsg]; if (x) openSide(`技能「${x.name}」`, x.dir.replace(/^\/Users\/[^/]+/, '~'), md(x.body)); return; }
+  const ro = e.target.closest('[data-rev-off],[data-rev-on]');
+  if (ro) {
+    const id = ro.dataset.revOff ?? ro.dataset.revOn, off = 'revOff' in ro.dataset;
+    (S.revOff ??= {})[id] = off; closePick();
+    invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
+    const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
+    toast(off ? '这个任务不交叉评审了' : '交叉评审打开了：方案、代码交回后自动审');
+    return;
+  }
+  const rr = e.target.closest('[data-rev-reset]');
+  if (rr) { const id = rr.dataset.revReset; delete S.revSpec[id]; invoke('set_review_spec', {id, spec: null}).catch(err => toast(String(err))); const el = $('#rvpick'); if (el) el.innerHTML = revPill(id); return; }
+  const kr = e.target.closest('[data-kid-reset]');
+  if (kr) { const id = kr.dataset.kidReset; delete S.kidSpec[id]; invoke('set_kid_spec', {id, spec: null}).catch(err => toast(String(err))); const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(id); return; }
+  const mt = e.target.closest('[data-mate]');
+  if (mt) { e.stopPropagation(); return S.mate === mt.dataset.mate && !$('#fileview')?.hidden ? closeFile() : openMate(mt.dataset.mate); }
+  const rv = e.target.closest('[data-review]');
+  if (rv) { e.stopPropagation(); e.preventDefault(); return reviewPop(rv.dataset.review, rv); }
+  const rg = e.target.closest('[data-review-go]');
+  if (rg) return startReview(rg.dataset.reviewGo);
+  const rp = e.target.closest('[data-report]');
+  if (rp) return openReport(rp.dataset.report);
+  const fl = e.target.closest('a[data-file]');
+  if (fl) { e.preventDefault(); return openFile(fl.dataset.file); }
+  if (e.target.closest('[data-file-close]')) { closeFile(); const o = e.target.closest('[data-open]'); if (o) open(o.dataset.open); return; }
+  const link = e.target.closest('a[data-url]');
+  if (link) { e.preventDefault(); return invoke('open_link', {url: link.dataset.url}).catch(err => toast(String(err))); }
+  const sr = e.target.closest('[data-stats-range]');
+  if (sr) { try { localStorage.setItem('statsRange', sr.dataset.statsRange); } catch {} return renderPop(); }
+  const ad = e.target.closest('[data-att-del]');
+  if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
+  const kp = e.target.closest('[data-key-press]');
+  if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  if (!t) { if (e.target.id === 'modal') closeModal(); return; }
+  const d = t.dataset;
+  if (d.close) {
+    e.stopPropagation();
+    S.tabs = S.tabs.filter(x => x !== d.close);
+    if (S.sel && tabOf(S.sel) === d.close) { S.sel = S.tabs.at(-1) || null; lastDetail = ''; refreshDetail(); }
+    renderTabs(); renderItems(); return;
+  }
+  if (d.projectMenu) { e.stopPropagation(); const r = t.getBoundingClientRect(); return projectMenu(d.projectMenu, r.left, r.bottom + 4); }
+  if ('import' in d) return importModels(d.import);
+  if ('popClose' in d) return closePop();
+
+  if ('newHost' in d) { S.addingHost = true; renderPop(); $('#hname')?.focus(); return; }
+  if ('cancelHost' in d) { S.addingHost = false; S.hostError = null; return renderPop(); }
+  if (d.fixHost) return fixHost(d.fixHost);
+  if (d.hand) return handoffAction(d.hand, d.host);
+  if ('drawer' in d) return toggleDrawer();
+  if ('drawerNew' in d) { const p = projectOf(S.project); if (p) mountDrawer(p, true); return; }
+  if ('pdAdd' in d) return pickDirInto(pickedDirs, () => {
+    const n = $('#pname'); if (n && !n.value.trim() && pickedDirs[0]) n.value = pickedDirs[0].split('/').filter(Boolean).pop();
+    updateWhere();
+  });
+  if ('pdMain' in d) { pickedDirs.unshift(...pickedDirs.splice(+d.pdMain, 1)); return updateWhere(); }
+  if ('pdDel' in d) { pickedDirs.splice(+d.pdDel, 1); return updateWhere(); }
+  if (d.dirs) return dirsDialog(d.dirs);
+  if ('edAdd' in d) return pickDirInto(editDirs.dirs, () => { $('#edirs').innerHTML = dirList(editDirs.dirs, 'ed'); });
+  if ('edDel' in d) { editDirs.dirs.splice(+d.edDel, 1); $('#edirs').innerHTML = dirList(editDirs.dirs, 'ed'); return; }
+  if ('edSave' in d) {
+    // 显示的是 ~ 开头的路径，存的时候还原成完整路径
+    await invoke('set_project_dirs', {project: editDirs.project, dirs: editDirs.dirs.map(expandHome)});
+    closeModal(); lastOverview = ''; await refreshOverview(); toast('保存好了，之后新开的任务都能用这些目录'); return;
+  }
+  if ('machine' in d) { S.popMachine = d.machine; S.addingHost = false; S.hostError = null; return renderPop(); }
+  if (d.modelRow) { S.openModel = S.openModel === d.modelRow ? null : d.modelRow; return renderPop(); }
+  if ('roleNew' in d) { S.editRole = {isNew: true, name: '', duty: '', prompt: '', models: [{cli: 'claude'}], builtin: false}; renderPop(); return $('#rname')?.focus(); }
+  if (d.roleEdit) {
+    const r = S.catalog.roles.find(x => x.name === d.roleEdit);
+    S.editRole = {...r, models: r.models.map(m => ({...m})), old: r.name, isNew: false}; return renderPop();
+  }
+  if ('roleCancel' in d) { S.editRole = null; return renderPop(); }
+  if ('roleSave' in d) return saveRole();
+  if ('roleDel' in d) return deleteRole();
+  if (d.moUp || d.moDown || d.moDel || 'moAdd' in d) {
+    syncRoleForm();
+    const m = S.editRole.models, i = +(d.moUp ?? d.moDown ?? d.moDel);
+    if (d.moUp) [m[i - 1], m[i]] = [m[i], m[i - 1]];
+    else if (d.moDown) [m[i + 1], m[i]] = [m[i], m[i + 1]];
+    else if (d.moDel) m.splice(i, 1);
+    else m.push({cli: 'claude'});
+    return renderPop();
+  }
+  if ('addHost' in d) return addHost();
+  if (d.removeHost) return removeHost(d.removeHost);
+  if (d.removeHostOk) return removeHostNow(d.removeHostOk);
+  if ('phost' in d) {
+    pickedHost = d.phost || null;
+    document.querySelectorAll('[data-phost]').forEach(x => x.classList.toggle('on', x.dataset.phost === d.phost));
+    return updateWhere();
+  }
+  if (d.pop) return openPop(d.pop, t);
+  if ('rail' in d) return toggleRail();
+  if ('railOpen' in d) { if (document.body.classList.contains('rail-min')) toggleRail(); return; }
+  if (d.open) { if (t.closest("#pop")) closePop(); return open(d.open); }
+  if (d.project) {
+    // 换项目：右边换成那个项目上次开着的任务；没开过就打开它最近的一个任务；一个任务都没有才是输入框
+    S.project = d.project; S.tag = null;
+    if (!projectTabs().includes(tabOf(S.sel))) S.sel = projectTabs().filter(x => x !== 'new').at(-1) || latestTask(d.project) || null;
+    if (S.sel && !S.tabs.includes(tabOf(S.sel))) S.tabs.push(tabOf(S.sel));
+    lastDetail = ''; renderRail(); renderItems(); renderTabs();
+    if (S.sel && S.sel !== 'new') refreshDetail(); else renderBody();
+    followDrawer(); return;
+  }
+  if (d.theme) { applyTheme(d.theme); renderSettings(); renderPop(); invoke('set_theme', {theme: d.theme}).catch(() => {}); return; }
+  if (d.tag) { S.tag = S.tag === d.tag ? null : d.tag; renderItems(); return; }
+  if (d.tags) return editTags(t, d.tags);
+  if (d.copy) return copy(d.copy);
+  if ('focus' in d) return toggleFocus();
+  if ('new' in d) return newTask();
+  if (d.start) return start(d.start === 'blank' ? '' : $('#prompt').value);
+  if (d.hint) { const p = $('#prompt'); p.value = d.hint; p.focus(); return; }
+  if (d.send) return t.classList.contains('stop') ? taskAct('interrupt', d.send) : sendReply(d.send);
+  if ('ctxMenu' in d) return ctxMenu(t);
+  if (d.rmore) {
+    document.querySelector('.menu')?.remove();
+    const r = t.getBoundingClientRect(), m = Object.assign(document.createElement('div'), {className: 'menu'});
+    m.innerHTML = roleGroups(d.rmore).filter(([, g]) => !roleHot(currentOf(g))).slice(3).map(([role, g]) => { const k = currentOf(g), f = mateFacts(k); return `<button data-open="${k.id}"><span class="rchip ${f.cls}"><i></i>${esc(role)}</span><span class="mstate">${esc(f.state)}</span></button>`; }).join('');
+    m.style.left = r.left + 'px'; m.style.top = (r.bottom + 4) + 'px';
+    m.addEventListener('click', () => setTimeout(() => m.remove()));
+    return document.body.append(m);
+  }
+  if (d.goOn) {
+    const ta = $('#reply');
+    if (ta) { ta.value = '接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我'; return sendReply(d.goOn); }
+    return;
+  }
+  if (d.switchGo) {
+    const b = t; b.disabled = true; b.textContent = '在交接…';
+    try {
+      const nid = await invoke('switch_vendor', {id: d.switchGo, spec: JSON.parse(d.switchSpec)});
+      closeModal(); lastOverview = ''; await refreshOverview(); open(nid);
+      toast('交接好了，新任务在读交接说明，接着做');
+    } catch (err) { closeModal(); toast(String(err)); }
+    return;
+  }
+  if (d.todoPick) {
+    const ta = $('#reply'); if (!ta) return;
+    ta.value = d.todoPick; return sendReply(d.id);
+  }
+  if (d.todoHide) { todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } return; }
+  if (d.menu) return chooseMenu(d.menu, d.key);
+  if (d.ask != null && asking) {
+    asking.picks[+d.ask] = +d.opt;
+    // 只问一个：点了就答；问好几个：选完点提交
+    if (asking.questions.length === 1) return answerAsking(null);
+    return renderAsking();
+  }
+  if ('askSubmit' in d) return answerAsking(null);
+  if ('addProject' in d) return addProjectDialog();
+  if ('create' in d) return createProject();
+  if ('closeModal' in d) return closeModal();
+  if (d.rename) { document.querySelector('.menu')?.remove(); return renameDialog(d.rename); }
+  if (d.taskAct) return taskAct(d.taskAct, d.id, 'ok' in d ? (d.taskAct === 'rename' ? $('#trename').value : '') : null);
+  if ('showArch' in d) { S.showArch = !S.showArch; return renderItems(); }
+  if (d.renameOk) { await invoke('rename_project', {id: d.renameOk, name: $('#rename').value}); closeModal(); lastOverview = ''; return refreshOverview(); }
+  if (d.remove) { document.querySelector('.menu')?.remove(); return removeDialog(d.remove); }
+  if (d.removeOk) {
+    await invoke('remove_project', {id: d.removeOk}); closeModal();
+    if (S.project === d.removeOk) S.project = null;
+    lastOverview = ''; await refreshOverview(); renderBody(); return;
+  }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'pname') updateWhere();
+  if (['hname', 'htarget', 'hport'].includes(e.target.id)) syncHostDraft();
+});
+
+document.addEventListener('contextmenu', e => {
+  // 回复里的链接：系统自带的右键菜单会复制出「tauri://localhost/#」、点了还会把窗口带走，换成自己的
+  const ln = e.target.closest('a[data-file],a[data-url]');
+  if (ln) { e.preventDefault(); return linkMenu(ln, e.clientX, e.clientY); }
+  const task = e.target.closest('#list [data-open]');
+  if (task) { e.preventDefault(); return taskMenu(task.dataset.open, e.clientX, e.clientY); }
+  const t = e.target.closest('[data-project]');
+  if (!t) return;
+  e.preventDefault(); projectMenu(t.dataset.project, e.clientX, e.clientY);
+});
+
+// 链接的右键菜单：打开、复制完整路径 / 链接
+function linkMenu(a, x, y) {
+  document.querySelector('.menu')?.remove();
+  const url = a.dataset.url, file = a.dataset.file;
+  let full = url;
+  if (file) {
+    let p = file.replace(/^file:\/\/(localhost)?/i, '').replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
+    try { p = decodeURI(p); } catch {}
+    const base = S.detail?.conversation?.cwd || '';
+    full = p.startsWith('/') ? p : p.startsWith('~/') && S.home ? S.home + p.slice(1) : `${base}/${p.replace(/^\.\//, '')}`;
+  }
+  const m = Object.assign(document.createElement('div'), {className: 'menu'});
+  m.innerHTML = (url ? `<button data-url="${esc(url)}">在浏览器打开</button>` : `<button data-file="${esc(file)}">打开</button>`)
+    + `<button data-copy="${esc(full)}">${url ? '复制链接' : '复制路径'}</button>`;
+  m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 100) + 'px';
+  m.addEventListener('click', () => setTimeout(() => m.remove()), {once: true});
+  document.body.append(m);
+}
+// 任务的右键菜单：重命名、打断（在干活时）、归档 / 取消归档、从 ADE 删除
+function taskMenu(id, x, y) {
+  document.querySelector('.menu')?.remove();
+  const c = convOf(id); if (!c) return;
+  const m = Object.assign(document.createElement('div'), {className: 'menu'});
+  m.innerHTML = `<button data-task-act="rename" data-id="${id}">重命名</button>`
+    + (c.terminal && c.status === 'busy' ? `<button data-task-act="interrupt" data-id="${id}" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断</button>` : '')
+    + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? '取消归档' : '归档'}</button>`
+    + `<button class="danger" data-task-act="remove" data-id="${id}">从 ADE 删除</button>`;
+  m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
+  document.body.append(m);
+}
+async function taskAct(act, id, title) {
+  document.querySelector('.menu')?.remove();
+  const c = convOf(id);
+  if (act === 'rename' && title == null) {
+    modal(`<h3>重命名任务</h3><input id="trename" value="${esc(c?.title ?? '')}" maxlength="60" autocomplete="off" style="width:100%;margin-top:12px">
+      <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-task-act="rename" data-id="${id}" data-ok>保存</button></div>`);
+    return $('#trename').select();
+  }
+  if (act === 'remove' && title == null) {
+    return modal(`<h3>从 ADE 删除「${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">它派出去的子任务也一起删。只是 ADE 里不显示了，代码和模型自己的对话记录都不动。</div>
+      <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary danger" data-task-act="remove" data-id="${id}" data-ok>删除</button></div>`);
+  }
+  try {
+    await invoke('task_action', {id, action: act, title: title ?? null});
+    closeModal();
+    if (act === 'remove') { S.tabs = S.tabs.filter(x => x !== id); if (S.sel === id) S.sel = null; }
+    if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
+    lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
+    if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
+    toast({archive: '已归档，在列表最下面「已归档」里', unarchive: '已放回列表', interrupt: '打断了，接着跟它说怎么改', remove: '已删除', rename: '改好了'}[act]);
+  } catch (e) { toast(String(e)); }
+}
+
+// 输入法正在选字（拼音还没上屏）时按的回车是确认候选词，不是提交
+const composing = e => e.isComposing || e.keyCode === 229;
+
+document.addEventListener('keydown', e => {
+  if (composing(e)) return;
+  if (slashKey(e)) return;
+  const inTerm = e.target.closest?.('.xterm');
+  if (e.metaKey && e.key === '\\') { e.preventDefault(); return toggleFocus(); }
+  if (e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); return toggleRail(); }
+  if ((e.metaKey && e.key.toLowerCase() === 'j') || (e.ctrlKey && e.key === '`')) { e.preventDefault(); return toggleDrawer(); }
+  if (e.metaKey && e.key.toLowerCase() === 'n' && S.project) { e.preventDefault(); return newTask(); }
+  // 回车发送，Shift+回车换行；输入法还在选字时的回车不算
+  if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'prompt') { e.preventDefault(); return start(e.target.value); }
+  if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'reply') { e.preventDefault(); return sendReply(S.sel); }
+  if (e.key === 'Escape' && !inTerm) {
+    if (!$('#modal').hidden) return closeModal();
+    if (pk) return closePick();
+    if (S.pop) return closePop();
+    if (document.body.classList.contains('focus')) return toggleFocus(false);
+  }
+  if (e.key === 'Enter' && e.target.id === 'rename') $('[data-rename-ok]')?.click();
+  if (e.key === 'Enter' && !composing(e) && e.target.id === 'trename') $('[data-task-act="rename"][data-ok]')?.click();
+  if (e.key === 'Enter' && (e.target.id === 'pname' || e.target.id === 'pdir')) createProject();
+  if (e.key === 'Enter' && ['hname', 'htarget', 'hport'].includes(e.target.id)) addHost();
+});
+
+// ---------- 定时刷新（只在窗口可见时） ----------
+let tickN = 0;
+setInterval(() => {
+  if (document.hidden) return;
+  tickN++;
+  if (tickN % 2 === 0) refreshOverview();
+  // 「刚刚」「3 分钟前」这类时间就地更新，不重画消息
+  if (tickN % 15 === 0) document.querySelectorAll('#msgs time[data-at]').forEach(t => { t.textContent = when(+t.dataset.at); });
+  // 任务有新内容后端会推（task-live），这里只是兜底
+  if (S.sel && S.sel !== 'new' && tickN % 5 === 0) refreshDetail();
+}, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshOverview(); refreshDetail(); } });
+
+document.body.classList.toggle('rail-min', railMin());
+try { drawerHeight(+localStorage.getItem('drawer-h') || 0); } catch {}
+document.addEventListener('scroll', e => {
+  const el = e.target;
+  if (el instanceof Element && el.closest('#rail') && el.scrollLeft) el.scrollLeft = 0;
+}, true);
+invoke('get_theme').then(applyTheme).catch(() => {});
+invoke('local_models').then(m => { S.models = m; renderSettings(); }).catch(() => {});
+invoke('hosts').then(h => { S.hosts = h; renderRail(); refreshProjectForm(); }).catch(() => {});
+// 模型和机器都读到了再看有没有从没试过的
+Promise.all([invoke('local_models'), invoke('hosts')]).then(([m, h]) => { S.models = m; S.hosts = h; checkUntested(); }).catch(() => {});
+refreshUsage(); setInterval(refreshUsage, 60000);
+invoke('get_coordinator').then(c => { S.coord = c; refreshPick(); }).catch(() => {});
+T.event.listen('tasks-changed', () => {
+  lastOverview = ''; refreshOverview();
+  const c = S.detail?.conversation; if (c) loadThreads(c.parent ?? c.id, true);
+});
+invoke('local_catalog').then(c => { S.catalog = normCatalog(c); renderSettings(); }).catch(e => toast('读取角色和技能失败：' + e));
+invoke('workspace_root').then(r => { S.root = r; updateWhere(); }).catch(() => {});
+invoke('home_dir').then(h => { S.home = h; }).catch(() => {});
+invoke('get_compact_at').then(v => { S.compactAt = v ?? null; }).catch(() => {});
+refreshOverview().then(() => {
+  renderBody();
+  invoke('ui_ready', {projects: S.overview?.projects.length ?? 0, conversations: S.overview?.conversations.length ?? 0});
+});
+
+// ---------- 两条竖分割线可以拖：项目栏、任务栏的宽度，记在本机 ----------
+(() => {
+  const app = $('#app');
+  const put = (k, v) => app.style.setProperty('--' + k, v + 'px');
+  try { const w = JSON.parse(localStorage.getItem('col-widths') || '{}'); if (w.rail) put('rail', w.rail); if (w.items) put('items', w.items); } catch {}
+  for (const k of ['rail', 'items']) {
+    const g = Object.assign(document.createElement('div'), {className: 'colgrip ' + k, title: '拖动调宽度，双击恢复'});
+    app.append(g);
+    g.addEventListener('dblclick', () => { app.style.removeProperty('--' + k); save(); place(); });
+    g.addEventListener('pointerdown', e => {
+      if (k === 'rail' && document.body.classList.contains('rail-min')) return;
+      e.preventDefault(); g.setPointerCapture(e.pointerId);
+      const start = e.clientX, from = (k === 'rail' ? $('#rail') : $('#items')).getBoundingClientRect().width;
+      const [min, max] = k === 'rail' ? [160, 420] : [260, 640];
+      document.body.classList.add('col-dragging');
+      const move = ev => { put(k, Math.round(Math.min(max, Math.max(min, from + ev.clientX - start)))); place(); };
+      const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); document.body.classList.remove('col-dragging'); save(); };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up);
+    });
+  }
+  function save() {
+    const v = k => parseInt(app.style.getPropertyValue('--' + k)) || undefined;
+    try { localStorage.setItem('col-widths', JSON.stringify({rail: v('rail'), items: v('items')})); } catch {}
+  }
+  // 把手跟着两栏的右边沿走
+  function place() {
+    const r = $('#rail').getBoundingClientRect(), i = $('#items').getBoundingClientRect();
+    app.querySelector('.colgrip.rail').style.left = (r.right - 3) + 'px';
+    app.querySelector('.colgrip.items').style.left = (i.right - 3) + 'px';
+  }
+  place(); addEventListener('resize', place);
+  new ResizeObserver(place).observe($('#rail')); new ResizeObserver(place).observe($('#items'));
+})();
+

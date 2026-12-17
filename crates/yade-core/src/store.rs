@@ -1,0 +1,453 @@
+//! ADE 自己的数据：用户建的项目、在 ADE 里开的任务、标签、界面设置。
+//! 只显示 ADE 里建的东西：选了已有文件夹，里面原来的 Claude 会话也不会带进来。
+//! 存在 ~/Library/Application Support/YOLO ADE/yade.db，只有 ADE 写它，不碰 Claude Code 的任何文件。
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use anyhow::Result;
+use rusqlite::{params, Connection};
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS tags(conv TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(conv, tag));
+    CREATE TABLE IF NOT EXISTS project(path TEXT PRIMARY KEY, name TEXT NOT NULL, added_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS proj(id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, added_at INTEGER NOT NULL, host TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS model(id TEXT PRIMARY KEY, data TEXT NOT NULL, imported_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_dir(project TEXT NOT NULL, path TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(project, path));
+    CREATE TABLE IF NOT EXISTS host(id TEXT PRIMARY KEY, data TEXT NOT NULL, added_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY, project TEXT NOT NULL, cli TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL);";
+
+/// 在 ADE 里开的一个任务（一个模型会话）
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Task {
+    pub id: String,
+    pub project: String,
+    pub cli: String,
+    pub title: String,
+    pub created_at: i64,
+    /// 在哪台远程机器上跑；本机为空
+    pub host: Option<String>,
+    /// 远程任务的工作目录（那台机器上的路径）；本机任务为空，用项目目录
+    pub cwd: Option<String>,
+    /// 协调者派出来的子任务：上级任务 id
+    pub parent: Option<String>,
+    /// 用的哪个角色；协调者自己记「协调」
+    pub role: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// 归档了：列表里收进「已归档」
+    pub archived: bool,
+}
+
+/// 不选目录的项目放在这里：~/.yolo/ade/<项目名>
+pub fn workspace_root() -> PathBuf {
+    crate::home().join(".yolo").join("ade")
+}
+
+/// 项目名变成目录名：去掉斜杠和开头的点，空的叫「未命名」
+pub fn dir_name(name: &str) -> String {
+    let s: String = name.trim().chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
+    let s = s.trim_start_matches('.').trim().to_string();
+    if s.is_empty() { "未命名".into() } else { s }
+}
+
+/// 建表；老库补上后来加的列（已经有了就忽略报错）
+fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    let _ = conn.execute("ALTER TABLE project ADD COLUMN host TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE model ADD COLUMN host TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE task ADD COLUMN host TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE task ADD COLUMN cwd TEXT NOT NULL DEFAULT ''", []);
+    for col in ["parent", "role", "model", "effort"] {
+        let _ = conn.execute(&format!("ALTER TABLE task ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"), []);
+    }
+    let _ = conn.execute("ALTER TABLE task ADD COLUMN archived INTEGER NOT NULL DEFAULT 0", []);
+    // 老库：项目原来以目录为主键（同一个目录只能建一个项目），搬到 proj，id 沿用原目录，任务和关联目录不用改
+    conn.execute(
+        "INSERT INTO proj(id, path, name, added_at, host) SELECT path, path, name, added_at, host FROM project
+         WHERE NOT EXISTS (SELECT 1 FROM proj)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// 用户建的项目；host 为空表示在本机
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRow {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub host: Option<String>,
+}
+
+pub fn default_path() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(crate::home).join("YOLO ADE").join("yade.db")
+}
+
+impl Store {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        migrate(&conn)?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        migrate(&conn)?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    pub fn tags(&self, conv: &str) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT tag FROM tags WHERE conv=?1 ORDER BY tag") else { return vec![] };
+        st.query_map(params![conv], |r| r.get(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn set_tags(&self, conv: &str, tags: &[String]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM tags WHERE conv=?1", params![conv])?;
+        for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            tx.execute("INSERT OR IGNORE INTO tags(conv, tag) VALUES(?1, ?2)", params![conv, t])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 用户建的项目，按创建先后排。
+    pub fn projects(&self) -> Vec<ProjectRow> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT id, path, name, host FROM proj ORDER BY added_at") else { return vec![] };
+        st.query_map([], |r| {
+            let host: String = r.get(3)?;
+            Ok(ProjectRow { id: r.get(0)?, path: r.get(1)?, name: r.get(2)?, host: Some(host).filter(|h| !h.is_empty()) })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// 项目的关联目录（比如前后端分开放的两个仓库），开任务时用 --add-dir 一起带上
+    pub fn project_dirs(&self, project: &str) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT path FROM project_dir WHERE project=?1 ORDER BY pos") else { return vec![] };
+        st.query_map(params![project], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    pub fn set_project_dirs(&self, project: &str, dirs: &[String]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM project_dir WHERE project=?1", params![project])?;
+        for (i, d) in dirs.iter().map(|d| d.trim().trim_end_matches('/')).filter(|d| !d.is_empty()).enumerate() {
+            tx.execute("INSERT OR IGNORE INTO project_dir(project, path, pos) VALUES(?1, ?2, ?3)", params![project, d, i as i64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn project(&self, id: &str) -> Option<ProjectRow> {
+        self.projects().into_iter().find(|p| p.id == id)
+    }
+
+    pub fn hosts(&self) -> Vec<crate::models::Host> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT data FROM host ORDER BY added_at") else { return vec![] };
+        st.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().filter_map(|d| serde_json::from_str(&d).ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn host(&self, id: &str) -> Option<crate::models::Host> {
+        self.hosts().into_iter().find(|h| h.id == id)
+    }
+
+    pub fn save_host(&self, h: &crate::models::Host) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO host(id, data, added_at) VALUES(?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            params![h.id, serde_json::to_string(h)?, crate::now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// 去掉远程机器和它的模型；那台机器上的项目留着，只是暂时开不了新任务
+    pub fn remove_host(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM host WHERE id=?1", params![id])?;
+        conn.execute("DELETE FROM model WHERE host=?1", params![id])?;
+        Ok(())
+    }
+
+    /// 新建本机项目。没给目录就在 ~/.yolo/ade 下按名字建一个（重名加 -2、-3），返回项目目录。
+    pub fn create_project(&self, name: &str, dir: Option<&str>) -> Result<String> {
+        let name = if name.trim().is_empty() { "未命名" } else { name.trim() };
+        let path = match dir.map(str::trim).filter(|d| !d.is_empty()) {
+            Some(d) => d.trim_end_matches('/').to_string(),
+            None => self.free_path(&workspace_root().to_string_lossy(), name, |p| std::path::Path::new(p).exists()),
+        };
+        // 同一个文件夹可以建好几个项目（比如按需求分开组织任务），各管各的任务
+        std::fs::create_dir_all(&path)?;
+        self.add_project(&path, name, None)
+    }
+
+    /// 在 root 下给项目名找一个没被占的目录
+    pub fn free_path(&self, root: &str, name: &str, exists: impl Fn(&str) -> bool) -> String {
+        let base = dir_name(name);
+        let taken = self.projects();
+        (1..)
+            .map(|n| format!("{}/{}", root.trim_end_matches('/'), if n == 1 { base.clone() } else { format!("{base}-{n}") }))
+            .find(|p| !exists(p) && !taken.iter().any(|t| &t.path == p))
+            .unwrap()
+    }
+
+    pub fn add_task(&self, t: &Task) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO task(id, project, cli, title, created_at, host, cwd, parent, role, model, effort) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                t.id,
+                t.project,
+                t.cli,
+                t.title,
+                t.created_at,
+                t.host.as_deref().unwrap_or(""),
+                t.cwd.as_deref().unwrap_or(""),
+                t.parent.as_deref().unwrap_or(""),
+                t.role.as_deref().unwrap_or(""),
+                t.model.as_deref().unwrap_or(""),
+                t.effort.as_deref().unwrap_or("")
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 新的在前
+    pub fn set_task_archived(&self, id: &str, archived: bool) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE task SET archived = ?2 WHERE id = ?1", params![id, archived as i64])?;
+        Ok(())
+    }
+
+    /// 换厂商接着做：原任务派出去的人一次改挂到新任务下
+    pub fn move_children(&self, from: &str, to: &str) -> Result<usize> {
+        Ok(self.conn.lock().unwrap().execute("UPDATE task SET parent = ?2 WHERE parent = ?1", params![from, to])?)
+    }
+
+    pub fn rename_task(&self, id: &str, title: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE task SET title = ?2 WHERE id = ?1", params![id, title])?;
+        Ok(())
+    }
+
+    /// 从 ADE 里删掉这个任务（模型自己的对话记录不动）；它派出去的子任务一起删
+    pub fn remove_task(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM task WHERE id = ?1 OR parent = ?1", params![id])?;
+        conn.execute("DELETE FROM tags WHERE conv = ?1", params![id]).ok();
+        Ok(())
+    }
+
+    /// 任务中途换型号、档位（下次启动、接回时也用这个）
+    pub fn set_task_spec(&self, id: &str, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE task SET model = ?2, effort = ?3 WHERE id = ?1",
+            params![id, model.unwrap_or(""), effort.unwrap_or("")],
+        )?;
+        Ok(())
+    }
+
+    pub fn tasks(&self) -> Vec<Task> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT id, project, cli, title, created_at, host, cwd, parent, role, model, effort, archived FROM task ORDER BY created_at DESC") else { return vec![] };
+        let opt = |s: String| Some(s).filter(|s| !s.is_empty());
+        st.query_map([], |r| {
+            Ok(Task {
+                id: r.get(0)?,
+                project: r.get(1)?,
+                cli: r.get(2)?,
+                title: r.get(3)?,
+                created_at: r.get(4)?,
+                host: opt(r.get(5)?),
+                cwd: opt(r.get(6)?),
+                parent: opt(r.get(7)?),
+                role: opt(r.get(8)?),
+                model: opt(r.get(9)?),
+                effort: opt(r.get(10)?),
+                archived: r.get::<_, i64>(11)? != 0,
+            })
+        })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    /// 新加一个项目，返回它的 id
+    pub fn add_project(&self, path: &str, name: &str, host: Option<&str>) -> Result<String> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT count(*) FROM proj", [], |r| r.get(0))?;
+        let id = format!("p{:x}{n}", crate::now_ms());
+        conn.execute(
+            "INSERT INTO proj(id, path, name, added_at, host) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![id, path.trim_end_matches('/'), name.trim(), crate::now_ms(), host.unwrap_or("")],
+        )?;
+        Ok(id)
+    }
+
+    /// 只是不在 ADE 里显示，目录、文件和模型自己的会话记录都不动。
+    pub fn remove_project(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM proj WHERE id=?1", params![id])?;
+        conn.execute("DELETE FROM task WHERE project=?1", params![id])?;
+        conn.execute("DELETE FROM project_dir WHERE project=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn rename_project(&self, id: &str, name: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE proj SET name=?2 WHERE id=?1", params![id, name.trim()])?;
+        Ok(())
+    }
+
+    /// 导入过的本机模型，按导入时 CLIS 的顺序
+    pub fn models(&self) -> Vec<crate::models::LocalModel> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut st) = conn.prepare_cached("SELECT data FROM model ORDER BY imported_at, rowid") else { return vec![] };
+        st.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().filter_map(|d| serde_json::from_str(&d).ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// 按机器整体替换：重新检测时那台机器上没装的会被去掉
+    pub fn save_models(&self, host: Option<&str>, models: &[crate::models::LocalModel]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM model WHERE host=?1", params![host.unwrap_or("")])?;
+        let now = crate::now_ms();
+        for m in models {
+            tx.execute(
+                "INSERT OR REPLACE INTO model(id, data, imported_at, host) VALUES(?1, ?2, ?3, ?4)",
+                params![m.id, serde_json::to_string(m)?, now, host.unwrap_or("")],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT value FROM setting WHERE key=?1", params![key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO setting(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_round_trip() {
+        let s = Store::in_memory().unwrap();
+        s.set_tags("c1", &["排查".into(), " 飞书 ".into(), "".into()]).unwrap();
+        assert_eq!(s.tags("c1"), vec!["排查".to_string(), "飞书".to_string()]);
+        s.set_tags("c1", &[]).unwrap();
+        assert!(s.tags("c1").is_empty());
+    }
+
+    #[test]
+    fn projects_add_rename_remove() {
+        let s = Store::in_memory().unwrap();
+        assert!(s.projects().is_empty());
+        let a = s.add_project("/a/", "a", None).unwrap();
+        // 同一个目录可以再建一个项目，各是各的
+        let b = s.add_project("/a", "同目录的另一个", None).unwrap();
+        assert_ne!(a, b);
+        s.rename_project(&a, "风控").unwrap();
+        assert_eq!(s.project(&a).unwrap(), ProjectRow { id: a.clone(), path: "/a".into(), name: "风控".into(), host: None });
+        assert_eq!(s.project(&b).unwrap().path, "/a");
+        let r = s.add_project("/Users/r/.yolo/ade/x", "远程", Some("mini")).unwrap();
+        assert_eq!(s.project(&r).unwrap().host.as_deref(), Some("mini"));
+        assert_eq!(s.free_path("/Users/r/.yolo/ade", "x", |_| false), "/Users/r/.yolo/ade/x-2");
+        s.set_project_dirs(&a, &["/code/web/".into(), "/code/server".into(), "".into()]).unwrap();
+        assert_eq!(s.project_dirs(&a), vec!["/code/web".to_string(), "/code/server".to_string()]);
+        assert!(s.project_dirs(&b).is_empty());
+        for id in [&a, &b, &r] {
+            s.remove_project(id).unwrap();
+        }
+        assert!(s.projects().is_empty());
+    }
+
+    #[test]
+    fn migrates_projects_keyed_by_path() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE project(path TEXT PRIMARY KEY, name TEXT NOT NULL, added_at INTEGER NOT NULL, host TEXT NOT NULL DEFAULT '');
+             INSERT INTO project VALUES('/old', '老项目', 1, '');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let s = Store { conn: Mutex::new(conn) };
+        assert_eq!(s.projects(), vec![ProjectRow { id: "/old".into(), path: "/old".into(), name: "老项目".into(), host: None }]);
+    }
+
+    #[test]
+    fn project_without_dir_goes_to_workspace() {
+        assert_eq!(dir_name(" ../风控/看板 "), "-风控-看板");
+        assert_eq!(dir_name("  "), "未命名");
+        let tmp = std::env::temp_dir().join(format!("yade-test-{}", crate::now_ms()));
+        let s = Store::in_memory().unwrap();
+        let p = s.create_project("测试", Some(tmp.to_str().unwrap())).unwrap();
+        assert!(std::path::Path::new(&s.project(&p).unwrap().path).is_dir());
+        s.add_task(&Task { id: "t1".into(), project: p.clone(), cli: "codex".into(), title: "看一下".into(), created_at: 1, ..Default::default() }).unwrap();
+        let child = Task {
+            id: "t2".into(),
+            project: p.clone(),
+            cli: "agy".into(),
+            title: "远程".into(),
+            created_at: 2,
+            host: Some("mini".into()),
+            cwd: Some("/Users/r/handoff/app".into()),
+            parent: Some("t1".into()),
+            role: Some("测试".into()),
+            model: Some("gemini-x".into()),
+            effort: Some("high".into()),
+            archived: false,
+        };
+        s.add_task(&child).unwrap();
+        s.set_task_archived("t2", true).unwrap();
+        s.rename_task("t2", "改了名").unwrap();
+        let t2 = s.tasks().into_iter().find(|t| t.id == "t2").unwrap();
+        assert!(t2.archived && t2.title == "改了名");
+        s.set_task_archived("t2", false).unwrap();
+        s.rename_task("t2", "远程").unwrap();
+        assert_eq!(s.tasks()[0], child);
+        assert_eq!(s.tasks()[1].cwd, None);
+        s.remove_project(&p).unwrap();
+        assert!(s.tasks().is_empty());
+        std::fs::remove_dir_all(tmp).ok();
+    }
+
+    #[test]
+    fn settings() {
+        let s = Store::in_memory().unwrap();
+        assert_eq!(s.setting("theme"), None);
+        s.set_setting("theme", "dark").unwrap();
+        s.set_setting("theme", "light").unwrap();
+        assert_eq!(s.setting("theme").as_deref(), Some("light"));
+    }
+}

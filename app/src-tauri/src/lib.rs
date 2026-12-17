@@ -1,0 +1,3018 @@
+//! YOLO ADE 桌面应用：界面在 WebView 里，所有数据都从这里的命令拿。
+//! 读文件的命令放进阻塞线程池，不占界面线程。
+
+mod api;
+mod codex_account;
+mod progress;
+mod live;
+mod updater;
+mod pty;
+
+use std::sync::{Arc, Mutex};
+
+use tauri::{Emitter, Manager, RunEvent, State, Theme, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use yade_core::model::{Catalog, ConversationDetail, ModelSpec, Overview};
+use yade_core::models::{self, Host, LocalModel, Prompt};
+use yade_core::store::{Store, Task};
+use yade_core::{catalog, sessions::Scanner};
+
+struct App {
+    store: Store,
+    scanner: Scanner,
+    terminals: pty::Terminals,
+}
+
+type Shared = Arc<App>;
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// 内置终端里正在跑的任务：标上「可以在 ADE 里交互」。Claude 以外的模型没有会话文件，靠终端判断在不在跑。
+/// 要用户本人处理的：屏幕上在等确认（权限、选项），或者报了要登录 / 没权限这种重试没用的错
+fn attention_of(app: &App, id: &str) -> Option<String> {
+    let tail = app.terminals.tail(id, 14)?;
+    if menu_on_screen(&tail) {
+        let what = parse_menu(&tail).map(|m| m.title).filter(|t| !t.trim().is_empty());
+        return Some(match what {
+            Some(t) => format!("在等你确认：{t}"),
+            None => "在等你确认（权限或选项）".into(),
+        });
+    }
+    // 读不到记录的 CLI（agy 等）屏幕定住 2 分钟：它的确认框认不出来，多半在等人
+    if let Some(m) = live::still_mins(id).filter(|m| *m >= 2) {
+        if app.terminals.activity(id).is_some_and(|(alive, _)| alive) && !status_idle_prompt(&tail) {
+            return Some(format!("屏幕 {m} 分钟没动了，可能在等你确认，去终端看看"));
+        }
+    }
+    let e = live::error_line(&app.terminals.tail(id, 30)?)?;
+    let low = e.to_lowercase();
+    ["401", "403", "unauthorized", "forbidden", "login", "log in", "credit", "quota", "billing", "expired"]
+        .iter()
+        .any(|m| low.contains(m))
+        .then(|| format!("要你登录或授权：{e}"))
+}
+
+/// 各个终端里还在跑的命令：CLI 开的 shell（模型让跑的命令都经过 shell）和它下面的进程，跑了 5 秒以上的。
+/// 一次 ps 拿全部进程，缓存 3 秒
+pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<yade_core::model::Job>> {
+    use std::collections::HashMap;
+    static CACHE: std::sync::Mutex<Option<(i64, HashMap<String, Vec<yade_core::model::Job>>)>> = std::sync::Mutex::new(None);
+    let now = yade_core::now_ms();
+    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() {
+        if now - at < 3000 {
+            return v.clone();
+        }
+    }
+    let out = std::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,etime=,command="]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    // etime：[[dd-]hh:]mm:ss
+    let secs = |e: &str| {
+        let (d, rest) = e.split_once('-').map_or((0, e), |(d, r)| (d.parse::<i64>().unwrap_or(0), r));
+        d * 86400 + rest.split(':').fold(0i64, |a, x| a * 60 + x.parse::<i64>().unwrap_or(0))
+    };
+    let procs: Vec<(u32, u32, i64, String)> = out
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid = it.next()?.parse().ok()?;
+            let ppid = it.next()?.parse().ok()?;
+            let et = secs(it.next()?);
+            Some((pid, ppid, et, it.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    let kids = |p: u32| procs.iter().filter(move |x| x.1 == p);
+    let is_shell = |cmd: &str| {
+        let exe = cmd.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-');
+        matches!(exe, "sh" | "zsh" | "bash" | "dash")
+    };
+    let mut res = HashMap::new();
+    for t in app.terminals.list().into_iter().filter(|t| t.alive && !t.id.starts_with("shell:")) {
+        let Some(root) = app.terminals.pid(&t.id) else { continue };
+        let mut jobs = vec![];
+        // 根是登录 shell，下一层是 CLI 本身；CLI 往下找 shell，shell 就是一条命令
+        // 包 CLI 的 shell 函数会开子 shell（命令行和根一样），那不是命令，接着往下找
+        let root_cmd = procs.iter().find(|x| x.0 == root).map(|x| x.3.clone()).unwrap_or_default();
+        let mut stack: Vec<u32> = kids(root).map(|x| x.0).collect();
+        while let Some(p) = stack.pop() {
+            for k in kids(p) {
+                if is_shell(&k.3) && k.3 != root_cmd && !k.3.contains("YADE_") && !k.3.contains(".yolo/ade/bin") {
+                    if k.2 >= 5 {
+                        // 「sh -c <命令>」取命令；「zsh 脚本 参数」去掉前面的 shell
+                        let cmd = k.3.split_once(" -c ").map(|(_, c)| c).or_else(|| k.3.split_once(' ').map(|(_, r)| r)).unwrap_or(&k.3).trim().trim_matches(['"', '\'']);
+                        // 「exec 3<&0; "$@" & watcher=$!; …; kill $stopper sh <命令>」：CLI 包命令的壳，真正的命令在最后（去掉 $0）
+                        let cmd = cmd.rsplit_once("kill $stopper ").map_or(cmd, |(_, r)| r.split_once(' ').map_or(r, |(_, c)| c)).trim();
+                        // CLI 自己在后台看 git 状态，不是它让跑的命令
+                        if cmd.contains("protocol.ext.allow=never") {
+                            continue;
+                        }
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2 });
+                    }
+                } else {
+                    stack.push(k.0);
+                }
+            }
+        }
+        if !jobs.is_empty() {
+            res.insert(t.id, jobs);
+        }
+    }
+    *CACHE.lock().unwrap() = Some((now, res.clone()));
+    res
+}
+
+/// 屏幕停在空输入框上（做完了在等下一句），不算卡住
+fn status_idle_prompt(tail: &str) -> bool {
+    let last = tail.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let low = last.to_lowercase();
+    low.contains("type your message") || low.contains("? for shortcuts") || last == ">" || last == "❯"
+}
+
+fn merge_terminals(app: &App, ov: &mut Overview) {
+    let tasks = app.store.tasks();
+    let mut jobs = terminal_jobs(app);
+    for t in app.terminals.list() {
+        if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == t.id) {
+            c.attention = if t.alive { attention_of(app, &t.id) } else { None };
+            c.jobs = jobs.remove(&t.id).unwrap_or_default();
+            let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
+            terminal_status(c, t.alive, quiet, &tasks, app.terminals.started(&t.id));
+            // 「屏幕定住」只对在干活的算：做完了停在输入框上也是定住的
+            if c.status != "busy" && c.attention.as_deref().is_some_and(|a| a.starts_with("屏幕")) {
+                c.attention = None;
+            }
+        }
+    }
+    for c in ov.conversations.iter_mut().filter(|c| c.parent.is_some()) {
+        c.report = app.store.setting(&format!("report:{}", c.id)).and_then(|v| serde_json::from_str(&v).ok());
+        c.lead = is_lead(app, &c.id);
+    }
+}
+
+/// 在 ADE 终端里开着的任务是什么状态。Claude 有自己的会话文件；Codex 看它的会话记录：这一轮做完了就是等你回复；
+/// 其他读不到记录的，进程开着就当在干活
+fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms: i64, tasks: &[yade_core::store::Task], term_started: Option<i64>) {
+    c.terminal = alive;
+    if alive && c.status == "ended" {
+        // Codex：记录里这一轮结束了算闲着；被打断的那一轮不会再写结束，记录和终端都 10 分钟没动静也算闲着
+        let stale = |p: &std::path::Path| {
+            let age = std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_millis() as i64);
+            age > 600_000 && quiet_ms > 600_000
+        };
+        let task = tasks.iter().find(|x| x.id == c.id);
+        let done = match c.cli.as_str() {
+            // 这一轮是在上一个终端里开始的（ADE 重启、终端关过）：早就被打断了，不会再接着跑
+            "codex" => task.and_then(|x| yade_core::codex_log::find(&c.id, &c.cwd, x.created_at, &x.title)).is_some_and(|p| {
+                yade_core::codex_log::turn_done(&p) || stale(&p) || term_started.is_some_and(|ts| yade_core::codex_log::steps_since_prompt(&p).started.is_some_and(|s| s < ts - 3000))
+            }),
+            // Gemini：会话库里这一轮回了话就是等你回复
+            // 点过「打断」、之后会话再没动过：也算停了（agy 被打断、或者早就出错停了，不会再写「这一轮完了」）
+            "agy" => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).is_some_and(|p| yade_core::agy_log::turn_done(&p) || interrupted_since(&c.id, yade_core::agy_log::modified_ms(&p))),
+            _ => false,
+        };
+        c.status = if done { "idle" } else { "busy" }.into();
+        c.live = true;
+    }
+}
+
+#[derive(serde::Serialize)]
+struct TaskTokens {
+    id: String,
+    title: String,
+    cli: String,
+    project: String,
+    /// 子任务：它的主任务 id
+    parent: Option<String>,
+    all: yade_core::tokens::Tokens,
+    today: yade_core::tokens::Tokens,
+    week: yade_core::tokens::Tokens,
+}
+
+/// 一组的用量：今天、近 7 天、全部
+#[derive(serde::Serialize, Default)]
+struct Span {
+    today: yade_core::tokens::Tokens,
+    week: yade_core::tokens::Tokens,
+    all: yade_core::tokens::Tokens,
+}
+
+#[derive(serde::Serialize, Default)]
+struct AdeStats {
+    total: Span,
+    /// 最近 30 天每天的：[(这天零点的毫秒数, 用量)]
+    days: Vec<(i64, yade_core::tokens::Tokens)>,
+    /// 今天每小时的：[(这个小时开始的毫秒数, 用量)]
+    hours: Vec<(i64, yade_core::tokens::Tokens)>,
+    tools: Vec<(String, Span)>,
+    /// 按模型：[(模型 id, 用量)]
+    models: Vec<(String, Span)>,
+    /// 按项目：[(项目名, 用量)]
+    projects: Vec<(String, Span)>,
+    /// 用得最多的任务
+    top: Vec<TaskTokens>,
+    counted: usize,
+    /// 读不到记录的任务数（远程机器上的、Kimi/Gemini 这类还没接上的）
+    missing: usize,
+}
+
+/// 在 ADE 里开的任务一共用了多少 token（本机的 Claude、Codex 任务），给用量面板；tz_ms 是本地时区比 UTC 快多少毫秒
+#[tauri::command]
+async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, String> {
+    use yade_core::tokens::{day_of, hour_of, Usage};
+    let app = app.inner().clone();
+    blocking(move || {
+        let today = day_of(yade_core::now_ms(), tz_ms);
+        let span = |u: &Usage| Span { today: u.since(today), week: u.since(today - 6), all: u.all };
+        let mut out = AdeStats::default();
+        let (mut total, mut tools, mut projects, mut by_model) =
+            (Usage::default(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new());
+        let names: std::collections::HashMap<String, String> = app.store.projects().into_iter().map(|p| (p.id, p.name)).collect();
+        for t in app.store.tasks() {
+            let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
+            let file = match t.cli.as_str() {
+                _ if t.host.is_some() => None,
+                "claude" => transcript_of(&t.id).map(|p| (p, false)),
+                "codex" => yade_core::codex_log::find(&t.id, &cwd, t.created_at, &t.title).map(|p| (p, true)),
+                "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| (p, false)),
+                _ => None,
+            };
+            let Some((path, codex)) = file else {
+                out.missing += 1;
+                continue;
+            };
+            out.counted += 1;
+            let per_model = if t.cli == "agy" { yade_core::agy_log::usage(&path, tz_ms) } else { yade_core::tokens::of_file(&path, codex, tz_ms) };
+            for (m, mu) in &per_model {
+                by_model.entry(m.clone()).or_default().add(mu);
+            }
+            let u = yade_core::tokens::total(&per_model);
+            total.add(&u);
+            tools.entry(t.cli.clone()).or_default().add(&u);
+            let project = names.get(&t.project).cloned().unwrap_or_default();
+            projects.entry(project.clone()).or_default().add(&u);
+            out.top.push(TaskTokens { id: t.id, title: t.title, cli: t.cli, project, parent: t.parent, all: u.all, today: u.since(today), week: u.since(today - 6) });
+        }
+        let sum = |t: &yade_core::tokens::Tokens| t.input + t.output + t.cache_read + t.cache_write;
+        out.days = (today - 29..=today).map(|d| (d * 86_400_000 - tz_ms, total.days.get(&d).copied().unwrap_or_default())).collect();
+        let h0 = hour_of(today * 86_400_000 - tz_ms, tz_ms);
+        out.hours = (h0..h0 + 24).map(|h| (h * 3_600_000 - tz_ms, total.hours.get(&h).copied().unwrap_or_default())).collect();
+        out.total = span(&total);
+        out.top.sort_by_key(|x| std::cmp::Reverse(sum(&x.all)));
+        out.tools = tools.iter().map(|(k, u)| (k.clone(), span(u))).collect();
+        out.tools.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
+        out.models = by_model.iter().map(|(k, u)| (k.clone(), span(u))).collect();
+        out.models.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
+        out.projects = projects.iter().map(|(k, u)| (k.clone(), span(u))).collect();
+        out.projects.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
+        out
+    })
+    .await
+}
+
+/// 输入框里粘贴的图片、文件：存到 ~/.yolo/ade/uploads/<日期>/，返回路径，发出去时把路径带上让模型自己打开
+#[tauri::command]
+fn save_paste(name: String, data: String) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "文件读不出来".to_string())?;
+    if bytes.len() > 50 * 1024 * 1024 {
+        return Err("文件太大（超过 50MB）".into());
+    }
+    // 名字只留安全的字符；同名的加时间
+    let clean: String = name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+    let clean = if clean.trim_matches(['.', '_']).is_empty() { "粘贴的文件".to_string() } else { clean };
+    let now = yade_core::now_ms();
+    let dir = yade_core::store::workspace_root().join("uploads").join(format!("{}", now / 86_400_000));
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let mut path = dir.join(&clean);
+    if path.exists() {
+        path = dir.join(format!("{now}-{clean}"));
+    }
+    std::fs::write(&path, bytes).map_err(err)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// 回复里提到的文件（比如交回的 .md）在 ADE 里打开看：只读文本文件，最大 2MB
+#[derive(serde::Serialize)]
+struct TextFile {
+    path: String,
+    text: String,
+}
+
+/// 本机文件给页面里的 iframe 用（adefile://localhost/<路径>）：HTML 汇报原样打开，里面的脚本、图片、相对路径都能用。
+/// 只给家目录下的文件
+fn serve_local_file(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let raw = req.uri().path();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let b = raw.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                bytes.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        bytes.push(b[i]);
+        i += 1;
+    }
+    let path = std::path::PathBuf::from(String::from_utf8_lossy(&bytes).to_string());
+    let resp = |code: u16, mime: &str, body: Vec<u8>| tauri::http::Response::builder().status(code).header("Content-Type", mime).body(body).unwrap();
+    let home = yade_core::home();
+    let Ok(real) = path.canonicalize() else { return resp(404, "text/plain; charset=utf-8", "找不到这个文件".as_bytes().to_vec()) };
+    if !real.starts_with(&home) && !real.starts_with("/private/tmp") && !real.starts_with("/tmp") {
+        return resp(403, "text/plain; charset=utf-8", "只能打开家目录下的文件".as_bytes().to_vec());
+    }
+    let mime = match real.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("csv" | "txt" | "md") => "text/plain; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        _ => "application/octet-stream",
+    };
+    match std::fs::read(&real) {
+        Ok(body) => resp(200, mime, body),
+        Err(_) => resp(404, "text/plain; charset=utf-8", "读不了这个文件".as_bytes().to_vec()),
+    }
+}
+
+/// 文件在不在、几点改的（毫秒）：页面等 HTML 汇报生成用
+#[tauri::command]
+fn file_mtime(path: String) -> Option<i64> {
+    let p = match path.strip_prefix("~/") {
+        Some(rest) => yade_core::home().join(rest),
+        None => std::path::PathBuf::from(&path),
+    };
+    let m = std::fs::metadata(&p).ok()?.modified().ok()?;
+    Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<TextFile, String> {
+    let p = match path.strip_prefix("~/") {
+        Some(rest) => yade_core::home().join(rest),
+        None => std::path::PathBuf::from(&path),
+    };
+    let meta = std::fs::metadata(&p).map_err(|_| format!("找不到 {path}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} 不是文件"));
+    }
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err("文件太大（超过 2MB），用别的软件打开吧".into());
+    }
+    let bytes = std::fs::read(&p).map_err(err)?;
+    if bytes.contains(&0) {
+        return Err("这不是文本文件".into());
+    }
+    Ok(TextFile { path: p.to_string_lossy().to_string(), text: String::from_utf8_lossy(&bytes).to_string() })
+}
+
+/// 交叉评审用的模型：主任务里指定了就用指定的；没指定就用和被审的不一样的工具（Codex 做的 Claude 审，反过来也一样）
+fn review_spec(app: &App, main: &str, target_cli: &str) -> ModelSpec {
+    app.store
+        .setting(&format!("review-spec:{main}"))
+        .and_then(|v| serde_json::from_str::<ModelSpec>(&v).ok())
+        .filter(valid_spec)
+        .unwrap_or_else(|| ModelSpec { cli: if target_cli == "codex" { "claude" } else { "codex" }.into(), model: None, effort: Some("high".into()), host: None })
+}
+
+#[tauri::command]
+fn set_review_spec(app: State<'_, Shared>, id: String, spec: Option<ModelSpec>) -> Result<(), String> {
+    match spec {
+        Some(s) if !valid_spec(&s) => Err("模型写得不对".into()),
+        Some(s) => app.store.set_setting(&format!("review-spec:{id}"), &serde_json::to_string(&s).map_err(err)?).map_err(err),
+        None => app.store.set_setting(&format!("review-spec:{id}"), "").map_err(err),
+    }
+}
+
+/// 输入框打「/」时提示的命令
+#[derive(serde::Serialize, Clone)]
+struct SlashCmd {
+    name: String,
+    desc: String,
+}
+
+/// .md 的说明：frontmatter 的 name / description，没有 description 就取正文第一行有字的
+fn md_about(p: &std::path::Path) -> (Option<String>, String) {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let (mut name, mut desc) = (None, None);
+    let mut lines = text.lines();
+    if text.starts_with("---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+            if let Some(v) = l.strip_prefix("name:") {
+                name = Some(v.trim().trim_matches(['"', '\'']).to_string());
+            }
+            if let Some(v) = l.strip_prefix("description:") {
+                desc = Some(v.trim().trim_matches(['"', '\'']).to_string());
+            }
+        }
+    }
+    let desc = desc.unwrap_or_else(|| lines.map(|l| l.trim_start_matches(['#', ' '])).find(|l| !l.trim().is_empty()).unwrap_or_default().to_string());
+    (name, desc)
+}
+
+fn md_files(dir: std::path::PathBuf) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect()
+}
+
+/// 这个任务的工具能用的 / 命令：主要从磁盘读（自己写的命令、技能、插件带的），内置的只留几个常用的兜底
+#[tauri::command]
+fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
+    let home = yade_core::home();
+    let mut out: Vec<SlashCmd> = vec![];
+    let mut add = |name: String, desc: String| {
+        if !name.is_empty() && !out.iter().any(|c| c.name == name) {
+            out.push(SlashCmd { name, desc: yade_core::transcript::shorten(desc.trim(), 80) });
+        }
+    };
+    let skills = |dir: std::path::PathBuf, prefix: &str, add: &mut dyn FnMut(String, String)| {
+        for d in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let f = d.path().join("SKILL.md");
+            if f.is_file() {
+                let (name, desc) = md_about(&f);
+                add(format!("{prefix}{}", name.unwrap_or_else(|| d.file_name().to_string_lossy().to_string())), desc);
+            }
+        }
+    };
+    match cli.as_str() {
+        "claude" => {
+            for (n, d) in [("compact", "压缩上下文，接着聊"), ("clear", "清空这段对话，重新开始"), ("model", "换模型"), ("context", "看上下文用了多少"), ("init", "生成这个项目的 CLAUDE.md"), ("review", "审一下当前改动")] {
+                add(n.into(), d.into());
+            }
+            let mut dirs = vec![home.join(".claude/commands")];
+            if let Some(c) = &cwd {
+                dirs.push(std::path::Path::new(c).join(".claude/commands"));
+            }
+            for f in dirs.into_iter().flat_map(md_files) {
+                add(f.file_stem().unwrap_or_default().to_string_lossy().to_string(), md_about(&f).1);
+            }
+            skills(home.join(".claude/skills"), "", &mut add);
+            if let Some(c) = &cwd {
+                skills(std::path::Path::new(c).join(".claude/skills"), "", &mut add);
+            }
+            // 装的插件：命令和技能都是「插件名:名字」
+            let reg: serde_json::Value = std::fs::read_to_string(home.join(".claude/plugins/installed_plugins.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            if let Some(m) = reg.get("plugins").and_then(|p| p.as_object()) {
+                for (key, v) in m {
+                    let plugin = key.split('@').next().unwrap_or(key);
+                    let Some(path) = v.as_array().and_then(|a| a.last()).and_then(|x| x.get("installPath")).and_then(|x| x.as_str()) else { continue };
+                    for f in md_files(std::path::Path::new(path).join("commands")) {
+                        add(format!("{plugin}:{}", f.file_stem().unwrap_or_default().to_string_lossy()), md_about(&f).1);
+                    }
+                    skills(std::path::Path::new(path).join("skills"), &format!("{plugin}:"), &mut add);
+                }
+            }
+        }
+        "codex" => {
+            for (n, d) in [("model", "换模型和档位"), ("compact", "压缩上下文"), ("review", "审一下当前改动"), ("new", "开一段新对话"), ("diff", "看改动"), ("status", "看当前设置和用量")] {
+                add(n.into(), d.into());
+            }
+            for f in md_files(home.join(".codex/prompts")) {
+                add(format!("prompts:{}", f.file_stem().unwrap_or_default().to_string_lossy()), md_about(&f).1);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+#[tauri::command]
+fn get_compact_at(app: State<'_, Shared>) -> Option<u8> {
+    compact_at(&app)
+}
+
+/// 上下文用到多少就压缩（所有任务一个设置；None = 各家默认，快满了才压）
+#[tauri::command]
+fn set_compact_at(app: State<'_, Shared>, pct: Option<u8>) -> Result<(), String> {
+    let pct = pct.filter(|p| (30..=95).contains(p));
+    app.store.set_setting("compact-at", &pct.map(|p| p.to_string()).unwrap_or_default()).map_err(err)?;
+    apply_compact_env(pct);
+    Ok(())
+}
+
+fn compact_at(app: &App) -> Option<u8> {
+    app.store.setting("compact-at").and_then(|v| v.parse().ok()).filter(|p| (30..=95).contains(p))
+}
+
+/// Claude 自己认这个环境变量（到多少百分比自动压缩）：设在 ADE 进程上，之后开的终端都带上
+fn apply_compact_env(pct: Option<u8>) {
+    match pct {
+        Some(p) => std::env::set_var("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", p.to_string()),
+        None => std::env::remove_var("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
+    }
+}
+
+/// 上下文到了设定的比例、它又闲着：替它打 /compact（Claude、Codex、Gemini 都有这个命令）。
+/// 已经开着的终端没带上环境变量、Codex 和 Gemini 没有按比例的开关，都靠这个；同一个任务 10 分钟内只压一次
+fn start_compactor(app: Shared) {
+    std::thread::spawn(move || {
+        let mut last: std::collections::HashMap<String, i64> = Default::default();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            let Some(pct) = compact_at(&app) else { continue };
+            let now = yade_core::now_ms();
+            let ov = app.scanner.overview(&app.store);
+            let jobs = terminal_jobs(&app);
+            for c in ov.conversations.iter().filter(|c| c.host.is_none() && matches!(c.cli.as_str(), "claude" | "codex" | "agy") && c.status == "idle") {
+                let quiet = app.terminals.activity(&c.id).is_some_and(|(alive, t)| alive && now - t > 10_000) && app.terminals.last_input(&c.id).is_none_or(|t| now - t > 30_000);
+                if !quiet || in_menu(&app, &c.id) || jobs.get(&c.id).is_some_and(|j| !j.is_empty()) || last.get(&c.id).is_some_and(|t| now - t < 600_000) {
+                    continue;
+                }
+                let Some(x) = app.scanner.context(&app.store, &c.id).filter(|x| x.window > 0) else { continue };
+                if x.used * 100 >= x.window * pct as u64 {
+                    last.insert(c.id.clone(), now);
+                    let _ = app.terminals.write(&c.id, "/compact");
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    let _ = app.terminals.write(&c.id, "\r");
+                }
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn get_review_off(app: State<'_, Shared>, id: String) -> bool {
+    app.store.setting(&format!("review-off:{id}")).as_deref() == Some("1")
+}
+
+/// 关掉 / 打开这个主任务的交叉评审：关了，方案、代码交回后 ADE 不再自动交给评审
+#[tauri::command]
+fn set_review_off(app: State<'_, Shared>, id: String, off: bool) -> Result<(), String> {
+    app.store.set_setting(&format!("review-off:{id}"), if off { "1" } else { "" }).map_err(err)
+}
+
+#[tauri::command]
+fn get_review_spec(app: State<'_, Shared>, id: String) -> Option<ModelSpec> {
+    app.store.setting(&format!("review-spec:{id}")).and_then(|v| serde_json::from_str(&v).ok()).filter(valid_spec)
+}
+
+/// 交叉评审：用另一个模型独立审某个任务（主任务或某个人）的产出。交给主任务下面的「交叉评审」这个人（同一个工具的评审只开一个，之后的评审都交给他），审完交回给主 agent。
+/// spec 不填：用主任务里指定的评审模型，没指定就用和被审的不一样的
+fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option<ModelSpec>, focus: Option<String>, by_user: bool) -> Result<String, String> {
+    let tasks = app.store.tasks();
+    let t = tasks.iter().find(|x| x.id == target).ok_or("找不到这个任务")?;
+    if t.host.is_some() {
+        return Err("远程机器上的任务，暂时不能在这里交叉评审".into());
+    }
+    let main = t.parent.clone().unwrap_or_else(|| t.id.clone());
+    let spec = spec.unwrap_or_else(|| review_spec(app, &main, &t.cli));
+    let mark = || { let _ = app.store.set_setting(&format!("reviewed:{}", t.id), &yade_core::now_ms().to_string()); };
+    if !valid_spec(&spec) {
+        return Err("模型写得不对".to_string());
+    }
+    // 要审的东西：审某个人就是他交回的话（和 HTML 汇报）；审主任务就是各角色交回的东西。
+    // 主任务最后一句回复多半是在说进度（「评审卡在确认上」），不能当成要审的产出
+    let done_of = |id: &str| -> Option<Report> { app.store.setting(&format!("report:{id}")).and_then(|v| serde_json::from_str::<Report>(&v).ok()).filter(|r| r.kind == "done") };
+    let last_reply = |id: &str| app.scanner.detail(&app.store, id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())).unwrap_or_default();
+    let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
+    let block = |label: &str, r: &Report| format!("{label}交回的：\n----\n{}\n----{}", cut(&r.text, 4000), r.html.as_ref().map(|h| format!("\nHTML 汇报：{h}")).unwrap_or_default());
+    let by = spec_label(&ModelSpec { cli: t.cli.clone(), model: t.model.clone(), effort: t.effort.clone(), host: None });
+    let whole = t.parent.is_none();
+    let subject = if whole {
+        let parts: Vec<String> = tasks
+            .iter()
+            .filter(|x| x.parent.as_deref() == Some(t.id.as_str()) && x.role.is_some() && !is_reviewer(app, x))
+            .filter_map(|x| done_of(&x.id).map(|r| block(&format!("「{}」（{}）", x.role.clone().unwrap_or_default(), short(&x.id)), &r)))
+            .collect();
+        if parts.is_empty() {
+            format!("要审的是主任务「{}」的整体产出（它用的是 {by}），它最近的回复：\n----\n{}\n----", t.title, cut(&last_reply(&t.id), 4000))
+        } else {
+            format!("要审的是主任务「{}」的整体产出：下面是各角色交回的东西，逐个看实物。\n{}", t.title, parts.join("\n"))
+        }
+    } else {
+        let who = t.role.clone().map_or("子任务".to_string(), |r| format!("「{r}」"));
+        match done_of(&t.id) {
+            Some(r) => format!("要审的是{who}「{}」的产出（它用的是 {by}）。{}", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), block("它", &r)),
+            None => format!("要审的是{who}「{}」的产出（它用的是 {by}），它还没交回，它最近的回复：\n----\n{}\n----", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), cut(&last_reply(&t.id), 4000)),
+        }
+    };
+    // 用户最初要的：主任务第一条用户消息；Codex / Gemini 的主任务前面带着 ADE 的说明，取「用户的需求：」后面
+    let main_task = tasks.iter().find(|x| x.id == main);
+    // 以前开的任务没存：找第一条不是 ADE 发的用户消息，再不行用标题
+    let asked = app
+        .store
+        .setting(&format!("ask:{main}"))
+        .or_else(|| {
+            app.scanner.detail(&app.store, &main).and_then(|d| {
+                d.messages
+                    .iter()
+                    .filter(|m| m.role == "user")
+                    .map(|m| m.text.rsplit_once("用户的需求：\n").map_or(m.text.clone(), |(_, x)| x.to_string()))
+                    .find(|q| { let q = q.trim_start(); !q.starts_with("[ADE") && !q.starts_with("（ADE") && !q.starts_with("(ADE") })
+            })
+        })
+        .or_else(|| main_task.map(|x| x.title.clone()))
+        .unwrap_or_default();
+    let focus = match focus {
+        Some(f) => format!("\n这次重点看：{f}"),
+        None if whole => "\n没说重点：对照用户最初的要求，把各角色交回的东西逐个看。".to_string(),
+        None => "\n没说重点：对照用户最初的要求，看它交回的东西。".to_string(),
+    };
+    let prompt = format!(
+        "交叉评审（换一个模型独立审，避免同一个模型的盲点）。\n\
+         用户最初的要求：\n----\n{}\n----\n\
+         {subject}{focus}\n\
+         做法：看实物，不要只看它的说法。交回的是图片 / 稿件就打开图片看，对照用户的要求和参考；是代码就看改动（git diff）、跑测试；是文档就对着数据和原文核对。\n\
+         按严重程度列问题：必须改 / 建议改 / 可以不改；每条写依据（文件:行号、原文链接、命令输出）和具体怎么改。\n\
+         最后给结论：能过 / 改完再过 / 方向有问题，一句话说理由。只审不改，不要动别人的文件。审完 ade done 交回。",
+        cut(&asked, 3000)
+    );
+    let short_title: String = t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x).chars().take(20).collect();
+    // 同一个工具的交叉评审已经有人了：交给他
+    if let Some(lead) = tasks.iter().find(|x| x.parent.as_deref() == Some(main.as_str()) && is_reviewer(app, x) && x.cli == spec.cli && is_lead(app, &x.id)) {
+        hand_to(handle, app, lead, &format!("审 {short_title}"), &prompt)?;
+        mark();
+        return Ok(lead.id.clone());
+    }
+    let started = start_task(
+        handle,
+        app,
+        StartReq {
+            project: t.project.clone(),
+            prompt: prompt.clone(),
+            cli: Some(spec.cli.clone()),
+            model: spec.model.clone(),
+            effort: spec.effort.clone(),
+            role: Some("交叉评审".into()),
+            host: None,
+            remote_dir: None,
+            parent: Some(main),
+            coordinate: false,
+            perm: None,
+            lead: true,
+        },
+    )?;
+    let _ = app.store.set_setting(&format!("lead:{}", started.id), "1");
+    let _ = app.store.set_setting(&format!("reviewer:{}", started.id), "1");
+    mark();
+    thread_push(app, &started.id, if by_user { "user" } else { "main" }, "dispatch", &prompt);
+    let _ = app.store.rename_task(&started.id, &format!("交叉评审：{}", models::display_name(&spec.cli)));
+    let _ = handle.emit("tasks-changed", ());
+    Ok(started.id)
+}
+
+#[tauri::command]
+async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: String, spec: Option<ModelSpec>) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || start_review(&handle, &app, &target, spec, None, true)).await?
+}
+
+/// 技能补齐：一边有一边没有的，链接过去，Claude Code 和 Codex 都能用
+#[tauri::command]
+fn unify_skills() -> Result<usize, String> {
+    yade_core::catalog::unify_skills().map_err(err)
+}
+
+/// 子任务的 HTML 汇报用系统浏览器打开（只认 ADE 汇报目录里的 .html）
+#[tauri::command]
+fn open_report(path: String) -> Result<(), String> {
+    let p = std::path::PathBuf::from(&path);
+    let dir = yade_core::store::workspace_root().join("reports");
+    if !(p.starts_with(&dir) && p.extension().is_some_and(|e| e == "html") && p.is_file()) {
+        return Err("这个汇报文件不在了".into());
+    }
+    std::process::Command::new("open").arg(&p).spawn().map(|_| ()).map_err(err)
+}
+
+/// 回复里的链接用系统浏览器打开（只认 http/https）
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("只能打开网页链接".into());
+    }
+    std::process::Command::new("open").arg(&url).spawn().map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+async fn overview(app: State<'_, Shared>) -> Result<Overview, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut ov = app.scanner.overview(&app.store);
+        merge_terminals(&app, &mut ov);
+        ov
+    })
+    .await
+}
+
+#[tauri::command]
+async fn conversation(app: State<'_, Shared>, id: String) -> Result<Option<ConversationDetail>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut d = app.scanner.detail(&app.store, &id)?;
+        if let Some(t) = app.terminals.list().into_iter().find(|t| t.id == id) {
+            let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
+            terminal_status(&mut d.conversation, t.alive, quiet, &app.store.tasks(), app.terminals.started(&t.id));
+        }
+        Some(d)
+    })
+    .await
+}
+
+/// 在项目目录里用选中的模型开一个新对话，返回对话 id；
+/// 不支持带着问题启动的模型（Kimi），返回 typed=true，由界面在它准备好后把问题输进去。
+/// 按名字调用、不用 exec：.zshrc 里的函数（比如 codex 先检查 8001 代理再加载代理变量）照常生效。
+#[derive(serde::Serialize)]
+struct Started {
+    id: String,
+    typed: bool,
+}
+
+/// 开一个任务要的东西。界面开任务、协调者派活都走这里
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartReq {
+    /// 项目 id
+    project: String,
+    #[serde(default)]
+    prompt: String,
+    cli: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    role: Option<String>,
+    /// 放到哪台远程机器上跑（本机项目）；不填就看项目在哪
+    host: Option<String>,
+    /// prepare_remote 准备好的那台机器上的目录
+    remote_dir: Option<String>,
+    /// 协调者派出来的子任务：上级任务 id
+    parent: Option<String>,
+    /// 新任务输入框开的：能用 ade 把活派给角色（模型没指定就用上次选的）
+    #[serde(default)]
+    coordinate: bool,
+    /// 权限模式：auto / manual / acceptEdits / plan / bypassPermissions；不填跟上级任务，再没有就 auto
+    #[serde(default)]
+    perm: Option<String>,
+    /// 主 agent 派出的「人」：这个任务里这个角色的负责人，主 agent 的活都交给他，他自己决定要不要找帮手
+    #[serde(default)]
+    lead: bool,
+}
+
+fn hand_to(handle: &tauri::AppHandle, app: &App, lead: &Task, title: &str, prompt: &str) -> Result<(), String> {
+    thread_push(app, &lead.id, "main", "dispatch", prompt);
+    let _ = app.store.set_setting(&format!("report:{}", lead.id), "");
+    let text = format!("主 agent 派来的新活{}：\n{prompt}", if title.is_empty() { String::new() } else { format!("「{title}」") });
+    if app.terminals.activity(&lead.id).is_some_and(|(alive, _)| alive) {
+        progress::hand(&lead.id, text);
+    } else {
+        let cwd = lead.cwd.clone().or_else(|| app.store.project(&lead.project).map(|p| p.path)).ok_or("找不到他的目录")?;
+        resume_task(handle, app, &lead.id, cwd, Some(text), false)?;
+    }
+    let _ = handle.emit("tasks-changed", ());
+    Ok(())
+}
+
+/// 任务标题：第一句像样的话。只贴了文件路径的行跳过（标题成了一串路径看不出是啥）；
+/// 全是路径就用「看 文件名」
+fn title_line(prompt: &str) -> String {
+    let is_path = |l: &str| {
+        let l = l.trim().trim_matches(|c| c == '`' || c == '"' || c == '\'');
+        (l.starts_with('/') || l.starts_with("~/") || l.starts_with("./")) && !l.contains(char::is_whitespace)
+    };
+    let lines: Vec<&str> = prompt.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if let Some(l) = lines.iter().find(|l| !is_path(l)) {
+        return l.to_string();
+    }
+    match lines.first() {
+        Some(p) => format!("看 {}", p.trim_end_matches('/').rsplit('/').next().unwrap_or(p)),
+        None => String::new(),
+    }
+}
+
+/// 用户点「打断」的时间：之后会话记录再没动过，就当这一轮停了
+static INTERRUPTED: std::sync::Mutex<Option<std::collections::HashMap<String, i64>>> = std::sync::Mutex::new(None);
+pub(crate) fn interrupted_since(id: &str, last_write_ms: i64) -> bool {
+    INTERRUPTED.lock().unwrap().as_ref().and_then(|m| m.get(id)).is_some_and(|at| *at > last_write_ms)
+}
+
+/// 子任务停下来、没交回的原因，说具体的：被 ADE 重启打断 / 报错 / 说完话就停了（带它最后那句）
+pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
+    if let Some(e) = app.terminals.tail(&t.id, 30).and_then(|s| live::error_line(&s)) {
+        return format!("出错了：{e}");
+    }
+    // Gemini 的出错记在会话里（屏幕上不一定有）：这一轮最后一步是出错，就是出错停的
+    if t.cli == "agy" {
+        let last = yade_core::agy_log::find(&t.id, t.created_at, &t.title).and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()));
+        if let Some(e) = last.filter(|s| s.starts_with("出错：")) {
+            return format!("出错了：{}，这一轮停在这里了（ade send 它让它接着做）", e.trim_start_matches("出错："));
+        }
+    }
+    // 接回来以后没人往它的终端里打过字：是 ADE 重启把它那一轮打断了
+    if app.terminals.last_input(&t.id).is_none() {
+        return "ADE 重启时它那一轮被打断了，接回来后还没收到新指令".into();
+    }
+    let last = app.scanner.detail(&app.store, &t.id).and_then(|d| d.messages.into_iter().rev().find(|m| m.role == "assistant").map(|m| m.text));
+    match last {
+        Some(s) => format!("这一轮说完「{}」就停了，没用 ade done 交回", yade_core::transcript::shorten(&s.replace('\n', " "), 60)),
+        None => "这一轮停了，没交回，也没说话".into(),
+    }
+}
+
+fn is_lead(app: &App, id: &str) -> bool {
+    app.store.setting(&format!("lead:{id}")).as_deref() == Some("1")
+}
+
+/// 闲着关掉的子任务终端：它关了不算「终端关了」，不用告诉主 agent；再有活时接上对话
+static REAPED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+pub(crate) fn reaped(id: &str) -> bool {
+    REAPED.lock().unwrap().as_ref().is_some_and(|s| s.contains(id))
+}
+
+/// 每分钟看一遍：子任务交回后闲了 10 分钟、或者闲了 30 分钟，关掉它的终端（对话都在，有活再接上）。
+/// 主任务不关。不然几十个做完的子任务一直开着，内存吃掉十几 G
+/// 模型连不上（接口报错、断流、限流、超时）停下来的：隔一会儿自动打「继续」，一直试，间隔从 1 分钟翻倍到最多 10 分钟。
+/// 没登录、没权限（401 / 403）这种重试没用，不试
+fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
+    use std::collections::HashMap;
+    static TRIES: std::sync::Mutex<Option<HashMap<String, (u32, i64)>>> = std::sync::Mutex::new(None);
+    let now = yade_core::now_ms();
+    let mut tries = TRIES.lock().unwrap();
+    let tries = tries.get_or_insert_with(HashMap::new);
+    for c in ov.conversations.iter().filter(|c| c.terminal && c.host.is_none()) {
+        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).filter(|e| {
+            let low = e.to_lowercase();
+            !["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m))
+        });
+        let Some(err) = err.filter(|_| c.status != "busy" && !in_menu(app, &c.id)) else {
+            tries.remove(&c.id);
+            continue;
+        };
+        let (n, last) = tries.get(&c.id).copied().unwrap_or((0, 0));
+        let wait = (60_000i64 << n.min(4)).min(600_000);
+        let typed = app.terminals.last_input(&c.id).unwrap_or(0);
+        if now - last.max(typed) < wait {
+            continue;
+        }
+        if app.terminals.write(&c.id, "\x1b[200~继续（上一轮模型连不上中断了，接着做）\x1b[201~").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let _ = app.terminals.write(&c.id, "\r");
+            tries.insert(c.id.clone(), (n + 1, now));
+            log_retry(&c.id, n + 1, &err);
+        }
+    }
+}
+
+/// ADE 起的终端（重启接回、你发话接上）起来没多久又关了（多半是网络 / 代理一时不通，CLI 自己退了）：
+/// 隔一会儿用同一句话再起，30 秒起翻倍，最多 5 次；起来撑过 2 分钟就算好了
+struct Relaunch {
+    cwd: String,
+    prompt: Option<String>,
+    started: i64,
+    tries: u32,
+}
+static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relaunch>>> = std::sync::Mutex::new(None);
+
+fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    let out = resume_task(handle, app, id, cwd.clone(), prompt.clone(), fresh)?;
+    let mut m = RELAUNCH.lock().unwrap();
+    let m = m.get_or_insert_with(Default::default);
+    let tries = m.get(id).map_or(0, |r| r.tries);
+    m.insert(id.to_string(), Relaunch { cwd, prompt, started: yade_core::now_ms(), tries });
+    Ok(out)
+}
+
+fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
+    let now = yade_core::now_ms();
+    let due: Vec<(String, String, Option<String>, u32)> = {
+        let mut m = RELAUNCH.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        m.retain(|id, r| {
+            let alive = app.terminals.activity(id).is_some_and(|(a, _)| a);
+            // 撑过 2 分钟算起来了；试满 5 次不再试
+            !(alive && now - r.started > 120_000) && r.tries < 5
+        });
+        m.iter()
+            .filter(|(id, r)| !app.terminals.activity(id).is_some_and(|(a, _)| a) && now - r.started >= 30_000i64 << r.tries.min(4))
+            .map(|(id, r)| (id.clone(), r.cwd.clone(), r.prompt.clone(), r.tries))
+            .collect()
+    };
+    for (id, cwd, prompt, tries) in due {
+        if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
+            r.tries = tries + 1;
+            r.started = now;
+        }
+        let res = resume_task(handle, app, &id, cwd, prompt, false);
+        log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}", res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
+    }
+}
+
+fn log_retry(id: &str, n: u32, err: &str) {
+    use std::io::Write;
+    let path = yade_core::store::workspace_root().join("run/retry.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {} 第 {n} 次重试：{err}", yade_core::now_ms(), short(id));
+    }
+}
+
+fn start_reaper(handle: tauri::AppHandle, app: Shared) {
+    // 起来又关了的终端，15 秒看一次
+    {
+        let (handle, app) = (handle.clone(), app.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            relaunch_dead(&handle, &app);
+        });
+    }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let mut ov = app.scanner.overview(&app.store);
+        merge_terminals(&app, &mut ov);
+        retry_model_errors(&app, &ov);
+        let now = yade_core::now_ms();
+        for c in ov.conversations.iter().filter(|c| c.parent.is_some() && c.terminal && c.status != "busy") {
+            let Some((true, last)) = app.terminals.activity(&c.id) else { continue };
+            if in_menu(&app, &c.id) {
+                continue;
+            }
+            let done = report(&app, &c.id).is_some_and(|r| r.kind == "done");
+            if (done && now - last > 600_000) || now - last > 1_800_000 {
+                REAPED.lock().unwrap().get_or_insert_with(Default::default).insert(c.id.clone());
+                app.terminals.kill(&c.id);
+            }
+        }
+    });
+}
+
+const PERMS: &[&str] = &["auto", "manual", "acceptEdits", "plan", "bypassPermissions"];
+
+/// 权限模式换成各个 CLI 的启动参数（只管 Claude Code 和 Codex，别的工具按它自己的设置）
+fn perm_flags(cli: &str, perm: &str) -> String {
+    match (cli, perm) {
+        ("claude", p) if PERMS.contains(&p) => format!(" --permission-mode {p}"),
+        ("codex", "auto") => " --approve-for-me".into(),
+        ("codex", "manual") => " -a on-request -s workspace-write".into(),
+        ("codex", "plan") => " -s read-only".into(),
+        ("codex", "bypassPermissions") => " --dangerously-bypass-approvals-and-sandbox".into(),
+        // Gemini（agy）：自动 = 它自己的 auto（改文件、安全的命令不问）；完全放开 = 什么都不问
+        ("agy", "auto") => " --mode auto".into(),
+        ("agy", "acceptEdits") => " --mode accept-edits".into(),
+        ("agy", "plan") => " --mode plan".into(),
+        ("agy", "bypassPermissions") => " --dangerously-skip-permissions".into(),
+        _ => String::new(),
+    }
+}
+
+/// 没选过权限模式时用的：Gemini 每条不认识的命令都要点确认，用户定了默认完全放开；其他用自动
+fn default_perm(cli: &str) -> &'static str {
+    if cli == "agy" { "bypassPermissions" } else { "auto" }
+}
+
+fn perm_of(app: &App, id: &str) -> String {
+    app.store.setting(&format!("perm:{id}")).filter(|p| PERMS.contains(&p.as_str())).unwrap_or_else(|| {
+        let cli = app.store.tasks().into_iter().find(|t| t.id == id).map(|t| t.cli).unwrap_or_default();
+        default_perm(&cli).into()
+    })
+}
+
+/// 以前开的 Gemini 任务存的是「自动」：按用户定的新默认改成完全放开（只改一次）
+fn migrate_agy_perm(app: &App) {
+    if app.store.setting("migrated:agy-perm").is_some() {
+        return;
+    }
+    for t in app.store.tasks().into_iter().filter(|t| t.cli == "agy") {
+        if app.store.setting(&format!("perm:{}", t.id)).is_none_or(|p| p == "auto") {
+            let _ = app.store.set_setting(&format!("perm:{}", t.id), "bypassPermissions");
+        }
+    }
+    let _ = app.store.set_setting("migrated:agy-perm", "1");
+}
+
+/// 子任务一律用的模型（用户在主任务输入框下面选的）；没选就是 None：跟主 agent / 角色 / 主 agent 按难度定
+fn kid_spec(app: &App, id: &str) -> Option<ModelSpec> {
+    app.store.setting(&format!("kid-spec:{id}")).and_then(|v| serde_json::from_str(&v).ok()).filter(valid_spec)
+}
+
+#[tauri::command]
+fn set_task_perm(app: State<'_, Shared>, id: String, perm: String) -> Result<String, String> {
+    if !PERMS.contains(&perm.as_str()) {
+        return Err("不认识的权限模式".into());
+    }
+    app.store.set_setting(&format!("perm:{id}"), &perm).map_err(err)?;
+    Ok("改好了，下次接着跑（或重开）时生效；正在跑的在终端里按 Shift+Tab 也能切".into())
+}
+
+#[tauri::command]
+fn task_perm(app: State<'_, Shared>, id: String) -> String {
+    perm_of(&app, &id)
+}
+
+/// 主任务下面的子任务用什么模型：spec 为空就是不强制
+#[tauri::command]
+fn set_kid_spec(app: State<'_, Shared>, id: String, spec: Option<ModelSpec>) -> Result<(), String> {
+    match spec {
+        Some(s) if !valid_spec(&s) => Err("模型写得不对".into()),
+        Some(s) => app.store.set_setting(&format!("kid-spec:{id}"), &serde_json::to_string(&s).map_err(err)?).map_err(err),
+        None => app.store.set_setting(&format!("kid-spec:{id}"), "").map_err(err),
+    }
+}
+
+#[tauri::command]
+fn get_kid_spec(app: State<'_, Shared>, id: String) -> Option<ModelSpec> {
+    kid_spec(&app, &id)
+}
+
+// ---------- 主 agent 和每个人的来往：派活、返工、阶段进展、交回、提问，按时间记下来 ----------
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct ThreadItem {
+    at: i64,
+    /// main 主 agent / kid 这个人 / user 用户本人
+    who: String,
+    /// dispatch 派活 / send 返工或回话 / progress 阶段进展 / done 交回 / ask 提问
+    kind: String,
+    text: String,
+}
+
+/// 以前派出去的还没记过：从它的对话里补（它收到的每句话按主 agent 发的算，第一句是派活），再加上它最后交回的
+fn thread_backfill(app: &App, id: &str) -> Vec<ThreadItem> {
+    let mut out: Vec<ThreadItem> = app
+        .scanner
+        .detail(&app.store, id)
+        .map(|d| d.messages.into_iter().filter(|m| m.role == "user" && !m.text.trim().is_empty()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| ThreadItem { at: m.at, who: "main".into(), kind: if i == 0 { "dispatch" } else { "send" }.into(), text: m.text })
+        .collect();
+    if let Some(r) = report(app, id) {
+        out.push(ThreadItem { at: r.at, who: "kid".into(), kind: r.kind.clone(), text: r.text.clone() });
+    }
+    out.sort_by_key(|x| x.at);
+    out
+}
+
+fn thread_of(app: &App, id: &str) -> Vec<ThreadItem> {
+    if let Some(v) = app.store.setting(&format!("thread:{id}")).and_then(|v| serde_json::from_str(&v).ok()) {
+        return v;
+    }
+    let v = thread_backfill(app, id);
+    let _ = app.store.set_setting(&format!("thread:{id}"), &serde_json::to_string(&v).unwrap_or_default());
+    v
+}
+
+fn thread_push(app: &App, id: &str, who: &str, kind: &str, text: &str) {
+    let mut v = thread_of(app, id);
+    v.push(ThreadItem { at: yade_core::now_ms(), who: who.into(), kind: kind.into(), text: text.into() });
+    let _ = app.store.set_setting(&format!("thread:{id}"), &serde_json::to_string(&v).unwrap_or_default());
+}
+
+/// 主任务下面每个人的来往记录
+#[tauri::command]
+async fn team_threads(app: State<'_, Shared>, parent: String) -> Result<Vec<(String, Vec<ThreadItem>)>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut kids: Vec<Task> = app.store.tasks().into_iter().filter(|t| t.parent.as_deref() == Some(&parent)).collect();
+        kids.sort_by_key(|t| t.created_at);
+        kids.iter().map(|t| (t.id.clone(), thread_of(&app, &t.id))).collect()
+    })
+    .await
+}
+
+#[tauri::command]
+fn start_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, req: StartReq) -> Result<Started, String> {
+    start_task(&handle, &app, req)
+}
+
+/// 主 agent 的说明（照 Relay 的「主 agent 守则」：它规划、派活、验收、汇总，活交给子任务干）。
+/// Claude 放进系统提示，其他模型放在用户的话前面
+fn coordinator_brief(app: &App) -> String {
+    let roles = role_lines(app);
+    format!(
+        "你是这个任务的主 agent：负责规划、派活、验收和汇总，具体的活交给子任务去做。\n\
+         1. 先回用户一句：打算怎么拆、派给谁。方向、取舍、范围这类要用户定的，先问清楚再派。\n\
+         2. 按角色分工，你只跟「人」打交道：每个角色在这个任务里只有一个人，第一次 ade dispatch 某个角色会开一个，之后这个角色的活都交给同一个人（他手上有活就排在后面），他自己决定要不要找帮手。别为一件小事新开人，也别一次派一大堆；返工、补充用 ade send。每件活写清：背景（他看不到你和用户的对话）、要做什么、改哪些文件、怎么算做完（要交回什么证据）。几个人在同一个目录里干活，要说清各自改哪些文件，别互相覆盖。\n\
+         3. 派完就结束这一轮，不要循环 ade tasks 或 sleep 干等。子任务交回、提问、停下、关掉时，ADE 会自动在你的输入框里发一条「[ADE · 子任务进展]」，那不是用户的话。\n\
+         4. 收到交回的先验收：ade read 看它怎么说，自己看改动（git diff、打开文件）、跑它说的测试，对照「怎么算做完」。不过关就 ade send 说清哪里不对、要改成什么，直到过关；要更严的检查可以再派「评审」或「测试」交叉看。子任务提问，能答就答，要用户定的转问用户。\n\
+         5. 都过关了再给用户汇总：每块做了什么、怎么验证的、还剩什么风险。没验证过的不要说做好了。\n\
+         你自己只干短活（看文件、看 diff、跑一下测试这类半分钟内的）；写代码、排查问题、要跑很久的命令都派出去。用户只是问个问题，或者事情很小（改一两行），就自己直接做，不用硬拆。\n\
+         子任务在问权限、让人选选项（比如要不要信任这个目录、能不能执行某个命令）时，不要用 ade send 替用户回答，告诉用户去那个子任务的终端里确认。\n\
+         子任务的模型由你按难度定：默认跟你用一样的；调研、查资料、确定性的事（按清单核对、整理、跑命令看结果）、简单编码，用比你低一档的型号（比如你是 gpt-6.3-astra 就用 gpt-6.2-sol），在 ade dispatch 后面加 --model <型号>，需要时再加 --effort <档位>；难的设计、排查、复杂改动用和你一样的（用户在 ADE 里强制指定了子任务模型时，以用户的为准，--model 不起作用）。\n\
+         给人的话（派活、返工、回答）要短：做什么、改哪、怎么算过关，三五行说清，别长篇大论，也别把你的分析过程整段贴过去。\n\
+         交叉评审是必过的关口，用 ade review <编号> \"<这次重点看什么>\"（ADE 会用另一个模型独立审，模型在用户的设置里定；用户点名让哪个模型审，就加 --by claude / codex / gemini）。\
+         评审一律走 ade review，不要自己调别的模型的命令行、也不要跑仓库里的评审脚本去审：那样用户在 ADE 里看不到评审的人、过程和结论。\
+         派出去的人交回方案、代码这类东西时，ADE 会自动交给交叉评审，评审交回时连同那份交回一起告诉你，这种不用你再 ade review；评审过了再往下走，没过让原来的人改（改完交回会再自动审）。用户关了评审就不会自动审，那时照下面自己安排。这几处都要审，审过了才往下走：\n\
+         - 技术方案 / 设计定稿前：方案写好先审（思路对不对、漏了什么、风险和取舍），过了再开工写代码；\n\
+         - 每个大模块的代码做完：审代码质量（正确性、边界和异常、测试够不够、好不好维护），过了再交给测试；\n\
+         - 美术稿、文案这类某个人交回的东西：ade review <他的编号> \"<重点>\"，审的是他交回的实物；\n\
+         - 最后给用户汇总前：把整体产出再审一次（ade review 不带编号，审主任务，ADE 会把各角色交回的东西都给评审）。\n\
+         审出的问题让原来那个人改，改完再审到通过；给用户汇总时写清每个关口谁审的、结论是什么。测试也是等研发把一个比较完整的模块做完（不是每改一处）再交。小修改（改一两行、改文案）不用测试、不用评审。\n\
+         派出去的人干活时会用 ade progress 报阶段进展，ADE 会转给你，不用回；有人很久没进展、别人都交了它还在磨，就 ade read 看看，必要时把活拆小或换个人。\n\
+         派活用终端命令 ade：\n\
+         - ade roles：有哪些角色、各用什么模型\n\
+         - ade dispatch <角色> \"<要做的事>\" \"<短标题>\"：把一件活交给这个角色的人（没有就开一个），返回他的编号。短标题 15 个字以内，写清这件活（比如「印尼版权边界核查」）\n\
+         - ade models：子任务能用哪些型号、档位（和你同一个工具）\n\
+         - ade tasks：派出去的子任务、状态和它们交回的话\n\
+         - ade read <编号> [行数]：看某个子任务最近说了什么\n\
+         - ade send <编号> \"<话>\"：让子任务返工、补充说明、回答它的问题\n\
+         现在的角色：\n{roles}"
+    )
+}
+
+/// 回复给人看的写法（用户 12-15 嫌回复又长又乱）
+const REPLY_STYLE: &str = "给用户的回复：用简体中文。第一句先说现在的状态和结论（做完了 / 在做 / 卡住了，一句话说清）。再分点说明：少用标题，最多两层；每点一两句，不写套话、不复述用户的话；命令、文件名、分支名用代码格式。\
+需要用户做事或拍板时，回复最后单独起一行写「**要你做的**」，下面最多 3 条、编号；每条写清要做什么或要定什么、你推荐哪个、用户怎么回（比如「回 1A」「回 2 说要不要」）。\
+还有活要做就直接接着做，不要先回一句「我接着做 / 剩下的我来」就停：回完话这一轮就结束了，说了要做的事其实没人做。只有全部做完、或者真需要用户的时候才停下来回复。";
+
+fn with_style(brief: Option<String>) -> String {
+    brief.map_or_else(|| REPLY_STYLE.to_string(), |b| format!("{b}\n\n{REPLY_STYLE}"))
+}
+
+/// 子任务的说明：只做派给它的事，做完交回、卡住就问
+/// 子任务做完写给用户看的 HTML 汇报放这里（ADE 自己的目录，不进项目仓库）
+fn report_html(id: &str) -> std::path::PathBuf {
+    yade_core::store::workspace_root().join("reports").join(format!("{}.html", short(id)))
+}
+
+fn worker_brief(id: &str) -> String {
+    let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
+    format!(
+        "你是主 agent 派出来的子任务（编号 {}）。只做派给你的这件事，只改说好的那些文件。\n\
+         做完交回前，先写一份给用户看的 HTML 汇报，存成 {html}（只存在本地，不要发布到任何网站，也不要用 claude.ai Artifact）：\
+         开头一两句话写结论，然后多图少字——流程、架构、调用顺序、数据流、状态变化用 archify 画（Claude Code 里直接用 archify skill；\
+         其它工具照 ~/.claude/skills/archify/SKILL.md 的做法生成），图内嵌进这一份 HTML；对比、清单用表格；写清做了什么、改了哪些文件、\
+         怎么验证的（跑了什么、结果如何）、还剩什么风险和要用户定的事。页面自包含，断网也能打开。\n\
+         干活过程中每做成一个阶段（读完资料、定了方案、写完一块、跑完测试…），用 ade progress \"<这一阶段做成了什么，一两句>\" 报一下，不用停下；\
+         活大的话至少每 20 分钟报一次，别闷头干很久没消息。\n\
+         然后用终端命令交回：ade done \"<做了什么、改了哪些文件、怎么验证的>\"。没验证过的照实说。\n\
+         卡住了、或者有要对方定的事：ade ask \"<问题>\"，然后停下等回复。\n\
+         主 agent 会验收，不过关会让你返工；它发来的话不是用户本人的话。需要权限、信任目录这类确认的，用户会在 ADE 里点，不要绕过。",
+        short(id)
+    )
+}
+
+/// 角色负责人的说明：这个角色的活都归他，一件接一件；尽量自己做，实在大才找帮手
+fn lead_brief(id: &str) -> String {
+    let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
+    format!(
+        "你是这个任务里这个角色的负责人（编号 {}）。主 agent 会把这个角色的活都交给你，一件接一件；新活会直接发到你的输入框。\n\
+         每件活尽量自己做完。只有活确实很大、能拆成互不相干的几块时，才用 ade dispatch 帮手 \"<要做的事>\" \"<短标题>\" 找帮手（最好不拆，拆也别超过两三个；\
+         帮手做完交回给你，ADE 会把进展转给你，你验收、整合后再交回主 agent）。ade tasks / ade read / ade send 管你的帮手。\n\
+         每件活交回前，写一份给用户看的 HTML 汇报，存成 {html}（覆盖上一份；只存在本地，不要发布到任何网站，也不要用 claude.ai Artifact）：\
+         开头一两句话写结论，然后多图少字——流程、架构、调用顺序、数据流、状态变化用 archify 画（Claude Code 里直接用 archify skill；\
+         其它工具照 ~/.claude/skills/archify/SKILL.md 的做法生成），图内嵌进这一份 HTML；写清做了什么、改了哪些文件、怎么验证的、还剩什么风险。\n\
+         干活过程中每做成一个阶段，用 ade progress \"<这一阶段做成了什么，一两句>\" 报一下，不用停下；至少每 20 分钟报一次。\n\
+         一件做完：ade done \"<做了什么、改了哪些文件、怎么验证的>\" 交回主 agent，然后等下一件。没验证过的照实说。卡住或要对方定的：ade ask \"<问题>\"，然后停下等回复。\n\
+         主 agent 会验收，不过关会让你返工；它发来的话不是用户本人的话。需要权限、信任目录这类确认的，用户会在 ADE 里点，不要绕过。",
+        short(id)
+    )
+}
+
+/// 子任务交回的话（ade done / ade ask），存在设置里
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Report {
+    /// done 交回 / ask 提问
+    kind: String,
+    text: String,
+    at: i64,
+    /// 已经打进主 agent 的终端了
+    #[serde(default)]
+    delivered: bool,
+    /// 子任务写的 HTML 汇报（交回时有这个文件才记）
+    #[serde(default)]
+    html: Option<String>,
+    /// 交回后 ADE 自动交给了这个交叉评审：先不告诉主 agent，评审交回时和评审结论一起送过去
+    #[serde(default)]
+    held_for: Option<String>,
+}
+
+/// 交回 / 提问打给主 agent 的那句话
+fn report_note(app: &App, me: &Task, r: &Report) -> String {
+    let name = child_name(me);
+    if r.kind == "done" {
+        let html = r.html.as_ref().map(|h| format!("；HTML 汇报：{h}")).unwrap_or_else(|| "；没写 HTML 汇报，验收时让它补".into());
+        // 交回的是方案或代码、交回之后还没交叉评审过：提醒一句（评审自己交回的不用）
+        let reviewed = app.store.setting(&format!("reviewed:{}", me.id)).and_then(|v| v.parse::<i64>().ok()).is_some_and(|at| at >= r.at);
+        let review = if is_reviewer(app, me) || reviewed || r.held_for.is_some() {
+            String::new()
+        } else {
+            format!("；还没交叉评审：是技术方案或一块完整的代码，验收后先 ade review {} \"<重点>\" 过了再往下走", short(&me.id))
+        };
+        format!("{name} 交回了：{}（验收：ade read {} 看详情，自己看改动、跑测试{html}{review}）", r.text, short(&me.id))
+    } else {
+        format!("{name} 在问：{}（ade send {} \"…\" 回它；要用户定的就问用户）", r.text, short(&me.id))
+    }
+}
+
+/// 交回后要不要 ADE 自动交给交叉评审：主任务直接派的人（帮手由负责人验收），不是测试 / 评审 / 助理，用户没关评审
+fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
+    let Some(main) = me.parent.as_deref().and_then(|p| tasks.iter().find(|t| t.id == p)) else { return false };
+    main.parent.is_none()
+        && me.host.is_none()
+        && !matches!(me.role.as_deref(), Some("交叉评审" | "评审" | "测试" | "助理"))
+        && !is_reviewer(app, me)
+        && app.store.setting(&format!("review-off:{}", main.id)).as_deref() != Some("1")
+}
+
+/// 这个人本身就是评审（ADE 开的交叉评审，或者主 agent ade review 派的）：它交回的是评审意见，不能再拿去评审，
+/// 不然评审的评审又被评审，没完没了。「交叉评审」不在角色表里，开出来 role 是空的，所以还要看标记和标题
+pub(crate) fn is_reviewer(app: &App, t: &Task) -> bool {
+    app.store.setting(&format!("reviewer:{}", t.id)).as_deref() == Some("1")
+        || t.title.starts_with("交叉评审")
+        || t.title.starts_with("审 ")
+        || matches!(t.role.as_deref(), Some("交叉评审" | "评审"))
+}
+
+/// 评审交回（或停了）：等着它的那几份交回，这次一起告诉主 agent，记成已送到
+pub(crate) fn release_held(app: &App, review: &str) -> String {
+    let mut out = String::new();
+    for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
+        let key = format!("report:{}", t.id);
+        let Some(mut r) = app.store.setting(&key).and_then(|v| serde_json::from_str::<Report>(&v).ok()) else { continue };
+        if r.held_for.as_deref() != Some(review) || r.delivered {
+            continue;
+        }
+        let html = r.html.as_ref().map(|h| format!("；HTML 汇报：{h}")).unwrap_or_default();
+        out.push_str(&format!("。这是给 {} 交回的东西做的交叉评审，它交回的原话：{}（ade read {} 看详情{html}）", child_name(&t), r.text, short(&t.id)));
+        r.delivered = true;
+        r.held_for = None;
+        let _ = app.store.set_setting(&key, &serde_json::to_string(&r).unwrap_or_default());
+    }
+    if !out.is_empty() {
+        out.push_str("。评审过了再往下走；没过让原来的人改，改完交回会再自动评审");
+    }
+    out
+}
+
+/// 送到主 agent 了：记下来，重启后不再重送
+pub(crate) fn mark_delivered(app: &App, child: &str) {
+    let key = format!("report:{child}");
+    if let Some(mut r) = app.store.setting(&key).and_then(|v| serde_json::from_str::<Report>(&v).ok()) {
+        r.delivered = true;
+        let _ = app.store.set_setting(&key, &serde_json::to_string(&r).unwrap_or_default());
+    }
+}
+
+/// 启动时：还没送到主 agent 的交回 / 提问（比如 ADE 重启前排着队的），再排上
+fn requeue_reports(app: &App) {
+    for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
+        let Some(r) = app.store.setting(&format!("report:{}", t.id)).and_then(|v| serde_json::from_str::<Report>(&v).ok()) else { continue };
+        if !r.delivered && r.held_for.is_none() {
+            progress::tell(t.parent.as_deref().unwrap_or_default(), Some(&t.id), report_note(app, &t, &r));
+        }
+    }
+}
+
+fn report(app: &App, id: &str) -> Option<Report> {
+    app.store.setting(&format!("report:{id}")).and_then(|v| serde_json::from_str(&v).ok())
+}
+
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+/// 「3f2a1b2c「研发」」
+fn child_name(t: &Task) -> String {
+    format!("{}「{}」", short(&t.id), t.role.as_deref().unwrap_or("子任务"))
+}
+
+/// 终端最后几行是选项菜单（信任目录、允许执行命令…）：要用户自己去选
+fn in_menu(app: &App, id: &str) -> bool {
+    app.terminals.tail(id, 14).is_some_and(|t| menu_on_screen(&t)) && app.terminals.activity(id).is_some_and(|(alive, _)| alive)
+}
+
+/// 屏幕上是不是在等人确认：认得出选项的菜单，或者确认框特有的提示。
+/// 不能只看「allow」「approve」这类词：Codex 平时底栏就写着「Approve for me」（审批模式）
+pub(crate) fn menu_on_screen(tail: &str) -> bool {
+    let low = tail.to_lowercase();
+    parse_menu(tail).is_some() || ["enter to confirm", "do you trust", "(y/n)", "[y/n]", "would you like to run", "do you want to proceed"].iter().any(|k| low.contains(k))
+}
+
+fn role_lines(app: &App) -> String {
+    roles_with_models(app)
+        .iter()
+        .map(|r| format!("- {}：{}（{}）", r.name, r.duty, r.models.first().map_or("跟你用一样的模型".to_string(), spec_label)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 「Claude Code · opus · high · Mac mini」
+fn spec_label(s: &ModelSpec) -> String {
+    [Some(models::display_name(&s.cli)), s.model.clone(), s.effort.clone(), s.host.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+fn roles_with_models(app: &App) -> Vec<yade_core::model::Role> {
+    let mut roles = catalog::roles();
+    for r in &mut roles {
+        if let Some(m) = app.store.setting(&role_models_key(&r.name)).and_then(|v| serde_json::from_str(&v).ok()) {
+            r.models = m;
+        }
+    }
+    roles
+}
+
+fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Started, String> {
+    // 输入框开的任务在本机跑时能派活（ade 只在本机有）；没指定模型就用记住的那个
+    let coord = (r.coordinate && r.host.is_none()).then(|| match &r.cli {
+        Some(cli) => ModelSpec { cli: cli.clone(), model: r.model.clone(), effort: r.effort.clone(), host: None },
+        None => coordinator_spec(app),
+    });
+    let cli = coord.as_ref().map(|c| c.cli.clone()).or(r.cli).filter(|c| models::CLIS.iter().any(|m| m.0 == c)).unwrap_or_else(|| "claude".into());
+    let (model, effort) = match &coord {
+        Some(c) => (c.model.clone(), c.effort.clone()),
+        None => (r.model, r.effort),
+    };
+    let (model, effort) = (model.filter(|m| models::safe_arg(m)), effort.filter(|e| models::safe_arg(e)));
+    let row = app.store.project(&r.project).ok_or("项目不存在")?;
+    // project 传进来的是项目 id；下面用到的工作目录是项目的目录
+    let (pid, project) = (row.id.clone(), row.path.clone());
+    // 在哪跑：选的机器，没选就看项目在哪
+    let host = match r.host.as_ref().or(row.host.as_ref()) {
+        Some(id) => Some(app.store.host(id).ok_or("那台远程机器已经移除了")?),
+        None => None,
+    };
+    // 本机项目放到远程跑：工作目录是 prepare_remote 准备好的那台机器上的目录
+    let remote_cwd = match (&host, &row.host) {
+        (Some(_), None) => Some(r.remote_dir.filter(|d| d.starts_with('/')).ok_or("还没准备好那台机器上的代码")?),
+        _ => None,
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    // 用户开主任务时说的原话：交叉评审要拿它对照（对话记录只读最近一段，后面全是 ADE 的进展通知，翻不到开头）
+    if r.parent.is_none() && !r.prompt.trim().is_empty() {
+        let _ = app.store.set_setting(&format!("ask:{id}"), r.prompt.trim());
+    }
+    let prompt = r.prompt.trim().to_string();
+    // 角色表里没有的（比如 ADE 开的「交叉评审」）也要记下名字，不然认不出它是评审
+    let role_name = r.role.clone();
+    let role = r.role.and_then(|n| catalog::roles().into_iter().find(|x| x.name == n));
+    let title = match (prompt.is_empty(), &role) {
+        (true, None) => format!("新任务（{}）", models::display_name(&cli)),
+        (true, Some(r)) => format!("{}：新任务", r.name),
+        (false, r) => {
+            let t = yade_core::transcript::shorten(&title_line(yade_core::transcript::strip_brief(&prompt)), 200);
+            r.as_ref().map_or(t.clone(), |r| format!("{}：{t}", r.name))
+        }
+    };
+    // 选了角色：角色说明放在问题前面
+    let mut prompt = match &role {
+        Some(r) => {
+            let mut head = format!("你在这个任务里的角色是「{}」：{}。", r.name, r.duty);
+            if !r.prompt.trim().is_empty() {
+                head.push_str(&format!("\n{}", r.prompt.trim()));
+            }
+            if prompt.is_empty() { head } else { format!("{head}\n\n{prompt}") }
+        }
+        None => prompt,
+    };
+    // 主 agent、本机的子任务各带说明：Claude 放进系统提示，其他模型放在问题前面（远程机器上没有 ade）
+    let (brief, ask) = match (&coord, &r.parent) {
+        (Some(_), _) => (Some(coordinator_brief(app)), "用户的需求"),
+        (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "要做的事"),
+        _ => (None, ""),
+    };
+    // 本机的 Claude：说明 + 回复写法放进系统提示
+    let sys = (cli == "claude" && host.is_none()).then(|| with_style(brief.clone()));
+    // Codex、Gemini 这些没有系统提示：说明拼在第一句话前面；本机的主任务（不管派不派活）再带上回复写法
+    let lead = match (&brief, r.parent.is_none() && host.is_none()) {
+        (b, true) => Some(with_style(b.clone())),
+        (Some(b), false) => Some(b.clone()),
+        (None, false) => None,
+    };
+    let ask = if ask.is_empty() { "用户的需求" } else { ask };
+    let sys_flag = match (&lead, cli.as_str()) {
+        _ if sys.is_some() => r#" --append-system-prompt "$YADE_SYS""#,
+        (Some(_), "claude") => "",
+        (Some(b), _) => {
+            prompt = if prompt.is_empty() { b.clone() } else { format!("{b}\n\n{ask}：\n{prompt}") };
+            ""
+        }
+        _ => "",
+    };
+    if host.is_none() {
+        std::fs::create_dir_all(&project).map_err(err)?;
+    }
+    app.store
+        .add_task(&Task {
+            id: id.clone(),
+            project: pid.clone(),
+            cli: cli.clone(),
+            title: title.clone(),
+            created_at: yade_core::now_ms(),
+            host: host.as_ref().map(|h| h.id.clone()),
+            cwd: remote_cwd.clone(),
+            parent: r.parent.clone(),
+            role: role.as_ref().map(|r| r.name.clone()).or(role_name),
+            model: model.clone(),
+            effort: effort.clone(),
+            archived: false,
+        })
+        .map_err(err)?;
+    let session = if cli == "claude" { r#" --session-id "$YADE_SESSION""# } else { "" };
+    let mode = models::prompt_mode(&cli);
+    let with_prompt = match mode {
+        _ if prompt.is_empty() => String::new(),
+        Prompt::Arg => r#" "$YADE_PROMPT""#.into(),
+        Prompt::Flag(f) => format!(r#" {f} "$YADE_PROMPT""#),
+        Prompt::Type => String::new(),
+    };
+    // 关联目录：每个 CLI 都认 --add-dir；路径走环境变量，不怕空格和引号
+    let dirs = if host.is_none() { app.store.project_dirs(&pid) } else { vec![] };
+    let add_dirs: String = (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect();
+    // 权限模式：自己选了用选的，子任务跟主任务，都没有就 auto
+    // Gemini 跟着主任务的「自动」时也用它自己的默认（完全放开）：Codex / Claude 的自动有审核，Gemini 的自动会一条条问
+    let same_tool = |p: &str| app.store.tasks().into_iter().find(|t| t.id == p).is_some_and(|t| t.cli == cli);
+    let perm = r
+        .perm
+        .clone()
+        .filter(|p| PERMS.contains(&p.as_str()))
+        .or_else(|| r.parent.as_deref().filter(|p| same_tool(p)).map(|p| perm_of(app, p)))
+        .unwrap_or_else(|| default_perm(&cli).into());
+    let perm = if cli == "agy" && perm == "auto" && r.parent.is_some() { default_perm(&cli).to_string() } else { perm };
+    let _ = app.store.set_setting(&format!("perm:{id}"), &perm);
+    let flags = models::spec_flags(&cli, model.as_deref(), effort.as_deref()) + &perm_flags(&cli, &perm);
+    let command = format!("{cli}{session}{flags}{add_dirs}{sys_flag}{with_prompt}");
+    let project_dir = project.clone();
+    let launch = match &host {
+        // 本机：在登录 shell 里按名字调用，.zshrc 里的函数和代理照常生效。主 agent 用 ade 派活，子任务用 ade 交回
+        None => pty::Launch {
+            id: id.clone(),
+            project,
+            script: format!(r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; {command}"#),
+            env: [("YADE_SESSION".to_string(), id.clone()), ("YADE_PROMPT".to_string(), prompt.clone()), ("YADE_TASK".to_string(), id.clone())]
+                .into_iter()
+                .chain(sys.map(|b| ("YADE_SYS".to_string(), b)))
+                .chain(dirs.iter().enumerate().map(|(i, d)| (format!("YADE_DIR_{i}"), d.clone())))
+                .collect(),
+        },
+        // 远程：ssh 到那台机器，在它的登录 shell 里进项目目录再按名字调用；目录和问题都 base64 过去，不怕引号
+        Some(h) => pty::Launch {
+            id: id.clone(),
+            project: yade_core::home().to_string_lossy().to_string(),
+            script: models::remote_launch(h, remote_cwd.as_deref().unwrap_or(&project), &id, &prompt, &command),
+            env: vec![],
+        },
+    };
+    let started_at = yade_core::now_ms();
+    app.terminals.start(handle.clone(), launch).map_err(err)?;
+    // 本机 Codex：等它的会话记录出来，按这次交给它的话认准是哪一份，记下来（同一秒开好几个也不会认错）
+    if cli == "codex" && host.is_none() && !prompt.is_empty() {
+        let (id, cwd, prompt) = (id.clone(), project_dir.clone(), prompt.clone());
+        std::thread::spawn(move || {
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if yade_core::codex_log::bind_new(&id, &cwd, started_at, &prompt).is_some() {
+                    break;
+                }
+            }
+        });
+    }
+    Ok(Started { id, typed: mode == Prompt::Type && !prompt.is_empty() })
+}
+
+/// 一键导入：在登录 shell 里查本机每个模型怎么启动、走什么代理，装了的存下来。
+#[tauri::command]
+async fn import_models(handle: tauri::AppHandle, app: State<'_, Shared>, host: Option<String>) -> Result<Vec<LocalModel>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let h = match &host {
+            Some(id) => Some(app.store.host(id).ok_or("没有这台机器")?),
+            None => None,
+        };
+        let mut found: Vec<LocalModel> = match &h {
+            None => models::discover().into_iter().filter(|m| m.kind != "none").collect(),
+            Some(h) => models::discover_remote(h).map_err(err)?,
+        };
+        // 先把找到的列出来，再每试完一个推一次，界面逐行出结果
+        let progress = Mutex::new((found.clone(), found.iter().map(|m| m.id.clone()).collect::<Vec<_>>()));
+        let emit = |p: &(Vec<LocalModel>, Vec<String>)| {
+            let _ = handle.emit("models-progress", serde_json::json!({"host": host, "models": p.0, "trying": p.1}));
+        };
+        emit(&progress.lock().unwrap());
+        models::verify(&mut found, h.as_ref(), &|m| {
+            let mut p = progress.lock().unwrap();
+            if let Some(x) = p.0.iter_mut().find(|x| x.id == m.id) {
+                *x = m.clone();
+            }
+            p.1.retain(|id| id != &m.id);
+            emit(&p);
+        });
+        app.store.save_models(host.as_deref(), &found).map_err(err)?;
+        Ok(app.store.models())
+    })
+    .await?
+}
+
+/// 本机装了的各模型账号用量（顶上的用量表）
+#[tauri::command]
+async fn usage(app: State<'_, Shared>) -> Result<Vec<yade_core::usage::Usage>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut clis: Vec<String> = app.store.models().iter().filter(|m| m.host.is_none() && m.works != Some(false)).map(|m| m.cli().to_string()).collect();
+        clis.dedup();
+        yade_core::usage::all(&clis)
+    })
+    .await
+}
+
+#[tauri::command]
+fn hosts(app: State<'_, Shared>) -> Vec<Host> {
+    app.store.hosts()
+}
+
+/// 加一台远程机器：先确认免密 SSH 能连上，再查它装了哪些模型、各走什么代理
+#[tauri::command]
+async fn add_host(app: State<'_, Shared>, name: String, target: String, port: Option<u16>) -> Result<Vec<LocalModel>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let (target, port) = (target.trim().to_string(), port.unwrap_or(22));
+        let home = models::probe(&target, port).map_err(err)?;
+        let name = if name.trim().is_empty() { target.clone() } else { name.trim().to_string() };
+        let base: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase();
+        let base = if base.is_empty() { "host".to_string() } else { base };
+        let taken = app.store.hosts();
+        let id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}{n}") }).find(|i| !taken.iter().any(|h| &h.id == i && h.target != target)).unwrap();
+        let h = Host { id, name, target, port, home };
+        app.store.save_host(&h).map_err(err)?;
+        let found = models::detect_remote(&h).map_err(err)?;
+        app.store.save_models(Some(&h.id), &found).map_err(err)?;
+        Ok(app.store.models())
+    })
+    .await?
+}
+
+// ---------- 本机项目放到远程机器上跑 ----------
+
+#[derive(serde::Serialize)]
+struct Prepared {
+    /// 那台机器上的工作目录
+    dir: String,
+    /// ok / dirty / nobranch / diverged / busy / clone
+    state: String,
+    /// 那边现在的分支和最新提交
+    head: String,
+    branch: String,
+    /// 本机没推上去的东西（那边看不到）：未提交的文件数、没推送的提交数
+    local_dirty: usize,
+    local_ahead: usize,
+}
+
+/// 开远程任务前：在那台机器上把这个项目的仓库 clone / 更新到和本机同一个分支
+#[tauri::command]
+async fn prepare_remote(app: State<'_, Shared>, project: String, host: String) -> Result<Prepared, String> {
+    let app = app.inner().clone();
+    blocking(move || prepare_remote_now(&app, &project, &host)).await?
+}
+
+fn prepare_remote_now(app: &App, project: &str, host: &str) -> Result<Prepared, String> {
+    {
+        let row = app.store.project(project).ok_or("项目不存在")?;
+        let h = app.store.host(host).ok_or("没有这台机器")?;
+        let root = git(&row.path, &["rev-parse", "--show-toplevel"]).ok_or("这个项目不是 git 仓库，代码没法同步过去")?;
+        let url = git(&row.path, &["remote", "get-url", "origin"]).ok_or("这个仓库没配远端（origin），代码没法同步过去")?;
+        // 本机 ssh 配置里的 github 别名（git@github-xxx:）在那台机器上不一定有，换回标准地址
+        let url = match url.strip_prefix("git@github") {
+            Some(rest) if !rest.starts_with(".com:") => format!("git@github.com:{}", rest.split_once(':').map_or(rest, |x| x.1)),
+            _ => url,
+        };
+        let branch = git(&row.path, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| b != "HEAD").ok_or("现在不在任何分支上，先切到一个分支")?;
+        let repo = std::path::Path::new(&root).file_name().map(|n| n.to_string_lossy().to_string()).ok_or("仓库目录不对")?;
+        let local_dirty = git(&row.path, &["status", "--porcelain", "--untracked-files=no"]).map_or(0, |s| s.lines().count());
+        let local_ahead = git(&row.path, &["rev-list", "--count", "@{u}..HEAD"]).and_then(|n| n.parse().ok()).unwrap_or(0);
+        let (dir, state, head) = models::prepare_repo(&h, &repo, &url, &branch).map_err(err)?;
+        // 项目是仓库里的子目录：那边也进同一个子目录
+        let sub = row.path.strip_prefix(&root).unwrap_or("").trim_start_matches('/');
+        let dir = if sub.is_empty() { dir } else { format!("{dir}/{sub}") };
+        Ok(Prepared { dir, state, head, branch, local_dirty, local_ahead })
+    }
+}
+
+// ---------- 协调者派活（ade 命令打到这里，见 api.rs）----------
+
+/// 角色设的模型里，第一个在要跑的机器上装了、而且能用的
+fn pick_spec(app: &App, role: &yade_core::model::Role, project_host: Option<&str>) -> Option<ModelSpec> {
+    let installed = app.store.models();
+    let usable = |s: &ModelSpec| {
+        let h = s.host.as_deref().or(project_host);
+        installed.iter().any(|m| m.cli() == s.cli && m.host.as_deref() == h && m.works != Some(false))
+    };
+    if role.models.is_empty() {
+        return Some(ModelSpec::cli("claude")).filter(usable);
+    }
+    role.models.iter().find(|s| usable(s)).cloned()
+}
+
+/// 子任务现在在干嘛
+fn child_status(app: &App, t: &Task, live: &[yade_core::model::Conversation]) -> &'static str {
+    if in_menu(app, &t.id) {
+        return "在等用户确认（用户在 ADE 里点，别替用户选）";
+    }
+    if let Some(c) = live.iter().find(|c| c.id == t.id && t.cli == "claude" && c.live) {
+        return if c.status == "busy" { "在干活" } else { "停着（可能在等你回复）" };
+    }
+    match app.terminals.activity(&t.id) {
+        Some((true, last)) if yade_core::now_ms() - last < 5000 => "在干活",
+        Some((true, _)) => "停着（可能在等你回复）",
+        _ => "已结束",
+    }
+}
+
+fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::collections::HashMap<String, String>) -> Result<String, String> + Send + Sync> {
+    Box::new(move |path, p| {
+        let get = |k: &str| p.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        if path == "roles" {
+            return Ok(role_lines(&app));
+        }
+        let parent = get("task").ok_or("ade 只能在 ADE 开的任务里用")?;
+        let tasks = app.store.tasks();
+        let me = tasks.iter().find(|t| t.id == parent).ok_or("找不到你这个任务")?;
+        // 子任务交回 / 提问：记下来，推给派它的主 agent
+        if path == "done" || path == "ask" {
+            let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
+            let text = get("text").ok_or(if path == "done" { "要写做了什么、怎么验证的" } else { "要写问什么" })?;
+            let html = Some(report_html(&me.id)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
+            let mut r = Report { kind: path.into(), text: text.clone(), at: yade_core::now_ms(), delivered: false, html, held_for: None };
+            app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
+            thread_push(&app, &me.id, "kid", path, &text);
+            // 方案、代码这类交回：ADE 自动交给交叉评审，评审交回时连同这份一起给主 agent（免得主 agent 没等评审就往下走）
+            if path == "done" && auto_review(&app, me, &tasks) {
+                static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _guard = LOCK.lock().unwrap();
+                match start_review(&handle, &app, &me.id, None, None, false) {
+                    Ok(rid) => {
+                        r.held_for = Some(rid);
+                        app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
+                        let _ = handle.emit("tasks-changed", ());
+                        return Ok("已交回。ADE 先让另一个模型交叉评审，审完连同评审意见一起给主 agent。先停下，有返工会发给你".into());
+                    }
+                    Err(e) => progress::tell(up, Some(&me.id), format!("{}（ADE 自动交叉评审没起来：{e}。你自己验收，或者 ade review {} 再试）", report_note(&app, me, &r), short(&me.id))),
+                }
+            } else if is_reviewer(&app, me) && path == "done" {
+                // 评审交回：把它审的那几份交回一起带上
+                progress::tell(up, Some(&me.id), format!("{}{}", report_note(&app, me, &r), release_held(&app, &me.id)));
+            } else {
+                progress::tell(up, Some(&me.id), report_note(&app, me, &r));
+            }
+            let _ = handle.emit("tasks-changed", ());
+            return Ok(if path == "done" { "已交回，等主 agent 验收。先停下，有返工会发给你".into() } else { "已经问了，先停下等回复".into() });
+        }
+        // 阶段进展：不用停下，记下来顺手告诉主 agent（它不用回）
+        if path == "progress" {
+            let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
+            let text = get("text").ok_or("要写这一阶段做成了什么")?;
+            thread_push(&app, &me.id, "kid", "progress", &text);
+            let name = me.role.clone().unwrap_or_else(|| "子任务".into());
+            progress::tell(up, None, format!("「{name}」（{}）阶段进展：{text}（不用回，它接着做；觉得方向不对就 ade send 它）", short(&me.id)));
+            let _ = handle.emit("tasks-changed", ());
+            return Ok("记下了，也告诉主 agent 了，接着做".into());
+        }
+        // 子任务能选的型号：和主 agent 同一个工具，本机装着的那份型号表
+        if path == "models" {
+            let m = app.store.models().into_iter().find(|m| m.cli() == me.cli && m.host.is_none()).ok_or("没找到你这个工具的型号表")?;
+            let cur = me.model.clone().or(m.default_variant.clone()).unwrap_or_default();
+            let lines: Vec<String> = m
+                .variants
+                .iter()
+                .filter(|v| !v.id.is_empty())
+                .map(|v| format!("- {}{}{}", v.id, if v.id == cur { "（你现在用的）" } else { "" }, if v.efforts.is_empty() { String::new() } else { format!("，档位：{}", v.efforts.join(" / ")) }))
+                .collect();
+            if let Some(s) = kid_spec(&app, &me.id) {
+                return Ok(format!("用户指定了这个任务的子任务一律用 {}，派活时不用写 --model", spec_label(&s)));
+            }
+            return Ok(format!("{} 能用的型号（大致从强到弱）：\n{}\n派的时候：ade dispatch <角色> \"<要做的事>\" \"<短标题>\" --model <型号> [--effort <档位>]", models::display_name(&me.cli), lines.join("\n")));
+        }
+        let children: Vec<&Task> = tasks.iter().filter(|t| t.parent.as_deref() == Some(&parent)).collect();
+        let child = |id: Option<String>| -> Result<&Task, String> {
+            let id = id.ok_or("要写编号，ade tasks 看看")?;
+            children.iter().copied().find(|t| t.id.starts_with(&id)).ok_or_else(|| format!("没有编号是 {id} 的子任务，ade tasks 看看"))
+        };
+        match path {
+            "dispatch" => {
+                if me.parent.is_some() && !is_lead(&app, &me.id) {
+                    return Err("你是帮手，不能再派活：自己做，做不了就 ade ask".into());
+                }
+                // 负责人找帮手：帮手和他同一个角色
+                let name = if me.parent.is_some() { me.role.clone().unwrap_or_else(|| "帮手".into()) } else { get("role").ok_or("要写角色")? };
+                let prompt_in = get("prompt").ok_or("要写让它做什么")?;
+                // 主 agent 派活：这个角色已经有人了，就交给他，不再开新的
+                if me.parent.is_none() {
+                    if let Some(lead) = tasks.iter().find(|t| t.parent.as_deref() == Some(me.id.as_str()) && t.role.as_deref() == Some(name.as_str()) && is_lead(&app, &t.id)) {
+                        let title = get("title").unwrap_or_default();
+                        hand_to(&handle, &app, lead, &title, &prompt_in)?;
+                        return Ok(format!("已交给「{name}」（编号 {}），这个角色的活都归他，手上有活就排在后面，做完会交回给你", short(&lead.id)));
+                    }
+                }
+                let prompt = get("prompt").ok_or("要写让它做什么")?;
+                let roles = roles_with_models(&app);
+                let role = roles.iter().find(|r| r.name == name).ok_or_else(|| format!("没有「{name}」这个角色，ade roles 看看有哪些"))?;
+                let row = app.store.project(&me.project).ok_or("项目不存在")?;
+                // 主 agent 按难度指定了型号：同一个工具、用它说的型号和档位；没指定、角色也没自己选：跟主 agent 一样
+                let pick_model = get("model").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let pick_effort = get("effort").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let forced = kid_spec(&app, me.parent.as_deref().unwrap_or(&me.id));
+                let spec = if let Some(s) = forced {
+                    s
+                } else if me.parent.is_some() && pick_model.is_none() && pick_effort.is_none() {
+                    // 帮手跟负责人用一样的
+                    ModelSpec { cli: me.cli.clone(), model: me.model.clone(), effort: me.effort.clone(), host: None }
+                } else if pick_model.is_some() || pick_effort.is_some() {
+                    let s = ModelSpec { cli: me.cli.clone(), model: pick_model.or(me.model.clone()), effort: pick_effort.or(me.effort.clone()), host: None };
+                    if !valid_spec(&s) {
+                        return Err("型号或档位写得不对，ade models 看看能用哪些".into());
+                    }
+                    s
+                } else if role.models.is_empty() {
+                    ModelSpec { cli: me.cli.clone(), model: me.model.clone(), effort: me.effort.clone(), host: None }
+                } else {
+                    pick_spec(&app, role, row.host.as_deref()).ok_or_else(|| format!("「{name}」设的模型现在都用不了，换个角色，或者你自己做"))?
+                };
+                // 角色指定了远程机器、项目在本机：先把代码准备到那台机器上
+                let remote_dir = match (&spec.host, &row.host) {
+                    (Some(h), None) => {
+                        let r = prepare_remote_now(&app, &row.id, h)?;
+                        match r.state.as_str() {
+                            "busy" => return Err(format!("{h} 上这个仓库正在交接跑，现在派不了")),
+                            "clone" => return Err(format!("{h} 拉不下这个仓库")),
+                            _ => Some(r.dir),
+                        }
+                    }
+                    _ => None,
+                };
+                let short_title = get("title").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+                let started = start_task(
+                    &handle,
+                    &app,
+                    StartReq {
+                        project: row.id.clone(),
+                        prompt: prompt.clone(),
+                        cli: Some(spec.cli.clone()),
+                        model: spec.model.clone(),
+                        effort: spec.effort.clone(),
+                        role: Some(name.clone()),
+                        host: spec.host.clone(),
+                        remote_dir,
+                        parent: Some(parent.clone()),
+                        coordinate: false,
+                        perm: None,
+                        lead: me.parent.is_none(),
+                    },
+                )?;
+                if me.parent.is_none() {
+                    let _ = app.store.set_setting(&format!("lead:{}", started.id), "1");
+                }
+                let _ = app.store.set_setting(
+                    &format!("thread:{}", started.id),
+                    &serde_json::to_string(&vec![ThreadItem { at: yade_core::now_ms(), who: "main".into(), kind: "dispatch".into(), text: prompt.clone() }]).unwrap_or_default(),
+                );
+                // 不支持带着问题启动的（kimi）：等它起来再打进去
+                if started.typed {
+                    let (app, id, text) = (app.clone(), started.id.clone(), prompt.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        let _ = app.terminals.write(&id, &text);
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let _ = app.terminals.write(&id, "\r");
+                    });
+                }
+                if let Some(t) = short_title {
+                    let _ = app.store.rename_task(&started.id, &format!("{name}：{}", yade_core::transcript::shorten(&t, 30)));
+                }
+                let _ = handle.emit("tasks-changed", ());
+                Ok(format!("已派给「{name}」，编号 {}，用的是 {}", short(&started.id), spec_label(&spec)))
+            }
+            "tasks" => {
+                if children.is_empty() {
+                    return Ok("还没派过子任务".into());
+                }
+                let live = app.scanner.overview(&app.store).conversations;
+                Ok(children
+                    .iter()
+                    .map(|t| {
+                        let spec = ModelSpec { cli: t.cli.clone(), model: t.model.clone(), effort: t.effort.clone(), host: t.host.clone() };
+                        let said = match report(&app, &t.id) {
+                            Some(r) if r.kind == "done" => format!("\n    交回了：{}", yade_core::transcript::shorten(&r.text, 200)),
+                            Some(r) if r.kind == "ask" => format!("\n    在问：{}", yade_core::transcript::shorten(&r.text, 200)),
+                            _ => String::new(),
+                        };
+                        format!("{}  {}  {}  {}（{}）{said}", short(&t.id), t.role.as_deref().unwrap_or("-"), child_status(&app, t, &live), t.title, spec_label(&spec))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "read" => {
+                let t = child(get("id"))?;
+                let n: usize = get("lines").and_then(|v| v.parse().ok()).unwrap_or(40).clamp(5, 400);
+                // Claude 的子任务读对话记录，比终端画面干净；其他的读终端
+                if t.cli == "claude" {
+                    if let Some(d) = app.scanner.detail(&app.store, &t.id).filter(|d| !d.messages.is_empty()) {
+                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.role == "user" { "收到" } else { "它说" }, m.text)).collect();
+                        return Ok(msgs.join("\n\n"));
+                    }
+                }
+                app.terminals.tail(&t.id, n).filter(|s| !s.is_empty()).ok_or_else(|| "这个子任务还没有输出，或者已经关了".to_string())
+            }
+            "review" => {
+                if me.parent.is_some() {
+                    return Err("交叉评审由主 agent 安排".into());
+                }
+                let target = match get("id") {
+                    Some(id) => child(Some(id))?.id.clone(),
+                    None => me.id.clone(),
+                };
+                // 用户点名用哪个模型审（--by claude / codex / gemini，可带 --model、--effort）；没点名按用户在 ADE 里选的
+                let opt = |k: &str| get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let spec = match opt("by") {
+                    Some(by) => {
+                        let low = by.to_lowercase();
+                        let cli = match low.as_str() {
+                            "gemini" | "antigravity" | "agy" => "agy".to_string(),
+                            "claude" | "claude code" | "opus" | "sonnet" => "claude".to_string(),
+                            "gpt" | "openai" => "codex".to_string(),
+                            other => other.to_string(),
+                        };
+                        if !models::CLIS.iter().any(|c| c.0 == cli) {
+                            return Err(format!("没有「{by}」这个工具，能用：claude、codex、gemini"));
+                        }
+                        let s = ModelSpec { cli, model: opt("model"), effort: opt("effort").or(Some("high".into())), host: None };
+                        if !valid_spec(&s) {
+                            return Err("型号或档位写得不对，ade models 看看能用哪些".into());
+                        }
+                        Some(s)
+                    }
+                    None => None,
+                };
+                if spec.is_none() && target != me.id {
+                    let at = report(&app, &target).filter(|r| r.kind == "done").map(|r| r.at);
+                    let reviewed = app.store.setting(&format!("reviewed:{target}")).and_then(|v| v.parse::<i64>().ok());
+                    if let (Some(at), Some(rv)) = (at, reviewed) {
+                        if rv >= at {
+                            return Ok("它这次交回的已经自动交叉评审了，不用再审；评审交回时会连同它交回的一起告诉你。要换个模型再审，加 --by".into());
+                        }
+                    }
+                }
+                let label = spec_label(&spec.clone().unwrap_or_else(|| review_spec(&app, &me.id, &tasks.iter().find(|x| x.id == target).map(|x| x.cli.clone()).unwrap_or_default())));
+                let id = start_review(&handle, &app, &target, spec, get("focus"), false)?;
+                Ok(format!("已交给交叉评审（编号 {}），用 {label}，审完会交回给你", short(&id)))
+            }
+            "send" => {
+                let t = child(get("id"))?;
+                let text = get("text").ok_or("要写说什么")?;
+                thread_push(&app, &t.id, "main", "send", &text);
+                // 回了它 / 让它返工：它交回的那句作废，等它重新交回
+                let _ = app.store.set_setting(&format!("report:{}", t.id), "");
+                // 终端闲着被关掉了：接上它之前的对话，这句话作为第一句
+                if !app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
+                    let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).ok_or("找不到它的目录")?;
+                    resume_task(&handle, &app, &t.id, cwd, Some(text), false)?;
+                    let _ = handle.emit("tasks-changed", ());
+                    return Ok(format!("{} 的终端之前闲着关了，已经接上它的对话把话发过去了", short(&t.id)));
+                }
+                app.terminals.write(&t.id, &text).map_err(err)?;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                app.terminals.write(&t.id, "\r").map_err(err)?;
+                Ok(format!("已发给 {}", short(&t.id)))
+            }
+            _ => Err("不认识的命令".into()),
+        }
+    })
+}
+
+// ---------- 任务交接：用 mini-handoff（handoff.sh + .handoff/HANDOFF.md + git 分支）----------
+
+#[derive(serde::Serialize)]
+struct GitInfo {
+    repo: bool,
+    /// 仓库根目录
+    root: Option<String>,
+    branch: Option<String>,
+    remote: bool,
+    /// mini-handoff 装了没有
+    handoff: bool,
+}
+
+fn handoff_script() -> std::path::PathBuf {
+    yade_core::home().join(".claude/skills/mini-handoff/handoff.sh")
+}
+
+fn git(dir: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// 项目能不能交接：要是 git 仓库、有远端
+#[tauri::command]
+async fn git_info(project: String) -> Result<GitInfo, String> {
+    blocking(move || GitInfo {
+        repo: git(&project, &["rev-parse", "--show-toplevel"]).is_some(),
+        root: git(&project, &["rev-parse", "--show-toplevel"]),
+        branch: git(&project, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        remote: git(&project, &["remote", "get-url", "origin"]).is_some(),
+        handoff: handoff_script().exists(),
+    })
+    .await
+}
+
+/// 跑 handoff.sh 的 status / stop / log（交出去和收回来要写交接文档、核对改动，交给任务里的 Claude 做）。
+/// 走登录 shell，ssh 环境和终端一致；用 HANDOFF_MINI 指定交给哪台机器。
+#[tauri::command]
+async fn handoff(app: State<'_, Shared>, project: String, host: String, action: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let h = app.store.host(&host).ok_or("没有这台机器")?;
+        let args = match action.as_str() {
+            "status" => "status",
+            "stop" => "stop",
+            "stop-wait" => "stop -w",
+            "log" => "log 30",
+            _ => return Err("不支持这个操作".to_string()),
+        };
+        let script = handoff_script();
+        if !script.exists() {
+            return Err("没装 mini-handoff（~/.claude/skills/mini-handoff）".into());
+        }
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let out = std::process::Command::new(shell)
+            .args(["-l", "-c", &format!("HANDOFF_MINI={} '{}' {args}", h.target, script.display())])
+            .current_dir(&project)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(err)?;
+        Ok(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    })
+    .await?
+}
+
+/// 在系统终端里跑修复命令（配免密、确认指纹），用户在那里输一次密码或 yes
+#[tauri::command]
+fn fix_host_in_terminal(kind: String, target: String, port: Option<u16>) -> Result<(), String> {
+    let cmd = models::fix_command(&kind, target.trim(), port.unwrap_or(22)).ok_or("这类问题没法一键处理")?;
+    let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", cmd.replace('\\', "\\\\").replace('"', "\\\""));
+    std::process::Command::new("osascript").args(["-e", &script]).spawn().map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_host(app: State<'_, Shared>, id: String) -> Result<(), String> {
+    app.store.remove_host(&id).map_err(err)
+}
+
+#[tauri::command]
+fn local_models(app: State<'_, Shared>) -> Vec<LocalModel> {
+    app.store.models()
+}
+
+/// 在 ADE 的终端里接着聊一个已结束的对话。对话还在别的终端里跑时不接，避免两个进程写同一个会话。
+#[tauri::command]
+fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, cwd: String, prompt: Option<String>) -> Result<Option<String>, String> {
+    resume_tracked(&handle, &app, &id, cwd, prompt, true)
+}
+
+/// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
+fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    let id = id.to_string();
+    let task = app.store.tasks().into_iter().find(|t| t.id == id);
+    let row = task.as_ref().and_then(|t| app.store.project(&t.project));
+    if task.as_ref().is_some_and(|t| t.host.is_some()) || row.as_ref().is_some_and(|p| p.host.is_some()) {
+        return Err("远程机器上的任务，暂时不能在这里接着做".into());
+    }
+    let dirs = row.map(|p| app.store.project_dirs(&p.id)).unwrap_or_default();
+    // Codex：找到它自己的会话记录，codex resume 接上
+    if let Some(t) = task.as_ref().filter(|t| t.cli == "codex") {
+        let sid = yade_core::codex_log::find(&id, &cwd, t.created_at, &t.title)
+            .and_then(|p| yade_core::codex_log::session_id(&p))
+            .ok_or("Codex 的对话记录没找到，接不上")?;
+        let flags = models::spec_flags("codex", t.model.as_deref(), t.effort.as_deref()) + &perm_flags("codex", &perm_of(app, &id));
+        app.terminals
+            .start(
+                handle.clone(),
+                pty::Launch {
+                    id: id.clone(),
+                    project: cwd,
+                    script: format!(
+                        r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; codex resume "$YADE_SESSION"{flags}{}{}"#,
+                        (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect::<String>(),
+                        if prompt.is_some() { r#" "$YADE_PROMPT""# } else { "" }
+                    ),
+                    env: [("YADE_SESSION".to_string(), sid), ("YADE_TASK".to_string(), id.clone()), ("YADE_PROMPT".to_string(), prompt.unwrap_or_default())]
+                        .into_iter()
+                        .chain(dirs.iter().enumerate().map(|(i, d)| (format!("YADE_DIR_{i}"), d.clone())))
+                        .collect(),
+                },
+            )
+            .map_err(err)?;
+        return Ok(None);
+    }
+    // Gemini（agy）：会话库的文件名就是会话编号，agy --conversation 接上
+    if let Some(t) = task.as_ref().filter(|t| t.cli == "agy") {
+        let sid = yade_core::agy_log::find(&id, t.created_at, &t.title)
+            .and_then(|p| yade_core::agy_log::conversation_id(&p))
+            .ok_or("Gemini 的对话记录没找到，接不上")?;
+        let flags = models::spec_flags("agy", t.model.as_deref(), t.effort.as_deref()) + &perm_flags("agy", &perm_of(app, &id));
+        app.terminals
+            .start(
+                handle.clone(),
+                pty::Launch {
+                    id: id.clone(),
+                    project: cwd,
+                    script: format!(
+                        r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; agy --conversation "$YADE_SESSION"{flags}{}"#,
+                        if prompt.is_some() { r#" -i "$YADE_PROMPT""# } else { "" }
+                    ),
+                    env: [("YADE_SESSION".to_string(), sid), ("YADE_TASK".to_string(), id.clone()), ("YADE_PROMPT".to_string(), prompt.unwrap_or_default())].into_iter().collect(),
+                },
+            )
+            .map_err(err)?;
+        return Ok(None);
+    }
+    if let Some(t) = task.as_ref().filter(|t| t.cli != "claude") {
+        return Err(format!("{} 的任务暂时接不上之前的对话，开个新任务吧", models::display_name(&t.cli)));
+    }
+    let ov = app.scanner.overview(&app.store);
+    if ov.conversations.iter().any(|c| c.id == id && c.live) {
+        return Err("这个任务还在别的终端里开着，先在那边退出，再回来接着聊".into());
+    }
+    // 对话记录没存下来（比如以前从 Claude Code 里启动 ADE 时）就接不上，用同一个编号重新开
+    let saved = std::fs::read_dir(yade_core::home().join(".claude/projects"))
+        .map(|d| d.flatten().any(|p| p.path().join(format!("{id}.jsonl")).exists()))
+        .unwrap_or(false);
+    if !saved && !fresh {
+        return Err("对话记录没存下来，接不上".into());
+    }
+    let flags = task.as_ref().map(|t| models::spec_flags("claude", t.model.as_deref(), t.effort.as_deref())).unwrap_or_default() + &perm_flags("claude", &perm_of(app, &id));
+    // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
+    let sys = with_style(Some(match task.as_ref().and_then(|t| t.parent.as_ref()) {
+        Some(_) if is_lead(app, &id) => lead_brief(&id),
+        Some(_) => worker_brief(&id),
+        None => coordinator_brief(app),
+    }));
+    app.terminals
+        .start(
+            handle.clone(),
+            pty::Launch {
+                id: id.clone(),
+                project: cwd,
+                script: format!(
+                    r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; claude {} "$YADE_SESSION"{flags} --append-system-prompt "$YADE_SYS"{}{}"#,
+                    if saved { "--resume" } else { "--session-id" },
+                    (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect::<String>(),
+                    if prompt.is_some() { r#" "$YADE_PROMPT""# } else { "" }
+                ),
+                env: [("YADE_SESSION".to_string(), id.clone()), ("YADE_TASK".to_string(), id), ("YADE_PROMPT".to_string(), prompt.unwrap_or_default()), ("YADE_SYS".to_string(), sys)]
+                    .into_iter()
+                    .chain(dirs.iter().enumerate().map(|(i, d)| (format!("YADE_DIR_{i}"), d.clone())))
+                    .collect(),
+            },
+        )
+        .map_err(err)?;
+    Ok((!saved).then(|| "之前的对话没存下来，这次是重新开的".to_string()))
+}
+
+/// 退出 ADE 前记下哪些本机 Claude / Codex 任务还开着（下次启动接回）
+fn remember_running(app: &App) {
+    let tasks = app.store.tasks();
+    let mut ov = app.scanner.overview(&app.store);
+    merge_terminals(app, &mut ov);
+    // 主任务都接回；子任务只要还没交回（停在半路、在等自己后台跑的命令、在等确认）也接回，交回了的不用
+    let keep = |id: &str| {
+        ov.conversations
+            .iter()
+            .find(|c| c.id == id)
+            .is_none_or(|c| c.parent.is_none() || c.status == "busy" || !c.jobs.is_empty() || in_menu(app, id) || report(app, id).is_none_or(|r| r.kind != "done"))
+    };
+    let ids: Vec<String> = app
+        .terminals
+        .list()
+        .into_iter()
+        .filter(|t| t.alive && keep(&t.id))
+        .filter_map(|t| tasks.iter().find(|x| x.id == t.id && matches!(x.cli.as_str(), "claude" | "codex" | "agy") && x.host.is_none()).map(|x| x.id.clone()))
+        .collect();
+    let _ = app.store.set_setting("restore", &serde_json::to_string(&ids).unwrap_or_default());
+    // 关的时候还在干活的：下次接回时让它接着做
+    let busy: Vec<&String> = ids.iter().filter(|id| ov.conversations.iter().any(|c| &c.id == *id && (c.status == "busy" || !c.jobs.is_empty()))).collect();
+    let _ = app.store.set_setting("restore-busy", &serde_json::to_string(&busy).unwrap_or_default());
+}
+
+/// 启动时接回上次开着的任务：claude --resume，原来的上下文都在，停在输入框等你
+fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
+    let ids: Vec<String> = app.store.setting("restore").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let _ = app.store.set_setting("restore", "[]");
+    let busy: Vec<String> = app.store.setting("restore-busy").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let _ = app.store.set_setting("restore-busy", "[]");
+    let tasks = app.store.tasks();
+    for id in ids {
+        let Some(t) = tasks.iter().find(|t| t.id == id) else { continue };
+        // 已经交回、还没让它返工的子任务不用接回：做完了，开着白占内存；有新活时会接上
+        if t.parent.is_some() && report(app, &id).is_some_and(|r| r.kind == "done") {
+            continue;
+        }
+        let Some(cwd) = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)) else { continue };
+        // ADE 关的时候它正干到一半：接回来直接让它接着做，不用人再去点
+        let unanswered = app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.last().is_some_and(|m| m.role == "user"));
+        // 子任务：做完了要交回，不然主 agent 一直等、页面上一直是「停下了」（以前写「做完了就不用管」，它真就不交了）
+        let kid = t.parent.is_some();
+        let go = if unanswered {
+            Some(format!("（ADE 刚重启，打断了你上一轮，{}上面那句话你还没回。先回答它，再接着做没做完的{}）", if kid { "" } else { "用户" }, if kid { "；做完了用 ade done 交回" } else { "" }))
+        } else if busy.contains(&id) {
+            Some(if kid {
+                "（ADE 刚重启，打断了你上一轮，后台跑着的命令也断了。没跑完的命令重新跑，接着做没做完的；做完了用 ade done 交回，已经都做完了就直接 ade done 交回）".to_string()
+            } else {
+                "（ADE 刚重启，打断了你上一轮，后台跑着的命令也断了。没跑完的命令重新跑，接着做没做完的；已经做完了就不用管）".to_string()
+            })
+        } else {
+            None
+        };
+        if let Err(e) = resume_tracked(handle, app, &id, cwd, go, false) {
+            eprintln!("没接回 {}：{e}", t.title);
+        }
+    }
+}
+
+/// 底部终端：在项目目录里开一个普通的登录 shell，每个项目一个，已经开着就直接用
+#[tauri::command]
+fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String) -> Result<String, String> {
+    let id = format!("shell:{project}");
+    if app.terminals.list().iter().any(|t| t.id == id && t.alive) {
+        return Ok(id);
+    }
+    let cwd = if std::path::Path::new(&project).is_dir() { project } else { yade_core::home().to_string_lossy().to_string() };
+    app.terminals
+        .start(handle, pty::Launch { id: id.clone(), project: cwd, script: r#"exec "$SHELL" -l"#.into(), env: vec![] })
+        .map_err(err)?;
+    Ok(id)
+}
+
+#[tauri::command]
+fn pty_write(app: State<'_, Shared>, id: String, data: String) -> Result<(), String> {
+    app.terminals.write(&id, &data).map_err(err)
+}
+
+#[tauri::command]
+fn pty_resize(app: State<'_, Shared>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    app.terminals.resize(&id, cols, rows).map_err(err)
+}
+
+#[tauri::command]
+fn pty_snapshot(app: State<'_, Shared>, id: String) -> Option<(String, u64)> {
+    app.terminals.snapshot(&id)
+}
+
+/// 角色的模型顺序存在 ADE 里；没改过的用内置默认
+fn role_models_key(name: &str) -> String {
+    format!("role-models:{name}")
+}
+
+fn valid_spec(s: &ModelSpec) -> bool {
+    models::CLIS.iter().any(|c| c.0 == s.cli) && s.model.iter().chain(&s.effort).all(|v| models::safe_arg(v))
+}
+
+/// 协调者用的模型：新任务默认由它接活、派给各角色。没设过用 Claude Code · Opus · high
+fn coordinator_spec(app: &App) -> ModelSpec {
+    app.store
+        .setting("coordinator")
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or(ModelSpec { cli: "claude".into(), model: Some("opus".into()), effort: Some("high".into()), host: None })
+}
+
+/// 左栏项目的顺序和分割线：[{"p": 项目 id} | {"d": 分割线 id, "label": 字}]，页面自己排，这里只存
+#[tauri::command]
+fn get_rail(app: State<'_, Shared>) -> serde_json::Value {
+    app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| serde_json::json!([]))
+}
+
+#[tauri::command]
+fn set_rail(app: State<'_, Shared>, items: serde_json::Value) -> Result<(), String> {
+    app.store.set_setting("rail", &items.to_string()).map_err(err)
+}
+
+#[tauri::command]
+fn get_coordinator(app: State<'_, Shared>) -> ModelSpec {
+    coordinator_spec(&app)
+}
+
+#[tauri::command]
+fn set_coordinator(app: State<'_, Shared>, spec: ModelSpec) -> Result<(), String> {
+    if !valid_spec(&spec) {
+        return Err("型号或档位不对".into());
+    }
+    app.store.set_setting("coordinator", &serde_json::to_string(&spec).map_err(err)?).map_err(err)
+}
+
+#[tauri::command]
+async fn local_catalog(app: State<'_, Shared>) -> Result<Catalog, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut c = catalog::catalog();
+        c.roles = roles_with_models(&app);
+        c
+    })
+    .await
+}
+
+#[tauri::command]
+fn save_role(app: State<'_, Shared>, old: Option<String>, name: String, duty: String, prompt: String, models: Vec<ModelSpec>) -> Result<(), String> {
+    catalog::save_role(old.as_deref(), &name, &duty, &prompt).map_err(err)?;
+    let models: Vec<ModelSpec> = models.into_iter().filter(valid_spec).collect();
+    app.store.set_setting(&role_models_key(name.trim()), &serde_json::to_string(&models).map_err(err)?).map_err(err)?;
+    if let Some(old) = old.filter(|o| o.trim() != name.trim()) {
+        app.store.set_setting(&role_models_key(&old), "null").map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_role(app: State<'_, Shared>, name: String) -> Result<(), String> {
+    catalog::delete_role(&name).map_err(err)?;
+    app.store.set_setting(&role_models_key(&name), "null").map_err(err)
+}
+
+/// 新建项目：只要名字；不选目录就放在 ~/.yolo/ade/<名字>。选了已有目录也不会带进里面原来的会话。
+#[tauri::command]
+async fn create_project(app: State<'_, Shared>, name: String, dir: Option<String>, host: Option<String>, dirs: Option<Vec<String>>) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let Some(id) = host else {
+            let pid = app.store.create_project(&name, dir.as_deref()).map_err(err)?;
+            app.store.set_project_dirs(&pid, &dirs.unwrap_or_default()).map_err(err)?;
+            return Ok(pid);
+        };
+        let h = app.store.host(&id).ok_or("没有这台机器")?;
+        let name = if name.trim().is_empty() { "未命名".to_string() } else { name.trim().to_string() };
+        let path = match dir.map(|d| d.trim().trim_end_matches('/').to_string()).filter(|d| !d.is_empty()) {
+            Some(d) if d.starts_with("~/") => format!("{}/{}", h.home, &d[2..]),
+            Some(d) => d,
+            None => app.store.free_path(&format!("{}/.yolo/ade", h.home), &name, |_| false),
+        };
+        models::ssh_run(&h, &format!("mkdir -p \"$(echo {} | base64 -d)\" && print -r -- @@OK", models::b64(path.as_bytes())))
+            .map_err(err)?
+            .contains("@@OK")
+            .then_some(())
+            .ok_or(format!("在 {} 上建目录失败", h.name))?;
+        app.store.add_project(&path, &name, Some(&h.id)).map_err(err)
+    })
+    .await?
+}
+
+#[tauri::command]
+fn set_project_dirs(app: State<'_, Shared>, project: String, dirs: Vec<String>) -> Result<(), String> {
+    app.store.set_project_dirs(&project, &dirs).map_err(err)
+}
+
+#[tauri::command]
+fn home_dir() -> String {
+    yade_core::home().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn workspace_root() -> String {
+    yade_core::tilde(&yade_core::store::workspace_root().to_string_lossy())
+}
+
+#[tauri::command]
+fn remove_project(app: State<'_, Shared>, id: String) -> Result<(), String> {
+    app.store.remove_project(&id).map_err(err)
+}
+
+#[tauri::command]
+fn rename_project(app: State<'_, Shared>, id: String, name: String) -> Result<(), String> {
+    app.store.rename_project(&id, &name).map_err(err)
+}
+
+/// 终端底部的选择菜单（信任目录、允许执行命令…），页面上显示成卡片让用户点
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct Menu {
+    question: String,
+    /// (按哪个键, 选项原文)；认不出选项时是空的，只能去终端里选
+    options: Vec<(String, String)>,
+    /// 页面上显示的：认识的问题和选项翻成中文（照 Relay），不认识的原样
+    title: String,
+    shown: Vec<String>,
+    /// 问题和选项之间的内容，比如要运行的那条命令
+    detail: Vec<String>,
+}
+
+/// 常见的确认菜单翻成中文；不认识的返回 None，页面上原样显示
+fn menu_zh(text: &str) -> Option<&'static str> {
+    let key = text.trim();
+    // Codex 选项后面的「(y)」「(esc)」这类快捷键提示不算
+    let key = key.rsplit_once(" (").filter(|(_, k)| k.len() <= 5 && k.ends_with(')')).map_or(key, |(a, _)| a).to_lowercase();
+    Some(match key.as_str() {
+        "trust this folder?" | "do you trust this folder?" => "信任这个文件夹吗？",
+        "do you trust the contents of this project?" => "信任这个项目文件夹里的内容吗？",
+        "do you trust the files in this folder?" => "信任这个文件夹里的文件吗？",
+        "is this a project you created or one you trust?" => "这是你自己建的、或者信任的项目吗？",
+        "would you like to run the following command?" => "要运行下面这条命令吗？",
+        "would you like to make the following edits?" => "要做下面这些修改吗？",
+        "would you like to grant these permissions?" => "要给它这些权限吗？",
+        "do you want to proceed?" => "要继续吗？",
+        "do you want to make this edit?" => "要这样改吗？",
+        "do you want to create this file?" => "要建这个文件吗？",
+        "trust and continue" => "信任，继续",
+        "back to agent command center" => "不信任，退回去",
+        // Codex 新版把说明接在问题后面：「Trust this folder? Codex can read, edit, and run files here…」
+        k if k.starts_with("trust this folder?") => "信任这个文件夹吗？信任后 Codex 能在这里读、改、运行文件（按你的权限设置），只问这一次",
+        "yes, i trust this folder" | "yes, proceed" => "同意",
+        "no, exit" => "不同意，退出",
+        "yes, i accept" => "同意",
+        "yes" => "同意",
+        "no" => "不同意",
+        "allow once" => "只允许这一次",
+        "allow for this session" => "这次都允许",
+        k if k.starts_with("yes, and don't ask again") => "同意，以后这类不再问",
+        k if k.starts_with("yes, allow all edits") => "同意，这次的修改都不再问",
+        k if k.starts_with("no, and tell claude what to do differently") => "不同意，告诉它怎么改",
+        _ => return None,
+    })
+}
+
+/// 从终端最后几行认出菜单：「❯ 1. Yes」「› 2. No」这样带编号的选项，或已知的确认字样
+/// 菜单下面那种行：操作提示、状态栏、输入框边框，或者空行
+fn is_hint_line(l: &str) -> bool {
+    let low = l.to_lowercase();
+    l.chars().count() <= 3
+        || ["navigate", "confirm", "esc", "enter", "select", "tab to", "↑", "↓", "ctx", "shortcuts", "type your message", "? for"].iter().any(|k| low.contains(k))
+        || l.matches(" | ").count() >= 2
+}
+
+fn parse_menu(tail: &str) -> Option<Menu> {
+    let lines: Vec<&str> = tail.lines().map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│╭╮╰╯─".contains(c))).collect();
+    let mut options = vec![];
+    let mut first = None;
+    let mut last_opt = None;
+    // 得有一项前面带着选中箭头，才是菜单（回复里的编号列表没有）
+    let mut marked = false;
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_start_matches(['❯', '›', '>', ' ']);
+        let arrow = t.len() < l.len() && l.starts_with(['❯', '›', '>']);
+        let num: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Some(label) = t[num.len()..].strip_prefix(". ").filter(|_| !num.is_empty() && num.len() <= 2) {
+            marked |= arrow;
+            if options.iter().all(|(k, _): &(String, String)| *k != num) {
+                options.push((num, label.trim().to_string()));
+                first.get_or_insert(i);
+                last_opt = Some(i);
+            }
+        }
+    }
+    let low = tail.to_lowercase();
+    let known = ["do you trust", "do you want to proceed", "would you like to run", "trust this folder", "enter to confirm", "esc to cancel"].iter().any(|k| low.contains(k));
+    // 真菜单在屏幕最底下，下面最多是「Enter to confirm · Esc to cancel」这类提示、状态栏。
+    // 下面还有它接着输出的话：那是屏幕上一段带编号的文字（比如用户发的「> 1. … 2. …」被 agy 原样显示），不是菜单
+    if !marked || last_opt.is_some_and(|i| !lines[i + 1..].iter().all(|l| is_hint_line(l))) {
+        options.clear();
+        first = None;
+    }
+    if options.len() < 2 && !known {
+        return None;
+    }
+    if options.len() < 2 {
+        options.clear();
+        first = None;
+        // 没编号、靠上下键选的（agy「> Yes, I trust this folder」）：问句下面到提示行之间的每一行是一项，
+        // 按的键记成「@相对当前项的偏移」
+        // 问句锚点：有问号的那行；没有问号（Claude「全放开」的警告这种）就用箭头那项上面最后一行长句 / 链接
+        let arrow_at = lines.iter().rposition(|l| l.starts_with(['>', '❯', '›']));
+        let anchor = lines.iter().rposition(|l| l.contains('?') || l.contains('？')).or_else(|| {
+            let a = arrow_at?;
+            lines[..a].iter().rposition(|l| l.chars().count() > 40 || l.ends_with(['.', '。', ':', '：']) || l.starts_with("http"))
+        });
+        if let Some(q) = anchor {
+            let items: Vec<&str> = lines[q + 1..]
+                .iter()
+                .take_while(|l| {
+                    let l = l.to_lowercase();
+                    !(l.contains("navigate") || l.contains("confirm") || l.contains("esc to"))
+                })
+                .filter(|l| !l.is_empty())
+                .copied()
+                .collect();
+            // 选项从箭头那行往上找：短、不是整句话的才算（上面的说明文字不算）
+            let cur = items.iter().position(|l| l.starts_with(['>', '❯', '›']));
+            let start = cur.map(|c| {
+                let mut s = c;
+                while s > 0 && items[s - 1].chars().count() <= 40 && !items[s - 1].ends_with(['.', '。', ':', '：']) {
+                    s -= 1;
+                }
+                s
+            });
+            if let (Some(cur), Some(start)) = (cur, start.filter(|s| (2..=6).contains(&(items.len() - s)))) {
+                options = items[start..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| (format!("@{}", (start + i) as i64 - cur as i64), l.trim_start_matches(['>', '❯', '›', ' ']).to_string()))
+                    .collect();
+                first = Some(q + 1);
+            }
+        }
+    }
+    // 问题：选项上面最近的一行有字的；没编号的菜单取最像问句的一行
+    let above = &lines[..first.unwrap_or(lines.len())];
+    let question = above
+        .iter()
+        .rev()
+        .find(|l| l.contains('?') || l.contains('？'))
+        .or_else(|| above.iter().rev().find(|l| !l.is_empty()))
+        .map(|l| l.to_string())
+        .unwrap_or_default();
+    // 问题和选项之间的几行（要运行的命令、要改的文件）
+    let qi = above.iter().rposition(|l| *l == question).map_or(above.len(), |i| i + 1);
+    let detail: Vec<String> = above[qi..].iter().filter(|l| !l.is_empty()).take(6).map(|l| l.to_string()).collect();
+    let title = if low.contains("bypass permissions mode") {
+        "要让 Claude 用「全放开」运行（以后什么都不问，直接做）吗？".to_string()
+    } else {
+        menu_zh(&question).map_or(question.clone(), str::to_string)
+    };
+    let shown = options.iter().map(|(_, l)| menu_zh(l).map_or(l.clone(), str::to_string)).collect();
+    Some(Menu { question, options, title, shown, detail })
+}
+
+#[tauri::command]
+fn term_menu(app: State<'_, Shared>, id: String) -> Option<Menu> {
+    if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+        return None;
+    }
+    parse_menu(&app.terminals.tail(&id, 14)?)
+}
+
+/// 认不出选项的确认框：页面上照屏幕原样列出来，给「确认（回车）」「取消（Esc）」两个按钮，不用去终端
+#[tauri::command]
+fn term_screen(app: State<'_, Shared>, id: String) -> Option<String> {
+    app.terminals.tail(&id, 16)
+}
+
+#[tauri::command]
+fn term_key(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
+    let k = match key.as_str() {
+        "enter" => "\r",
+        "esc" => "\x1b",
+        _ => return Err("只能按回车或 Esc".into()),
+    };
+    app.terminals.write(&id, k).map_err(err)
+}
+
+/// 在页面上点了菜单的某一项：先再看一眼菜单还在不在，再按那个数字
+#[tauri::command]
+fn choose_menu(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
+    let menu = app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).ok_or("菜单已经没了")?;
+    if !menu.options.iter().any(|(k, _)| *k == key) {
+        return Err("选项变了，再看一眼".into());
+    }
+    // 「@2」= 往下挪两项再回车；数字直接按
+    match key.strip_prefix('@').and_then(|n| n.parse::<i64>().ok()) {
+        Some(n) => {
+            let arrow = if n > 0 { "\x1b[B" } else { "\x1b[A" };
+            for _ in 0..n.abs() {
+                app.terminals.write(&id, arrow).map_err(err)?;
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            app.terminals.write(&id, "\r").map_err(err)
+        }
+        None => app.terminals.write(&id, &key).map_err(err),
+    }
+}
+
+/// Claude 用 AskUserQuestion 问的、还没回答的问题（从对话记录里读，比认终端画面准）
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Question {
+    question: String,
+    #[serde(default)]
+    header: String,
+    #[serde(default, rename(deserialize = "multiSelect"))]
+    multi: bool,
+    options: Vec<QOption>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct QOption {
+    label: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(serde::Serialize)]
+struct Asking {
+    /// 那次提问的编号：回答前再核对一次，免得答到下一个问题上
+    tool: String,
+    questions: Vec<Question>,
+}
+
+fn transcript_of(id: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(yade_core::home().join(".claude/projects")).ok()?.flatten().map(|d| d.path().join(format!("{id}.jsonl"))).find(|p| p.exists())
+}
+
+/// 对话记录最后一段里，最后一个没有结果的 AskUserQuestion
+fn parse_asking(text: &str) -> Option<Asking> {
+    let mut asking: Option<Asking> = None;
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(items) = v.pointer("/message/content").and_then(|c| c.as_array()) else { continue };
+        for x in items {
+            match x.get("type").and_then(|t| t.as_str()) {
+                Some("tool_use") if x.get("name").and_then(|n| n.as_str()) == Some("AskUserQuestion") => {
+                    let questions = x.pointer("/input/questions").and_then(|q| serde_json::from_value::<Vec<Question>>(q.clone()).ok());
+                    if let (Some(tool), Some(questions)) = (x.get("id").and_then(|i| i.as_str()), questions) {
+                        asking = Some(Asking { tool: tool.to_string(), questions });
+                    }
+                }
+                Some("tool_result") => {
+                    if asking.as_ref().is_some_and(|a| x.get("tool_use_id").and_then(|i| i.as_str()) == Some(a.tool.as_str())) {
+                        asking = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    asking
+}
+
+fn read_tail(path: &std::path::Path, bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(bytes))).ok()?;
+    let mut buf = vec![];
+    f.read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).to_string())
+}
+
+/// 记录里没答的问题，而且它的提问界面此刻真的在屏幕上（ADE 重启后接回来的，旧问题已经没了）
+fn asking_now(app: &App, id: &str) -> Option<Asking> {
+    if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
+        return None;
+    }
+    let screen = app.terminals.tail(id, 30)?.to_lowercase();
+    if !(screen.contains("to navigate") || screen.contains("esc to cancel")) {
+        return None;
+    }
+    parse_asking(&read_tail(&transcript_of(id)?, 512 * 1024)?)
+}
+
+#[tauri::command]
+fn pending_question(app: State<'_, Shared>, id: String) -> Option<Asking> {
+    asking_now(&app, &id)
+}
+
+/// 每个问题的回答：选了第几项，或者自己写的话
+#[derive(serde::Deserialize)]
+struct Answer {
+    pick: Option<usize>,
+    text: Option<String>,
+}
+
+/// 照 Claude 的提问界面按键：按选项的数字；自己写的就选最后那个「其他」再打字回车；问了好几个最后再回车提交
+#[tauri::command]
+async fn answer_question(app: State<'_, Shared>, id: String, tool: String, answers: Vec<Answer>) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let asking = asking_now(&app, &id).ok_or("这个问题已经答过了")?;
+        if asking.tool != tool || asking.questions.len() != answers.len() {
+            return Err("问题变了，再看一眼".to_string());
+        }
+        let w = |s: &str| app.terminals.write(&id, s).map_err(err);
+        let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        for (q, a) in asking.questions.iter().zip(&answers) {
+            // 多选题也当成自己写的回答，把选的几项连起来
+            let text = match (a.pick, &a.text) {
+                (_, Some(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                (Some(i), _) if q.multi => q.options.get(i).map(|o| o.label.clone()),
+                _ => None,
+            };
+            match (text, a.pick) {
+                (Some(t), _) => {
+                    w(&(q.options.len() + 1).to_string())?;
+                    pause(400);
+                    let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+                    w(&clean)?;
+                    pause(300);
+                    w("\r")?;
+                }
+                (None, Some(i)) if i < q.options.len() => w(&(i + 1).to_string())?,
+                _ => return Err("每个问题都要选一个或写一句".to_string()),
+            }
+            pause(600);
+        }
+        if asking.questions.len() > 1 {
+            w("\r")?;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// 任务的右键操作：重命名、归档、停下来、从 ADE 删除
+#[tauri::command]
+fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option<String>) -> Result<(), String> {
+    match action.as_str() {
+        "rename" => {
+            let t = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or("名字不能空着")?;
+            app.store.rename_task(&id, &t).map_err(err)
+        }
+        "archive" => app.store.set_task_archived(&id, true).map_err(err),
+        "unarchive" => app.store.set_task_archived(&id, false).map_err(err),
+        // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
+        "interrupt" => {
+            app.terminals.write(&id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
+            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id, yade_core::now_ms());
+            Ok(())
+        }
+        "remove" => {
+            for t in app.store.tasks().into_iter().filter(|t| t.id == id || t.parent.as_deref() == Some(id.as_str())) {
+                app.terminals.kill(&t.id);
+            }
+            app.store.remove_task(&id).map_err(err)
+        }
+        _ => Err("不认识的操作".into()),
+    }
+}
+
+/// 中途换厂商（比如 Codex 换成 Claude 接着做）：各家的对话记录接不上，只能交接——
+/// 先停掉原任务，ADE 用手上的东西写交接说明（最初的要求、最早几句和最近 20 条对话、派出去的人、代码现状），
+/// 用新厂商在同一个项目开主任务读交接接着做；原任务派出去的人改挂过去，原任务归档（对话都在）。
+/// 只在大家都闲着时换（原任务和派出去的人都没在干活），免得换到一半有人交回丢了
+#[tauri::command]
+async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, spec: ModelSpec) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        if !valid_spec(&spec) {
+            return Err("模型写得不对".to_string());
+        }
+        let tasks = app.store.tasks();
+        let old = tasks.iter().find(|t| t.id == id).ok_or("没有这个任务")?.clone();
+        if old.parent.is_some() || old.host.is_some() {
+            return Err("只有本机的主任务能换厂商".into());
+        }
+        if old.cli == spec.cli {
+            return Err("同一家的换型号不用交接，直接选就行".into());
+        }
+        let ov = app.scanner.overview(&app.store);
+        let st = |tid: &str| ov.conversations.iter().find(|c| c.id == tid).map(|c| c.status.clone()).unwrap_or_default();
+        let kids: Vec<&Task> = tasks.iter().filter(|t| t.parent.as_deref() == Some(id.as_str())).collect();
+        if st(&id) == "busy" || terminal_jobs(&app).get(&id).is_some_and(|j| !j.is_empty()) {
+            return Err("它还在干活，等这一轮停下来再换（或者先点打断）".into());
+        }
+        let busy: Vec<String> = kids.iter().filter(|k| st(&k.id) == "busy").map(|k| child_name(k)).collect();
+        if !busy.is_empty() {
+            return Err(format!("{} 还在干活，等交回了再换", busy.join("、")));
+        }
+        // 1. 先停原任务（终端关掉，对话记录都在），再拍现状
+        app.terminals.kill(&id);
+        let cwd = old.cwd.clone().or_else(|| app.store.project(&old.project).map(|p| p.path)).unwrap_or_default();
+        let msgs = app.scanner.detail(&app.store, &id).map(|d| d.messages).unwrap_or_default();
+        let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
+        let line = |m: &yade_core::model::Message| format!("【{}】{}", if m.role == "user" { "用户" } else if m.role == "assistant" { "之前的 agent" } else { m.role.as_str() }, cut(&m.text, 800));
+        let real: Vec<&yade_core::model::Message> = msgs.iter().filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !m.text.starts_with("[ADE ·")).collect();
+        let early: Vec<String> = real.iter().filter(|m| m.role == "user").take(3).map(|m| line(m)).collect();
+        let recent: Vec<String> = real.iter().rev().take(20).rev().map(|m| line(m)).collect();
+        let asked = app.store.setting(&format!("ask:{id}")).unwrap_or_else(|| old.title.clone());
+        let team: Vec<String> = kids
+            .iter()
+            .map(|k| {
+                let r = report(&app, &k.id);
+                let said = r.as_ref().map(|r| format!("；{}：{}", if r.kind == "done" { "交回了" } else { "在问" }, cut(&r.text, 300))).unwrap_or_default();
+                let html = r.and_then(|r| r.html).map(|h| format!("；汇报 {h}")).unwrap_or_default();
+                format!("- {}（编号 {}）「{}」{said}{html}", k.role.clone().unwrap_or_else(|| "子任务".into()), short(&k.id), k.title)
+            })
+            .collect();
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&cwd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        let status: String = git(&["status", "-sb"]).lines().take(30).collect::<Vec<_>>().join("\n");
+        let last = git(&["log", "-3", "--oneline"]);
+        let note = format!(
+            "# 交接说明（{} → {}）\n\n## 用户最初的要求\n{}\n\n## 用户最早说的几句\n{}\n\n## 最近的对话（旧的在上）\n{}\n\n## 派出去的人（已经改挂到你下面，ade tasks 能看到，ade send 能派活）\n{}\n\n## 代码现状（{}）\n```\n{}\n```\n最近提交：\n```\n{}\n```\n",
+            models::display_name(&old.cli),
+            models::display_name(&spec.cli),
+            cut(&asked, 3000),
+            if early.is_empty() { "（无）".into() } else { early.join("\n\n") },
+            if recent.is_empty() { "（无）".into() } else { recent.join("\n\n") },
+            if team.is_empty() { "（没有）".into() } else { team.join("\n") },
+            cwd,
+            if status.is_empty() { "（不是 git 仓库或没改动）".to_string() } else { status },
+            if last.is_empty() { "（无）".to_string() } else { last },
+        );
+        let dir = yade_core::store::workspace_root().join("handoff");
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let path = dir.join(format!("{}-to-{}.md", short(&id), spec.cli));
+        std::fs::write(&path, &note).map_err(err)?;
+        // 2. 新厂商开主任务，读交接接着做
+        let prompt = format!(
+            "你接手一个进行中的任务，之前由 {} 做到一半，用户把它换给你接着做。先读交接说明 {}，再自己核对代码和文件的现状（交接是 ADE 自动整理的，细节以实际为准），然后接着做没做完的；拿不准的问用户。",
+            models::display_name(&old.cli),
+            path.display()
+        );
+        let started = start_task(
+            &handle,
+            &app,
+            StartReq {
+                project: old.project.clone(),
+                prompt,
+                cli: Some(spec.cli.clone()),
+                model: spec.model.clone(),
+                effort: spec.effort.clone(),
+                role: None,
+                host: None,
+                remote_dir: None,
+                parent: None,
+                coordinate: true,
+                perm: None,
+                lead: false,
+            },
+        )?;
+        let _ = app.store.set_setting(&format!("ask:{}", started.id), &asked);
+        let _ = app.store.rename_task(&started.id, &old.title);
+        // 3. 派出去的人改挂过去，原任务归档，互相记一笔
+        app.store.move_children(&id, &started.id).map_err(err)?;
+        let _ = app.store.set_task_archived(&id, true);
+        let _ = app.store.set_setting(&format!("moved-to:{id}"), &started.id);
+        let _ = app.store.set_setting(&format!("moved-from:{}", started.id), &id);
+        let _ = handle.emit("tasks-changed", ());
+        Ok(started.id)
+    })
+    .await?
+}
+
+/// 任务中途换型号、档位：先存下来（下次接回用）；Claude 正在跑就等它空闲时打 /model、/effort，当场生效
+/// （照 Relay：Claude 这两个命令带参数直接生效；Codex、agy 没有这种命令：等它停下来，ADE 关掉终端用新型号接上同一段对话）
+#[tauri::command]
+fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+    let (model, effort) = (model.filter(|m| models::safe_arg(m)), effort.filter(|e| models::safe_arg(e)));
+    let task = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("没有这个任务")?;
+    app.store.set_task_spec(&id, model.as_deref(), effort.as_deref()).map_err(err)?;
+    let running = app.terminals.activity(&id).is_some_and(|(alive, _)| alive);
+    if !running {
+        return Ok("下次接着聊时用新的".into());
+    }
+    // Codex、Gemini 没有当场换型号的命令：等它这一轮停下来、没人在打字，关掉终端用新型号接上同一段对话（对话都在）
+    if task.cli != "claude" {
+        let app = app.inner().clone();
+        let name = models::display_name(&task.cli);
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+            while std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+                    return; // 终端已经关了：下次接上时自然用新的
+                }
+                let now = yade_core::now_ms();
+                let quiet = app.terminals.activity(&id).is_some_and(|(_, last)| now - last > 3000) && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000) && !in_menu(&app, &id);
+                let idle = quiet && app.scanner.overview(&app.store).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
+                if !idle || terminal_jobs(&app).get(&id).is_some_and(|j| !j.is_empty()) {
+                    continue;
+                }
+                let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return };
+                let Some(cwd) = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)) else { return };
+                app.terminals.kill(&id);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if let Err(e) = resume_task(&handle, &app, &id, cwd, None, false) {
+                    eprintln!("换型号后没接上 {id}：{e}");
+                }
+                let _ = handle.emit("tasks-changed", ());
+                return;
+            }
+        });
+        return Ok(format!("{name} 这一轮停下来就用新型号接着聊（对话不会丢）"));
+    }
+    let mut cmds = vec![];
+    if model != task.model {
+        cmds.push(format!("/model {}", model.clone().unwrap_or_else(|| "default".into())));
+    }
+    if effort != task.effort {
+        cmds.extend(effort.map(|e| format!("/effort {e}")));
+    }
+    let app = app.inner().clone();
+    // 它在干活就等，最多等 20 分钟；空闲、没菜单、没人在打字时再打进去
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
+        while std::time::Instant::now() < deadline {
+            let now = yade_core::now_ms();
+            let idle = app.terminals.activity(&id).is_some_and(|(alive, last)| alive && now - last > 3000)
+                && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000)
+                && !in_menu(&app, &id);
+            if idle {
+                for c in &cmds {
+                    let _ = app.terminals.write(&id, c);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = app.terminals.write(&id, "\r");
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+    Ok("它停下来就换".into())
+}
+
+/// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
+#[tauri::command]
+async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+            return Err("它的终端已经关了".to_string());
+        }
+        if app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).is_some() {
+            return Err("它在等你确认，先在上面选一下".to_string());
+        }
+        let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
+        app.terminals.write(&id, &format!("\x1b[200~{clean}\x1b[201~")).map_err(err)?;
+        if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
+            thread_push(&app, &id, "user", "send", &clean);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        app.terminals.write(&id, "\r").map_err(err)
+    })
+    .await?
+}
+
+/// 系统的选择文件夹窗口，按住 ⌘ 能一次选多个；取消时返回空。
+#[tauri::command]
+async fn pick_folders(handle: tauri::AppHandle) -> Result<Vec<String>, String> {
+    blocking(move || {
+        handle
+            .dialog()
+            .file()
+            .set_title("选择文件夹（按住 ⌘ 可以多选）")
+            .blocking_pick_folders()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string())
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+fn set_tags(app: State<'_, Shared>, id: String, tags: Vec<String>) -> Result<(), String> {
+    app.store.set_tags(&id, &tags).map_err(err)
+}
+
+fn window_theme(theme: &str) -> Option<Theme> {
+    match theme {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None, // 跟随系统
+    }
+}
+
+#[tauri::command]
+fn get_theme(app: State<'_, Shared>) -> String {
+    // 默认深色：写代码、看终端更专注
+    app.store.setting("theme").unwrap_or_else(|| "dark".into())
+}
+
+/// 记住选择，同时让窗口标题栏跟着变。
+#[tauri::command]
+fn set_theme(app: State<'_, Shared>, window: WebviewWindow, theme: String) -> Result<(), String> {
+    window.set_theme(window_theme(&theme)).map_err(err)?;
+    app.store.set_setting("theme", &theme).map_err(err)
+}
+
+/// 界面第一次拿到数据后报一声；设置了 YADE_SELFTEST 时报完就退出，用于自动检查打包后的应用。
+#[tauri::command]
+fn ui_ready(handle: tauri::AppHandle, projects: usize, conversations: usize) {
+    println!("ui_ready projects={projects} conversations={conversations}");
+    if std::env::var_os("YADE_SELFTEST").is_some() {
+        handle.exit(0);
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // 从 Claude Code 里启动 ADE 时会带上它的环境变量（CLAUDE_CODE_CHILD_SESSION 等），
+    // 任务里的 Claude 看到就当自己是子会话、不存对话记录。清掉，任务里的模型都按全新的开
+    for (k, _) in std::env::vars() {
+        if k.starts_with("CLAUDE_CODE") || k == "CLAUDECODE" {
+            std::env::remove_var(k);
+        }
+    }
+    let store = Store::open(yade_core::store::default_path()).expect("打不开本地数据库");
+    let state: Shared = Arc::new(App { store, scanner: Scanner::default(), terminals: pty::Terminals::default() });
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("adefile", |_ctx, req| serve_local_file(&req))
+        .setup(|app| {
+            // 给协调者的派活接口和 ade 命令
+            if let Err(e) = api::serve(api_handler(app.handle().clone(), app.state::<Shared>().inner().clone())) {
+                eprintln!("派活接口没起来：{e}");
+            }
+            // 子任务的进展推给主 agent；任务的实时进展推给页面
+            progress::start(app.state::<Shared>().inner().clone());
+            start_reaper(app.handle().clone(), app.state::<Shared>().inner().clone());
+            // ADE 重启前没送到主 agent 的交回 / 提问，再排上
+            requeue_reports(app.state::<Shared>().inner());
+            live::start(app.handle().clone(), app.state::<Shared>().inner().clone());
+            // 上下文到了设定比例就压缩
+            apply_compact_env(compact_at(app.state::<Shared>().inner()));
+            start_compactor(app.state::<Shared>().inner().clone());
+            // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
+            updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
+            // 上次退出时还开着的 Claude 任务，接着原来的对话重新开起来
+            migrate_agy_perm(app.state::<Shared>().inner());
+            restore_running(app.handle(), app.state::<Shared>().inner());
+            let theme = app.state::<Shared>().store.setting("theme").unwrap_or_else(|| "dark".into());
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_theme(window_theme(&theme));
+            }
+            Ok(())
+        })
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, cross_review, set_review_spec, get_review_off,
+            set_review_off,
+            slash_commands,
+            switch_vendor,
+            get_compact_at,
+            set_compact_at,
+            get_review_spec, unify_skills, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, pty_write, pty_resize, pty_snapshot
+        ])
+        .build(tauri::generate_context!())
+        .expect("YOLO ADE 启动失败")
+        .run(|app, event| {
+            // 退出 ADE 时结束它启动的 CLI；终端里原本就有的会话不受影响
+            if let RunEvent::Exit = event {
+                let state = app.state::<Shared>();
+                remember_running(&state);
+                state.terminals.kill_all();
+            }
+        });
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    #[test]
+    fn title_skips_bare_paths() {
+        assert_eq!(super::title_line("~/code/nx/nx-riskcontrol/docs/handover.md\n看一下交接文档，开始干活"), "看一下交接文档，开始干活");
+        assert_eq!(super::title_line("~/code/nx/nx-riskcontrol/docs/handover.md"), "看 handover.md");
+        assert_eq!(super::title_line("修一下 /tmp/a 的问题"), "修一下 /tmp/a 的问题");
+    }
+
+    #[test]
+    fn echoed_numbered_list_is_not_a_menu() {
+        // agy 把用户发的编号列表原样显示（第一行带 >），下面接着是它在干的活：不是菜单
+        let screen = "它在问：有哪些需要避雷？\n> 1. 手机已经连接\n  2. 你自己下载安装注册\n  3. 你自己来确定\n  4. 理工男，工程男，IT男，AI男\n\n✦ 好的，我先检查手机连接状态，然后去应用商店下载安装。\n  运行 adb devices -l\n\nGemini 4 Neon (High) | Ctx剩余: 95% | 用量剩余 80%";
+        assert!(parse_menu(screen).is_none());
+        // 真菜单：选项下面只有提示
+        let real = "Do you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently\n\nEsc to cancel · Tab to amend";
+        assert_eq!(parse_menu(real).map(|m| m.options.len()), Some(2));
+    }
+
+    #[test]
+    fn codex_idle_footer_is_not_a_menu() {
+        let idle = "› Ask Codex to do anything\n  Context 96% left · GPT-6.3-Astra\n  xhigh · ~/code/PacMan · Ready · Approve for me\n  ← for agents · ? for shortcuts";
+        assert!(!menu_on_screen(idle));
+        assert!(menu_on_screen("Do you trust the files in this folder?\n› 1. Yes, proceed\n  2. No, exit\nPress enter to confirm"));
+        let m = parse_menu("WARNING: Claude Code running in Bypass Permissions mode\nIn Bypass Permissions mode, Claude Code will not ask for your approval before running potentially\ndangerous commands.\nhttps://code.claude.com/docs/en/security\n❯ No, exit\n  Yes, I accept\nenter to confirm · esc to cancel").unwrap();
+        assert_eq!(m.options.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), vec!["@0", "@1"]);
+        assert_eq!(m.shown, vec!["不同意，退出", "同意"]);
+    }
+
+    #[test]
+    fn reads_terminal_menus() {
+        let claude = "Do you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No, and tell Claude what to do differently (esc)";
+        let m = parse_menu(claude).unwrap();
+        assert_eq!(m.question, "Do you want to proceed?");
+        assert_eq!(m.options[0], ("1".to_string(), "Yes".to_string()));
+        assert_eq!(m.options.len(), 3);
+        assert_eq!(parse_menu("两个仓库都已经是最新的\n- 后端 main\n❯ "), None);
+        // 回复里出现的编号列表不算（没有选中箭头）
+        assert_eq!(parse_menu("步骤：\n1. 拉代码\n2. 跑测试\n❯ "), None);
+        let agy2 = "Accessing workspace:\n/tmp\nDo you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and execute files here.\n> Yes, I trust this folder\nNo, exit\n↑/↓ Navigate · enter Confirm";
+        let m = parse_menu(agy2).unwrap();
+        assert_eq!(m.options, vec![("@0".to_string(), "Yes, I trust this folder".to_string()), ("@1".to_string(), "No, exit".to_string())]);
+        let codex = "Would you like to run the following command?\n$ git pull\n› 1. Yes, proceed (y)\n  2. No (esc)";
+        let m = parse_menu(codex).unwrap();
+        assert_eq!((m.title.as_str(), m.shown.clone(), m.detail.clone()), ("要运行下面这条命令吗？", vec!["同意".to_string(), "不同意".to_string()], vec!["$ git pull".to_string()]));
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+
+    #[test]
+    fn finds_unanswered_question() {
+        let ask = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{"questions":[{"question":"哪两个？","header":"项目","multiSelect":false,"options":[{"label":"A","description":"a"},{"label":"B"}]}]}}]}}"#;
+        let a = parse_asking(ask).unwrap();
+        assert_eq!((a.tool.as_str(), a.questions[0].options.len(), a.questions[0].options[1].label.as_str()), ("t1", 2, "B"));
+        let done = format!("{ask}\n{}", r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#);
+        assert!(parse_asking(&done).is_none());
+    }
+}
+
+#[cfg(test)]
+mod slash_tests {
+    #[test]
+    fn lists_real_commands() {
+        let c = super::slash_commands("claude".into(), None);
+        assert!(c.iter().any(|x| x.name == "compact"));
+        eprintln!("SLASH claude {} 条，例如 {:?}", c.len(), c.iter().skip(6).take(3).map(|x| (&x.name, &x.desc)).collect::<Vec<_>>());
+        let x = super::slash_commands("codex".into(), None);
+        eprintln!("SLASH codex {} 条，例如 {:?}", x.len(), x.iter().skip(6).take(2).map(|x| (&x.name, &x.desc)).collect::<Vec<_>>());
+    }
+}

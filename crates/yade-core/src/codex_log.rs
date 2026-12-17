@@ -1,0 +1,405 @@
+//! 读 Codex 的会话记录（~/.codex/sessions/年/月/日/rollout-*.jsonl），让 Codex 的任务也能在页面上看到对话和实时步骤。
+//! 记录文件名里没有 ADE 的任务编号：按「工作目录一样、任务开起来之后才建的最早那个」对上，对上一次就记住。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use crate::model::{Activity, Message};
+use crate::transcript::{parse_rfc3339_ms, shorten, tail_lines};
+
+const TAIL_BYTES: u64 = 1_500_000;
+
+static FOUND: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+
+/// 任务 → Codex 记录的对应存在文件里：重启、改标题都不会对错
+fn map_file() -> PathBuf {
+    crate::store::workspace_root().join("run/codex-sessions.json")
+}
+
+fn load(found: &mut Option<HashMap<String, PathBuf>>) -> &mut HashMap<String, PathBuf> {
+    found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+}
+
+fn save(map: &HashMap<String, PathBuf>) {
+    if let Ok(t) = serde_json::to_string(map) {
+        let _ = std::fs::write(map_file(), t);
+    }
+}
+
+/// 刚开的 Codex 任务：等它的记录出来（里面有这次交给它的话），记下对应关系
+pub fn bind_new(task: &str, cwd: &str, since_ms: i64, prompt: &str) -> Option<PathBuf> {
+    // 交给它的话里挑一段不带引号、换行的，用来认记录
+    let needle: String = prompt.lines().rev().find(|l| l.chars().count() >= 12 && !l.contains(['"', '\\'])).map(|l| l.chars().take(30).collect()).unwrap_or_default();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut found = FOUND.lock().unwrap();
+    let map = load(&mut found);
+    let taken: Vec<PathBuf> = map.values().cloned().collect();
+    let p = candidates(cwd, since_ms).into_iter().map(|(_, f)| f).find(|f| !taken.contains(f) && mentions(f, &needle))?;
+    map.insert(task.to_string(), p.clone());
+    save(map);
+    Some(p)
+}
+
+/// 这个目录里、这个时间之后开的 Codex 记录，按开始时间排
+fn candidates(cwd: &str, since_ms: i64) -> Vec<(i64, PathBuf)> {
+    let root = crate::home().join(".codex/sessions");
+    let mut days: Vec<PathBuf> = vec![];
+    'outer: for y in dirs_desc(&root) {
+        for m in dirs_desc(&y) {
+            for d in dirs_desc(&m) {
+                days.push(d);
+                if days.len() >= 3 {
+                    break 'outer;
+                }
+            }
+        }
+    }
+    let mut cands = vec![];
+    for day in days {
+        for f in std::fs::read_dir(&day).into_iter().flatten().flatten().map(|e| e.path()) {
+            let fresh = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as i64 >= since_ms - 60_000);
+            if !fresh || f.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            if let Some((meta_cwd, at)) = session_meta(&f) {
+                if meta_cwd == cwd && at >= since_ms - 10_000 {
+                    cands.push((at, f));
+                }
+            }
+        }
+    }
+    cands.sort();
+    cands
+}
+
+/// 这个任务对应的 Codex 记录。先查记下的对应关系；没记过（以前开的）就按目录、时间和标题对，对上了也记下来
+pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
+    let mut found = FOUND.lock().unwrap();
+    let map = load(&mut found);
+    if let Some(p) = map.get(task) {
+        if session_meta(p).is_some() || !p.exists() {
+            return Some(p.clone());
+        }
+        map.remove(task);
+    }
+    let taken: Vec<PathBuf> = map.values().cloned().collect();
+    let cands: Vec<(i64, PathBuf)> = candidates(cwd, since_ms).into_iter().filter(|(_, f)| !taken.contains(f)).collect();
+    let hint = hint_of(title);
+    let p = cands.iter().find(|(_, f)| hint.chars().count() >= 6 && mentions(f, &hint)).or(cands.first())?.1.clone();
+    map.insert(task.to_string(), p.clone());
+    save(map);
+    Some(p)
+}
+
+/// 标题里能拿来对内容的一小段：去掉「评审：」和开头「你是…。」这类套话，取前 20 个字
+fn hint_of(title: &str) -> String {
+    let t = title.split_once('：').filter(|(r, _)| r.chars().count() <= 8).map_or(title, |(_, t)| t);
+    let t = crate::transcript::strip_brief(t);
+    t.trim_end_matches('…').chars().take_while(|c| !matches!(c, '"' | '\\' | '\n')).take(20).collect()
+}
+
+/// 记录开头一段里有没有这句话
+fn mentions(f: &Path, hint: &str) -> bool {
+    use std::io::Read;
+    let mut buf = vec![];
+    std::fs::File::open(f).and_then(|x| x.take(3_000_000).read_to_end(&mut buf)).is_ok() && String::from_utf8_lossy(&buf).contains(hint)
+}
+
+fn dirs_desc(p: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    v.sort();
+    v.reverse();
+    v
+}
+
+/// 第一行 session_meta 里的工作目录和开始时间
+fn session_meta(f: &Path) -> Option<(String, i64)> {
+    use std::io::BufRead;
+    let line = std::io::BufReader::new(std::fs::File::open(f).ok()?).lines().next()?.ok()?;
+    let v: Value = serde_json::from_str(&line).ok()?;
+    let p = v.get("payload")?;
+    // Codex 自己开的小会话（「自动」权限模式下审命令的 guardian 等）不是哪个任务的记录
+    if p.get("parent_thread_id").is_some() || p.get("thread_source").and_then(Value::as_str).is_some_and(|s| s != "user") {
+        return None;
+    }
+    Some((p.get("cwd")?.as_str()?.to_string(), p.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms)?))
+}
+
+/// codex resume 要用的会话编号（session_meta 里的 id）
+pub fn session_id(f: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let line = std::io::BufReader::new(std::fs::File::open(f).ok()?).lines().next()?.ok()?;
+    let v: Value = serde_json::from_str(&line).ok()?;
+    v.pointer("/payload/id").and_then(Value::as_str).map(str::to_string)
+}
+
+/// ADE 放在问题前面的说明不算用户的话：只留「用户的需求：」「要做的事：」后面那段
+fn user_words(t: &str) -> Option<String> {
+    let t = t.trim();
+    if t.starts_with('#') || t.starts_with('<') {
+        return None;
+    }
+    let t = ["用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
+    Some(t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// 一次工具调用写成一步：运行 xxx、修改文件、问你：xxx
+fn describe(p: &Value) -> Option<String> {
+    let name = p.get("name").and_then(Value::as_str)?;
+    let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    let input = p.get("input").and_then(Value::as_str).unwrap_or("");
+    Some(match name {
+        "exec_command" => format!("运行 {}", shorten(args.get("cmd").and_then(Value::as_str).unwrap_or(""), 100)),
+        "shell" => format!("运行 {}", shorten(&args.get("command").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default(), 100)),
+        "apply_patch" => "修改文件".to_string(),
+        "update_plan" => "更新计划".to_string(),
+        "wait" => "等结果".to_string(),
+        "request_user_input" | "request_user_input_async" => format!("问你：{}", shorten(&question_title(&args), 100)),
+        // exec 是一小段脚本，里面调 tools.xxx(…)：看它主要调了什么
+        "exec" => exec_step(input),
+        other => other.replace('_', " "),
+    })
+}
+
+/// 脚本里第一个 tools.xxx 调用写成一步：搜索 xx、在网页里找 xx、运行 xx、等命令输出
+fn exec_step(input: &str) -> String {
+    // 取 key:"…" / key:'…' / key:`…` 里的值（Codex 三种引号都用）
+    let arg = |key: &str| {
+        let mut rest = input;
+        while let Some(i) = rest.find(&format!("{key}:")) {
+            rest = &rest[i + key.len() + 1..];
+            let r = rest.trim_start();
+            if let Some(q) = r.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) {
+                let body = &r[1..];
+                let end = body.find(q).unwrap_or(body.len());
+                return Some(shorten(&body[..end].replace("\\\"", "\""), 100));
+            }
+        }
+        None
+    };
+    let names: Vec<&str> = input.split("tools.").skip(1).filter_map(|r| r.split_once('(').map(|(n, _)| n)).filter(|n| !n.starts_with("clock")).collect();
+    let web = || match (arg("q"), arg("pattern")) {
+        (Some(q), _) => format!("搜索 {q}"),
+        (None, Some(p)) => format!("在网页里找 {p}"),
+        _ if input.contains("open:") || input.contains("ref_id") => "打开网页".to_string(),
+        _ => "查网页".to_string(),
+    };
+    match names.first().copied() {
+        _ if names.contains(&"exec_command") => format!("运行 {}", arg("cmd").unwrap_or_default()),
+        Some(n) if n.starts_with("web") => web(),
+        Some("write_stdin") => "等命令输出".to_string(),
+        Some(n) => n.replace("__", " ").replace('_', " "),
+        None if input.contains("search_query") => web(),
+        None if input.contains("store(") || input.contains("load(") => "整理查到的资料".to_string(),
+        None if input.contains("clock") => "看时间".to_string(),
+        None => "运行脚本".to_string(),
+    }
+}
+
+fn question_title(args: &Value) -> String {
+    args.pointer("/questions/0/title").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// 问你的问题写成一条消息：问题 + 选项，在输入框里回答
+fn question_text(args: &Value) -> Option<String> {
+    let qs = args.get("questions")?.as_array()?;
+    let parts: Vec<String> = qs
+        .iter()
+        .filter_map(|q| {
+            let title = q.get("title").and_then(Value::as_str)?;
+            let opts: Vec<String> = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).enumerate().map(|(i, o)| format!("{}. {o}", i + 1)).collect()).unwrap_or_default();
+            Some(format!("**它在问：**{title}\n{}", opts.join("\n")))
+        })
+        .collect();
+    Some(parts.join("\n\n")).filter(|s| !s.is_empty())
+}
+
+/// 末尾一段里的消息（最多 limit 条）、最近的步骤和用的模型
+pub fn read(path: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    static CACHE: crate::transcript::Grown = std::sync::Mutex::new(None);
+    crate::transcript::grow_read(&CACHE, path, limit, read_window)
+}
+
+fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    let mut messages = vec![];
+    let mut steps: Vec<String> = vec![];
+    let mut model = None;
+    for line in tail_lines(path, window) {
+        // 压缩那一行带着压缩前的全部历史，几 MB：只看行首认出来，不解析
+        let head = &line[..line.floor_char_boundary(200)];
+        if head.contains("\"type\":\"compacted\"") {
+            let at = head.split_once("\"timestamp\":\"").and_then(|(_, r)| r.split_once('"')).and_then(|(t, _)| parse_rfc3339_ms(t)).unwrap_or(0);
+            messages.push(crate::transcript::compact_note(at, None));
+            continue;
+        }
+        // 只解析消息、工具调用、模型那几种行；几百 KB 的工具输出不解析
+        if line.len() > 262_144 || !(line.contains("\"response_item\"") || line.contains("\"turn_context\"")) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        let Some(p) = v.get("payload") else { continue };
+        if v.get("type").and_then(Value::as_str) == Some("turn_context") {
+            model = p.get("model").and_then(Value::as_str).map(str::to_string).or(model);
+        }
+        if v.get("type").and_then(Value::as_str) != Some("response_item") {
+            continue;
+        }
+        match p.get("type").and_then(Value::as_str) {
+            Some("message") => {
+                let role = p.get("role").and_then(Value::as_str).unwrap_or("");
+                let text: String = p.get("content").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+                match role {
+                    "user" => {
+                        if let Some(t) = user_words(&text) {
+                            messages.push(Message { role: "user".into(), text: t, at });
+                            steps.clear();
+                        }
+                    }
+                    "assistant" if !text.trim().is_empty() => messages.push(Message { role: "assistant".into(), text: text.trim().to_string(), at }),
+                    _ => {}
+                }
+            }
+            Some("function_call") | Some("custom_tool_call") => {
+                if matches!(p.get("name").and_then(Value::as_str), Some("request_user_input" | "request_user_input_async")) {
+                    let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+                    if let Some(q) = question_text(&args) {
+                        messages.push(Message { role: "assistant".into(), text: q, at });
+                    }
+                }
+                steps.extend(describe(p));
+            }
+            _ => {}
+        }
+    }
+    if messages.len() > limit {
+        messages.drain(..messages.len() - limit);
+    }
+    let activity = Activity { doing: steps.last().cloned(), said: None, recent: steps.iter().rev().skip(1).take(4).cloned().collect() };
+    (messages, activity, model)
+}
+
+/// 当前会话占了多少上下文：最后一个带数的 token_count（last_token_usage.total_tokens / model_context_window）
+pub fn context_of(path: &Path) -> Option<crate::model::ContextUse> {
+    for bytes in [400_000u64, 4_000_000] {
+        for line in tail_lines(path, bytes).iter().rev() {
+            if line.len() > 262_144 || !line.contains("\"token_count\"") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let Some(info) = v.pointer("/payload/info").filter(|i| !i.is_null()) else { continue };
+            let used = info.pointer("/last_token_usage/total_tokens").and_then(Value::as_u64).unwrap_or(0);
+            let window = info.get("model_context_window").and_then(Value::as_u64).unwrap_or(0);
+            if used > 0 && window > 0 {
+                return Some(crate::model::ContextUse { used, window });
+            }
+        }
+    }
+    None
+}
+
+/// 这一轮做完了没有：最后一个 task_started 之后有没有 task_complete / turn_aborted
+pub fn turn_done(path: &Path) -> bool {
+    let mut done = false;
+    for line in tail_lines(path, 200_000) {
+        if line.contains("\"task_started\"") {
+            done = false;
+        } else if line.contains("\"task_complete\"") || line.contains("\"turn_aborted\"") {
+            done = true;
+        }
+    }
+    done
+}
+
+/// 最后一句用户的话之后：几点开始、做过的步骤（每步带开始时间）
+pub fn steps_since_prompt(path: &Path) -> crate::model::Turn {
+    // 先看末尾一段；这一轮工具输出多、开头那句话不在末尾里，就往前多读一次（最多 40MB）找到这一轮几点开始的。
+    // 开头那句话比末尾这段还早，说明之后没新问题，记下来以后直接用，不用每次都重读
+    let mut t = turn_in(path, TAIL_BYTES);
+    match t.started {
+        // 末尾就有这一轮的开头：以前记的作废（那是上一轮的）
+        Some(_) => crate::transcript::forget_start(path),
+        None => t.started = crate::transcript::earlier_start(path, || turn_in(path, 40_000_000).started),
+    }
+    t
+}
+
+fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
+    let mut turn = crate::model::Turn::default();
+    for line in tail_lines(path, bytes) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        let Some(p) = v.get("payload") else { continue };
+        // 一轮的开始、结束
+        if v.get("type").and_then(Value::as_str) == Some("event_msg") {
+            match p.get("type").and_then(Value::as_str) {
+                Some("task_started") => turn.ended = None,
+                Some("task_complete") | Some("turn_aborted") => turn.ended = Some(at),
+                _ => {}
+            }
+            continue;
+        }
+        if v.get("type").and_then(Value::as_str) != Some("response_item") {
+            continue;
+        }
+        match p.get("type").and_then(Value::as_str) {
+            Some("message") if p.get("role").and_then(Value::as_str) == Some("user") => {
+                let text: String = p.get("content").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("text").and_then(Value::as_str)).collect();
+                if user_words(&text).is_some() {
+                    turn = crate::model::Turn { started: Some(at), ..Default::default() };
+                }
+            }
+            Some("function_call") | Some("custom_tool_call") => turn.steps.extend(describe(p).map(|text| crate::model::Step { text, at })),
+            _ => {}
+        }
+    }
+    turn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_codex_rollout() {
+        let dir = std::env::temp_dir().join(format!("codexlog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("rollout.jsonl");
+        let lines = [
+            r#"{"timestamp":"2026-12-15T09:43:20.923Z","type":"session_meta","payload":{"id":"01a2-x","cwd":"/w","timestamp":"2026-12-15T09:43:20.853Z"}}"#,
+            r#"{"timestamp":"2026-12-15T09:43:22.000Z","type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"#,
+            r##"{"timestamp":"2026-12-15T09:43:22.419Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n…"}]}}"##,
+            r#"{"timestamp":"2026-12-15T09:43:22.420Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"你是主 agent……\n\n用户的需求：\n做个吃豆人"}]}}"#,
+            r#"{"timestamp":"2026-12-15T09:43:27.065Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"我先确认目标市场。"}]}}"#,
+            r#"{"timestamp":"2026-12-15T09:43:33.446Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"首发市场？\",\"options\":[\"美国\",\"国内\"]}]}"}}"#,
+            r#"{"timestamp":"2026-12-15T09:43:38.222Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.exec_command({cmd:\"pwd && ade roles\", max_output_tokens:1600}))"}}"#,
+        ];
+        std::fs::write(&f, lines.join("\n")).unwrap();
+        let (m, a, model) = read(&f, 10);
+        let texts: Vec<&str> = m.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(texts, vec!["做个吃豆人", "我先确认目标市场。", "**它在问：**首发市场？\n1. 美国\n2. 国内"]);
+        assert_eq!(model.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(a.doing.as_deref(), Some("运行 pwd && ade roles"));
+        let turn = steps_since_prompt(&f);
+        assert_eq!(turn.started, Some(1_797_327_802_420));
+        assert_eq!(turn.steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["问你：首发市场？", "运行 pwd && ade roles"]);
+        assert_eq!(turn.steps[1].at, 1_797_327_818_222);
+        assert_eq!(exec_step(r#"const r=await tools.web__run({search_query:[{q:"Atari maze chase"}]})"#), "搜索 Atari maze chase");
+        assert_eq!(exec_step(r#"text(await tools.clock__curr_time({}));text(load("reward"))"#), "整理查到的资料");
+        assert_eq!(exec_step("text(await tools.exec_command({cmd:'pwd && ls -la'}))"), "运行 pwd && ls -la");
+        assert_eq!(exec_step("store(\"web\",`async (a)=>{let r=await tools.web__run(a)}`);await eval(load('web'))({search_query:[{q:'site:peraturan.go.id hak cipta'}]})"), "搜索 site:peraturan.go.id hak cipta");
+        assert_eq!(exec_step("text(await tools.write_stdin({session_id:1}));text(await tools.exec_command({cmd:`date`}))"), "运行 date");
+        assert_eq!(session_meta(&f), Some(("/w".to_string(), 1_797_327_800_853)));
+        assert_eq!(session_id(&f).as_deref(), Some("01a2-x"));
+        assert!(!turn_done(&f));
+        std::fs::write(&f, format!("{}\n{}", lines.join("\n"), r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#)).unwrap();
+        assert!(turn_done(&f));
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+

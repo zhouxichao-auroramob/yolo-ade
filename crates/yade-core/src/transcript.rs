@@ -1,0 +1,535 @@
+//! 读 Claude Code 的对话记录（~/.claude/projects/<目录>/<会话>.jsonl）。
+//! 记录可能有上 GB，标题只读开头，消息和实时进展只读末尾一段。
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::model::{Activity, Message};
+
+const HEAD_LINES: usize = 400;
+const TAIL_BYTES: u64 = 1_500_000;
+
+#[derive(Clone, Default)]
+pub struct Head {
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    /// 后台处理进程（claude -p）的记录：sdk-cli
+    pub background: bool,
+    /// bot-listen 处理进程第一条指令里带的主会话 id
+    pub parent: Option<String>,
+}
+
+const CONTEXT_MARK: &str = "uno-relay-context/";
+
+/// 开头几百行里找工作目录、第一条真正的用户消息，以及是不是 bot-listen 的后台处理。
+pub fn read_head(path: &Path) -> Head {
+    let mut head = Head::default();
+    let mut first_user_seen = false;
+    let Ok(f) = File::open(path) else { return head };
+    for line in BufReader::new(f).lines().take(HEAD_LINES).map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if head.cwd.is_none() {
+            if let Some(c) = v.get("cwd").and_then(Value::as_str) {
+                head.cwd = Some(c.to_string());
+                head.background = v.get("entrypoint").and_then(Value::as_str) == Some("sdk-cli");
+            }
+        }
+        if v.get("type").and_then(Value::as_str) == Some("user") {
+            let text = user_text(&v);
+            if !first_user_seen {
+                first_user_seen = true;
+                head.parent = text.as_deref().and_then(parent_session);
+            }
+            if head.title.is_none() {
+                head.title = text.filter(|t| is_real_prompt(t)).and_then(|t| clean_title(&t));
+            }
+        }
+        if head.cwd.is_some() && head.title.is_some() && first_user_seen {
+            break;
+        }
+    }
+    head
+}
+
+/// 从「…/uno-relay-context/<会话 id>.md」里取出主会话 id。
+fn parent_session(text: &str) -> Option<String> {
+    let rest = &text[text.find(CONTEXT_MARK)? + CONTEXT_MARK.len()..];
+    let id: String = rest.chars().take_while(|c| c.is_ascii_hexdigit() || *c == '-').collect();
+    (id.len() == 36).then_some(id)
+}
+
+/// 标题去掉「[Image #1]」和粘贴进来的文件路径；只剩图片时写「图片消息」。
+fn clean_title(t: &str) -> Option<String> {
+    let mut lines = t.lines().map(|l| {
+        let mut s = l.to_string();
+        while let Some(i) = s.find("[Image #") {
+            let end = s[i..].find(']').map(|e| i + e + 1).unwrap_or(s.len());
+            s.replace_range(i..end, "");
+        }
+        s.trim().to_string()
+    });
+    // 跳过粘贴块的标签行（<pasted_content …>）和文件路径
+    let pick = lines.find(|l| !l.is_empty() && !l.starts_with('<') && !l.starts_with('/') && !l.starts_with("~/"));
+    Some(shorten(pick.as_deref().unwrap_or("图片消息"), 40))
+}
+
+/// 末尾一段里的消息（最多 limit 条）和实时进展。
+/// 末尾的消息。先读最后 1.5MB；不够 limit 条、文件还更长，就往前多读（×4，最多 64MB）。
+/// 读图、截屏的结果一行就上 MB，几张图就能把开头那句话挤出窗口，页面上就只剩空白
+pub fn read_tail(path: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    static CACHE: Grown = std::sync::Mutex::new(None);
+    grow_read(&CACHE, path, limit, read_window)
+}
+
+pub(crate) type Tail = (Vec<Message>, Activity, Option<String>);
+pub(crate) type Grown = std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, (u64, u64, Tail)>>>;
+
+/// 末尾 limit 条消息：先读最后 1.5MB，不够、文件还更长，就往前多读（×4，最多 64MB）。
+/// 记住每个文件上次读到多大才够、读出来的结果：文件没变直接用上次的（几十 MB 的记录不用每次刷新都重读），变了从上次的大小开始读
+pub(crate) fn grow_read(cache: &Grown, path: &Path, limit: usize, read: fn(&Path, u64, usize) -> Tail) -> Tail {
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut window = match cache.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
+        Some((l, _, out)) if *l == len => return out.clone(),
+        Some((_, w, _)) => *w,
+        None => TAIL_BYTES,
+    };
+    loop {
+        let out = read(path, window, limit);
+        if out.0.len() >= limit || window >= len || window >= 64_000_000 {
+            cache.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, window, out.clone()));
+            return out;
+        }
+        window = (window * 4).min(64_000_000);
+    }
+}
+
+/// 上下文压缩那一处，页面上画成一条分隔线
+pub(crate) fn compact_note(at: i64, before: Option<u64>) -> Message {
+    let n = before.map(|t| format!("（压缩前 {}k）", t / 1000)).unwrap_or_default();
+    Message { role: "compact".into(), text: format!("上下文满了，自动压缩了一次{n}：之前的细节它只记得摘要"), at }
+}
+
+/// 当前会话占了多少上下文：最后一次调模型时送进去的 token 数、模型的上下文上限
+pub fn context_of(path: &Path, settings_model: Option<&str>, task_model: Option<&str>) -> Option<crate::model::ContextUse> {
+    for bytes in [400_000u64, 4_000_000] {
+        for line in tail_lines(path, bytes).iter().rev() {
+            if line.len() > 262_144 || !line.contains("\"usage\"") || line.contains("\"isSidechain\":true") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let Some(m) = v.get("message").filter(|m| m.get("model").and_then(Value::as_str) != Some("<synthetic>")) else { continue };
+            let Some(u) = m.get("usage") else { continue };
+            let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let used = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
+            if used == 0 {
+                continue;
+            }
+            // 上限：现在的 Opus / Sonnet 都是 1M（用 --model claude-opus-5-5 起的也一样，过了 200k 不压缩）；
+            // 只有 Haiku 没写 [1m] 的按 200k。以前按「名字带 [1m] 才算 1M」，199k 时显示 100%，其实才 20%
+            let name = m.get("model").and_then(Value::as_str).or(task_model).or(settings_model).unwrap_or("");
+            let small = name.contains("haiku") && !task_model.or(settings_model).is_some_and(|x| x.contains("[1m]")) && used <= 200_000;
+            return Some(crate::model::ContextUse { used, window: if small { 200_000 } else { 1_000_000 } });
+        }
+    }
+    None
+}
+
+fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    let lines = tail_lines(path, window);
+    let mut messages = Vec::new();
+    let mut tools: Vec<String> = Vec::new();
+    let mut said: Option<String> = None;
+    let mut model: Option<String> = None;
+    // 它最近用 Read 打开的图片：紧跟着 Claude Code 会塞一条「[Image: original …]」的隐藏说明，换成这张图
+    let mut last_img: Option<String> = None;
+    for line in &lines {
+        // 几百 KB 以上的一行是工具结果（图片、大文件），不是人说的话，也不是回复：不解析，省时间
+        if line.len() > 262_144 {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let at = timestamp(&v);
+        match v.get("type").and_then(Value::as_str) {
+            // Claude Code 自己塞的隐藏消息（isMeta）：不是谁说的话。看图的那条换成「看了这张图」
+            Some("user") if v.get("isMeta").and_then(Value::as_bool) == Some(true) => {
+                if user_text(&v).is_none() {
+                    if let Some(p) = last_img.take() {
+                        messages.push(Message { role: "image".into(), text: p, at });
+                    }
+                }
+            }
+            Some("user") => {
+                // 打的 / 命令（<command-name>/x</command-name>）和它的输出（<local-command-stdout>）：页面上画成命令胶囊
+                if let Some(c) = user_text(&v).and_then(|t| slash_of(&t)) {
+                    messages.push(Message { role: "command".into(), text: c, at });
+                } else if let Some(o) = user_text(&v).and_then(|t| between(&t, "<local-command-stdout>", "</local-command-stdout>")) {
+                    if !o.trim().is_empty() {
+                        messages.push(Message { role: "command-out".into(), text: crate::transcript::strip_esc(&o), at });
+                    }
+                // 用了某个技能：Claude Code 把技能全文当一条用户消息塞进来。不是用户说的话，页面上只显示技能名，点开看全文
+                } else if let Some(t) = user_text(&v).filter(|t| is_skill_load(t)) {
+                    messages.push(Message { role: "skill".into(), text: t, at });
+                } else if let Some(t) = user_text(&v).filter(|t| is_real_prompt(t)) {
+                    messages.push(Message { role: "user".into(), text: t, at });
+                    tools.clear();
+                    said = None;
+                }
+            }
+            Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
+                let before = v.pointer("/compactMetadata/preTokens").and_then(Value::as_u64);
+                messages.push(compact_note(at, before));
+            }
+            Some("assistant") => {
+                let msg = v.get("message");
+                if let Some(m) = msg.and_then(|m| m.get("model")).and_then(Value::as_str) {
+                    model = Some(m.to_string());
+                }
+                let Some(content) = msg.and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
+                for block in content {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = block.get("text").and_then(Value::as_str) {
+                                let t = t.trim();
+                                if !t.is_empty() {
+                                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at });
+                                    said = Some(last_sentences(t));
+                                }
+                            }
+                        }
+                        Some("tool_use") => {
+                            if block.get("name").and_then(Value::as_str) == Some("Read") {
+                                last_img = block.pointer("/input/file_path").and_then(Value::as_str).filter(|p| is_image_path(p)).map(str::to_string);
+                            }
+                            tools.push(describe_tool(block));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if messages.len() > limit {
+        messages.drain(..messages.len() - limit);
+    }
+    let activity = Activity {
+        doing: tools.last().cloned(),
+        said,
+        recent: tools.iter().rev().skip(1).take(4).cloned().collect(),
+    };
+    (messages, activity, model)
+}
+
+/// 最后一条用户消息之后它做过的步骤（运行命令、读写文件…），给任务页实时显示
+pub fn steps_since_prompt(path: &Path) -> crate::model::Turn {
+    // 先看末尾一段；这一轮工具输出多、开头那句话不在末尾里，就往前多读一次（最多 40MB）找到这一轮几点开始的。
+    // 开头那句话比末尾这段还早，说明之后没新问题，记下来以后直接用，不用每次都重读
+    let mut t = turn_in(path, 400_000);
+    match t.started {
+        // 末尾就有这一轮的开头：以前记的作废（那是上一轮的）
+        Some(_) => crate::transcript::forget_start(path),
+        None => t.started = crate::transcript::earlier_start(path, || turn_in(path, 40_000_000).started),
+    }
+    t
+}
+
+fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
+    let mut turn = crate::model::Turn::default();
+    for line in tail_lines(path, bytes) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        match v.get("type").and_then(Value::as_str) {
+            Some("user") if v.get("isMeta").and_then(Value::as_bool) != Some(true) && user_text(&v).is_some_and(|t| is_real_prompt(&t)) => {
+                turn = crate::model::Turn { started: Some(at), ..Default::default() };
+            }
+            Some("assistant") => {
+                let content = v.pointer("/message/content").and_then(Value::as_array);
+                for block in content.into_iter().flatten() {
+                    if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                        turn.steps.push(crate::model::Step { text: describe_tool(block), at });
+                        turn.ended = None;
+                    }
+                }
+            }
+            // Claude 一轮做完会记一条 turn_duration
+            Some("system") if v.get("subtype").and_then(Value::as_str) == Some("turn_duration") => turn.ended = Some(at),
+            _ => {}
+        }
+    }
+    turn
+}
+
+/// 去掉开头「你是……。」这句身份说明（主 agent 派活时常这么写），剩下的才是要做的事
+pub fn strip_brief(t: &str) -> &str {
+    match t.trim_start().strip_prefix("你是").and_then(|r| r.split_once('。')) {
+        Some((head, rest)) if head.chars().count() <= 30 && !rest.trim().is_empty() => rest.trim_start(),
+        _ => t,
+    }
+}
+
+/// 这一轮开头比末尾那段还早时，往前找到的开始时间（按文件记住；有新问题会出现在末尾里，用不到这个）
+static STARTS: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Option<i64>>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn forget_start(path: &Path) {
+    STARTS.lock().unwrap().get_or_insert_with(Default::default).remove(path);
+}
+
+pub(crate) fn earlier_start(path: &Path, find: impl FnOnce() -> Option<i64>) -> Option<i64> {
+    if let Some(v) = STARTS.lock().unwrap().get_or_insert_with(Default::default).get(path) {
+        return *v;
+    }
+    let v = find();
+    STARTS.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), v);
+    v
+}
+
+pub(crate) fn tail_lines(path: &Path, max: u64) -> Vec<String> {
+    let Ok(mut f) = File::open(path) else { return vec![] };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(max);
+    if f.seek(SeekFrom::Start(start)).is_err() {
+        return vec![];
+    }
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() {
+        return vec![];
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut it = text.lines();
+    if start > 0 {
+        it.next(); // 第一行多半是被截断的半行
+    }
+    it.map(str::to_string).collect()
+}
+
+fn user_text(v: &Value) -> Option<String> {
+    let content = v.get("message")?.get("content")?;
+    if let Some(s) = content.as_str() {
+        // 只有图片说明（看图时 Claude Code 塞的那句）：不算话
+        let t = unwrap_pasted(s).lines().filter(|l| !is_image_note(l)).collect::<Vec<_>>().join("\n").trim().to_string();
+        return (!t.is_empty()).then_some(t);
+    }
+    let blocks = content.as_array()?;
+    // 贴的图：Claude Code 在旁边加一句「[Image: original 5410x500, displayed at …]」「[Image #3]」给模型看，页面上不显示这句，写成「（贴了一张图）」
+    let images = blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count();
+    let text: Vec<String> = blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .map(|t| unwrap_pasted(t).lines().filter(|l| !is_image_note(l)).collect::<Vec<_>>().join("\n"))
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    let text = text.join("\n").trim().to_string();
+    let pics = match images {
+        0 => String::new(),
+        1 => "（贴了一张图）".to_string(),
+        n => format!("（贴了 {n} 张图）"),
+    };
+    match (text.is_empty(), pics.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(pics),
+        (false, true) => Some(text),
+        (false, false) => Some(format!("{text}\n{pics}")),
+    }
+}
+
+/// 一次贴进去的长段话：Claude Code 记成 <pasted_content id="…">原话</pasted_content>。去掉这层，留原话
+/// （不去的话整条以「<」开头，被当成系统消息丢掉：页面上一直「发送中」，这一轮的计时也从上一句算起）
+fn unwrap_pasted(t: &str) -> String {
+    let mut out = t.replace("</pasted_content>", "");
+    while let Some(i) = out.find("<pasted_content") {
+        let Some(j) = out[i..].find('>') else { break };
+        out.replace_range(i..i + j + 1, "");
+    }
+    out.trim().to_string()
+}
+
+fn is_image_path(p: &str) -> bool {
+    let l = p.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"].iter().any(|e| l.ends_with(e))
+}
+
+/// Claude Code 给图片加的说明行
+fn is_image_note(l: &str) -> bool {
+    let l = l.trim();
+    (l.starts_with("[Image: original ") || l.starts_with("[Image #") || l.starts_with("[Image: source:")) && l.ends_with(']')
+}
+
+/// 排除工具结果、系统提醒、斜杠命令回显这类不是人打的内容。
+/// 「<command-name>/compact</command-name>…<command-args>xx</command-args>」→「/compact xx」
+fn slash_of(t: &str) -> Option<String> {
+    let name = between(t, "<command-name>", "</command-name>")?;
+    let args = between(t, "<command-args>", "</command-args>").unwrap_or_default();
+    let name = if name.starts_with('/') { name } else { format!("/{name}") };
+    Some(if args.trim().is_empty() { name } else { format!("{name} {}", args.trim()) })
+}
+
+fn between(t: &str, a: &str, b: &str) -> Option<String> {
+    let i = t.find(a)? + a.len();
+    let j = t[i..].find(b)? + i;
+    Some(t[i..j].trim().to_string())
+}
+
+/// 命令输出里的终端颜色码去掉
+pub(crate) fn strip_esc(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                while let Some(&n) = it.peek() {
+                    it.next();
+                    if n.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// 技能被加载时塞进对话的那条（「Base directory for this skill: …」）
+pub(crate) fn is_skill_load(t: &str) -> bool {
+    t.starts_with("Base directory for this skill:")
+}
+
+fn is_real_prompt(t: &str) -> bool {
+    !t.is_empty()
+        && !is_skill_load(t)
+        && !t.starts_with('<')
+        && !t.starts_with("Caveat:")
+        && !t.starts_with("[Request interrupted")
+        && !t.starts_with("This session is being continued")
+}
+
+fn describe_tool(block: &Value) -> String {
+    let name = block.get("name").and_then(Value::as_str).unwrap_or("工具");
+    let input = block.get("input");
+    let field = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_str).map(str::to_string);
+    let file = || field("file_path").map(|p| p.rsplit('/').next().unwrap_or(&p).to_string());
+    match name {
+        "Bash" => format!("运行 {}", field("description").unwrap_or_else(|| shorten(&field("command").unwrap_or_default(), 100))),
+        "Read" => format!("读取 {}", file().unwrap_or_default()),
+        "Edit" | "MultiEdit" => format!("修改 {}", file().unwrap_or_default()),
+        "Write" => format!("写入 {}", file().unwrap_or_default()),
+        "Grep" | "Glob" => format!("搜索 {}", shorten(&field("pattern").unwrap_or_default(), 80)),
+        "Agent" | "Task" => format!("派了个帮手：{}", field("description").unwrap_or_default()),
+        "WebSearch" => format!("搜索网页 {}", shorten(&field("query").unwrap_or_default(), 100)),
+        "WebFetch" => format!("打开网页 {}", shorten(field("url").unwrap_or_default().trim_start_matches("https://").trim_start_matches("http://"), 100)),
+        other => other.trim_start_matches("mcp__").replace("__", " ").to_string(),
+    }
+}
+
+fn timestamp(v: &Value) -> i64 {
+    v.get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(parse_rfc3339_ms)
+        .unwrap_or(0)
+}
+
+/// 只解析 2026-12-15T02:48:55.141Z 这种 UTC 格式，够用且不引入时间库。
+pub(crate) fn parse_rfc3339_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, se) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let ms = if b.get(19) == Some(&b'.') { num(20, 23).unwrap_or(0) } else { 0 };
+    // 公历日期转天数（Howard Hinnant 的算法）
+    let (y2, m2) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * m2 + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(((days * 86400 + h * 3600 + mi * 60 + se) * 1000) + ms)
+}
+
+pub fn shorten(t: &str, n: usize) -> String {
+    let mut out: String = t.chars().take(n).collect();
+    if t.chars().count() > n {
+        out.push('…');
+    }
+    out
+}
+
+fn last_sentences(t: &str) -> String {
+    let flat = t.replace('\n', " ");
+    let parts: Vec<&str> = flat.split_inclusive(['。', '！', '？']).filter(|p| !p.trim().is_empty()).collect();
+    let tail = if parts.len() > 2 { parts[parts.len() - 2..].concat() } else { flat.clone() };
+    shorten(tail.trim(), 120)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meta_image_note_becomes_image() {
+        let dir = std::env::temp_dir().join(format!("yade-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        std::fs::write(&p, concat!(
+            r#"{"type":"user","timestamp":"2026-12-16T10:00:00Z","message":{"role":"user","content":"看一下这张图"}}"#, "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-16T10:00:01Z","message":{"model":"x","content":[{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/a/shot.png"}}]}}"#, "\n",
+            r#"{"type":"user","timestamp":"2026-12-16T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#, "\n",
+            r#"{"type":"user","isMeta":true,"timestamp":"2026-12-16T10:00:02Z","message":{"role":"user","content":"[Image: original 1440x3600, displayed at 1030x2576. Multiply coordinates by 1.40 to map to original image.]"}}"#, "\n",
+        )).unwrap();
+        let (msgs, _, _) = read_window(&p, 1 << 20, 50);
+        let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
+        assert_eq!(roles, vec![("user", "看一下这张图"), ("image", "/tmp/a/shot.png")]);
+    }
+
+    #[test]
+    fn parses_utc_timestamp() {
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:01.500Z"), Some(1500));
+        assert_eq!(parse_rfc3339_ms("2026-12-15T02:48:55.141Z"), Some(1_797_302_935_141));
+    }
+
+    #[test]
+    fn cleans_titles() {
+        assert_eq!(clean_title("[Image #1] 看一下陈航的消息").as_deref(), Some("看一下陈航的消息"));
+        assert_eq!(clean_title("/Users/x/Library/a.png\n这个报错怎么回事").as_deref(), Some("这个报错怎么回事"));
+        assert_eq!(clean_title("[Image #2]").as_deref(), Some("图片消息"));
+        assert_eq!(clean_title("[Image #1]<pasted_content id=\"x\">\n数据核对一下").as_deref(), Some("数据核对一下"));
+    }
+
+    #[test]
+    fn finds_parent_session() {
+        let t = "本 session 上下文：/var/T/uno-relay-context/5313af65-8a5f-4c0d-bdbc-10fab064b3fd.md";
+        assert_eq!(parent_session(t).as_deref(), Some("5313af65-8a5f-4c0d-bdbc-10fab064b3fd"));
+        assert_eq!(parent_session("没有"), None);
+    }
+
+    #[test]
+    fn filters_system_text() {
+        assert!(!is_real_prompt("<system-reminder>x"));
+        assert!(is_real_prompt("帮我看下这个报错"));
+    }
+}
+
+#[cfg(test)]
+mod image_note_tests {
+    #[test]
+    fn hides_image_notes() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"message":{"content":[{"type":"text","text":"[Image: original 5410x500, displayed at 2576x238. Multiply coordinates by 2.10 to map to original image.]"},{"type":"image","source":{}}]}}"#).unwrap();
+        assert_eq!(super::user_text(&v).as_deref(), Some("（贴了一张图）"));
+        let v: serde_json::Value = serde_json::from_str(r#"{"message":{"content":[{"type":"text","text":"看这个\n[Image #3]"},{"type":"image","source":{}}]}}"#).unwrap();
+        assert_eq!(super::user_text(&v).as_deref(), Some("看这个\n（贴了一张图）"));
+        assert_eq!(super::slash_of("<command-message>bot-listen</command-message>\n<command-name>/bot-listen</command-name>\n<command-args>my.bot</command-args>").as_deref(), Some("/bot-listen my.bot"));
+        assert_eq!(super::slash_of("<command-name>/compact</command-name><command-args></command-args>").as_deref(), Some("/compact"));
+        let v: serde_json::Value = serde_json::from_str(r#"{"message":{"content":"\n\n<pasted_content id=\"8972\">\n第 6、7 关先选哪种调整\n</pasted_content>"}}"#).unwrap();
+        let t = super::user_text(&v).unwrap();
+        assert_eq!(t, "第 6、7 关先选哪种调整");
+        assert!(super::is_real_prompt(&t));
+    }
+}

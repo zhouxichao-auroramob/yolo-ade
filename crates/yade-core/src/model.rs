@@ -1,0 +1,214 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Project {
+    pub id: String,
+    /// 在哪台远程机器上（机器 id）；本机为空
+    pub host: Option<String>,
+    /// 关联目录（显示用，~ 开头）
+    pub dirs: Vec<String>,
+    pub name: String,
+    pub path: String,
+    pub path_display: String,
+    /// run / idle / done（最近有没有在跑的对话）
+    pub status: String,
+    pub live: usize,
+    pub conversations: usize,
+    pub feishu: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Conversation {
+    pub id: String,
+    /// 归到哪个已添加的项目（项目目录）
+    pub project: String,
+    /// 会话实际的工作目录，可能是项目的子目录
+    pub cwd: String,
+    pub title: String,
+    /// Claude Code 给会话起的名字，如 yolo-ade-8f
+    pub name: Option<String>,
+    /// busy 进行中 / idle 空闲 / ended 已结束
+    pub status: String,
+    pub live: bool,
+    pub last_at: i64,
+    /// 建任务的时间（子任务按派出去的先后排，不跟着动静跳）
+    #[serde(default)]
+    pub created_at: i64,
+    /// 主 agent 派出的「人」（这个角色的负责人），不是帮手
+    #[serde(default)]
+    pub lead: bool,
+    /// 要用户本人处理的事（在等确认、要登录授权），没有就是 None
+    #[serde(default)]
+    pub attention: Option<String>,
+    /// 它在后台跑着的命令（模型那一轮已经说完了，命令还在跑）
+    #[serde(default)]
+    pub jobs: Vec<Job>,
+    pub tags: Vec<String>,
+    /// 这个会话挂着飞书分身监听时，分身里显示的名字
+    pub feishu: Option<String>,
+    /// bot-listen 在后台替这个会话处理飞书消息的次数（最近 7 天）
+    pub background_runs: usize,
+    /// 是不是在 ADE 的内置终端里启动的（可以直接在 ADE 里交互）
+    pub terminal: bool,
+    /// 用的哪个模型 CLI
+    pub cli: String,
+    /// 在哪台远程机器上跑；本机为空
+    pub host: Option<String>,
+    /// 协调者派出来的子任务：上级任务 id
+    pub parent: Option<String>,
+    /// 角色；协调者是「协调」
+    pub role: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub archived: bool,
+    /// 子任务交回了 / 在问主 agent：{kind: done|ask, text, at}
+    pub report: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Job {
+    pub cmd: String,
+    /// 已经跑了多少秒
+    pub secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
+pub struct BackgroundRun {
+    pub id: String,
+    pub at: i64,
+    /// 这次处理最后说了什么
+    pub said: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Message {
+    /// user / assistant；compact 是上下文压缩的那一处（页面画分隔线）
+    pub role: String,
+    pub text: String,
+    pub at: i64,
+}
+
+/// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+pub struct Step {
+    pub text: String,
+    pub at: i64,
+}
+
+/// 最后一句用户的话之后：几点开始的、做过哪些步骤
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+pub struct Turn {
+    pub started: Option<i64>,
+    /// 这一轮做完的时间（没做完是 None）
+    pub ended: Option<i64>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Activity {
+    /// 最近一次工具调用，如「运行 npm test」
+    pub doing: Option<String>,
+    /// 最近一段助手回复的最后一两句
+    pub said: Option<String>,
+    pub recent: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConversationDetail {
+    pub conversation: Conversation,
+    pub messages: Vec<Message>,
+    pub activity: Activity,
+    pub model: Option<String>,
+    pub background: Vec<BackgroundRun>,
+    /// 当前会话占了多少上下文（读不到就没有）
+    pub context: Option<ContextUse>,
+}
+
+/// 上下文用量：最后一次调模型送进去的 token 数 / 模型上限
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ContextUse {
+    pub used: u64,
+    pub window: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Cli {
+    pub id: String,
+    pub name: String,
+    pub path: Option<String>,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    /// claude / codex
+    pub source: String,
+    /// 技能目录（里面有 SKILL.md）
+    #[serde(default)]
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Role {
+    pub name: String,
+    pub duty: String,
+    /// 用哪些模型，有先后：开任务时用第一个装了、而且能用的
+    pub models: Vec<ModelSpec>,
+    /// 角色的详细说明，开任务时放在问题前面
+    pub prompt: String,
+    /// 存在 ~/.yolo/ade/roles/<名字>.md；内置但没改过的为 None
+    pub file: Option<String>,
+    pub builtin: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Catalog {
+    pub clis: Vec<Cli>,
+    pub skills: Vec<Skill>,
+    pub roles: Vec<Role>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Overview {
+    pub projects: Vec<Project>,
+    pub conversations: Vec<Conversation>,
+    pub generated_at: i64,
+}
+
+/// 一个具体的「用法」：哪个 CLI、哪个型号、什么档位、在哪台机器上。型号、档位、机器不填就用默认
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(from = "SpecRepr")]
+pub struct ModelSpec {
+    pub cli: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+impl ModelSpec {
+    pub fn cli(cli: &str) -> Self {
+        ModelSpec { cli: cli.into(), ..Default::default() }
+    }
+}
+
+/// 老数据里只存了 CLI 名字（"claude"），也认
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SpecRepr {
+    Name(String),
+    Full { cli: String, #[serde(default)] model: Option<String>, #[serde(default)] effort: Option<String>, #[serde(default)] host: Option<String> },
+}
+
+impl From<SpecRepr> for ModelSpec {
+    fn from(r: SpecRepr) -> Self {
+        match r {
+            SpecRepr::Name(cli) => ModelSpec::cli(&cli),
+            SpecRepr::Full { cli, model, effort, host } => ModelSpec { cli, model, effort, host },
+        }
+    }
+}

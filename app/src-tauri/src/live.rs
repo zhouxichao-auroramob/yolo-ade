@@ -1,0 +1,270 @@
+//! 任务在干活时的实时进展，主动推给页面（不让页面轮询）：最后一句话之后做过的步骤（从对话记录读），
+//! 和终端里那行「✻ Thinking… (26s · ↓ 1.2k tokens)」。对话记录一变也推一下，页面马上刷新消息。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tauri::Emitter;
+
+use crate::Shared;
+
+const TICK_MS: u64 = 400;
+
+/// 读不到记录的 CLI（agy、kimi…）：屏幕从什么时候起没变过。屏幕定住几分钟，多半是在等人确认
+static STILL: std::sync::Mutex<Option<HashMap<String, i64>>> = std::sync::Mutex::new(None);
+
+/// 读不到记录的任务，屏幕已经定住几分钟了（有记录的任务不算：它们看记录）
+pub(crate) fn still_mins(id: &str) -> Option<i64> {
+    let at = *STILL.lock().unwrap().as_ref()?.get(id)?;
+    Some((yade_core::now_ms() - at) / 60_000)
+}
+
+#[derive(serde::Serialize, Clone, PartialEq, Default)]
+struct Live {
+    id: String,
+    /// 终端里正在转的那一行，去掉「esc to interrupt」
+    status: Option<String>,
+    /// 这一轮做过的最近 8 步（每步带开始时间，页面算每步多久）
+    steps: Vec<yade_core::model::Step>,
+    /// 这一轮几点开始的、一共多少步
+    started: Option<i64>,
+    /// 这一轮做完的时间：做完了就不再算「在转」「卡住」
+    ended: Option<i64>,
+    count: usize,
+    /// 对话记录有新内容：页面去刷新消息
+    grew: bool,
+    /// 出问题了：终端里的报错原话，或者「多久没动静了、屏幕停在哪」
+    problem: Option<String>,
+    /// problem 是哪种："error" 报错、"stall" 没动静（页面上一个写「出错了」，一个写「没动静」）
+    problem_kind: Option<&'static str>,
+}
+
+pub fn start(handle: tauri::AppHandle, app: Shared) {
+    std::thread::spawn(move || {
+        let mut last: HashMap<String, Live> = HashMap::new();
+        // 第三项：0 Claude、1 Codex、2 Gemini（agy，SQLite，看修改时间而不是大小）
+        let mut files: HashMap<String, (PathBuf, u64, u8)> = HashMap::new();
+        // 记录最后一次变大的时间：在干活却很久没进展，就提醒
+        let mut grown_at: HashMap<String, i64> = HashMap::new();
+        let mut screens: HashMap<String, (String, i64)> = HashMap::new();
+        // 屏幕去掉计时（「37s」「1m 2s」）后从什么时候起没变：断网时只有秒数在跳，不算有动静；token 数在涨算
+        let mut calm: HashMap<String, (String, i64)> = HashMap::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(TICK_MS));
+            // 后台命令一轮只查一次，而且只在有任务记录停了一分钟以上时才查（查要跑 ps）
+            let mut jobs: Option<HashMap<String, Vec<yade_core::model::Job>>> = None;
+            for t in app.terminals.list().into_iter().filter(|t| t.alive && !t.id.starts_with("shell:")) {
+                let tail = app.terminals.tail(&t.id, 14).unwrap_or_default();
+                // 对话记录：找到一次就记住路径，只在变大时重新读
+                // Claude 的对话记录，或者 Codex 的会话记录（第三项：是不是 Codex）
+                if !files.contains_key(&t.id) {
+                    if let Some(p) = crate::transcript_of(&t.id) {
+                        files.insert(t.id.clone(), (p, 0, 0));
+                    } else if let Some(task) = app.store.tasks().into_iter().find(|x| x.id == t.id && (x.cli == "codex" || x.cli == "agy")) {
+                        let cwd = task.cwd.clone().or_else(|| app.store.project(&task.project).map(|p| p.path)).unwrap_or_default();
+                        let found = if task.cli == "agy" {
+                            yade_core::agy_log::find(&t.id, task.created_at, &task.title).map(|p| (p, 2))
+                        } else {
+                            yade_core::codex_log::find(&t.id, &cwd, task.created_at, &task.title).map(|p| (p, 1))
+                        };
+                        if let Some((p, kind)) = found {
+                            files.insert(t.id.clone(), (p, 0, kind));
+                        }
+                    }
+                }
+                let mut grew = false;
+                let (mut steps, mut started, mut ended, mut count) = last.get(&t.id).map(|l| (l.steps.clone(), l.started, l.ended, l.count)).unwrap_or_default();
+                if let Some((p, size, kind)) = files.get_mut(&t.id) {
+                    let now = if *kind == 2 { yade_core::agy_log::modified_ms(p) as u64 } else { std::fs::metadata(&*p).map(|m| m.len()).unwrap_or(0) };
+                    if now != *size {
+                        grew = *size > 0 || now > 0;
+                        *size = now;
+                        let turn = match kind {
+                            1 => yade_core::codex_log::steps_since_prompt(p),
+                            2 => yade_core::agy_log::steps_since_prompt(p),
+                            _ => yade_core::transcript::steps_since_prompt(p),
+                        };
+                        (started, ended, count) = (turn.started, turn.ended, turn.steps.len());
+                        if *kind == 2 && ended.is_none() && crate::interrupted_since(&t.id, now as i64) {
+                            ended = Some(yade_core::now_ms());
+                        }
+                        steps = turn.steps;
+                        steps.drain(..count.saturating_sub(8));
+                    }
+                }
+                let now = yade_core::now_ms();
+                // Gemini 点了「打断」、之后会话没再动：这一轮停了（不会再写结束的那一步）
+                if ended.is_none() && files.get(&t.id).is_some_and(|(p, _, k)| *k == 2 && crate::interrupted_since(&t.id, yade_core::agy_log::modified_ms(p))) {
+                    ended = Some(now);
+                }
+                // 没记录可读：屏幕变了就算有进展
+                let no_log = !files.contains_key(&t.id);
+                if !no_log {
+                    // 后来找到了记录：按记录算进展，屏幕定住的计时作废（不然一直报「屏幕几分钟没动、可能在等你确认」）
+                    if let Some(m) = STILL.lock().unwrap().as_mut() {
+                        m.remove(&t.id);
+                    }
+                }
+                if no_log {
+                    let e = screens.entry(t.id.clone()).or_insert((tail.clone(), now));
+                    if e.0 != tail {
+                        *e = (tail.clone(), now);
+                        grew = true;
+                    }
+                    STILL.lock().unwrap().get_or_insert_with(HashMap::new).insert(t.id.clone(), e.1);
+                }
+                let since = *grown_at.entry(t.id.clone()).or_insert(now);
+                if grew {
+                    grown_at.insert(t.id.clone(), now);
+                }
+                // 这一轮做完了：终端里留着的最后那行转圈（「Transfiguring… (10m 1s)」）不算在干活，也不算卡住、报错
+                let status = if ended.is_some() { None } else { status_line(&tail) };
+                // 读不到记录又没有转圈那行：把屏幕最后一句当成它在做什么，别一直「在想…」
+                let status = status.or_else(|| no_log.then(|| screen_line(&tail)).flatten());
+                // 报错优先；没报错但一直「在干活」、记录 5 分钟没动，也提醒
+                // 记录一分钟内还在长：报错那行是之前的（比如模型繁忙、它自己重连上了），不算出错
+                let moving = now - since < 60_000;
+                let c = calm.entry(t.id.clone()).or_insert((untimed(&tail), now));
+                let shown = untimed(&tail);
+                if c.0 != shown {
+                    *c = (shown, now);
+                }
+                let calm_mins = (now - c.1) / 60_000;
+                // 屏幕上在问人（选项、确认）：那是「要你处理」，页面另有提示和按钮，这里不再说出错、没动静
+                // 这一轮是出错停下的（Gemini 的出错记在会话里、屏幕上不一定有）：直接说出错了
+                let failed = ended.is_some() && steps.last().is_some_and(|s| s.text.starts_with("出错："));
+                let (problem, problem_kind) = if failed {
+                    (steps.last().map(|s| format!("{}（这一轮停在这里了，跟它说「继续」或者换个说法让它接着做）", s.text.trim_start_matches("出错："))), Some("error"))
+                } else if ended.is_some() || moving || crate::menu_on_screen(&tail) {
+                    (None, None)
+                } else if let Some(e) = error_line(&tail) {
+                    // 跟 ADE 自动重试的规则一致：登录、额度类的不重试，要人处理
+                    let low = e.to_lowercase();
+                    let manual = ["401", "403", "unauthorized", "forbidden", "login", "credit", "quota", "billing"].iter().any(|m| low.contains(m));
+                    (Some(format!("{e}{}", if manual { "（登录或额度的问题，ADE 不会自动重试，要你处理）" } else { "（停下来后 ADE 会自动重试）" })), Some("error"))
+                } else if status.is_some() && (now - since) / 60_000 >= STALL_MIN {
+                    // 它让跑的命令还在跑（循环生成图片、跑长测试）：记录不动是正常的，下面那条「后台在跑」写着在跑什么。
+                    // 一条命令跑过半小时才提一句
+                    let js = jobs.get_or_insert_with(|| crate::terminal_jobs(&app));
+                    let longest = js.get(&t.id).and_then(|j| j.iter().max_by_key(|x| x.secs).cloned());
+                    match longest {
+                        Some(j) if j.secs >= 1800 => (Some(format!("命令「{}」跑了 {} 分钟还没完，可能卡住了", yade_core::transcript::shorten(&j.cmd, 60), j.secs / 60)), Some("stall")),
+                        Some(_) => (None, None),
+                        // 屏幕还在变（token 数在涨、在输出）：在干活
+                        None if calm_mins < STALL_MIN => (None, None),
+                        None => {
+                            let at = screen_line(&tail).map(|l| format!("，屏幕停在「{l}」")).unwrap_or_default();
+                            (Some(format!("已经 {calm_mins} 分钟没动静了{at}")), Some("stall"))
+                        }
+                    }
+                } else {
+                    (None, None)
+                };
+                let live = Live { id: t.id.clone(), status, steps, started, ended, count, grew, problem, problem_kind };
+                let same = last.get(&t.id).is_some_and(|l| l.status == live.status && l.steps == live.steps && l.problem == live.problem && l.started == live.started && l.ended == live.ended);
+                if grew || !same {
+                    let _ = handle.emit("task-live", &live);
+                    last.insert(t.id.clone(), live);
+                }
+            }
+        }
+    });
+}
+
+const STALL_MIN: i64 = 5;
+
+/// 屏幕去掉计时词（「37s」「1m」「2h」，可带括号、逗号），只剩秒数在跳就算没变
+fn untimed(tail: &str) -> String {
+    tail.split_whitespace()
+        .filter(|w| {
+            let w = w.trim_matches(|c: char| "()（）,·•".contains(c));
+            let d = w.trim_end_matches(['s', 'm', 'h']);
+            !(d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 终端最后几行里 CLI 自己报的错（API 出错、断流、鉴权、限流、连不上…）；模型回复里顺带提到的 error 不算
+pub(crate) fn error_line(tail: &str) -> Option<String> {
+    const MARKS: [&str; 16] = [
+        "api error", "stream error", "stream disconnected", "unauthorized", "forbidden", "rate limit", "429 ", "401 ", "403 ", "econnreset",
+        "etimedout", "econnrefused", "connection error", "request timed out", "reconnecting", "exceeded retry",
+    ];
+    tail.lines().rev().map(str::trim).filter(|l| l.chars().count() <= 300).find_map(|l| {
+        let low = l.to_lowercase();
+        let cli_line = l.starts_with(['⚠', '■', '✗', '×', '!']) || low.starts_with("error") || low.contains("api error");
+        (cli_line && MARKS.iter().any(|m| low.contains(m)) || low.starts_with("api error"))
+            .then(|| yade_core::transcript::shorten(l.trim_start_matches(['⚠', '■', '✗', '×', '!', '⎿', '●', ' ']), 200))
+    })
+}
+
+/// 屏幕上最后一句像话的（跳过输入框、边框、快捷键提示）
+fn screen_line(tail: &str) -> Option<String> {
+    tail.lines()
+        .rev()
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│╭╮╰╯─━┃>❯›".contains(c)))
+        .find(|l| {
+            let low = l.to_lowercase();
+            // 底栏（「Gemini 4 Neon (High) | Ctx剩余: 88% | 用量剩余…」）不算
+            l.chars().count() >= 4 && l.matches(" | ").count() < 2 && !low.contains("ctx") && !low.contains("shortcuts") && !low.contains("esc to") && !low.contains("ctrl+") && !low.starts_with("? for") && !low.contains("type your message")
+        })
+        .map(|l| yade_core::transcript::shorten(l, 80))
+}
+
+/// 终端里 Claude「✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)」、Codex「• Working (12s • esc to interrupt)」这一行
+fn status_line(tail: &str) -> Option<String> {
+    let spin = ['·', '✢', '✳', '✶', '✻', '✽', '*', '•', '◦'];
+    tail.lines().rev().map(str::trim).find_map(|l| {
+        let low = l.to_lowercase();
+        let rest = l.strip_prefix(spin)?.trim_start();
+        // 真的状态行很短；Codex 重画屏幕时会把好多行挤成一长行，那种不算
+        if rest.chars().count() > 120 {
+            return None;
+        }
+        let looks = low.contains("esc to interrupt") || (rest.contains('…') && rest.contains('('));
+        if !looks || rest.is_empty() {
+            return None;
+        }
+        let cut = rest
+            .replace(" · esc to interrupt", "")
+            .replace(" • esc to interrupt", "")
+            .replace("esc to interrupt", "")
+            .replace("()", "");
+        Some(cut.trim().trim_end_matches(['·', '•', ' ']).to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn untimed_ignores_ticking_seconds() {
+        let a = super::untimed("✻ Boondoggling… (37s · ↓ 1.7k tokens · thought for 11s)");
+        let b = super::untimed("✻ Boondoggling… (1m 2s · ↓ 1.7k tokens · thought for 11s)");
+        let c = super::untimed("✻ Boondoggling… (1m 3s · ↓ 2.4k tokens · thought for 11s)");
+        assert_eq!(a, b);
+        assert_ne!(b, c);
+    }
+
+    use super::*;
+
+    #[test]
+    fn reads_spinner_line() {
+        assert_eq!(status_line("> 两个项目\n\n✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)\n\n❯ ").as_deref(), Some("Pondering… (12s · ↓ 340 tokens)"));
+        assert_eq!(status_line("• Working (3s • esc to interrupt)").as_deref(), Some("Working (3s)"));
+        assert_eq!(status_line("✻ Thundering… (running SessionStart hooks… 3/4 · 2s)").as_deref(), Some("Thundering… (running SessionStart hooks… 3/4 · 2s)"));
+        assert_eq!(status_line("* Churned for 26s · done 12:12 AM\n❯ "), None);
+        assert_eq!(status_line("• 两个仓库都已经是最新的"), None);
+        // 重画时挤成一长行的乱码不算状态
+        assert_eq!(status_line(&format!("• 我会先核对（{}）Adding actual proof (14m 38s…", "x".repeat(200))), None);
+    }
+
+    #[test]
+    fn spots_cli_errors() {
+        assert_eq!(error_line("● 好的\n  ⎿  API Error: 401 {\"type\":\"error\"}\n❯ ").as_deref(), Some("API Error: 401 {\"type\":\"error\"}"));
+        assert_eq!(error_line("■ stream error: stream disconnected before completion; retrying 3/5").as_deref(), Some("stream error: stream disconnected before completion; retrying 3/5"));
+        // 回复正文里提到 error 不算
+        assert_eq!(error_line("修好了 error handling 的问题\n❯ "), None);
+    }
+}
