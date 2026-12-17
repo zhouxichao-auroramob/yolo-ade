@@ -610,3 +610,26 @@ Object.assign(EN, {
   [`自动更新开了：每 6 小时检查一次`]: `Auto-update on: checks every 6 hours`,
   [`自动更新关了，要升级就点「检查更新」`]: `Auto-update off — click “Check for updates” to update`,
 });
+
+// 后端写好的中文句子（状态、步骤、出错说明）：按样子换成英文。_tb(s) 用
+const EN_RE = [
+  [/^出错了：/, 'Error: '], [/^出错：/, 'Error: '],
+  [/（登录或额度的问题，ADE 不会自动重试，要你处理）/, ' (login or quota problem — ADE won\'t retry, needs you)'],
+  [/（停下来了，ADE 过一会儿会自动让它接着做）/, ' (stopped — ADE will make it continue shortly)'],
+  [/（停下来后 ADE 会自动重试）/, ' (ADE will retry once it stops)'],
+  [/^命令「(.+)」跑了 (\d+) 分钟还没完，可能卡住了$/, 'Command “$1” has run for $2 min without finishing — may be stuck'],
+  [/^已经 (\d+) 分钟没动静了/, 'No progress for $1 min'], [/，屏幕停在「(.*)」$/, '; screen stuck at “$1”'],
+  [/^上下文满了，自动压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was full and got compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
+  [/^运行 /, 'Run '], [/^读取 /, 'Read '], [/^读 /, 'Read '], [/^修改 /, 'Edit '], [/^改 /, 'Edit '], [/^写入 /, 'Write '],
+  [/^搜索网页 /, 'Web search '], [/^打开网页 /, 'Open page '], [/^搜索 /, 'Search '], [/^派了个帮手：/, 'Started a helper: '],
+  [/^在网页里找 /, 'Find in page '], [/^问你：/, 'Asking you: '],
+  [/^修改文件$/, 'Edit files'], [/^更新计划$/, 'Update plan'], [/^等结果$/, 'Wait for result'], [/^打开网页$/, 'Open page'], [/^查网页$/, 'Browse'],
+  [/^等命令输出$/, 'Wait for command output'], [/^整理查到的资料$/, 'Summarize findings'], [/^看时间$/, 'Check time'], [/^运行脚本$/, 'Run script'],
+  [/（贴了一张图）/, '(pasted an image)'], [/（贴了 (\d+) 张图）/, '(pasted $1 images)'],
+];
+function _tb(s) {
+  if (LANG !== 'en' || typeof s !== 'string') return s;
+  if (EN[s] != null) return EN[s];
+  for (const [re, to] of EN_RE) s = s.replace(re, to);
+  return s;
+}

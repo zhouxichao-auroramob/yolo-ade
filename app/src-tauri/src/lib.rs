@@ -1178,8 +1178,21 @@ const REPLY_STYLE: &str = "给用户的回复：用简体中文。第一句先�
 需要用户做事或拍板时，回复最后单独起一行写「**要你做的**」，下面最多 3 条、编号；每条写清要做什么或要定什么、你推荐哪个、用户怎么回（比如「回 1A」「回 2 说要不要」）。\
 还有活要做就直接接着做，不要先回一句「我接着做 / 剩下的我来」就停：回完话这一轮就结束了，说了要做的事其实没人做。只有全部做完、或者真需要用户的时候才停下来回复。";
 
-fn with_style(brief: Option<String>) -> String {
-    brief.map_or_else(|| REPLY_STYLE.to_string(), |b| format!("{b}\n\n{REPLY_STYLE}"))
+/// 英文界面用的回复写法（和上面那份一样的要求）
+const REPLY_STYLE_EN: &str = "Replies to the user: write in English. Start with one sentence on the current state and conclusion (done / in progress / stuck). Then explain in short points: few headings, at most two levels; one or two sentences per point, no filler, don't repeat the user's words; put commands, file names and branch names in code format. \
+When the user needs to do something or decide, end the reply with a separate line \"**For you**\" followed by at most 3 numbered items; for each, say what to do or decide, which option you recommend, and how to answer (e.g. \"reply 1A\"). \
+If there's more work to do, keep doing it — don't reply \"I'll carry on\" and stop: once you reply the turn ends and nobody does what you promised. Only stop and reply when everything is done or you genuinely need the user.";
+
+/// 英文界面：上面的说明是中文写的，补一句让它对外说的话都用英文
+const EN_NOTE: &str = "\n\n(Language: the user works in English. The instructions above are in Chinese — follow them, but write everything you say in English: replies, ade done / ade ask / ade progress messages, briefs to others, and HTML reports.)";
+
+fn localize(app: &App, brief: String) -> String {
+    if english(app) { format!("{brief}{EN_NOTE}") } else { brief }
+}
+
+fn with_style(app: &App, brief: Option<String>) -> String {
+    let style = if english(app) { REPLY_STYLE_EN } else { REPLY_STYLE };
+    brief.map_or_else(|| style.to_string(), |b| format!("{b}\n\n{style}"))
 }
 
 /// 子任务的说明：只做派给它的事，做完交回、卡住就问
@@ -1424,11 +1437,12 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "要做的事"),
         _ => (None, ""),
     };
+    let brief = brief.map(|b| localize(app, b));
     // 本机的 Claude：说明 + 回复写法放进系统提示
-    let sys = (cli == "claude" && host.is_none()).then(|| with_style(brief.clone()));
+    let sys = (cli == "claude" && host.is_none()).then(|| with_style(app, brief.clone()));
     // Codex、Gemini 这些没有系统提示：说明拼在第一句话前面；本机的主任务（不管派不派活）再带上回复写法
     let lead = match (&brief, r.parent.is_none() && host.is_none()) {
-        (b, true) => Some(with_style(b.clone())),
+        (b, true) => Some(with_style(app, b.clone())),
         (Some(b), false) => Some(b.clone()),
         (None, false) => None,
     };
@@ -2093,11 +2107,11 @@ fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prom
     }
     let flags = task.as_ref().map(|t| models::spec_flags("claude", t.model.as_deref(), t.effort.as_deref())).unwrap_or_default() + &perm_flags("claude", &perm_of(app, &id));
     // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
-    let sys = with_style(Some(match task.as_ref().and_then(|t| t.parent.as_ref()) {
+    let sys = with_style(app, Some(localize(app, match task.as_ref().and_then(|t| t.parent.as_ref()) {
         Some(_) if is_lead(app, &id) => lead_brief(&id),
         Some(_) => worker_brief(&id),
         None => coordinator_brief(app),
-    }));
+    })));
     app.terminals
         .start(
             handle.clone(),

@@ -75,7 +75,7 @@ function todoOf(text) {
   const lines = text.split('\n'); let code = false, at = -1;
   lines.forEach((l, i) => {
     if (/^\s*```/.test(l)) code = !code;
-    else if (!code && /^\s*(#{1,4}\s*)?(\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的)\s*[:：]?\s*(\*\*)?\s*[:：]?\s*$/.test(l)) at = i;
+    else if (!code && /^\s*(#{1,4}\s*)?(\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的|For you|Your turn|What I need from you)\s*[:：]?\s*(\*\*)?\s*[:：]?\s*$/.test(l)) at = i;
   });
   return at < 0 ? null : lines.slice(at + 1).join('\n').trim() || null;
 }
@@ -266,11 +266,12 @@ function saidWillGoOn(c) {
   if (m?.role !== 'assistant' || todoOf(m.text)) return false;
   const tail = m.text.slice(-400), end = m.text.trim().slice(-80);
   if (/[?？]/.test(end) || /等你|你确认|你定/.test(end)) return false;
-  return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail);
+  return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail)
+    || /\b(I'?ll (continue|keep going|carry on|proceed|finish)|I will (continue|keep going|carry on|proceed)|leave the rest to me|nothing (else )?(needed|required) from you|no action (is )?needed from you)\b/i.test(tail);
 }
 // 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
 const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
-const probText = L => L.problem_kind === 'stall' ? L.problem : _t('出错了：') + L.problem;
+const probText = L => _tb(L.problem_kind === 'stall' ? L.problem : _t('出错了：') + L.problem);
 function jobsHtml(c) {
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   if (!jobs.length) return '';
@@ -1997,7 +1998,7 @@ function renderMsgs(d, c, fresh) {
     // 用户自己贴的图：跟在用户那句话下面、靠右
     if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
     if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
-    if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(g.parts[0].text)}</span></div>`;
+    if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(_tb(g.parts[0].text))}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
     if (g.role === 'note' && !c.parent) return `<div class="msg note gone" hidden></div>`;
@@ -2164,7 +2165,7 @@ function mateFacts(k) {
   const [cls, state] = k.status === 'attn' ? ['attn', _t('要你处理')] : busy ? ['busy', rounds > 1 ? _t('在返工') : _t('在干活')] : r?.kind === 'done' ? ['done', _t('交回了')] : r?.kind === 'ask' ? ['ask', _t('在问')] : k.jobs?.length ? ['busy', `${_t(`后台在跑`)} ${k.jobs.length} ${_t(`条`)}`] : k.terminal ? ['idle', _t('停下了')] : ['ended', _t('没在跑')];
   const lastIt = th.at(-1);
   // 最近一次来往；它在干活且最后一句是派给它的，就写它眼下在做什么
-  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : L?.steps?.at(-1)?.text ?? _t('在想…')}`
+  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : _tb(L?.steps?.at(-1)?.text) ?? _t('在想…')}`
     : lastIt ? `${whoSaid(lastIt)}：${lastIt.text.replace(/\s+/g, ' ')}` : '';
   return {th, rounds, from, to, cls, state, last, busy};
 }
@@ -2244,14 +2245,14 @@ function feedHtml(c) {
     const st = list[i];
     if (!st) return '<div class="dstep empty"></div>';
     const next = list[i + 1]?.at ?? L?.ended, ms = (next ?? now) - st.at;
-    return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(st.text)}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
+    return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
   }).join('');
   const count = L?.count ? `<span class="dn">${L.count} ${_t(`步`)}</span>` : '';
   let head;
   if (L?.problem) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
-    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(L?.status || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
+    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(_tb(L?.status) || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
