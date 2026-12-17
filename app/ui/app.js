@@ -61,7 +61,8 @@ function shownStatus(c, all) {
 function projectDot(p) {
   const cs = (S.overview?.conversations ?? []).filter(c => c.project === p.id && !c.archived);
   if (cs.some(c => c.attention || c.status === 'attn')) return 'attn';
-  if (cs.some(c => c.status === 'busy' || c.status === 'wait')) return 'run';
+  // 主任务在等你、但派出去的人还在干活或者后台在跑命令：这个项目也算在干活
+  if (cs.some(c => c.status === 'busy' || c.status === 'wait' || c.status === 'bgrun' || c.jobs?.length)) return 'run';
   if (cs.some(c => c.terminal || c.status === 'idle')) return 'idle';
   return 'done';
 }
@@ -407,7 +408,7 @@ function toggleFocus(on = !document.body.classList.contains('focus')) {
 // ---------- 数据 ----------
 const projectOf = id => S.overview?.projects.find(p => p.id === id);
 // 「在干活」才算在跑；进程开着在等你的不算
-const busyIn = id => S.overview?.conversations.filter(c => c.project === id && c.status === 'busy').length ?? 0;
+const busyIn = id => S.overview?.conversations.filter(c => c.project === id && !c.archived && (c.status === 'busy' || c.status === 'bgrun' || c.jobs?.length)).length ?? 0;
 const convOf = id => S.overview?.conversations.find(c => c.id === id);
 let lastOverview = '';
 
