@@ -324,14 +324,26 @@ const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\
   .replace(/(^|[\s（(：:，,、`>])((?:\/|~\/)[^\s<>"`）)，。、；]+\.(?:md|txt|json|ya?ml|toml|csv|log|html?|png|jpe?g|gif|webp|svg|mp4|webm|mov))(?=$|[\s<）)，。、；`])/gi, '$1<a href="#" data-file="$2">$2</a>');
 // 够用的 Markdown：标题（两级）、列表、表格、引用、分隔线、代码块
 // 主任务派活的原话：「----」包起来的是引用（用户的要求、它交回的原话），排成引用块；「做法：」这类开头加粗
-function briefMd(t) {
+// 引用的原文按 Markdown 排（列表、编号步骤都保留），「【改动文件清单】」这种整行当小标题
+function briefHtml(t) {
+  const out = [], buf = [];
   let inQ = false;
-  return t.split('\n').map(l => {
-    if (/^\s*-{3,}\s*$/.test(l)) { inQ = !inQ; return ''; }
-    if (inQ) return '> ' + l;
+  const label = l => {
     const m = l.match(/^([^：:~/]{2,12})[：:]\s*(.*)$/);
     return m && !/^\s|^https?$/.test(m[1]) ? `**${m[1].trim()}**：${m[2]}` : l;
-  }).join('\n').replace(/\n{3,}/g, '\n\n');
+  };
+  const flush = () => {
+    if (!buf.length) return;
+    const text = buf.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (text) out.push(inQ ? `<div class="bq">${md(text.replace(/^\s*【([^】]{1,40})】\s*$/gm, '**$1**'))}</div>` : md(text.split('\n').map(label).join('\n')));
+    buf.length = 0;
+  };
+  for (const l of t.split('\n')) {
+    if (/^\s*-{3,}\s*$/.test(l)) { flush(); inQ = !inQ; continue; }
+    buf.push(l);
+  }
+  flush();
+  return out.join('');
 }
 function md(text) {
   const out = [];
@@ -2020,7 +2032,7 @@ function renderMsgs(d, c, fresh) {
     }
     // 长的话也整段显示，不折成「查看全文」
     // 回复不折叠：长回复也整段摆出来，靠排版（小标题分段、列表、表格）读，不用一条条点「展开」
-    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${md(briefMd(text))}</div></div>`;
+    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time></div>
       <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
   });

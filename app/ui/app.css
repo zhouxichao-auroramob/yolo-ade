@@ -1383,3 +1383,10 @@ button.ctxhud:hover{color:var(--ink)}
 .qprompts button{padding:3px 10px;border:1px solid var(--line);border-radius:14px;font-size:12px;color:var(--muted);background:var(--bg);white-space:nowrap}
 .qprompts button:hover{border-color:var(--blue);color:var(--blue);background:var(--wash)}
 .pop-title.sub2{margin-top:14px;font-size:12px;color:var(--muted)}
+/* 主任务派的活：长路径、长列表在卡片里换行；引用的原文按 Markdown 排 */
+.msg.brief .bubble{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.msg.brief .bubble code{white-space:pre-wrap;word-break:break-all}
+.msg.brief .bq{margin:6px 0 12px;padding:8px 14px;border-left:3px solid color-mix(in srgb,var(--blue) 55%,transparent);background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:0 6px 6px 0;color:var(--muted)}
+.msg.brief .bq p{margin:4px 0}
+.msg.brief .bq ul,.msg.brief .bq ol{margin:4px 0 6px;padding-left:20px}
+.msg.brief .bq strong{color:var(--ink)}
