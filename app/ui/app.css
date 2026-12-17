@@ -1401,3 +1401,11 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 /* 对话这一栏的宽度跟着窗口走：占内容区 82%，最窄 844、最宽 1100，免得一行太长不好读；消息、状态框、输入框都按内容区算，左右对齐 */
 #work{container-type:inline-size}
 #work *{--readw:clamp(844px,82cqw,1100px)}
+/* 换厂商之前的对话：折起来放在最上面 */
+.earlier{margin:4px 0 18px}
+.earlierhead{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;padding:6px 8px;border-radius:8px}
+.earlierhead:hover{background:var(--wash);color:var(--ink)}
+.earlierhead span{margin-left:6px;color:var(--blue);font-size:12px}
+.earlierbody{opacity:.78;border-left:2px solid var(--line);padding-left:14px;margin:6px 0 4px 8px}
+.earlierline{display:flex;align-items:center;gap:10px;margin-top:10px;color:var(--weak);font-size:12px}
+.earlierline::before,.earlierline::after{content:'';flex:1;height:1px;background:var(--line)}

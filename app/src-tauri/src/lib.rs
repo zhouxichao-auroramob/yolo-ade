@@ -761,6 +761,41 @@ async fn overview(app: State<'_, Shared>) -> Result<Overview, String> {
     .await
 }
 
+/// 换过厂商的任务：旧任务 → 接手的新任务（列表里只显示新的那个）
+#[tauri::command]
+fn moved_tasks(app: State<'_, Shared>) -> std::collections::HashMap<String, String> {
+    app.store.settings_with_prefix("moved-to:").into_iter().collect()
+}
+
+/// 换厂商之前那几段的对话（从早到晚）：在新任务最上面折起来给人翻
+#[derive(serde::Serialize)]
+struct Earlier {
+    id: String,
+    cli: String,
+    model: Option<String>,
+    messages: Vec<yade_core::model::Message>,
+}
+
+#[tauri::command]
+async fn earlier_parts(app: State<'_, Shared>, id: String) -> Result<Vec<Earlier>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut out = vec![];
+        let mut cur = id;
+        while let Some(prev) = app.store.setting(&format!("moved-from:{cur}")) {
+            if out.len() >= 5 || out.iter().any(|e: &Earlier| e.id == prev) {
+                break;
+            }
+            let Some(d) = app.scanner.detail(&app.store, &prev) else { break };
+            out.push(Earlier { id: prev.clone(), cli: d.conversation.cli.clone(), model: d.model.clone(), messages: d.messages });
+            cur = prev;
+        }
+        out.reverse();
+        out
+    })
+    .await
+}
+
 #[tauri::command]
 async fn conversation(app: State<'_, Shared>, id: String) -> Result<Option<ConversationDetail>, String> {
     let app = app.inner().clone();
@@ -3035,7 +3070,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, cross_review, set_review_spec, get_review_off,
+            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

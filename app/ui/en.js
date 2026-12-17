@@ -638,3 +638,4 @@ Object.assign(EN, {
   [`（推荐）`]: ` (recommended)`, [`选`]: `Pick`, [`展开这`]: `Show these`, [`个问题`]: `questions`,
 });
 Object.assign(EN, { [`条里的`]: `, question` });
+Object.assign(EN, { [`之前用`]: `Earlier, with`, [`聊了`]: `—`, [`轮`]: `rounds`, [`展开看`]: `Show`, [`从这里起换成`]: `From here on:`, [`接着做`]: `takes over` });

@@ -481,6 +481,7 @@ let lastOverview = '';
 async function refreshOverview() {
   try {
     const ov = await invoke('overview');
+    S.moved = await invoke('moved_tasks').catch(() => S.moved ?? {});
     const shown = ov.conversations.map(c => shownStatus(c, ov.conversations));
     ov.conversations.forEach((c, i) => { c.status = shown[i]; });
     S.overview = ov;
@@ -853,7 +854,8 @@ function renderItems() {
     if (few) return list.map(c => tgroup(c)).join('');
     return list.length ? `<div class="gtitle">${stIcon(st)}${label}<span>${list.length}</span></div>` + list.map(c => tgroup(c)).join('') : '';
   }).join('');
-  const arch = top.filter(c => c.archived);
+  // 换了厂商的旧任务：新任务里能翻到它的对话，列表里不再单独占一行
+  const arch = top.filter(c => c.archived && !S.moved?.[c.id]);
   const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}${_t(`已归档`)}<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
   // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
   const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>${_t(`新任务`)}</span><kbd>⌘N</kbd></button>`;
@@ -970,10 +972,11 @@ function renderBody() {
   b.dataset.key = key;
   const bg = d.background.length ? `<details class="bg"><summary>${_t(`飞书后台处理　最近`)} ${d.background.length} ${_t(`次（共`)} ${c.background_runs} ${_t(`次）`)}</summary>${
     d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || _t('没有回复内容')).replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
-  if (firstOpen) b.innerHTML = `<div class="page"><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
+  if (firstOpen) b.innerHTML = `<div class="page"><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div id="earlier"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
   setHtml($('#head'), headHtml(d));
   const tc = $('#tabs .tabctx'); if (tc && !tc.querySelector('.taginput')) setHtml(tc, tabCtx());
   setHtml($('#bgbox'), bg);
+  renderEarlier(c);
   renderMsgs(d, c, firstOpen);
   setHtml($('#pendbox'), pendHtml(c.id));
   setHtml($('#attnbox'), attnBanner(c));
@@ -2027,6 +2030,28 @@ function setHtml(el, html) {
   const key = html.replace(/(data-tick="\d+"[^>]*>)[^<]*/g, '$1');
   if (el.dataset.html !== key) { el.dataset.html = key; el.innerHTML = html; }
 }
+// 换过厂商的任务：之前那几段对话折在最上面，点开能翻；中间一条线写清从哪换成了谁
+S.earlier = {}; S.earlierOpen = new Set();
+async function renderEarlier(c) {
+  const box = $('#earlier'); if (!box) return;
+  if (!(c.id in S.earlier)) {
+    S.earlier[c.id] = [];
+    S.earlier[c.id] = await invoke('earlier_parts', {id: c.id}).catch(() => []);
+    if (S.detail?.conversation?.id !== c.id) return;
+  }
+  const parts = S.earlier[c.id];
+  if (!parts.length) return setHtml(box, '');
+  const open = S.earlierOpen.has(c.id);
+  const rounds = p => p.messages.filter(m => m.role === 'user' && !m.text.startsWith('[ADE · ')).length;
+  const who = p => modelName(p.cli);
+  const body = p => p.messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => m.role === 'user'
+    ? `<div class="msg user"><div class="bubble">${esc(m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text)}</div></div>`
+    : `<div class="msg assistant"><div class="body">${md(m.text)}</div></div>`).join('');
+  setHtml(box, parts.map((p, i) => `<div class="earlier">
+    <button class="earlierhead" data-earlier="${c.id}">${icon(open ? 'chevron' : 'right')}${_t('之前用')} ${esc(who(p))} ${_t('聊了')} ${rounds(p)} ${_t('轮')}<span>${open ? _t('收起') : _t('展开看')}</span></button>
+    ${open ? `<div class="earlierbody">${body(p)}</div>` : ''}
+    <div class="earlierline"><span>${_t('从这里起换成')} ${esc(modelName(i + 1 < parts.length ? parts[i + 1].cli : c.cli))} ${_t('接着做')}</span></div></div>`).join(''));
+}
 // 消息：连着的几段回复合成一条（只有一个「Claude 几点」）。按组认：前面一样的组留着，只换掉后面不一样的
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
@@ -2779,7 +2804,7 @@ document.addEventListener('click', async e => {
   if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -2908,6 +2933,11 @@ document.addEventListener('click', async e => {
       ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
     }
     if (td) { const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items); }
+    return;
+  }
+  if (d.earlier) {
+    S.earlierOpen.has(d.earlier) ? S.earlierOpen.delete(d.earlier) : S.earlierOpen.add(d.earlier);
+    const c = S.detail?.conversation; if (c) renderEarlier(c);
     return;
   }
   if (d.texpand != null) {
