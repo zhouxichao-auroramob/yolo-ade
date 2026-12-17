@@ -121,8 +121,78 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
             res.insert(t.id, jobs);
         }
     }
+    // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
+    let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
+    for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{cmd}（ADE 重启前开的）"), 160), secs });
+        let _ = pid;
+    }
     *CACHE.lock().unwrap() = Some((now, res.clone()));
     res
+}
+
+/// 带着 YADE_TASK、又不在任何一个开着的终端底下的进程：只报每条链最上面那个，CLI 自己和包它的 shell 不算
+fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String, u32, i64, String)> {
+    use std::collections::HashMap;
+    static CACHE: std::sync::Mutex<Option<(i64, HashMap<u32, String>)>> = std::sync::Mutex::new(None);
+    let now = yade_core::now_ms();
+    // 带环境变量的 ps 输出很长：30 秒看一次
+    let env: HashMap<u32, String> = {
+        let mut c = CACHE.lock().unwrap();
+        if c.as_ref().is_none_or(|(at, _)| now - at > 30_000) {
+            let out = std::process::Command::new("/bin/ps").args(["-A", "-wwwE", "-o", "pid=,command="]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+            let m = out
+                .lines()
+                .filter_map(|l| {
+                    let (pid, rest) = l.trim_start().split_once(' ')?;
+                    let at = rest.find("YADE_TASK=")?;
+                    let id: String = rest[at + 10..].chars().take_while(|c| c.is_ascii_hexdigit() || *c == '-').collect();
+                    (id.len() >= 8).then(|| (pid.parse().ok(), id)).and_then(|(p, id)| Some((p?, id)))
+                })
+                .collect();
+            *c = Some((now, m));
+        }
+        c.as_ref().map(|(_, m)| m.clone()).unwrap_or_default()
+    };
+    let parent: HashMap<u32, u32> = procs.iter().map(|x| (x.0, x.1)).collect();
+    let under_terminal = |mut p: u32| {
+        for _ in 0..64 {
+            if roots.contains(&p) {
+                return true;
+            }
+            match parent.get(&p) {
+                Some(&pp) if pp > 1 => p = pp,
+                _ => return false,
+            }
+        }
+        false
+    };
+    let exe = |cmd: &str| cmd.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-').to_string();
+    let mut out = vec![];
+    for (pid, _, secs, cmd) in procs {
+        let Some(task) = env.get(pid) else { continue };
+        if *secs < 5 || under_terminal(*pid) || cmd.contains(".yolo/ade/bin") || cmd.contains("YADE_") {
+            continue;
+        }
+        // CLI 自己、插件和常驻服务（adb server 之类）不是它在等的命令
+        if matches!(exe(cmd).as_str(), "claude" | "codex" | "agy" | "node" | "bun" | "ps" | "caffeinate") || cmd.contains("/.claude/plugins/") || cmd.contains("fork-server") || cmd.contains("daemon") {
+            continue;
+        }
+        if out.iter().filter(|x: &&(String, u32, i64, String)| &x.0 == task).count() >= 2 {
+            continue;
+        }
+        // 上一层也是同一个任务的孤儿：只报最上面那个
+        if parent.get(pid).and_then(|pp| env.get(pp)).is_some_and(|t| t == task) && !parent.get(pid).is_some_and(|pp| under_terminal(*pp)) {
+            let pp = parent[pid];
+            let pcmd = procs.iter().find(|x| x.0 == pp).map(|x| x.3.as_str()).unwrap_or("");
+            if !pcmd.contains(".yolo/ade/bin") && !matches!(exe(pcmd).as_str(), "claude" | "codex" | "agy" | "node") {
+                continue;
+            }
+        }
+        let shown = cmd.split_once(" -c ").map(|(_, c)| c).unwrap_or(cmd).trim().trim_matches(['"', '\'']).to_string();
+        out.push((task.clone(), *pid, *secs, shown));
+    }
+    out
 }
 
 /// 屏幕停在空输入框上（做完了在等下一句），不算卡住
@@ -147,10 +217,56 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             }
         }
     }
+    // 终端已经关了、命令还在跑的（ADE 重启前开的）
+    for (id, j) in jobs {
+        if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == id) {
+            c.jobs = j;
+        }
+    }
     for c in ov.conversations.iter_mut().filter(|c| c.parent.is_some()) {
         c.report = app.store.setting(&format!("report:{}", c.id)).and_then(|v| serde_json::from_str(&v).ok());
         c.lead = is_lead(app, &c.id);
     }
+    // 停下来了、最后一句话里有「要你做的」：标成要你处理（列表、项目上都有提醒，用户回了话就消失）
+    let now = yade_core::now_ms();
+    for c in ov.conversations.iter_mut().filter(|c| c.status != "busy" && !c.archived && c.attention.is_none() && now - c.last_at < 3 * 86_400_000) {
+        if let Some(n) = decisions_pending(app, &c.id, c.last_at) {
+            c.attention = Some(if english(app) { format!("{n} decision(s) for you") } else { format!("要你定 {n} 件") });
+        }
+    }
+}
+
+/// 最后一条是它的回复、而且带「要你做的 / For you」这一节：有几条。按 (任务, 最后动静) 缓存，不每次都读记录
+fn decisions_pending(app: &App, id: &str, last_at: i64) -> Option<usize> {
+    use std::collections::HashMap;
+    static CACHE: std::sync::Mutex<Option<HashMap<String, (i64, Option<usize>)>>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(id) {
+        if *at == last_at {
+            return *v;
+        }
+    }
+    let v = app.scanner.detail(&app.store, id).and_then(|d| {
+        let m = d.messages.iter().rev().find(|m| matches!(m.role.as_str(), "user" | "assistant"))?;
+        (m.role == "assistant").then(|| decision_count(&m.text)).flatten()
+    });
+    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (last_at, v));
+    v
+}
+
+/// 「**要你做的**」这类标题后面的编号条数（只有标题没编号算 1）
+fn decision_count(text: &str) -> Option<usize> {
+    let heads = ["要你做的", "需要你的", "需要你做的", "需要你定的", "要你定的", "for you", "your turn", "what i need from you"];
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines.iter().rposition(|l| {
+        let t = l.trim().trim_start_matches(['*', '#', ' ']).to_lowercase();
+        heads.iter().any(|h| t.strip_prefix(h).is_some_and(|r| { let r = r.trim_start_matches('*').trim(); r.is_empty() || r.starts_with([':', '：']) }))
+    })?;
+    let n = lines[at + 1..].iter().filter(|l| {
+        let t = l.trim_start();
+        let d = t.chars().take_while(|c| c.is_ascii_digit()).count();
+        d > 0 && t[d..].starts_with(['.', '、', ')', '）'])
+    }).count();
+    Some(n.max(1))
 }
 
 /// 在 ADE 终端里开着的任务是什么状态。Claude 有自己的会话文件；Codex 看它的会话记录：这一轮做完了就是等你回复；
@@ -1289,7 +1405,8 @@ fn coordinator_brief(app: &App) -> String {
          - Pick the model by difficulty with --model/--effort: one tier below yours for research, checks and simple code; same as yours for hard design, debugging or complex changes (user-forced models win).\n\
          - After dispatching, end your turn. Hand-backs, questions, progress and stops arrive in your input as \"[ADE · …]\" notices (not from the user); don't poll or sleep.\n\
          - Never answer permission or option prompts for a role; tell the user to confirm in that role's terminal.\n\
-         Verify every hand-back: `ade read`, check the diff, run its tests, compare with the done criteria; send rework until it passes. Answer role questions you can; escalate decisions to the user.\n\
+         Verify every hand-back: `ade read`, check the diff, run its tests, compare with the done criteria; send rework until it passes. \
+         Answer role questions you can; decisions in hand-backs that you can't make yourself go to the user in your reply's decision section.\n\
          Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model. Never call other model CLIs or review scripts directly. \
          ADE auto-reviews milestone hand-backs that changed code or documents; otherwise review at milestones only: plan before coding, each finished module, before the final summary (`ade review` without id reviews everything). \
          Batch small changes; small fixes and investigations need no review or testing. Max two rounds on the same thing, then take the disagreement and your recommendation to the user. \"Should fix\" items are optional.\n\
@@ -1336,6 +1453,7 @@ fn report_rules(id: &str) -> String {
          On long work, report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes.\n\
          Hand back with `ade done \"<what you did, files changed, how verified>\"`; say plainly what wasn't verified. \
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
+         You don't talk to the user directly: put decisions the user must make in your hand-back under \"Decisions needed\" (or `ade ask` if you're blocked); the lead relays them.\n\
          The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
     )
 }
@@ -3278,6 +3396,14 @@ pub fn run() {
 #[cfg(test)]
 mod menu_tests {
     use super::*;
+
+    #[test]
+    fn counts_pending_decisions() {
+        assert_eq!(decision_count("做完了。\n\n**要你做的**\n\n1. 选 A 还是 B\n2. 回「2 带」\n3. 回「3 同意」"), Some(3));
+        assert_eq!(decision_count("Done.\n\n**For you**\n1. Reply \"1A\""), Some(1));
+        assert_eq!(decision_count("要你做的：看一下报告"), Some(1));
+        assert_eq!(decision_count("都做完了，没有要你做的事。"), None);
+    }
 
     #[test]
     fn title_skips_bare_paths() {
