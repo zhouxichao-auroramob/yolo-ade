@@ -493,6 +493,24 @@ fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
     out
 }
 
+/// macOS 的首选语言：中文开头的是 zh，其余都是 en（界面「跟随系统」用）
+#[tauri::command]
+fn system_lang() -> String {
+    let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let first = out.split(['"', '(', ',', '\n']).map(str::trim).find(|x| !x.is_empty() && *x != ")").unwrap_or("");
+    if first.to_lowercase().starts_with("zh") { "zh" } else { "en" }.into()
+}
+
+/// 界面用的语言（zh / en）：发给 agent 的话、推给页面的状态句按它选
+#[tauri::command]
+fn set_ui_lang(app: State<'_, Shared>, lang: String) -> Result<(), String> {
+    app.store.set_setting("ui-lang", if lang == "en" { "en" } else { "zh" }).map_err(err)
+}
+
+pub(crate) fn english(app: &App) -> bool {
+    app.store.setting("ui-lang").as_deref() == Some("en")
+}
+
 /// 输入框里的常用的话：你最近 30 天最常发的几句
 #[tauri::command]
 async fn top_prompts() -> Vec<String> {
@@ -2969,6 +2987,8 @@ pub fn run() {
             get_compact_at,
             cli_updates,
             top_prompts,
+            system_lang,
+            set_ui_lang,
             update_cli,
             set_cli_autoupdate,
             set_compact_at,

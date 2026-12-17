@@ -1382,3 +1382,4 @@ button.ctxhud:hover{color:var(--ink)}
 .qprompts[hidden]{display:none}
 .qprompts button{padding:3px 10px;border:1px solid var(--line);border-radius:14px;font-size:12px;color:var(--muted);background:var(--bg);white-space:nowrap}
 .qprompts button:hover{border-color:var(--blue);color:var(--blue);background:var(--wash)}
+.pop-title.sub2{margin-top:14px;font-size:12px;color:var(--muted)}

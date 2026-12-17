@@ -44,8 +44,8 @@ const S = {
 };
 // 状态只看模型的进程：在干活 / 进程开着在等输入 / 进程不在了（关掉、ADE 重启过）。没在跑的照样能在输入框里接着说
 // 列表按这几种分组；子任务另有「交回了」「在问主任务」「停下了」
-const STATUS = {attn: '要你处理', busy: '在干活', bgrun: '后台在跑', wait: '等子任务', idle: '等你回复', ended: '没在跑'};
-const STATUS_ALL = {...STATUS, handed: '交回了', asking: '在问主任务', stopped: '停下了'};
+const STATUS = {attn: _t('要你处理'), busy: _t('在干活'), bgrun: _t('后台在跑'), wait: _t('等子任务'), idle: _t('等你回复'), ended: _t('没在跑')};
+const STATUS_ALL = {...STATUS, handed: _t('交回了'), asking: _t('在问主任务'), stopped: _t('停下了')};
 // 显示用的状态：主任务自己停了、但子任务还在干 → 等子任务（它在等子任务交回，不是在等你）；
 // 子任务交回了 / 在问主任务 / 停下了没交回，各自标出来
 function shownStatus(c, all) {
@@ -92,17 +92,17 @@ function cliUpdHtml(host) {
   if (!S.cliUpd) { loadCliUpd(); return ''; }
   const list = S.cliUpd.filter(u => (u.host ?? null) === host);
   if (!list.length) return '';
-  const res = u => u.state === 'running' ? '<span class="cu-run"><i class="spin"></i>正在检查 / 升级</span>'
-    : u.state === 'waiting' ? '<span class="cu-run" data-tip="升级时会换掉 Codex 的文件，正在跑的 Codex 会报错">等本机 Codex 任务闲下来再升</span>'
-    : u.result === 'upgraded' ? `<span class="cu-ok">从 ${esc(u.from || '?')} 升到了 ${esc(u.version || '?')}</span>`
-    : u.result === 'latest' ? '<span class="cu-ok">已是最新</span>'
-    : u.result === 'failed' ? `<span class="cu-bad" data-tip="${esc(u.detail || '')}">升级失败${u.detail ? '：' + esc(u.detail.split('\n').filter(Boolean).at(-1).slice(0, 60)) : ''}</span>`
-    : '<span class="cu-none">还没检查过</span>';
+  const res = u => u.state === 'running' ? _t('<span class="cu-run"><i class="spin"></i>正在检查 / 升级</span>')
+    : u.state === 'waiting' ? _t('<span class="cu-run" data-tip="升级时会换掉 Codex 的文件，正在跑的 Codex 会报错">等本机 Codex 任务闲下来再升</span>')
+    : u.result === 'upgraded' ? `<span class="cu-ok">${_t(`从`)} ${esc(u.from || '?')} ${_t(`升到了`)} ${esc(u.version || '?')}</span>`
+    : u.result === 'latest' ? _t('<span class="cu-ok">已是最新</span>')
+    : u.result === 'failed' ? `<span class="cu-bad" data-tip="${esc(u.detail || '')}${_t(`">升级失败`)}${u.detail ? '：' + esc(u.detail.split('\n').filter(Boolean).at(-1).slice(0, 60)) : ''}</span>`
+    : _t('<span class="cu-none">还没检查过</span>');
   const rows = list.map(u => `<div class="cu-row"><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span>${res(u)}<span class="cu-at">${u.checked_at && u.state === 'idle' ? when(u.checked_at) : ''}</span>
-      <button class="ghost sm" data-cli-upd="${esc(u.cli)}" data-cli-host="${esc(host ?? '')}" ${u.state !== 'idle' ? 'disabled' : ''}>检查更新</button></div>`).join('');
+      <button class="ghost sm" data-cli-upd="${esc(u.cli)}" data-cli-host="${esc(host ?? '')}" ${u.state !== 'idle' ? 'disabled' : ''}${_t(`>检查更新`)}</button></div>`).join('');
   const any = list.some(u => u.state !== 'idle');
-  return `<div class="cu"><div class="cu-head"><b>CLI 版本</b><label class="cu-auto"><input type="checkbox" data-cli-auto ${S.cliAuto ? 'checked' : ''}>自动更新（每 6 小时）</label>
-      <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}>全部检查更新</button></div>${rows}</div>`;
+  return `<div class="cu"><div class="cu-head"><b>${_t(`CLI 版本`)}</b><label class="cu-auto"><input type="checkbox" data-cli-auto ${S.cliAuto ? 'checked' : ''}${_t(`>自动更新（每 6 小时）`)}</label>
+      <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}${_t(`>全部检查更新`)}</button></div>${rows}</div>`;
 }
 // 回复里列了 A / B / C 几个选项（「**A. 卸掉 1.0.8 再装（推荐）**：代价是…」）：拆出来做成能点的选项
 function choicesOf(text) {
@@ -132,7 +132,7 @@ function todoItems(body) {
 }
 // 能用 是 / 不是 回答的问题（「哪个 / 什么 / 多少 / 怎么」这类要写字回答，不给按钮）
 const isQ = t => /[?？]\s*$/.test(t) && !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥/.test(t.split(/[，,。]/).at(-1) ?? t);
-const TODO_ACT = ['做完了', '知道了', '先不做'], TODO_ANS = ['是', '不是', '不确定'];
+const TODO_ACT = [_t('做完了'), _t('知道了'), _t('先不做')], TODO_ANS = [_t('是'), _t('不是'), _t('不确定')];
 S.todoPicks = {};   // 「消息 key」→ {「条-问」: 选的}
 function todoForm(key, items) {
   const picks = S.todoPicks[key] ?? {};
@@ -143,14 +143,14 @@ function todoForm(key, items) {
     const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${qs.length ? '' : btns(`${i}`, isQ(it.text) ? TODO_ANS : TODO_ACT)}</div>`;
     const subs = it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${isQ(q) ? btns(`${i}-${j}`, TODO_ANS) : ''}</div>`).join('');
     return head + subs;
-  }).join('')}<div class="tfoot"><span>${Object.keys(picks).length ? `选了 ${Object.keys(picks).length} 项` : '点选后发送，也可以直接在下面写'}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}>发送</button></div></div>`;
+  }).join('')}<div class="tfoot"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
   const picks = S.todoPicks[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
   return Object.entries(picks).sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([k, v]) => {
     const [i, j] = k.split('-').map(Number), it = items[i];
-    return j == null ? `第 ${it.n} 条：${v}` : `第 ${it.n} 条「${short(it.subs[j])}」：${v}`;
+    return j == null ? `${_t(`第`)} ${it.n} ${_t(`条：`)}${v}` : `${_t(`第`)} ${it.n} ${_t(`条「`)}${short(it.subs[j])}」：${v}`;
   }).join('；');
 }
 function setTodo(d, c) {
@@ -162,11 +162,11 @@ function setTodo(d, c) {
   const opts = ok && (body || /[?？]\s*$/.test(m.text.trim())) ? choicesOf(m.text) : null;
   box.hidden = !body && !opts;
   if (box.hidden) return setHtml(box, '');
-  const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`选 ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? '<em>推荐</em>' : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
+  const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`${_t(`选`)} ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? _t('<em>推荐</em>') : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
   const items = !opts && body ? todoItems(body) : [];
   box._todo = {key, items, id: c.id};
   const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
-  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? '要你选' : '要你做的'}</b><span>${opts ? '点一个就发出去，也可以直接在下面写' : ''}</span><button class="link" data-todo-hide="${esc(key)}" data-tip="收起">×</button></div>${main}`);
+  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? _t('要你选') : _t('要你做的')}</b><span>${opts ? _t('点一个就发出去，也可以直接在下面写') : ''}</span><button class="link" data-todo-hide="${esc(key)}${_t(`" data-tip="收起">×`)}</button></div>${main}`);
 }
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
@@ -194,7 +194,7 @@ function slashUpdate(ta) {
 function slashRender() {
   let el = $('#slashpop'); if (!el) { el = Object.assign(document.createElement('div'), {id: 'slashpop'}); document.body.append(el); }
   el.innerHTML = slash.list.map((c, i) => `<button class="${i === slash.i ? 'on' : ''}" data-slash="${i}"><code>/${esc(c.name)}</code><span>${esc(c.desc)}</span></button>`).join('')
-    + '<div class="slashtip">↑↓ 选　回车 / Tab 填进去　Esc 关</div>';
+    + _t('<div class="slashtip">↑↓ 选　回车 / Tab 填进去　Esc 关</div>');
   const r = slash.ta.getBoundingClientRect();
   el.style.left = r.left + 'px'; el.style.width = Math.min(r.width, 640) + 'px';
   el.style.bottom = (innerHeight - r.top + 6) + 'px'; el.hidden = false;
@@ -221,17 +221,17 @@ function ctxHtml(x) {
   const pct = Math.min(100, Math.round(x.used / x.window * 100));
   const k = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1000) + 'k';
   const at = S.compactAt;
-  return `<button class="ctxhud ${pct >= (at || 80) ? 'hot' : ''}" data-ctx-menu data-tip="上下文用了 ${k(x.used)} / ${k(x.window)}" data-tip-sub="${at ? `用到 ${at}% 自动压缩` : '快满了才自动压缩'}，压缩后之前的细节它只记得摘要。点了改"><i style="width:${pct}%"></i><b>上下文 ${pct}%</b></button>`;
+  return `<button class="ctxhud ${pct >= (at || 80) ? 'hot' : ''}${_t(`" data-ctx-menu data-tip="上下文用了`)} ${k(x.used)} / ${k(x.window)}" data-tip-sub="${at ? `${_t(`用到`)} ${at}${_t(`% 自动压缩`)}` : _t('快满了才自动压缩')}${_t(`，压缩后之前的细节它只记得摘要。点了改"><i style="width:`)}${pct}%"></i><b>${_t(`上下文`)} ${pct}%</b></button>`;
 }
 // 点上下文：选用到多少就压缩（所有任务一个设置），或者现在就压
 function ctxMenu(el) {
   document.querySelector('.menu')?.remove();
   const r = el.getBoundingClientRect(), at = S.compactAt ?? null;
-  const opts = [[null, '各家默认（快满了才压）'], [50, '用到 50% 就压'], [60, '用到 60% 就压'], [70, '用到 70% 就压'], [80, '用到 80% 就压'], [90, '用到 90% 就压']];
+  const opts = [[null, _t('各家默认（快满了才压）')], [50, _t('用到 50% 就压')], [60, _t('用到 60% 就压')], [70, _t('用到 70% 就压')], [80, _t('用到 80% 就压')], [90, _t('用到 90% 就压')]];
   const m = Object.assign(document.createElement('div'), {className: 'menu ctxmenu'});
-  m.innerHTML = `<div class="mhead">什么时候自动压缩（所有任务）</div>`
+  m.innerHTML = `<div class="mhead">${_t(`什么时候自动压缩（所有任务）`)}</div>`
     + opts.map(([v, l]) => `<button data-ctx-at="${v ?? ''}" class="${v === at ? 'on' : ''}">${l}${v === at ? icon('check') : ''}</button>`).join('')
-    + `<div class="msep"></div><button data-ctx-now>现在就压缩这个任务</button>`;
+    + `<div class="msep"></div><button data-ctx-now>${_t(`现在就压缩这个任务`)}</button>`;
   document.body.append(m);
   m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
   m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
@@ -241,14 +241,14 @@ function ctxMenu(el) {
     if ('ctxNow' in b.dataset) {
       const id = S.detail?.conversation?.id, ta = $('#reply');
       if (!id || !ta) return;
-      if (S.detail.conversation.status === 'busy') return toast('它在干活，等这一轮停下来再压');
+      if (S.detail.conversation.status === 'busy') return toast(_t('它在干活，等这一轮停下来再压'));
       ta.value = '/compact'; return sendReply(id);
     }
     const v = b.dataset.ctxAt ? +b.dataset.ctxAt : null;
     try {
       await invoke('set_compact_at', {pct: v}); S.compactAt = v;
       setHtml($('#ctxhud'), ctxHtml(S.detail?.context));
-      toast(v ? `上下文用到 ${v}% 就压缩：Claude 新开的终端自己压；已经开着的、Codex、Gemini 由 ADE 在它闲下来时替它压` : '改回各家默认：快满了才压');
+      toast(v ? `${_t(`上下文用到`)} ${v}${_t(`% 就压缩：Claude 新开的终端自己压；已经开着的、Codex、Gemini 由 ADE 在它闲下来时替它压`)}` : _t('改回各家默认：快满了才压'));
     } catch (err) { toast(String(err)); }
   });
 }
@@ -262,12 +262,12 @@ function saidWillGoOn(c) {
   return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail);
 }
 // 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
-const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? '没动静' : '出错了'}</span>` : ''; };
-const probText = L => L.problem_kind === 'stall' ? L.problem : '出错了：' + L.problem;
+const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
+const probText = L => L.problem_kind === 'stall' ? L.problem : _t('出错了：') + L.problem;
 function jobsHtml(c) {
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   if (!jobs.length) return '';
-  return `<div class="jobbar">${icon('terminal')}<div class="jl"><b>后台在跑 ${jobs.length} 条命令</b>${jobs.map(j => `<div class="jr"><code title="${esc(j.cmd)}">${esc(j.cmd)}</code><span>已跑 ${dur(j.secs * 1000)}</span></div>`).join('')}</div><button class="ghost sm" data-drawer>看终端</button></div>`;
+  return `<div class="jobbar">${icon('terminal')}<div class="jl"><b>${_t(`后台在跑`)} ${jobs.length} ${_t(`条命令`)}</b>${jobs.map(j => `<div class="jr"><code title="${esc(j.cmd)}">${esc(j.cmd)}</code><span>${_t(`已跑`)} ${dur(j.secs * 1000)}</span></div>`).join('')}</div><button class="ghost sm" data-drawer>${_t(`看终端`)}</button></div>`;
 }
 // 要你处理的：新冒出来的弹一下（同一件事只弹一次）
 const attnSeen = new Map();
@@ -275,8 +275,8 @@ function noticeAttention(convs) {
   for (const c of convs.filter(c => c.attention)) {
     if (attnSeen.get(c.id) === c.attention) continue;
     attnSeen.set(c.id, c.attention);
-    const who = c.parent ? `「${c.role || '子任务'}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
-    toast(`${who} 要你处理：${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
+    const who = c.parent ? `「${c.role || _t('子任务')}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
+    toast(`${who} ${_t(`要你处理：`)}${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
   }
   for (const id of [...attnSeen.keys()]) if (!convs.some(c => c.id === id && c.attention)) attnSeen.delete(id);
 }
@@ -292,7 +292,7 @@ async function goAttention(id) {
 const attnOf = c => (S.overview?.conversations ?? []).filter(x => x.attention && (x.id === c.id || x.parent === c.id || convOf(x.parent)?.parent === c.id));
 function attnBanner(c) {
   const list = attnOf(c); if (!list.length) return '';
-  return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>要你处理</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || '子任务')}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}">去处理</button></div>`).join('')}</div></div>`;
+  return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
 // 在干活不用图标：一个实心点加一圈慢慢散开的光（「正在进行」），比 14px 的小图形干净
@@ -305,12 +305,12 @@ const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hi
 function when(ms) {
   if (!ms) return '';
   const d = new Date(ms), now = new Date(), diff = (now - d) / 1000;
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 60) return _t('刚刚');
+  if (diff < 3600) return `${Math.floor(diff / 60)} ${_t(`分钟前`)}`;
   const hm = d.toTimeString().slice(0, 5);
   if (d.toDateString() === now.toDateString()) return hm;
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`;
+  if (d.toDateString() === y.toDateString()) return `${_t(`昨天`)} ${hm}`;
   return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -412,7 +412,7 @@ async function refreshOverview() {
     const key = JSON.stringify([ov.projects, ov.conversations, S.project]);
     if (key !== lastOverview) { lastOverview = key; renderRail(); renderItems(); renderTabs(); }
     if (!ov.projects.length && !S.sel) renderBody();
-  } catch (e) { toast('读取任务失败：' + e); }
+  } catch (e) { toast(_t('读取任务失败：') + e); }
 }
 
 let lastDetail = '';
@@ -436,7 +436,7 @@ async function refreshDetail() {
     const pp = projectOf(d.conversation.project)?.path;
     if (pp && !S.git[pp]) loadGit(pp).then(() => { $('#body').dataset.key = ''; renderBody(); });
     else if (pp) pollHandoff(pp);
-  } catch (e) { toast('读取任务失败：' + e); }
+  } catch (e) { toast(_t('读取任务失败：') + e); }
 }
 
 
@@ -478,33 +478,33 @@ function renderRail() {
     if (x.d) return `<div class="rdiv" data-rail-key="d:${esc(x.d)}" data-div-menu="${esc(x.d)}">${x.label ? `<span>${esc(x.label)}</span>` : ''}<i></i></div>`;
     const p = projectOf(x.p);
     return `
-    <button class="row ${S.project === p.id ? 'on' : ''}" data-rail-key="p:${esc(p.id)}" data-project="${esc(p.id)}" data-tip-min="${esc(p.name)}" data-tip-sub="${esc((p.host ? (hostOf(p.host)?.name ?? '远程') + '：' : '') + p.path_display)}">
+    <button class="row ${S.project === p.id ? 'on' : ''}" data-rail-key="p:${esc(p.id)}" data-project="${esc(p.id)}" data-tip-min="${esc(p.name)}" data-tip-sub="${esc((p.host ? (hostOf(p.host)?.name ?? _t('远程')) + '：' : '') + p.path_display)}">
       <span class="ava" style="--h:${hue(p.name)}">${esc(initials(p.name))}${avaBadge(projectDot(p))}</span>
-      <span class="name">${esc(p.name)}</span>${p.host ? `<span class="hostb">${esc(hostOf(p.host)?.name ?? '远程')}</span>` : ''}${p.feishu ? '<span class="fs">飞书</span>' : ''}<span class="count">${busyIn(p.id) || ''}</span>
-      <span class="more" data-project-menu="${esc(p.id)}" data-tip="更多">${icon('more')}</span>
+      <span class="name">${esc(p.name)}</span>${p.host ? `<span class="hostb">${esc(hostOf(p.host)?.name ?? _t('远程'))}</span>` : ''}${p.feishu ? _t('<span class="fs">飞书</span>') : ''}<span class="count">${busyIn(p.id) || ''}</span>
+      <span class="more" data-project-menu="${esc(p.id)}${_t(`" data-tip="更多">`)}${icon('more')}</span>
     </button>`;
   }).join('');
   $('#rail').innerHTML = `<div class="rail-inner">
     <div class="brand">
-      <button class="logo-btn" data-rail-open data-tip-min="展开侧栏" data-tip-sub="⌘B"><span class="logo"><svg viewBox="0 0 64 64">${ICONS.logo}</svg></span>${icon('side-open', 'open')}</button>
+      <button class="logo-btn" data-rail-open data-tip-min="${_t(`展开侧栏`)}" data-tip-sub="⌘B"><span class="logo"><svg viewBox="0 0 64 64">${ICONS.logo}</svg></span>${icon('side-open', 'open')}</button>
       <span class="bn">YOLO ADE</span>
-      <button class="icon-btn rail-close" data-rail data-tip="收起侧栏" data-tip-sub="⌘B">${icon('side-close')}</button>
+      <button class="icon-btn rail-close" data-rail data-tip="${_t(`收起侧栏`)}" data-tip-sub="⌘B">${icon('side-close')}</button>
     </div>
-    <div class="rail-scroll"><div class="group"><span class="lbl">项目</span></div>${rows}
-      <button class="row add" data-add-project data-tip-min="添加项目"><span class="ava ghost">${icon('plus')}</span><span class="name">添加项目</span></button></div>
+    <div class="rail-scroll"><div class="group"><span class="lbl">${_t(`项目`)}</span></div>${rows}
+      <button class="row add" data-add-project data-tip-min="${_t(`添加项目`)}"><span class="ava ghost">${icon('plus')}</span><span class="name">${_t(`添加项目`)}</span></button></div>
     <section id="settings">${settingsList()}</section></div>`;
 }
 
-const THEMES = [['dark', '深色'], ['light', '浅色'], ['system', '跟随系统']];
+const THEMES = [['dark', _t('深色')], ['light', _t('浅色')], ['system', _t('跟随系统')]];
 
 function settingsList() {
   const c = S.catalog;
   const rows = [
-    ['models', 'cpu', '模型', S.models.length ? `能用 ${S.models.filter(usable).length} 个` : '还没导入'],
-    ['roles', 'user', '角色', c ? `${c.roles.length} 个` : ''],
-    ['skills', 'book', '技能', c ? `${c.skills.length} 个` : ''],
-    ['stats', 'chart', '用量', S.stats ? `今天 ${tok(tokSum(S.stats.total.today))}` : ''],
-    ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], '外观', THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
+    ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
+    ['roles', 'user', _t('角色'), c ? `${c.roles.length} ${_t(`个`)}` : ''],
+    ['skills', 'book', _t('技能'), c ? `${c.skills.length} ${_t(`个`)}` : ''],
+    ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
+    ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
@@ -550,27 +550,33 @@ function popHtml(kind) {
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
     const c = S.detail?.conversation;
-    return `<div class="pop-title">交给别的机器接着做</div>
-      <div class="pop-note">交出去之前，Claude 会先写一份交接说明（做到哪了、下一步干啥），跟代码一起推到任务分支上。那台机器拉下来接着干，每干完一轮自动提交一次。你随时可以收回来。</div>
+    return `<div class="pop-title">${_t(`交给别的机器接着做`)}</div>
+      <div class="pop-note">${_t(`交出去之前，Claude 会先写一份交接说明（做到哪了、下一步干啥），跟代码一起推到任务分支上。那台机器拉下来接着干，每干完一轮自动提交一次。你随时可以收回来。`)}</div>
       <div class="pop-body">${S.hosts.map(h => {
         const ms = S.models.filter(m => m.host === h.id).map(m => m.name).join('、');
-        return `<button class="pr rrow" data-hand="send" data-host="${esc(h.id)}"><div class="l1"><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span><span class="st">交出去 →</span></div><div class="sub">${esc(ms || '还没查过模型')}</div></button>`;
+        return `<button class="pr rrow" data-hand="send" data-host="${esc(h.id)}"><div class="l1"><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span><span class="st">${_t(`交出去 →`)}</span></div><div class="sub">${esc(ms || _t('还没查过模型'))}</div></button>`;
       }).join('')}</div>
-      <div class="pop-note">${c?.terminal ? '点了之后，Claude 会在终端里开始写交接说明，你可以看着它写。' : '这个任务已经停了，会先把它重新打开，再让它交接。'}需要线上权限、本机账号才能做的事，它会留给你来做。</div>`;
+      <div class="pop-note">${c?.terminal ? _t('点了之后，Claude 会在终端里开始写交接说明，你可以看着它写。') : _t('这个任务已经停了，会先把它重新打开，再让它交接。')}${_t(`需要线上权限、本机账号才能做的事，它会留给你来做。`)}</div>`;
   }
-  if (kind === 'theme') return `<div class="pop-title">外观</div>${THEMES.map(([k, l]) =>
-    `<button class="nav ${S.theme === k ? 'on' : ''}" data-theme="${k}"><span class="sw sw-${k}"></span>${l}${S.theme === k ? '<span class="sum">已选</span>' : ''}</button>`).join('')}`;
+  if (kind === 'theme') {
+    const pick = localStorage.getItem('lang') || 'auto';
+    const langs = [['auto', _t('跟随系统')], ['zh', _t('中文')], ['en', 'English']];
+    return `<div class="pop-title">${_t(`外观`)}</div>${THEMES.map(([k, l]) =>
+      `<button class="nav ${S.theme === k ? 'on' : ''}" data-theme="${k}"><span class="sw sw-${k}"></span>${l}${S.theme === k ? _t('<span class="sum">已选</span>') : ''}</button>`).join('')}
+      <div class="pop-title sub2">${_t(`语言 · Language`)}</div>${langs.map(([k, l]) =>
+      `<button class="nav ${pick === k ? 'on' : ''}" data-lang="${k}">${l}${pick === k ? _t('<span class="sum">已选</span>') : ''}</button>`).join('')}`;
+  }
   if (kind === 'models') {
-    const tabs = [['', '本机'], ...S.hosts.map(h => [h.id, h.name])];
+    const tabs = [['', _t('本机')], ...S.hosts.map(h => [h.id, h.name])];
     if (!tabs.some(t => t[0] === S.popMachine) && !S.addingHost) S.popMachine = '';
     const head = `<div class="mtabs">${tabs.map(([id, n]) => `<button class="${!S.addingHost && S.popMachine === id ? 'on' : ''}" data-machine="${esc(id)}">${esc(n)}</button>`).join('')}
-      <button class="${S.addingHost ? 'on' : ''}" data-new-host>${icon('plus')}远程机器</button></div>`;
+      <button class="${S.addingHost ? 'on' : ''}" data-new-host>${icon('plus')}${_t(`远程机器`)}</button></div>`;
     if (S.addingHost) {
       const d = S.hostDraft;
-      return `<div class="pop-title">模型</div>${head}<div class="pop-body">
-        <div class="hostform"><input id="hname" placeholder="名字，比如 Mac mini" value="${esc(d.name)}"><input id="htarget" placeholder="用户名@IP，比如 me@192.168.1.20" value="${esc(d.target)}"><input id="hport" placeholder="端口" value="${esc(d.port)}">
-          <button class="primary" data-add-host ${S.importing !== false ? 'disabled' : ''}>${S.importing === 'new' ? '正在连接…' : S.hostError ? '再试一次' : '连接'}</button></div>
-        ${S.hostError ? hostErrorBox(S.hostError) : '<div class="sub pad">用你配好的 SSH 免密登录，ADE 不保存密码。那台机器上的模型和代理，都按它自己的设置来。</div>'}</div>`;
+      return `<div class="pop-title">${_t(`模型`)}</div>${head}<div class="pop-body">
+        <div class="hostform"><input id="hname" placeholder="${_t(`名字，比如 Mac mini`)}" value="${esc(d.name)}${_t(`"><input id="htarget" placeholder="用户名@IP，比如 me@192.168.1.20" value="`)}${esc(d.target)}${_t(`"><input id="hport" placeholder="端口" value="`)}${esc(d.port)}">
+          <button class="primary" data-add-host ${S.importing !== false ? 'disabled' : ''}>${S.importing === 'new' ? _t('正在连接…') : S.hostError ? _t('再试一次') : _t('连接')}</button></div>
+        ${S.hostError ? hostErrorBox(S.hostError) : _t('<div class="sub pad">用你配好的 SSH 免密登录，ADE 不保存密码。那台机器上的模型和代理，都按它自己的设置来。</div>')}</div>`;
     }
     const id = S.popMachine, h = hostOf(id);
     const busy = S.importing === id;
@@ -579,33 +585,33 @@ function popHtml(kind) {
     const tried = list.some(m => m.works === true);
     const rows = list.map(m => {
       const open = S.openModel === m.id;
-      const state = busy && (S.trying.has(m.id) || !S.trying.size) ? '<span class="trying"><i class="spin"></i>正在试</span>'
-        : m.works ? '<span class="ok">● 能用</span>' : '<span class="no" data-tip="还没真试过，点「重新检测」">—</span>';
+      const state = busy && (S.trying.has(m.id) || !S.trying.size) ? _t('<span class="trying"><i class="spin"></i>正在试</span>')
+        : m.works ? _t('<span class="ok">● 能用</span>') : _t('<span class="no" data-tip="还没真试过，点「重新检测」">—</span>');
       const detail = open ? `<div class="mdetail">
-          <div>启动：${esc(m.launch)}${m.path ? `，${esc(m.path)}` : ''}</div>
-          <div>代理：${m.proxy ? `${esc(m.proxy)}，来自 ${esc(m.proxy_from)}` : '不走代理'}</div>
-          ${m.precheck ? `<div>启动前先跑：${esc(m.precheck)}</div>` : ''}
-          <div>测试地址：${esc(m.endpoint || '—')}</div>
-          ${m.works ? `<div>试了一句，正常回复${m.actual_model ? `（实际模型 ${esc(m.actual_model.replace(/\[.*\]$/, ''))}）` : ''}</div>` : ''}</div>` : '';
+          <div>${_t(`启动：`)}${esc(m.launch)}${m.path ? `，${esc(m.path)}` : ''}</div>
+          <div>${_t(`代理：`)}${m.proxy ? `${esc(m.proxy)}${_t(`，来自`)} ${esc(m.proxy_from)}` : _t('不走代理')}</div>
+          ${m.precheck ? `<div>${_t(`启动前先跑：`)}${esc(m.precheck)}</div>` : ''}
+          <div>${_t(`测试地址：`)}${esc(m.endpoint || '—')}</div>
+          ${m.works ? `<div>${_t(`试了一句，正常回复`)}${m.actual_model ? `${_t(`（实际模型`)} ${esc(m.actual_model.replace(/\[.*\]$/, ''))}）` : ''}</div>` : ''}</div>` : '';
       return `<button class="mrow ${open ? 'open' : ''}" data-model-row="${esc(m.id)}"><b>${esc(m.name)}</b><span class="ver">${esc(m.version || '')}</span>
-        <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : '直连')}</span>${state}</button>${detail}`;
+        <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : _t('直连'))}</span>${state}</button>${detail}`;
     }).join('');
     const okCount = list.filter(m => m.works).length;
-    const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : '这台电脑'}　${busy ? (S.trying.size ? `还有 ${S.trying.size} 个在试` : '正在查装了哪些…') : tried ? `${okCount} 个能用` : `${list.length} 个模型`}</span>
-      <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? '检测中…' : all.length || h ? '重新检测' : '一键导入'}</button>
-      ${h ? `<button class="link danger" data-remove-host="${esc(id)}">移除</button>` : ''}</div>`;
-    return `<div class="pop-title">模型</div>${head}${actions}${cliUpdHtml(id || null)}
-      <div class="pop-body">${rows || `<div class="empty">${busy ? '正在给每个模型发一句话试，要十几秒到一分钟…' : hidden.length ? '这台机器上的模型现在都用不了' : h ? '这台机器上没找到模型' : '还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。'}</div>`}</div>
-      ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">另有 ${hidden.length} 个装了但用不了，没列出来：${hidden.map(m => `${esc(m.name)}（${esc(m.fail || '没回复')}）`).join('；')}</div>` : ''}
- <div class="pop-note">${busy || tried || !list.length ? '每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。' : '这些是旧的检测结果，点「重新检测」真试一遍。'}启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。</div>`;
+    const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried ? `${okCount} ${_t(`个能用`)}` : `${list.length} ${_t(`个模型`)}`}</span>
+      <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? _t('检测中…') : all.length || h ? _t('重新检测') : _t('一键导入')}</button>
+      ${h ? `<button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`;
+    return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}${cliUpdHtml(id || null)}
+      <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
+      ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">${_t(`另有`)} ${hidden.length} ${_t(`个装了但用不了，没列出来：`)}${hidden.map(m => `${esc(m.name)}（${esc(m.fail || _t('没回复'))}）`).join('；')}</div>` : ''}
+ <div class="pop-note">${busy || tried || !list.length ? _t('每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。') : _t('这些是旧的检测结果，点「重新检测」真试一遍。')}${_t(`启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。`)}</div>`;
   }
   if (kind === 'roles') {
     if (S.editRole) return roleForm(S.editRole);
-    const order = r => r.models.length ? r.models.map(m => esc(shortSpec(m))).join(' → ') : '跟主 agent 一样';
-    return `<div class="pop-title">角色<span class="sub">${c ? c.roles.length : 0} 个</span><button class="primary" data-role-new>${icon('plus')}新建角色</button></div>
-      <div class="pop-note">每个角色按顺序用模型，第一个用不了就换下一个。</div>
+    const order = r => r.models.length ? r.models.map(m => esc(shortSpec(m))).join(' → ') : _t('跟主 agent 一样');
+    return `<div class="pop-title">${_t(`角色`)}<span class="sub">${c ? c.roles.length : 0} ${_t(`个`)}</span><button class="primary" data-role-new>${icon('plus')}${_t(`新建角色`)}</button></div>
+      <div class="pop-note">${_t(`每个角色按顺序用模型，第一个用不了就换下一个。`)}</div>
       <div class="pop-body">${(c?.roles ?? []).map(r => `<button class="pr rrow" data-role-edit="${esc(r.name)}"><div class="l1"><b>${esc(r.name)}</b>
-        ${r.builtin ? (r.file ? '<span class="tag">改过</span>' : '') : '<span class="tag">自建</span>'}<span class="st order">${order(r)}</span></div><div class="sub">${esc(r.duty)}</div></button>`).join('')}</div>`;
+        ${r.builtin ? (r.file ? _t('<span class="tag">改过</span>') : '') : _t('<span class="tag">自建</span>')}<span class="st order">${order(r)}</span></div><div class="sub">${esc(r.duty)}</div></button>`).join('')}</div>`;
   }
   if (kind === 'skills') return skillsHtml(c);
   return '';
@@ -623,11 +629,11 @@ function mergedSkills(c) {
 }
 function skillsHtml(c) {
   const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
-  const fix = missing ? `<div class="skfix"><span>有 ${missing} 个只装在 Claude Code 或 Codex 一边</span><button class="primary sm" data-skill-unify>补齐，两边都能用</button></div>` : '';
-  return `<div class="pop-title">技能<span class="sub">${list.length} 个，Claude Code 和 Codex 都能用；点一个看它怎么用</span></div><div class="pop-body">${fix}${
+  const fix = missing ? `<div class="skfix"><span>${_t(`有`)} ${missing} ${_t(`个只装在 Claude Code 或 Codex 一边`)}</span><button class="primary sm" data-skill-unify>${_t(`补齐，两边都能用`)}</button></div>` : '';
+  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length} ${_t(`个，Claude Code 和 Codex 都能用；点一个看它怎么用`)}</span></div><div class="pop-body">${fix}${
     list.map(k => {
       const on = S.skillOpen === k.name, t = S.skillText[k.name];
-      const one = !k.dirs.claude ? '只有 Codex 有' : !k.dirs.codex ? '只有 Claude Code 有' : '';
+      const one = !k.dirs.claude ? _t('只有 Codex 有') : !k.dirs.codex ? _t('只有 Claude Code 有') : '';
       return `<div class="pr sk${on ? ' on' : ''}" data-skill="${esc(k.name)}"><div class="l1"><b>${esc(k.name)}</b>${one ? `<span class="tag">${one}</span>` : ''}<span class="skarrow">${icon('right')}</span></div><div class="sub clamp">${esc(k.description)}</div></div>`;
     }).join('')}</div>`;
 }
@@ -636,7 +642,7 @@ async function toggleSkill(name) {
   S.skillOpen = name; renderPop();
   const k = mergedSkills(S.catalog).find(x => x.name === name);
   const dir = k.dirs.claude || k.dirs.codex, show = t => {
-    openSide(name, tilde(dir), t == null ? '<div class="sub">读取中…</div>' : md(t.replace(/^---[\s\S]*?\n---\n?/, '')));
+    openSide(name, tilde(dir), t == null ? _t('<div class="sub">读取中…</div>') : md(t.replace(/^---[\s\S]*?\n---\n?/, '')));
     $('#fileview').classList.add('skill');
   };
   show(S.skillText[name]);
@@ -683,7 +689,7 @@ function openPop(kind, anchor) {
 // 抽屉右上角多一个关闭按钮
 function fillPop() {
   const pop = $('#pop');
-  pop.innerHTML = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="关闭" data-tip-sub="Esc">${icon('x')}</button>` : '');
+  pop.innerHTML = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button>` : '');
 }
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
@@ -701,15 +707,15 @@ function kidItem(c) {
   const f = mateFacts(c), all = S.overview?.conversations ?? [];
   return `<button class="item child kid ${S.mate === c.id ? 'on' : ''}" data-mate="${c.id}">
     <div class="l1">${stIcon(shownStatus(c, all))}<span class="t">${esc(c.title)}</span>${probBadge(c.id)}</div>
-    <div class="l2"><span class="kst ${f.cls}">${f.state}</span><span>第 ${f.rounds} 轮</span>${(() => { const n = (S.overview?.conversations ?? []).filter(x => x.parent === c.id).length; return n ? `<span>带 ${n} 个帮手</span>` : ''; })()}${
-      f.busy ? `<span>共 <time data-tick="${f.from}">${dur(f.to - f.from)}</time></span>` : `<span>共 ${dur(f.to - f.from)}</span>`}<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span></div>
+    <div class="l2"><span class="kst ${f.cls}">${f.state}</span><span>${_t(`第`)} ${f.rounds} ${_t(`轮`)}</span>${(() => { const n = (S.overview?.conversations ?? []).filter(x => x.parent === c.id).length; return n ? `<span>${_t(`带`)} ${n} ${_t(`个帮手`)}</span>` : ''; })()}${
+      f.busy ? `<span>${_t(`共 <time data-tick="`)}${f.from}">${dur(f.to - f.from)}</time></span>` : `<span>${_t(`共`)} ${dur(f.to - f.from)}</span>`}<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span></div>
     <div class="l3">${esc(f.last || ' ')}</div>
   </button>`;
 }
 // 以前的任务标题可能就是一串路径：只留文件名
 function niceTitle(t) {
   const s = (t || '').trim();
-  return /^(~\/|\/|\.\/)\S+$/.test(s) ? '看 ' + (s.replace(/\/+$/, '').split('/').pop() || s) : s;
+  return /^(~\/|\/|\.\/)\S+$/.test(s) ? _t('看 ') + (s.replace(/\/+$/, '').split('/').pop() || s) : s;
 }
 function item(c, child) {
   if (child) return kidItem(c);
@@ -719,8 +725,8 @@ function item(c, child) {
   const showName = c.name && !c.parent && !(sub && c.name.toLowerCase().startsWith(sub.split('/').pop().toLowerCase()));
   const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
   return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
-    <div class="l1">${stIcon(c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? '<span class="fs">飞书</span>' : ''}</div>
-    <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>在 ${esc(hostOf(c.host)?.name ?? '远程')} 上</span>` : ''}${c.background_runs ? `<span>飞书后台 ${c.background_runs} 次</span>` : ''}${c.jobs?.length ? `<span class="jobs">后台 ${c.jobs.length} 条命令</span>` : ''}${c.status === 'busy' && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time>${when(c.last_at)}</time>`}</div>
+    <div class="l1">${stIcon(c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
+    <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${c.status === 'busy' && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time>${when(c.last_at)}</time>`}</div>
   </button>`;
 }
 
@@ -728,14 +734,14 @@ function renderItems() {
   const ov = S.overview; if (!ov) return;
   const p = projectOf(S.project);
   if (!p) {
-    $('#colhead').innerHTML = '<div class="tt"><h2>任务</h2></div>';
+    $('#colhead').innerHTML = _t('<div class="tt"><h2>任务</h2></div>');
     $('#chips').hidden = true;
-    setHtml($('#list'), '<div class="empty">先在左边建个项目</div>');
+    setHtml($('#list'), _t('<div class="empty">先在左边建个项目</div>'));
     return;
   }
   let convs = ov.conversations.filter(c => c.project === p.id);
-  $('#colhead').innerHTML = `<div class="tt"><h2>${esc(p.name)}</h2><small ${p.dirs?.length ? `data-tip="${esc(['项目目录 ' + p.path_display, ...p.dirs].join('　'))}"` : ''}>${p.host ? esc(hostOf(p.host)?.name ?? '远程') + '：' : ''}${esc(p.path_display)}${p.dirs?.length ? `　+${p.dirs.length} 个关联目录` : ''}</small></div>
-    <button class="icon-btn newbtn" data-new data-tip="新任务" data-tip-sub="⌘N">${icon('plus')}</button>`;
+  $('#colhead').innerHTML = `<div class="tt"><h2>${esc(p.name)}</h2><small ${p.dirs?.length ? `data-tip="${esc([_t('项目目录 ') + p.path_display, ...p.dirs].join('　'))}"` : ''}>${p.host ? esc(hostOf(p.host)?.name ?? _t('远程')) + '：' : ''}${esc(p.path_display)}${p.dirs?.length ? `　+${p.dirs.length} ${_t(`个关联目录`)}` : ''}</small></div>
+    <button class="icon-btn newbtn" data-new data-tip="${_t(`新任务`)}" data-tip-sub="⌘N">${icon('plus')}</button>`;
   const tags = [...new Set(convs.flatMap(c => c.tags))].sort();
   $('#chips').innerHTML = tags.map(t => `<button class="chip ${S.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
   $('#chips').hidden = !tags.length;
@@ -750,7 +756,7 @@ function renderItems() {
     const old = groups.filter(([, g]) => g.every(staleKid));
     const shown = showAll ? groups : groups.filter(([, g]) => !g.every(staleKid));
     return shown.map(([r, g]) => roleLine(r, g)).join('')
-      + (old.length ? `<button class="rmore" data-kold="${id}">${showAll ? '收起早做完的' : `还有 ${old.length} 个早做完的`}</button>` : '');
+      + (old.length ? `<button class="rmore" data-kold="${id}">${showAll ? _t('收起早做完的') : `${_t(`还有`)} ${old.length} ${_t(`个早做完的`)}`}</button>` : '');
   };
 
   // 任务不多（≤3 个）时不分组：每行前面的图标已经说了状态，分组标题只是多占地方
@@ -761,16 +767,16 @@ function renderItems() {
     return list.length ? `<div class="gtitle">${stIcon(st)}${label}<span>${list.length}</span></div>` + list.map(c => tgroup(c)).join('') : '';
   }).join('');
   const arch = top.filter(c => c.archived);
-  const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}已归档<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
+  const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}${_t(`已归档`)}<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
   // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
-  const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>新任务</span><kbd>⌘N</kbd></button>`;
-  setHtml($('#list'), (html + archHtml || `<div class="empty">还没有任务</div>`) + newRow);
+  const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>${_t(`新任务`)}</span><kbd>⌘N</kbd></button>`;
+  setHtml($('#list'), (html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>`) + newRow);
 }
 
 // ---------- 右栏 ----------
 function tabTitle(id) {
-  if (id === 'new') return '新任务';
-  return convOf(id)?.title ?? '任务';
+  if (id === 'new') return _t('新任务');
+  return convOf(id)?.title ?? _t('任务');
 }
 
 // 项目里最近动过的一个任务（不算归档的和子任务）
@@ -799,16 +805,16 @@ async function reviewPop(id, anchor) {
 }
 function reviewHtml() {
   const r = S.review, c = r && convOf(r.id); if (!c) return '';
-  return `<div class="pop-title">交叉评审</div><div class="pop-body review">
-    <div class="sub">换一个模型独立审「${esc(c.parent ? subTitle(c) : c.title)}」的产出（它用的是 ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}）。审的人会自己看文件和改动，按「必须改 / 建议改」列问题，审完交回给主 agent。</div>
-    <div class="rline"><span>用哪个模型审</span>${pill(r.spec, 'review')}</div>
-    <div class="foot"><button class="primary" data-review-go="${c.id}">开始评审</button></div></div>`;
+  return `<div class="pop-title">${_t(`交叉评审`)}</div><div class="pop-body review">
+    <div class="sub">${_t(`换一个模型独立审「`)}${esc(c.parent ? subTitle(c) : c.title)}${_t(`」的产出（它用的是`)} ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}${_t(`）。审的人会自己看文件和改动，按「必须改 / 建议改」列问题，审完交回给主 agent。`)}</div>
+    <div class="rline"><span>${_t(`用哪个模型审`)}</span>${pill(r.spec, 'review')}</div>
+    <div class="foot"><button class="primary" data-review-go="${c.id}${_t(`">开始评审`)}</button></div></div>`;
 }
 async function startReview(id) {
   try {
     const kid = await invoke('cross_review', {target: id, spec: S.review.spec});
     closePop(); closePick();
-    toast('交叉评审派出去了，审完会交回给主 agent');
+    toast(_t('交叉评审派出去了，审完会交回给主 agent'));
     lastOverview = ''; await refreshOverview(); ensureTerm?.(kid);
   } catch (e) { toast(String(e)); }
 }
@@ -818,7 +824,7 @@ function tabCtx() {
   const c = S.detail?.conversation;
   if (!c || S.sel !== c.id) return '';
   const p = projectOf(c.project);
-  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}">＋ 标签</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}" data-tip="换一个模型审它的产出">交叉评审</button>`}${handoffButton(c, p)}`;
+  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
 }
 function renderTabs() {
   // 正在标签栏里改标签：先不重画，免得打的字没了
@@ -832,10 +838,10 @@ function renderTabs() {
   if (!bar.querySelector(':scope > .tablist')) bar.innerHTML = '<div class="tablist"></div><div class="tabctx"></div><div class="tabtools"></div>';
   setHtml(bar.querySelector('.tablist'), `${mine.map(id => {
     const kid = S.sel !== id && convOf(S.sel)?.parent === id ? convOf(S.sel) : null;
-    return `<button class="${S.sel === id || kid ? 'on' : ''}" data-open="${id}" title="${esc(tabTitle(id))}"><span class="t">${esc(tabTitle(id))}</span>${kid ? `<span class="tkid">› ${esc(kid.role || '子任务')}</span>` : ''}${kid ? `<span class="x" data-tip="回到主任务">${icon('x')}</span>` : `<span class="x" data-close="${id}" data-tip="关闭">${icon('x')}</span>`}</button>`;
+    return `<button class="${S.sel === id || kid ? 'on' : ''}" data-open="${id}" title="${esc(tabTitle(id))}"><span class="t">${esc(tabTitle(id))}</span>${kid ? `<span class="tkid">› ${esc(kid.role || _t('子任务'))}</span>` : ''}${kid ? `<span class="x" data-tip="${_t(`回到主任务`)}">${icon('x')}</span>` : `<span class="x" data-close="${id}${_t(`" data-tip="关闭">`)}${icon('x')}</span>`}</button>`;
   }).join('')}`);
   setHtml(bar.querySelector('.tabctx'), tabCtx());
-  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}" data-drawer data-tip="终端" data-tip-sub="⌘J">${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? '退出专注' : '专注模式'}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
+  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}${_t(`" data-drawer data-tip="终端" data-tip-sub="⌘J">`)}${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? _t('退出专注') : _t('专注模式')}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
 }
 // 子任务的标题去掉前面的「角色：」
 const subTitle = c => c.role && c.title.startsWith(c.role + '：') ? c.title.slice(c.role.length + 1) : c.title;
@@ -846,7 +852,7 @@ function renderBody() {
   // 输入框只在不是任务页时藏起来；任务页刷新时一直在，不然对话区会先变高再变矮，WebView 会把中间那一下画出来（页面跳）
   live.hidden = true;
   const noTask = () => { resume.hidden = true; };
-  if (!S.overview) { noTask(); b.innerHTML = '<div class="welcome">加载中…</div>'; return; }
+  if (!S.overview) { noTask(); b.innerHTML = _t('<div class="welcome">加载中…</div>'); return; }
   if (!S.overview.projects.length) {
     noTask();
     if (b.dataset.key !== 'welcome') { b.dataset.key = 'welcome'; b.innerHTML = welcome(); mountProjectForm(); }
@@ -875,8 +881,8 @@ function renderBody() {
   const firstOpen = b.dataset.key !== key;
   if (firstOpen) stick = true;
   b.dataset.key = key;
-  const bg = d.background.length ? `<details class="bg"><summary>飞书后台处理　最近 ${d.background.length} 次（共 ${c.background_runs} 次）</summary>${
-    d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || '没有回复内容').replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
+  const bg = d.background.length ? `<details class="bg"><summary>${_t(`飞书后台处理　最近`)} ${d.background.length} ${_t(`次（共`)} ${c.background_runs} ${_t(`次）`)}</summary>${
+    d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || _t('没有回复内容')).replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
   if (firstOpen) b.innerHTML = `<div class="page"><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
   setHtml($('#head'), headHtml(d));
   const tc = $('#tabs .tabctx'); if (tc && !tc.querySelector('.taginput')) setHtml(tc, tabCtx());
@@ -890,8 +896,8 @@ function renderBody() {
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="接着跟它说…（回车发送，Shift+回车换行）"></textarea>
-        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}" data-tip="发送" data-tip-sub="回车">${icon('up')}</button></div></div></div>`;
+      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
+        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span><span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -910,8 +916,8 @@ function renderBody() {
   }
   resume.dataset.key = ''; resume.className = '';
   // 只剩远程机器上的任务走到这里
-  resume.innerHTML = c.terminal ? `<span>这个任务在 ${esc(hostOf(c.host)?.name ?? '远程机器')} 上跑，在下面的终端里跟它说（⌘J）。</span>`
-    : `<span>这个任务在 ${esc(hostOf(c.host)?.name ?? '远程机器')} 上，已经结束。</span>`;
+  resume.innerHTML = c.terminal ? `<span>${_t(`这个任务在`)} ${esc(hostOf(c.host)?.name ?? _t('远程机器'))} ${_t(`上跑，在下面的终端里跟它说（⌘J）。`)}</span>`
+    : `<span>${_t(`这个任务在`)} ${esc(hostOf(c.host)?.name ?? _t('远程机器'))} ${_t(`上，已经结束。`)}</span>`;
   follow();
 }
 
@@ -921,12 +927,12 @@ const tilde = p => { const h = S.overview?.projects.find(x => p?.startsWith(x.pa
 function handoffButton(c, p) {
   if (!S.hosts.length || p?.host || c.host) return '';
   const g = S.git[p?.path];
-  const why = !g ? '正在检查这个项目…'
-    : !g.handoff ? '没装 mini-handoff'
-    : !g.repo ? '这个项目不是 git 仓库，交接要靠 git 同步代码，交不了'
-    : !g.remote ? '这个仓库没配远端（origin），代码推不上去，交不了'
-    : (c.cli || 'claude') !== 'claude' ? '目前只有 Claude 的任务能交接（交接说明得由它来写）' : '';
-  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}交给${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : '其他机器'}</button>`;
+  const why = !g ? _t('正在检查这个项目…')
+    : !g.handoff ? _t('没装 mini-handoff')
+    : !g.repo ? _t('这个项目不是 git 仓库，交接要靠 git 同步代码，交不了')
+    : !g.remote ? _t('这个仓库没配远端（origin），代码推不上去，交不了')
+    : (c.cli || 'claude') !== 'claude' ? _t('目前只有 Claude 的任务能交接（交接说明得由它来写）') : '';
+  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}${_t(`交给`)}${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : _t('其他机器')}</button>`;
 }
 
 // 远程机器上这个仓库的交接状态条
@@ -934,11 +940,11 @@ function handoffBar(c, p) {
   const st = S.handoff[p?.path];
   if (!st || !st.show) return '';
   const h = hostOf(st.host);
-  return `<div class="hbar ${st.running ? 'run' : ''}"><div class="t"><b>${st.running ? `正在 ${esc(h?.name)} 上接着做` : `${esc(h?.name)} 停下了${st.status ? `（${esc({working: '还没做完', paused: '暂停了', done: '做完了', blocked: '卡住了'}[st.status] ?? st.status)}）` : ''}`}</b>
+  return `<div class="hbar ${st.running ? 'run' : ''}"><div class="t"><b>${st.running ? `${_t(`正在`)} ${esc(h?.name)} ${_t(`上接着做`)}` : `${esc(h?.name)} ${_t(`停下了`)}${st.status ? `（${esc({working: _t('还没做完'), paused: _t('暂停了'), done: _t('做完了'), blocked: _t('卡住了')}[st.status] ?? st.status)}）` : ''}`}</b>
       <span class="sub">${esc(st.last || '')}</span>${st.branch ? `<div class="sub">${esc(st.branch)}</div>` : ''}</div>
-    <div class="ops"><button class="primary sm" data-hand="take" data-host="${esc(st.host)}">收回本机</button>
-      ${st.running ? `<button class="ghost sm" data-hand="take-wait" data-host="${esc(st.host)}">跑完这轮再收</button><button class="ghost sm" data-hand="stop" data-host="${esc(st.host)}">暂停</button>` : ''}
-      <button class="link" data-hand="log" data-host="${esc(st.host)}">看日志</button></div></div>`;
+    <div class="ops"><button class="primary sm" data-hand="take" data-host="${esc(st.host)}${_t(`">收回本机`)}</button>
+      ${st.running ? `<button class="ghost sm" data-hand="take-wait" data-host="${esc(st.host)}${_t(`">跑完这轮再收`)}</button><button class="ghost sm" data-hand="stop" data-host="${esc(st.host)}${_t(`">暂停`)}</button>` : ''}
+      <button class="link" data-hand="log" data-host="${esc(st.host)}${_t(`">看日志`)}</button></div></div>`;
 }
 
 // 一个人的工作区头部：他是谁、在干嘛；手上这件、同时在做的、交回过的（点了换到那件的对话）、他找的帮手
@@ -946,21 +952,21 @@ function personHead(c, parent, d) {
   const all = S.overview?.conversations ?? [];
   // 帮手的工作区：上一级是他的负责人
   const boss = parent.parent ? parent : null, main = boss ? convOf(boss.parent) : parent;
-  const role = c.role || '子任务';
-  const g = boss ? all.filter(x => x.parent === boss.id) : kidsOf(main.id).filter(k => (k.role || '子任务') === role);
+  const role = c.role || _t('子任务');
+  const g = boss ? all.filter(x => x.parent === boss.id) : kidsOf(main.id).filter(k => (k.role || _t('子任务')) === role);
   const f = mateFacts(c), L = S.live[c.id];
-  const now = f.busy && L?.started ? `　本轮 <time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : '';
+  const now = f.busy && L?.started ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
   const others = g.filter(k => k.id !== c.id);
   const busyOthers = others.filter(k => k.status === 'busy' || k.report?.kind === 'ask');
   const doneOthers = others.filter(k => !busyOthers.includes(k));
   const chip = k => `<button class="jchip" data-open="${k.id}">${stIcon(shownStatus(k, all))}${esc(subTitle(k))}</button>`;
   const helpers = all.filter(x => x.parent === c.id);
   return `<div class="crumbs"><button class="crumb" data-open="${main.id}">${icon('left')}<span>${esc(main.title)}</span></button>${boss ? `<span class="crumbrole">›</span><button class="crumb" data-open="${boss.id}"><span>${esc(boss.role || '')}</span></button>` : ''}</div>
-    <div class="phead"><b class="prole">${esc(boss ? role + ' 的帮手' : role)}</b><span class="kst ${f.cls}">${f.state}</span><span class="pm">第 ${f.rounds} 轮　${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}${now}</span></div>
-    <div class="pjob"><span class="pl">手上这件</span><b>${esc(subTitle(c))}</b></div>
-    ${busyOthers.length ? `<div class="pjob"><span class="pl">同时在做</span><span class="jchips">${busyOthers.map(chip).join('')}</span></div>` : ''}
-    ${doneOthers.length ? `<details class="pjob pdone"><summary><span class="pl">交回过</span>${doneOthers.length} 件 ${icon('right')}</summary><span class="jchips">${doneOthers.map(chip).join('')}</span></details>` : ''}
-    ${helpers.length ? `<div class="pjob"><span class="pl">他的帮手</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
+    <div class="phead"><b class="prole">${esc(boss ? role + _t(' 的帮手') : role)}</b><span class="kst ${f.cls}">${f.state}</span><span class="pm">${_t(`第`)} ${f.rounds} ${_t(`轮`)}　${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}${now}</span></div>
+    <div class="pjob"><span class="pl">${_t(`手上这件`)}</span><b>${esc(subTitle(c))}</b></div>
+    ${busyOthers.length ? `<div class="pjob"><span class="pl">${_t(`同时在做`)}</span><span class="jchips">${busyOthers.map(chip).join('')}</span></div>` : ''}
+    ${doneOthers.length ? `<details class="pjob pdone"><summary><span class="pl">${_t(`交回过`)}</span>${doneOthers.length} ${_t(`件`)} ${icon('right')}</summary><span class="jchips">${doneOthers.map(chip).join('')}</span></details>` : ''}
+    ${helpers.length ? `<div class="pjob"><span class="pl">${_t(`他的帮手`)}</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
 }
 
 // ---------- 主任务的「协作」：每个角色现在怎样；展开是主 agent 和各个人的来往，按时间倒着排 ----------
@@ -971,7 +977,7 @@ function collabHtml(c) {
   const summary = groups.map(([r, g]) => {
     const cur = currentOf(g), f = mateFacts(cur);
     // 在返工：写上主 agent 最后让他改什么
-    const why = f.state === '在返工' ? (f.th.filter(x => x.who !== 'kid').at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 18) : '';
+    const why = f.state === _t('在返工') ? (f.th.filter(x => x.who !== 'kid').at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 18) : '';
     return `<button class="cchip" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(r)}</b><span class="kst ${f.cls}">${f.state}</span>${why ? `<em>${esc(why)}…</em>` : ''}</button>`;
   }).join('');
   const open = collabOpen();
@@ -979,11 +985,11 @@ function collabHtml(c) {
   if (open) {
     const ev = groups.flatMap(([r, g]) => g.flatMap(k => (S.threads[c.id]?.[k.id] ?? []).map(it => ({...it, role: r, kid: k}))))
       .sort((a, b) => b.at - a.at).slice(0, 12);
-    const arrow = it => it.who === 'kid' ? `<b>${esc(it.role)}</b> → 主 agent` : it.who === 'user' ? `你 → <b>${esc(it.role)}</b>` : `主 agent → <b>${esc(it.role)}</b>`;
-    const verb = it => it.who === 'kid' ? (KIND[it.kind] ?? '说') : it.kind === 'dispatch' ? '派活' : '让他改';
-    list = `<div class="clist">${ev.map(it => `<button class="cev" data-open="${it.kid.id}"><time>${hm(it.at)}</time><span class="ca">${arrow(it)}</span><span class="cv">${verb(it)}</span><span class="ct">${esc(briefless(it.text).replace(/\s+/g, ' ').slice(0, 90))}</span></button>`).join('') || '<div class="sub">还没有来往</div>'}</div>`;
+    const arrow = it => it.who === 'kid' ? `<b>${esc(it.role)}</b> ${_t(`→ 主 agent`)}` : it.who === 'user' ? `${_t(`你 →`)} <b>${esc(it.role)}</b>` : `${_t(`主 agent →`)} <b>${esc(it.role)}</b>`;
+    const verb = it => it.who === 'kid' ? (KIND[it.kind] ?? _t('说')) : it.kind === 'dispatch' ? _t('派活') : _t('让他改');
+    list = `<div class="clist">${ev.map(it => `<button class="cev" data-open="${it.kid.id}"><time>${hm(it.at)}</time><span class="ca">${arrow(it)}</span><span class="cv">${verb(it)}</span><span class="ct">${esc(briefless(it.text).replace(/\s+/g, ' ').slice(0, 90))}</span></button>`).join('') || _t('<div class="sub">还没有来往</div>')}</div>`;
   }
-  return `<div class="collab${open ? ' open' : ''}"><div class="crow"><button class="ctoggle" data-collab>${icon('right')}协作</button><span class="cchips">${summary}</span></div>${list}</div>`;
+  return `<div class="collab${open ? ' open' : ''}"><div class="crow"><button class="ctoggle" data-collab>${icon('right')}${_t(`协作`)}</button><span class="cchips">${summary}</span></div>${list}</div>`;
 }
 // 派活时 ADE 在前面加的「你在这个任务里的角色是…」去掉，只看真正派的活
 const briefless = t => t.startsWith('你在这个任务里的角色是') && t.includes('\n\n') ? t.slice(t.indexOf('\n\n') + 2) : t;
@@ -991,7 +997,7 @@ const hm = at => { const d = new Date(at), t = `${String(d.getHours()).padStart(
 
 function headHtml(d) {
   const c = d.conversation, p = projectOf(c.project);
-  const meta = [p?.name, c.host && `在 ${hostOf(c.host)?.name ?? '远程机器'} 上`, c.name, c.cli !== 'claude' ? modelName(c.cli) : d.model?.replace(/^claude-/, ''), c.feishu && `飞书分身：${c.feishu}`].filter(Boolean).map(esc).join('　');
+  const meta = [p?.name, c.host && `${_t(`在`)} ${hostOf(c.host)?.name ?? _t('远程机器')} ${_t(`上`)}`, c.name, c.cli !== 'claude' ? modelName(c.cli) : d.model?.replace(/^claude-/, ''), c.feishu && `${_t(`飞书分身：`)}${c.feishu}`].filter(Boolean).map(esc).join('　');
   // 以前存的标题截过（带「…」）：用第一句话写全
   const first = d.messages.find(m => m.role === 'user')?.text.split('\n')[0];
   const title = c.title.endsWith('…') && first?.startsWith(c.title.slice(0, -1)) ? first : c.title;
@@ -1026,7 +1032,7 @@ const normCatalog = c => ({...c, roles: (c?.roles ?? []).map(r => ({...r, models
 const specLabel = s => [modelName(s.cli), s.model && variantName(s), s.effort, s.host && (hostOf(s.host)?.name ?? s.host)].filter(Boolean).join(' · ');
 
 // ---------- 选模型：一个胶囊「Opus 5.5 高」，点开是一张小卡片：大字档位 + 滑块，点型号名换模型 ----------
-const EFFORT_CN = {none: '不思考', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: '全力'};
+const EFFORT_CN = {none: _t('不思考'), low: _t('低'), medium: _t('中'), high: _t('高'), xhigh: _t('很高'), max: _t('最高'), ultra: _t('全力')};
 const effortCN = e => EFFORT_CN[e] ?? e;
 
 // 这个用法现在的型号、能选的档位、生效的档位（没选就是 CLI 自己的默认）
@@ -1052,40 +1058,40 @@ function pill(s, key) {
 }
 // ---------- 权限模式（只有 Claude Code 和 Codex 有）、子任务一律用的模型 ----------
 const PERMS = [
-  ['auto', '自动', '安全的直接做，有风险的才问你'],
-  ['manual', '先问我', '改文件、跑命令前都先问'],
-  ['acceptEdits', '自动改文件', '改文件不问，跑命令还是先问', ['claude', 'agy']],
-  ['plan', '只出方案', '只看不改，先给方案'],
-  ['bypassPermissions', '全放开', '什么都不问，直接做（小心）'],
+  ['auto', _t('自动'), _t('安全的直接做，有风险的才问你')],
+  ['manual', _t('先问我'), _t('改文件、跑命令前都先问')],
+  ['acceptEdits', _t('自动改文件'), _t('改文件不问，跑命令还是先问'), ['claude', 'agy']],
+  ['plan', _t('只出方案'), _t('只看不改，先给方案')],
+  ['bypassPermissions', _t('全放开'), _t('什么都不问，直接做（小心）')],
 ];
 function permPill(id, cli) {
   if (!['claude', 'codex', 'agy'].includes(cli)) return '';
   const p = PERMS.find(x => x[0] === (S.perm[id] ?? (cli === 'agy' ? 'bypassPermissions' : 'auto')));
-  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}" data-tip="权限模式">${icon('shield')}${p[1]}</button>`;
+  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}${_t(`" data-tip="权限模式">`)}${icon('shield')}${p[1]}</button>`;
 }
 function permMenu(btn) {
   document.querySelector('.menu')?.remove();
   const id = btn.dataset.perm, cur = S.perm[id] ?? (btn.dataset.cli === 'agy' ? 'bypassPermissions' : 'auto');
   const m = Object.assign(document.createElement('div'), {className: 'menu permmenu'});
   m.innerHTML = PERMS.filter(x => !x[3] || x[3].includes(btn.dataset.cli)).map(x => `<button data-perm-set="${x[0]}" data-perm-id="${id}" class="${x[0] === cur ? 'on' : ''}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')
-    + (id === 'new' ? '' : '<div class="mnote">正在跑的任务：下次接着跑时生效；现在就要换，在终端里按 Shift+Tab</div>');
+    + (id === 'new' ? '' : _t('<div class="mnote">正在跑的任务：下次接着跑时生效；现在就要换，在终端里按 Shift+Tab</div>'));
   const r = btn.getBoundingClientRect();
   m.style.left = r.left + 'px'; m.style.bottom = (innerHeight - r.top + 6) + 'px';
   document.body.append(m);
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">${icon('check')}交叉评审：关</button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('check')}${_t(`交叉评审：关`)}</button>`;
   const s = S.revSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">${icon('check')}交叉评审：另一个模型</button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('check')}${_t(`交叉评审：另一个模型`)}</button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}" data-tip="交叉评审一律用这个">${icon('check')}交叉评审：${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-rev-reset="${id}" data-tip="改回默认：用和被审的不一样的模型">${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('check')}${_t(`交叉评审：`)}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
 }
 function kidPill(id) {
   const s = S.kidSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}" data-tip="派出去的人用什么模型">${icon('users')}子任务：跟主 agent</button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('users')}${_t(`子任务：跟主 agent`)}</button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}" data-tip="派出去的人一律用这个">${icon('users')}子任务：${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-kid-reset="${id}" data-tip="改回跟主 agent">${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('users')}${_t(`子任务：`)}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
 }
 async function loadTaskOpts(c) {
   loadSlash(c.cli, c.cwd);
@@ -1127,7 +1133,7 @@ function renderPick() {
   const el = $('#pick'), s = pk && specTarget(pk.key);
   if (!s) return closePick();
   el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
-    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}">不交叉评审</button><span>方案、代码交回后不再自动审</span></div>` : '');
+    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '');
   el.hidden = false;
   // 贴着胶囊放：下面放得下放下面，放不下放上面
   const a = (pk.anchor.isConnected ? pk.anchor : $(`[data-pick="${pk.key}"]`) ?? pk.anchor).getBoundingClientRect();
@@ -1140,14 +1146,14 @@ function pickEffort(s) {
   const i = efforts.indexOf(eff), n = efforts.length;
   const frac = n > 1 && i >= 0 ? i / (n - 1) : 0;
   return `<div class="pk-head"><span></span>
-      <div class="pk-title"><b>${eff ? esc(effortCN(eff)) : '默认'}</b><button class="pk-model" data-pk-view="models">${esc(name)}${icon('right')}</button></div>
-      <button class="icon-btn" data-pk-reset data-tip="恢复默认">${icon('reset')}</button></div>
+      <div class="pk-title"><b>${eff ? esc(effortCN(eff)) : _t('默认')}</b><button class="pk-model" data-pk-view="models">${esc(name)}${icon('right')}</button></div>
+      <button class="icon-btn" data-pk-reset data-tip="${_t(`恢复默认`)}">${icon('reset')}</button></div>
     ${n > 1 ? `<div class="pk-slider ${i < 0 ? 'unset' : ''}" data-pk-slider style="--p:${frac}">
         <i class="fill"></i>${efforts.map((e, j) => `<span class="dot ${j <= i ? 'on' : ''}" style="--x:${j / (n - 1)}"></span>`).join('')}<i class="knob"></i></div>`
-      : `<div class="pk-none">这个模型不分档位</div>`}`;
+      : `<div class="pk-none">${_t(`这个模型不分档位`)}</div>`}`;
 }
 function pickModels(s) {
-  const machines = [['', '本机'], ...S.hosts.map(h => [h.id, h.name])];
+  const machines = [['', _t('本机')], ...S.hosts.map(h => [h.id, h.name])];
   const inTask = pk.key.startsWith('task:');
   // 本机的主任务也能选别家：选了就走交接（开新任务接着做），不是当场换
   const tc = inTask ? convOf(pk.key.slice(5)) : null, canSwitch = tc && !tc.parent && !tc.host;
@@ -1155,19 +1161,19 @@ function pickModels(s) {
   const cur = specInfo(s);
   const rows = clis.map(cli => {
     const vs = modelOf(cli, s.host)?.variants?.filter(v => v.id) ?? [];
-    const list = vs.length ? vs : [{id: '', name: '默认'}];
+    const list = vs.length ? vs : [{id: '', name: _t('默认')}];
     // 自己填过、不在列表里的型号也列出来
     const custom = s.cli === cli && s.model && !findVariant(vs, s.model) ? [{id: s.model, name: prettyModel(s.model)}] : [];
     return `<div class="pk-group">${esc(modelName(cli))}</div>` + [...list, ...custom].map(v => {
       const on = s.cli === cli && ((s.model ?? '') === v.id || findVariant(vs, s.model)?.id === v.id || (!s.model && v.name === cur.name));
       return `<button class="pk-row ${on ? 'on' : ''}" data-pk-model="${esc(cli)}|${esc(v.id)}">${esc(v.name || v.id)}${on ? icon('check') : ''}</button>`;
     }).join('') + (pk.custom === cli
-      ? `<div class="pk-custom"><input id="pkcustom" data-cli="${esc(cli)}" placeholder="填完整型号，比如 claude-fable-5-2" autocomplete="off" spellcheck="false"></div>`
-      : `<button class="pk-row more" data-pk-custom="${esc(cli)}">其它型号…</button>`);
+      ? `<div class="pk-custom"><input id="pkcustom" data-cli="${esc(cli)}${_t(`" placeholder="填完整型号，比如 claude-fable-5-2" autocomplete="off" spellcheck="false">`)}</div>`
+      : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其它型号…`)}</button>`);
   }).join('');
-  return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">选模型</b><span></span></div>
+  return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">${_t(`选模型`)}</b><span></span></div>
     ${inTask ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
-    <div class="pk-list">${rows || '<div class="pk-none">这台机器上没有能用的模型</div>'}</div>`;
+    <div class="pk-list">${rows || _t('<div class="pk-none">这台机器上没有能用的模型</div>')}</div>`;
 }
 // 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
 function pickChanged() {
@@ -1212,7 +1218,7 @@ document.addEventListener('keydown', e => {
   if (e.target.id !== 'pkcustom' || e.key !== 'Enter' || composing(e)) return;
   e.preventDefault();
   const v = e.target.value.trim(), s = specTarget(pk.key);
-  if (!/^[A-Za-z0-9._:\/\[\]-]{1,80}$/.test(v)) return toast('型号只能是一个词，比如 claude-fable-5-2');
+  if (!/^[A-Za-z0-9._:\/\[\]-]{1,80}$/.test(v)) return toast(_t('型号只能是一个词，比如 claude-fable-5-2'));
   s.cli = e.target.dataset.cli; s.model = v; pk.custom = null; pk.view = 'effort';
   if (s.effort && !specInfo(s).efforts.includes(s.effort)) s.effort = null;
   pickChanged();
@@ -1246,12 +1252,12 @@ document.addEventListener('click', e => {
       // 换厂商：各家的对话接不上，只能交接，先问一句
       const to = {cli, model: id || null, effort: null, host: null};
       closePick();
-      return modal(`<h3>换成 ${esc(modelName(cli))} 接着做？</h3>
-        <p>各家的对话记录接不上，所以是<b>交接</b>：</p>
-        <ul class="swlist"><li>ADE 把最初的要求、最近的对话、派出去的人、代码现状写成交接说明</li>
-        <li>用 ${esc(modelName(cli))} 开一个新任务读交接、接着做（之前的细节它只知道交接里写的）</li>
-        <li>派出去的人转到新任务下；这个任务停下、归档，对话都还在，随时能回来看</li></ul>
-        <div class="actions"><button class="ghost" data-close-modal>先不换</button><button class="primary" data-switch-go="${tc.id}" data-switch-spec="${esc(JSON.stringify(to))}">换</button></div>`);
+      return modal(`<h3>${_t(`换成`)} ${esc(modelName(cli))} ${_t(`接着做？`)}</h3>
+        <p>${_t(`各家的对话记录接不上，所以是`)}<b>${_t(`交接`)}</b>：</p>
+        <ul class="swlist"><li>${_t(`ADE 把最初的要求、最近的对话、派出去的人、代码现状写成交接说明`)}</li>
+        <li>${_t(`用`)} ${esc(modelName(cli))} ${_t(`开一个新任务读交接、接着做（之前的细节它只知道交接里写的）`)}</li>
+        <li>${_t(`派出去的人转到新任务下；这个任务停下、归档，对话都还在，随时能回来看`)}</li></ul>
+        <div class="actions"><button class="ghost" data-close-modal>${_t(`先不换`)}</button><button class="primary" data-switch-go="${tc.id}" data-switch-spec="${esc(JSON.stringify(to))}${_t(`">换`)}</button></div>`);
     }
     s.cli = cli; s.model = id || null;
     const ok = specInfo(s).efforts;
@@ -1268,7 +1274,7 @@ const level = p => p >= 85 ? 'hot' : p >= 60 ? 'warm' : '';
 const brand = cli => BRANDS[cli] ? BRANDS[cli].replace('<svg ', '<svg class="vlogo" ') : icon('cpu');
 function hudButton() {
   const list = (S.usage ?? []).filter(u => u.windows.length);
-  if (!list.length) return `<button class="tool hud" data-pop="usage" data-tip="各账号用量">${icon('gauge')}</button>`;
+  if (!list.length) return `<button class="tool hud" data-pop="usage" data-tip="${_t(`各账号用量`)}">${icon('gauge')}</button>`;
   return `<button class="tool hud" data-pop="usage">${list.map(u => {
     const top = u.windows.reduce((a, w) => w.used > a.used ? w : a);
     const tip = `${modelName(u.cli)}：${u.windows.map(w => `${w.label} ${Math.round(w.used)}%`).join('，')}`;
@@ -1278,11 +1284,11 @@ function hudButton() {
 function resetText(t) {
   if (!t) return '';
   const mins = Math.round((t - Date.now()) / 60000);
-  if (mins <= 0) return '已重置';
-  if (mins < 60) return `${mins} 分钟后重置`;
-  if (mins < 24 * 60) return `${Math.round(mins / 60)} 小时后重置`;
+  if (mins <= 0) return _t('已重置');
+  if (mins < 60) return `${mins} ${_t(`分钟后重置`)}`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)} ${_t(`小时后重置`)}`;
   const d = new Date(t);
-  return `周${'日一二三四五六'[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 重置`;
+  return `${_t(`周`)}${_t('日一二三四五六')[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${_t(`重置`)}`;
 }
 // token 数：1.2M、345K
 const tok = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
@@ -1290,50 +1296,50 @@ const tokSum = t => t.input + t.output + t.cache_read + t.cache_write;
 // 用量弹窗顶上：在 ADE 里开的任务今天、全部用了多少 token，点进统计面板
 function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
-  return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>YOLO ADE 里用掉的 token</b><span class="sub">今天 ${tok(tokSum(a.total.today))}　近 7 天 ${tok(tokSum(a.total.week))}　全部 ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
+  return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 7 天`)} ${tok(tokSum(a.total.week))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
 // 用量统计面板：顶上切 今天 / 近 7 天 / 全部，下面所有数字跟着变
-const RANGES = [['today', '今天'], ['week', '近 7 天'], ['all', '全部']];
+const RANGES = [['today', _t('今天')], ['week', _t('近 7 天')], ['all', _t('全部')]];
 function statsRange() { try { return localStorage.getItem('statsRange') || 'today'; } catch { return 'today'; } }
-const PARTS = [['input', '输入'], ['output', '输出'], ['cache_write', '写缓存'], ['cache_read', '读缓存']];
+const PARTS = [['input', _t('输入')], ['output', _t('输出')], ['cache_write', _t('写缓存')], ['cache_read', _t('读缓存')]];
 function statsHtml() {
   const a = S.stats, r = statsRange();
   const seg = `<div class="seg">${RANGES.map(([k, l]) => `<button class="${r === k ? 'on' : ''}" data-stats-range="${k}">${l}</button>`).join('')}</div>`;
-  if (!a) return `<div class="pop-title">用量统计${seg}</div><div class="pop-body"><div class="empty">在算…</div></div>`;
+  if (!a) return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body"><div class="empty">${_t(`在算…`)}</div></div>`;
   const T = a.total[r], all = tokSum(T) || 1, pct = v => Math.round(v / all * 100);
   const fresh = T.input + T.output + T.cache_write;
   const kpis = `<div class="kpis4">
-    <div class="kpi main"><span class="kl">合计</span><b>${tok(tokSum(T))}</b><span class="ks">${a.top.filter(t => tokSum(t[r])).length} 个任务用过</span></div>
-    <div class="kpi"><span class="kl">新算的</span><b>${tok(fresh)}</b><span class="ks">输入 ${tok(T.input)} · 输出 ${tok(T.output)} · 写缓存 ${tok(T.cache_write)}</span></div>
-    <div class="kpi"><span class="kl">读缓存</span><b>${tok(T.cache_read)}</b><span class="ks">占 ${pct(T.cache_read)}%，便宜得多</span></div>
-    <div class="kpi"><span class="kl">输出</span><b>${tok(T.output)}</b><span class="ks">模型写出来的</span></div></div>`;
+    <div class="kpi main"><span class="kl">${_t(`合计`)}</span><b>${tok(tokSum(T))}</b><span class="ks">${a.top.filter(t => tokSum(t[r])).length} ${_t(`个任务用过`)}</span></div>
+    <div class="kpi"><span class="kl">${_t(`新算的`)}</span><b>${tok(fresh)}</b><span class="ks">${_t(`输入`)} ${tok(T.input)} ${_t(`· 输出`)} ${tok(T.output)} ${_t(`· 写缓存`)} ${tok(T.cache_write)}</span></div>
+    <div class="kpi"><span class="kl">${_t(`读缓存`)}</span><b>${tok(T.cache_read)}</b><span class="ks">${_t(`占`)} ${pct(T.cache_read)}${_t(`%，便宜得多`)}</span></div>
+    <div class="kpi"><span class="kl">${_t(`输出`)}</span><b>${tok(T.output)}</b><span class="ks">${_t(`模型写出来的`)}</span></div></div>`;
   const mix = `<div class="mix">${PARTS.map(([k]) => `<i class="p-${k}" style="width:${pct(T[k])}%"></i>`).join('')}</div>
     <div class="mixl">${PARTS.map(([k, l]) => `<span><i class="p-${k}"></i>${l} ${tok(T[k])}<em>${pct(T[k])}%</em></span>`).join('')}</div>`;
   // 趋势：今天按小时，近 7 天 / 全部按天
   const series = r === 'today' ? a.hours : a.days.slice(r === 'week' ? -7 : 0);
   const max = Math.max(1, ...series.map(([, t]) => tokSum(t)));
-  const label = at => { const d = new Date(at); return r === 'today' ? `${d.getHours()} 点` : `${d.getMonth() + 1}-${d.getDate()}`; };
+  const label = at => { const d = new Date(at); return r === 'today' ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()}`; };
   const every = r === 'today' ? 3 : r === 'week' ? 1 : 5;
   const bars = series.map(([at, t], i) => {
     const h = v => (v / max * 100).toFixed(1), f = t.input + t.output + t.cache_write;
-    return `<div class="bar" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}（新算的 ${tok(f)}，读缓存 ${tok(t.cache_read)}）`)}"><div class="stack"><i class="c" style="height:${h(t.cache_read)}%"></i><i class="f" style="height:${h(f)}%"></i></div><span>${i % every === 0 || i === series.length - 1 ? label(at) : ''}</span></div>`;
+    return `<div class="bar" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}${_t(`（新算的`)} ${tok(f)}${_t(`，读缓存`)} ${tok(t.cache_read)}）`)}"><div class="stack"><i class="c" style="height:${h(t.cache_read)}%"></i><i class="f" style="height:${h(f)}%"></i></div><span>${i % every === 0 || i === series.length - 1 ? label(at) : ''}</span></div>`;
   }).join('');
-  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? '今天每小时' : r === 'week' ? '最近 7 天' : '最近 30 天'}<span class="legend"><i class="f"></i>新算的<i class="c"></i>读缓存</span><span class="cmax">最高 ${tok(max)}</span></div><div class="chart">${bars}</div></div>`;
+  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天') : _t('最近 30 天')}<span class="legend"><i class="f"></i>${_t(`新算的`)}<i class="c"></i>${_t(`读缓存`)}</span><span class="cmax">${_t(`最高`)} ${tok(max)}</span></div><div class="chart">${bars}</div></div>`;
   // 按工具、按项目：份额条
   const share = (title, rows, name) => {
     const list = rows.map(([k, v]) => [k, tokSum(v[r])]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]);
-    return `<div class="card"><div class="ctitle">${title}</div>${list.length ? list.map(([k, n]) => `<div class="share"><span class="sn">${name(k)}</span><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span><b>${tok(n)}</b><em>${pct(n)}%</em></div>`).join('') : '<div class="empty sm">没有</div>'}</div>`;
+    return `<div class="card"><div class="ctitle">${title}</div>${list.length ? list.map(([k, n]) => `<div class="share"><span class="sn">${name(k)}</span><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span><b>${tok(n)}</b><em>${pct(n)}%</em></div>`).join('') : _t('<div class="empty sm">没有</div>')}</div>`;
   };
   // 按项目在下面的「按项目、任务」里，这里只放按工具
   // 这段时间没用、但近 7 天用过的工具也写出来，免得以为没统计
   const idleTools = r === 'week' || r === 'all' ? [] : a.tools.filter(([, v]) => !tokSum(v[r]) && tokSum(v.week)).map(([k]) => modelName(k));
-  const grid = share('按工具', a.tools, k => `${brand(k)}${esc(modelName(k))}`).replace(/<\/div>$/, idleTools.length ? `<div class="sub snote">今天没用：${esc(idleTools.join('、'))}（看近 7 天有）</div></div>` : '</div>');
+  const grid = share(_t('按工具'), a.tools, k => `${brand(k)}${esc(modelName(k))}`).replace(/<\/div>$/, idleTools.length ? `<div class="sub snote">${_t(`今天没用：`)}${esc(idleTools.join('、'))}${_t(`（看近 7 天有）`)}</div></div>` : '</div>');
   // 按模型：哪个模型花了多少（Claude 每条回复记着模型，Codex 每一轮记着）
   const mrows = (a.models ?? []).map(([k, v]) => [k, v[r]]).filter(([, u]) => tokSum(u)).sort((x, y) => tokSum(y[1]) - tokSum(x[1]));
-  const byModel = `<div class="card"><div class="ctitle">按模型</div>
-    <div class="trow thead"><span>模型</span><span>输入</span><span>输出</span><span>读缓存</span><span>合计</span></div>
+  const byModel = `<div class="card"><div class="ctitle">${_t(`按模型`)}</div>
+    <div class="trow thead"><span>${_t(`模型`)}</span><span>${_t(`输入`)}</span><span>${_t(`输出`)}</span><span>${_t(`读缓存`)}</span><span>${_t(`合计`)}</span></div>
     ${mrows.map(([k, u]) => { const n = tokSum(u); return `<div class="trow"><span class="tn"><span class="t mname">${brand(/^claude|^<|opus|sonnet|haiku|fable/i.test(k) ? 'claude' : /^gpt|^o\d|codex/i.test(k) ? 'codex' : '')}${esc(/^gpt/i.test(k) ? k.replace(/^gpt/i, 'GPT').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase()) : prettyModel(k))}</span><span class="sub">${esc(k)}</span></span>
-      <span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(n)}</b><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span></span></div>`; }).join('') || '<div class="empty sm">这段时间没有</div>'}</div>`;
+      <span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(n)}</b><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span></span></div>`; }).join('') || _t('<div class="empty sm">这段时间没有</div>')}</div>`;
   // 按项目 → 任务：项目一行（合计），展开是它的任务；主任务的合计含它派出去的人，人缩进列在下面
   const used = a.top.filter(t => tokSum(t[r]));
   const add = (x, y) => ({input: x.input + y.input, output: x.output + y.output, cache_read: x.cache_read + y.cache_read, cache_write: (x.cache_write ?? 0) + (y.cache_write ?? 0)});
@@ -1351,24 +1357,24 @@ function statsHtml() {
   const gl = [...groups.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u));
   const cells = (u, bar) => `<span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(tokSum(u))}</b>${bar ? `<span class="sbar"><i style="width:${(tokSum(u) / all * 100).toFixed(1)}%"></i></span>` : ''}</span>`;
   const taskRow = (t, u, cls, extra = '') => `<button class="trow ${cls}" data-open="${t.id}"><span class="tn"><span class="t">${esc(t.title)}</span><span class="sub">${brand(t.cli)}${esc(modelName(t.cli))}${extra}</span></span>${cells(u)}</button>`;
-  const table = `<div class="card"><div class="ctitle">按项目、任务<span class="cmax">主任务的数含它派出去的人；点任务打开</span></div>
-    <div class="trow thead"><span>项目 / 任务</span><span>输入</span><span>输出</span><span>读缓存</span><span>合计</span></div>
-    ${gl.map((g, i) => `<details class="pgrp" data-key="p:${esc(g.name || '')}"${(S.statsOpen.get('p:' + (g.name || '')) ?? i < 3) ? ' open' : ''}><summary class="trow prow"><span class="tn"><span class="t">${icon('right')}${esc(g.name || '（没有项目）')}</span><span class="sub">${g.mains.size} 个任务${(() => { const n = [...g.mains.values()].reduce((a, m) => a + m.kids.length, 0); return n ? `，派出去 ${n} 人` : ''; })()}</span></span>${cells(g.u, true)}</summary>${
+  const table = `<div class="card"><div class="ctitle">${_t(`按项目、任务`)}<span class="cmax">${_t(`主任务的数含它派出去的人；点任务打开`)}</span></div>
+    <div class="trow thead"><span>${_t(`项目 / 任务`)}</span><span>${_t(`输入`)}</span><span>${_t(`输出`)}</span><span>${_t(`读缓存`)}</span><span>${_t(`合计`)}</span></div>
+    ${gl.map((g, i) => `<details class="pgrp" data-key="p:${esc(g.name || '')}"${(S.statsOpen.get('p:' + (g.name || '')) ?? i < 3) ? ' open' : ''}><summary class="trow prow"><span class="tn"><span class="t">${icon('right')}${esc(g.name || _t('（没有项目）'))}</span><span class="sub">${g.mains.size} ${_t(`个任务`)}${(() => { const n = [...g.mains.values()].reduce((a, m) => a + m.kids.length, 0); return n ? `${_t(`，派出去`)} ${n} ${_t(`人`)}` : ''; })()}</span></span>${cells(g.u, true)}</summary>${
       [...g.mains.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u)).map(m => {
         const kids = m.kids.sort((x, y) => tokSum(y[r]) - tokSum(x[r])).map(k => taskRow(k, k[r], 'krow')).join('');
         if (!m.main) return kids;
         if (!m.kids.length) return taskRow(m.main, m.main[r], 'mainrow');
         // 主任务带着它派出去的人：默认收起，点箭头或空白处展开；点任务名打开任务
-        return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　派出去 ${m.kids.length} 人，自己 ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
-      }).join('')}</details>`).join('') || '<div class="empty sm">这段时间没有任务用过</div>'}</div>`;
-  const note = `<div class="sub snote">只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。${a.missing ? `另有 ${a.missing} 个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。` : ''}</div>`;
-  return `<div class="pop-title">用量统计${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
+        return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　${_t(`派出去`)} ${m.kids.length} ${_t(`人，自己`)} ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
+      }).join('')}</details>`).join('') || _t('<div class="empty sm">这段时间没有任务用过</div>')}</div>`;
+  const note = `<div class="sub snote">${_t(`只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。`)}${a.missing ? `${_t(`另有`)} ${a.missing} ${_t(`个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。`)}` : ''}</div>`;
+  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
 }
 function usagePop() {
   const list = S.usage ?? [];
-  return `<div class="pop-title">用量</div><div class="pop-body">${adeTokensHtml()}${list.map(u => `<div class="urow"><div class="uh">${brand(u.cli)}<b>${esc(modelName(u.cli))}</b>${u.plan ? `<span class="tag">${esc(u.plan)}</span>` : ''}${u.at ? `<span class="sub">${esc(when(u.at))}的数据</span>` : ''}</div>
+  return `<div class="pop-title">${_t(`用量`)}</div><div class="pop-body">${adeTokensHtml()}${list.map(u => `<div class="urow"><div class="uh">${brand(u.cli)}<b>${esc(modelName(u.cli))}</b>${u.plan ? `<span class="tag">${esc(u.plan)}</span>` : ''}${u.at ? `<span class="sub">${esc(when(u.at))}${_t(`的数据`)}</span>` : ''}</div>
       ${u.windows.map(w => `<div class="ubar ${level(w.used)}"><span class="l">${esc(w.label)}</span><span class="bar"><i style="width:${Math.min(100, w.used)}%"></i></span><span class="p">${Math.round(w.used)}%</span><span class="r">${esc(resetText(w.resets_at))}</span></div>`).join('')}
-      ${u.cli === 'codex' ? resetsHtml() : ''}${u.note ? `<div class="sub">${esc(u.note)}</div>` : ''}</div>`).join('') || '<div class="empty">还没有模型</div>'}</div>`;
+      ${u.cli === 'codex' ? resetsHtml() : ''}${u.note ? `<div class="sub">${esc(u.note)}</div>` : ''}</div>`).join('') || _t('<div class="empty">还没有模型</div>')}</div>`;
 }
 // 用量表里各组展开 / 收起：记住，定时重画时不变
 S.statsOpen = new Map();
@@ -1383,10 +1389,10 @@ document.addEventListener('click', e => {
 function resetsHtml() {
   const r = S.codexResets;
   if (r === undefined) return '';
-  if (r?.error) return `<div class="sub">免费重置：读不到（${esc(r.error)}）</div>`;
+  if (r?.error) return `<div class="sub">${_t(`免费重置：读不到（`)}${esc(r.error)}）</div>`;
   const list = (r?.credits ?? []).filter(c => c.status === 'available');
-  if (!list.length) return `<div class="sub">免费重置：没有</div>`;
-  return list.map(c => `<div class="ureset">${icon('reset')}<span>免费重置 · ${esc(c.title || 'Full reset')}${c.expiresAt ? `<em>${esc(new Date(c.expiresAt * 1000).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'}))} 前有效</em>` : ''}</span><button class="primary sm" data-codex-reset="${esc(c.id)}">重置</button></div>`).join('');
+  if (!list.length) return `<div class="sub">${_t(`免费重置：没有`)}</div>`;
+  return list.map(c => `<div class="ureset">${icon('reset')}<span>${_t(`免费重置 ·`)} ${esc(c.title || 'Full reset')}${c.expiresAt ? `<em>${esc(new Date(c.expiresAt * 1000).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'}))} ${_t(`前有效`)}</em>` : ''}</span><button class="primary sm" data-codex-reset="${esc(c.id)}${_t(`">重置`)}</button></div>`).join('');
 }
 async function loadCodexResets(force) {
   if (!(S.usage ?? []).some(u => u.cli === 'codex')) return;
@@ -1396,16 +1402,16 @@ async function loadCodexResets(force) {
 function askCodexReset(id) {
   const w = (S.usage ?? []).find(u => u.cli === 'codex')?.windows?.[0];
   closePop();
-  modal(`<h3>用掉这次免费重置？</h3><div class="meta" style="margin-top:8px">Codex 的周额度会清零重来${w ? `（现在用了 ${Math.round(w.used)}%，原本 ${esc(resetText(w.resets_at))}）` : ''}。这次机会只有一次，用了就没了。</div>
-    <div class="foot"><button class="ghost" data-close-modal>先不用</button><button class="primary" data-codex-reset-ok="${esc(id)}">重置</button></div>`);
+  modal(`<h3>${_t(`用掉这次免费重置？`)}</h3><div class="meta" style="margin-top:8px">${_t(`Codex 的周额度会清零重来`)}${w ? `${_t(`（现在用了`)} ${Math.round(w.used)}${_t(`%，原本`)} ${esc(resetText(w.resets_at))}）` : ''}${_t(`。这次机会只有一次，用了就没了。`)}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t(`先不用`)}</button><button class="primary" data-codex-reset-ok="${esc(id)}${_t(`">重置`)}</button></div>`);
 }
 async function useCodexReset(id) {
-  const b = $('[data-codex-reset-ok]'); if (b) { b.disabled = true; b.textContent = '在重置…'; }
+  const b = $('[data-codex-reset-ok]'); if (b) { b.disabled = true; b.textContent = _t('在重置…'); }
   try {
     const out = await invoke('codex_reset_use', {creditId: id});
     closeModal();
-    toast({reset: 'Codex 周额度已重置', nothingToReset: '现在没用掉额度，不用重置（次数没扣）', noCredit: '这次重置已经没了', alreadyRedeemed: '这次重置之前已经用过了'}[out] ?? `结果：${out}`);
-  } catch (e) { closeModal(); toast('重置没成功：' + e); }
+    toast({reset: _t('Codex 周额度已重置'), nothingToReset: _t('现在没用掉额度，不用重置（次数没扣）'), noCredit: _t('这次重置已经没了'), alreadyRedeemed: _t('这次重置之前已经用过了')}[out] ?? `${_t(`结果：`)}${out}`);
+  } catch (e) { closeModal(); toast(_t('重置没成功：') + e); }
   S.codexResets = undefined; await refreshUsage(); loadCodexResets(true);
 }
 async function refreshUsage() {
@@ -1424,12 +1430,12 @@ function refreshPick() { const b = $('#mpick'); if (b) b.innerHTML = pill(S.coor
 function composePage() {
   const p = projectOf(S.project);
   if (p && !p.host && !S.git[p.path]) loadGit(p.path);
-  return `<div class="compose-page"><h3>${S.sel === 'new' ? '新任务' : esc(p?.name ?? '新任务')}</h3>
+  return `<div class="compose-page"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="grow"></div>
-    <div class="hints">${['看一下这个项目的结构，讲给我听', '排查一个问题：', '整理一下最近的改动，写个说明'].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
-    <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="想让它做什么？（回车开始，Shift+回车换行）"></textarea>
+    <div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+    <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}"></textarea>
       <div class="bar"><span id="mpick">${pill(S.coord ?? {cli: 'claude'}, 'coord')}</span><span id="ppick">${permPill('new', (S.coord ?? {cli: 'claude'}).cli)}</span><span style="flex:1"></span>
-        <button class="sendbtn" data-start="prompt" data-tip="开始" data-tip-sub="回车">${icon('up')}</button></div></div>
+        <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
 </div>`;
 }
 
@@ -1449,8 +1455,8 @@ async function importModels(host, quiet) {
     S.models = await invoke('import_models', {host: host || null});
     const here = S.models.filter(m => (m.host ?? '') === (host || '') && m.kind !== 'none');
     const bad = here.filter(m => !usable(m)).length;
-    toast(`${quiet ? `自动试了一遍${host ? hostOf(host)?.name ?? '' : '本机'}的模型` : '试完了'}：${here.length - bad} 个能用${bad ? `，${bad} 个用不了已隐藏` : ''}`);
-  } catch (e) { toast('检测失败：' + e); }
+    toast(`${quiet ? `${_t(`自动试了一遍`)}${host ? hostOf(host)?.name ?? '' : _t('本机')}${_t(`的模型`)}` : _t('试完了')}：${here.length - bad} ${_t(`个能用`)}${bad ? `，${bad} ${_t(`个用不了已隐藏`)}` : ''}`);
+  } catch (e) { toast(_t('检测失败：') + e); }
   S.importing = false; S.trying = new Set(); renderPop(); renderSettings();
   // 新任务页只换模型那一行，正在打的字不丢
   refreshPick();
@@ -1460,13 +1466,13 @@ async function importModels(host, quiet) {
 function hostErrorBox({kind, raw}) {
   const d = S.hostDraft;
   const tips = {
-    AUTH: ['这台机器还没给你开免密登录', `点「在终端里配置」，会打开系统终端运行 <code>ssh-copy-id -p ${esc(d.port)} ${esc(d.target)}</code>，输一次那台机器的登录密码就行。弄好了回来点「再试一次」。`, '在终端里配置'],
-    HOSTKEY: ['第一次连这台机器，要先确认它的指纹', '点「在终端里确认」，看到 “Are you sure you want to continue connecting” 时输入 yes 回车。弄好了回来点「再试一次」。', '在终端里确认'],
-    HOSTKEY_CHANGED: ['这台机器的指纹变了', '可能重装过系统或换了机器。确认是你自己的机器后，点下面按钮清掉旧记录、重新确认一次。', '在终端里处理'],
-    NET: ['连不到这个地址', '看看：地址写对了没有；那台机器开着没有；Tailscale 这类组网工具连上没有；那台机器的「系统设置 → 通用 → 共享 → 远程登录」打开没有。'],
-    FORMAT: ['地址格式不对', '写成 用户名@IP，比如 me@192.168.1.20。'],
-    SHELL: ['连上了，但那台机器的环境不对', '那台机器的登录 shell 得是 zsh（macOS 默认就是）。'],
-  }[kind] ?? ['连接失败', '看下面 ssh 报的原始错误。'];
+    AUTH: [_t('这台机器还没给你开免密登录'), `${_t(`点「在终端里配置」，会打开系统终端运行`)} <code>ssh-copy-id -p ${esc(d.port)} ${esc(d.target)}</code>${_t(`，输一次那台机器的登录密码就行。弄好了回来点「再试一次」。`)}`, _t('在终端里配置')],
+    HOSTKEY: [_t('第一次连这台机器，要先确认它的指纹'), _t('点「在终端里确认」，看到 “Are you sure you want to continue connecting” 时输入 yes 回车。弄好了回来点「再试一次」。'), _t('在终端里确认')],
+    HOSTKEY_CHANGED: [_t('这台机器的指纹变了'), _t('可能重装过系统或换了机器。确认是你自己的机器后，点下面按钮清掉旧记录、重新确认一次。'), _t('在终端里处理')],
+    NET: [_t('连不到这个地址'), _t('看看：地址写对了没有；那台机器开着没有；Tailscale 这类组网工具连上没有；那台机器的「系统设置 → 通用 → 共享 → 远程登录」打开没有。')],
+    FORMAT: [_t('地址格式不对'), _t('写成 用户名@IP，比如 me@192.168.1.20。')],
+    SHELL: [_t('连上了，但那台机器的环境不对'), _t('那台机器的登录 shell 得是 zsh（macOS 默认就是）。')],
+  }[kind] ?? [_t('连接失败'), _t('看下面 ssh 报的原始错误。')];
   return `<div class="herr"><b>${tips[0]}</b><p>${tips[1]}</p>${tips[2] ? `<button class="ghost sm" data-fix-host="${kind}">${tips[2]}</button>` : ''}
     <div class="raw">${esc(raw)}</div></div>`;
 }
@@ -1474,13 +1480,13 @@ function hostErrorBox({kind, raw}) {
 async function addHost() {
   syncHostDraft();
   const {name, target} = S.hostDraft, port = parseInt(S.hostDraft.port, 10) || 22;
-  if (!target) { $('#htarget').focus(); return toast('填一下 用户名@IP'); }
+  if (!target) { $('#htarget').focus(); return toast(_t('填一下 用户名@IP')); }
   S.importing = 'new'; S.hostError = null; renderPop();
   try {
     S.models = await invoke('add_host', {name, target, port});
     S.hosts = await invoke('hosts');
     S.addingHost = false; S.hostDraft = {name: '', target: '', port: '22'};
-    toast('连上了，那台机器上的模型也查好了');
+    toast(_t('连上了，那台机器上的模型也查好了'));
     refreshProjectForm(); renderRail();
   } catch (e) {
     const [kind, ...rest] = String(e).split('|');
@@ -1498,15 +1504,15 @@ async function fixHost(kind) {
   syncHostDraft();
   try {
     await invoke('fix_host_in_terminal', {kind, target: S.hostDraft.target, port: parseInt(S.hostDraft.port, 10) || 22});
-    toast('终端已经打开了，弄好了回来点「再试一次」');
+    toast(_t('终端已经打开了，弄好了回来点「再试一次」'));
   } catch (e) { toast(String(e)); }
 }
 
 function removeHost(id) {
   const h = hostOf(id);
   closePop();
-  modal(`<h3>移除「${esc(h?.name)}」？</h3><div class="meta" style="margin-top:8px">只是 ADE 不再连它，那台机器上的东西都不动。以后想用，再加回来就行。</div>
-    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" style="background:var(--red)" data-remove-host-ok="${esc(id)}">移除</button></div>`);
+  modal(`<h3>${_t(`移除「`)}${esc(h?.name)}」？</h3><div class="meta" style="margin-top:8px">${_t(`只是 ADE 不再连它，那台机器上的东西都不动。以后想用，再加回来就行。`)}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" style="background:var(--red)" data-remove-host-ok="${esc(id)}${_t(`">移除`)}</button></div>`);
 }
 
 async function removeHostNow(id) {
@@ -1519,16 +1525,16 @@ async function removeHostNow(id) {
 // ---------- 角色编辑 ----------
 const ALL_CLIS = ['claude', 'codex', 'agy', 'gemini', 'kimi', 'cursor-agent'];
 function roleForm(r) {
-  return `<div class="pop-title">${r.isNew ? '新建角色' : `编辑「${esc(r.old)}」`}</div><div class="pop-body rform">
-    <label>名字<input id="rname" value="${esc(r.name)}" placeholder="比如：数据分析"></label>
-    <label>一句话职责<input id="rduty" value="${esc(r.duty)}" placeholder="比如：拉数、出报表、找异常"></label>
-    <div class="lbl">用哪些模型<span class="sub">　从上往下用，第一个用不了就换下一个</span></div>
+  return `<div class="pop-title">${r.isNew ? _t('新建角色') : `${_t(`编辑「`)}${esc(r.old)}」`}</div><div class="pop-body rform">
+    <label>${_t(`名字<input id="rname" value="`)}${esc(r.name)}${_t(`" placeholder="比如：数据分析">`)}</label>
+    <label>${_t(`一句话职责<input id="rduty" value="`)}${esc(r.duty)}${_t(`" placeholder="比如：拉数、出报表、找异常">`)}</label>
+    <div class="lbl">${_t(`用哪些模型`)}<span class="sub">　${_t(`从上往下用，第一个用不了就换下一个`)}</span></div>
     <div class="morder">${r.models.map((m, i) => `<div class="mo"><span class="n">${i + 1}</span>${pill(m, 'role:' + i)}<span class="mo-cli">${specInfo(m).name === modelName(m.cli) ? '' : esc(modelName(m.cli))}</span>
-        <span class="ops"><button data-mo-up="${i}" ${i ? '' : 'disabled'} data-tip="上移">↑</button><button data-mo-down="${i}" ${i < r.models.length - 1 ? '' : 'disabled'} data-tip="下移">↓</button><button data-mo-del="${i}" data-tip="去掉">✕</button></span></div>`).join('') || '<div class="sub">没选：跟这个任务的主 agent 用一样的模型（工具、型号、档位都一样）</div>'}
-      <button class="ghost sm moadd" data-mo-add>${icon('plus')}再加一个</button></div>
-    <label>详细说明<textarea id="rprompt" rows="4" placeholder="开任务时会加在你的问题前面，比如：先看 README 和 docs/，改代码前先讲方案">${esc(r.prompt)}</textarea></label>
-    <div class="foot">${r.isNew ? '' : r.builtin ? (r.file || r.custom ? '<button class="link danger" data-role-del>恢复默认</button>' : '') : '<button class="link danger" data-role-del>删除角色</button>'}
-      <span style="flex:1"></span><button class="ghost" data-role-cancel>取消</button><button class="primary" data-role-save>保存</button></div></div>`;
+        <span class="ops"><button data-mo-up="${i}" ${i ? '' : 'disabled'} ${_t(`data-tip="上移">↑`)}</button><button data-mo-down="${i}" ${i < r.models.length - 1 ? '' : 'disabled'} ${_t(`data-tip="下移">↓`)}</button><button data-mo-del="${i}${_t(`" data-tip="去掉">✕`)}</button></span></div>`).join('') || _t('<div class="sub">没选：跟这个任务的主 agent 用一样的模型（工具、型号、档位都一样）</div>')}
+      <button class="ghost sm moadd" data-mo-add>${icon('plus')}${_t(`再加一个`)}</button></div>
+    <label>${_t(`详细说明`)}<textarea id="rprompt" rows="4" placeholder="${_t(`开任务时会加在你的问题前面，比如：先看 README 和 docs/，改代码前先讲方案`)}">${esc(r.prompt)}</textarea></label>
+    <div class="foot">${r.isNew ? '' : r.builtin ? (r.file || r.custom ? _t('<button class="link danger" data-role-del>恢复默认</button>') : '') : _t('<button class="link danger" data-role-del>删除角色</button>')}
+      <span style="flex:1"></span><button class="ghost" data-role-cancel>${_t(`取消`)}</button><button class="primary" data-role-save>${_t(`保存`)}</button></div></div>`;
 }
 function syncRoleForm() {
   const r = S.editRole; if (!r || !$('#rname')) return;
@@ -1537,16 +1543,16 @@ function syncRoleForm() {
 async function saveRole() {
   syncRoleForm();
   const r = S.editRole;
-  if (!r.name.trim()) { $('#rname').focus(); return toast('给角色起个名字'); }
+  if (!r.name.trim()) { $('#rname').focus(); return toast(_t('给角色起个名字')); }
   try {
     await invoke('save_role', {old: r.isNew ? null : r.old, name: r.name, duty: r.duty, prompt: r.prompt, models: r.models});
-    S.editRole = null; await reloadCatalog(); toast('已保存');
-  } catch (e) { toast('保存失败：' + e); }
+    S.editRole = null; await reloadCatalog(); toast(_t('已保存'));
+  } catch (e) { toast(_t('保存失败：') + e); }
 }
 async function deleteRole() {
   const r = S.editRole;
   await invoke('delete_role', {name: r.old});
-  S.editRole = null; await reloadCatalog(); toast(r.builtin ? '已恢复默认' : '已删除');
+  S.editRole = null; await reloadCatalog(); toast(r.builtin ? _t('已恢复默认') : _t('已删除'));
 }
 async function reloadCatalog() {
   S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); renderSettings();
@@ -1570,23 +1576,23 @@ async function tellClaude(c, text) {
 async function handoffAction(action, hostId) {
   const c = S.detail?.conversation, p = projectOf(c?.project), h = hostOf(hostId);
   if (!c || !h) return;
-  const env = `（运行 handoff.sh 时加环境变量 HANDOFF_MINI=${h.target}）`;
+  const env = `${_t(`（运行 handoff.sh 时加环境变量 HANDOFF_MINI=`)}${h.target}）`;
   closePop();
   try {
     if (action === 'send') {
-      await tellClaude(c, `用 mini-handoff 把这个任务交给 ${h.name}${env}：按 SKILL 的模板写好 .handoff/HANDOFF.md，再 handoff.sh send，最后告诉我提交号和那边开始了没有。`);
-      toast(`已经让 Claude 去交接给 ${h.name} 了`);
+      await tellClaude(c, `${_t(`用 mini-handoff 把这个任务交给`)} ${h.name}${env}${_t(`：按 SKILL 的模板写好 .handoff/HANDOFF.md，再 handoff.sh send，最后告诉我提交号和那边开始了没有。`)}`);
+      toast(`${_t(`已经让 Claude 去交接给`)} ${h.name} ${_t(`了`)}`);
       setTimeout(() => pollHandoff(p.path, true), 20000);
     } else if (action === 'take' || action === 'take-wait') {
-      await tellClaude(c, `用 mini-handoff 把 ${h.name} 上的活收回本机${env}${action === 'take-wait' ? '，等它跑完当前这轮再收（take -w）' : ''}：按 SKILL 的「收回来」核实它做的改动，然后跟我汇报做了什么、有没有卡住、接下来本机做什么。`);
-      toast('已经让 Claude 去收回了');
+      await tellClaude(c, `${_t(`用 mini-handoff 把`)} ${h.name} ${_t(`上的活收回本机`)}${env}${action === 'take-wait' ? _t('，等它跑完当前这轮再收（take -w）') : ''}${_t(`：按 SKILL 的「收回来」核实它做的改动，然后跟我汇报做了什么、有没有卡住、接下来本机做什么。`)}`);
+      toast(_t('已经让 Claude 去收回了'));
     } else if (action === 'stop') {
-      toast(`正在暂停 ${h.name}…`);
+      toast(`${_t(`正在暂停`)} ${h.name}…`);
       const out = await invoke('handoff', {project: p.path, host: hostId, action: 'stop'});
-      toast(out.includes('已停') ? `${h.name} 已暂停` : '暂停了'); pollHandoff(p.path, true);
+      toast(out.includes('已停') ? `${h.name} ${_t(`已暂停`)}` : _t('暂停了')); pollHandoff(p.path, true);
     } else if (action === 'log') {
       const out = await invoke('handoff', {project: p.path, host: hostId, action: 'log'});
-      modal(`<h3>${esc(h.name)} 的交接日志</h3><pre class="hlog">${esc(out.trim() || '还没有日志')}</pre><div class="foot"><button class="primary" data-close-modal>关闭</button></div>`);
+      modal(`<h3>${esc(h.name)} ${_t(`的交接日志`)}</h3><pre class="hlog">${esc(out.trim() || _t('还没有日志'))}</pre><div class="foot"><button class="primary" data-close-modal>${_t(`关闭`)}</button></div>`);
     }
   } catch (e) { toast(String(e)); }
 }
@@ -1597,7 +1603,7 @@ function parseHandoff(out, host) {
   if (!lines.length || lines[0].includes('没有') || /错误|error/i.test(lines[0])) return {host, show: false};
   const front = k => lines.find(l => l.startsWith(k + ':'))?.slice(k.length + 1).trim();
   const running = lines[0] === '运行中';
-  const branch = lines.find(l => l.startsWith('--- 分支'))?.replace(/^--- 分支:\s*/, '分支 ');
+  const branch = lines.find(l => l.startsWith('--- 分支'))?.replace(/^--- 分支:\s*/, _t('分支 '));
   const last = lines.slice(1).filter(l => !l.startsWith('---') && !/^(owner|status|branch|updated):/.test(l) && !/^(tail|zsh|fatal|bash|cd):/.test(l)).pop();
   const owner = front('owner');
   return {host, running, branch, last, status: front('status'), show: running || (owner && owner !== 'local')};
@@ -1646,8 +1652,8 @@ async function toggleDrawer(show = $('#drawer').hidden) {
   const dr = $('#drawer');
   if (!show) { dr.hidden = true; renderTabs(); return; }
   const p = projectOf(S.project);
-  if (!p) { dr.hidden = true; return toast('先建一个项目'); }
-  if (p.host && !drawerTask()) { dr.hidden = true; return toast('远程项目暂时开不了终端'); }
+  if (!p) { dr.hidden = true; return toast(_t('先建一个项目')); }
+  if (p.host && !drawerTask()) { dr.hidden = true; return toast(_t('远程项目暂时开不了终端')); }
   dr.hidden = false; renderTabs();
   await mountDrawer(p);
 }
@@ -1656,12 +1662,12 @@ async function mountDrawer(p, fresh) {
   try {
     if (fresh && !c) { terms.delete(`shell:${p.path}`); }
     const id = c ? c.id : await invoke('open_shell', {project: p.path});
-    $('#dtitle').textContent = c ? `终端 · ${c.title}` : `终端 · ${p.name}`;
-    $('#dsub').textContent = c ? `就是 ${modelName(c.cli || 'claude')} 自己的窗口，在这里打字和在终端里用它一样` : p.path_display;
+    $('#dtitle').textContent = c ? `${_t(`终端 ·`)} ${c.title}` : `${_t(`终端 ·`)} ${p.name}`;
+    $('#dsub').textContent = c ? `${_t(`就是`)} ${modelName(c.cli || 'claude')} ${_t(`自己的窗口，在这里打字和在终端里用它一样`)}` : p.path_display;
     $('[data-drawer-new]').hidden = !!c;
     if (drawerId !== id || fresh) { $('#dhost').innerHTML = ''; drawerId = id; }
     mountTerm(id, $('#dhost'));
-  } catch (e) { toast('打不开终端：' + e); }
+  } catch (e) { toast(_t('打不开终端：') + e); }
 }
 // 换项目、换任务时，开着的抽屉跟着换
 function followDrawer() {
@@ -1686,29 +1692,29 @@ document.addEventListener('mousedown', e => {
 let pickedHost = null, pickedDirs = [];
 function projectForm(inModal) {
   return `<div class="pform">
-    <label class="fl"><span>项目名</span><input id="pname" placeholder="比如：风控看板、新的小游戏" maxlength="40" autocomplete="off"></label>
-    <div class="fl"><span>代码在哪<em>（可选）</em></span><div id="pdirs">${dirList(pickedDirs, 'pd')}</div>
+    <label class="fl"><span>${_t(`项目名`)}</span><input id="pname" placeholder="${_t(`比如：风控看板、新的小游戏`)}" maxlength="40" autocomplete="off"></label>
+    <div class="fl"><span>${_t(`代码在哪`)}<em>${_t(`（可选）`)}</em></span><div id="pdirs">${dirList(pickedDirs, 'pd')}</div>
       <p class="hint" id="phint"></p></div>
-    <div class="foot">${inModal ? '<button class="ghost" data-close-modal>取消</button>' : ''}<button class="primary" data-create>创建项目</button></div></div>`;
+    <div class="foot">${inModal ? _t('<button class="ghost" data-close-modal>取消</button>') : ''}<button class="primary" data-create>${_t(`创建项目`)}</button></div></div>`;
 }
 // 目录列表（新建项目和「关联目录」弹窗共用），kind 区分是哪张表；新建项目时第一个是主目录
 function dirList(dirs, kind) {
   const main = kind === 'pd';
-  return `<div class="dlist">${dirs.map((d, i) => `<div class="drow">${icon('folder')}<code>${esc(d)}</code>${main && dirs.length > 1 ? (i === 0 ? '<span class="dmain">主目录</span>' : `<button class="link" data-pd-main="${i}">设为主目录</button>`) : ''}<button class="link danger" data-${kind}-del="${i}">去掉</button></div>`).join('')}
-    <button class="ghost sm" data-${kind}-add data-tip="按住 ⌘ 可以一次选好几个">${icon('folder')}${dirs.length ? '再选' : '选文件夹'}</button></div>`;
+  return `<div class="dlist">${dirs.map((d, i) => `<div class="drow">${icon('folder')}<code>${esc(d)}</code>${main && dirs.length > 1 ? (i === 0 ? _t('<span class="dmain">主目录</span>') : `<button class="link" data-pd-main="${i}${_t(`">设为主目录`)}</button>`) : ''}<button class="link danger" data-${kind}-del="${i}${_t(`">去掉`)}</button></div>`).join('')}
+    <button class="ghost sm" data-${kind}${_t(`-add data-tip="按住 ⌘ 可以一次选好几个">`)}${icon('folder')}${dirs.length ? _t('再选') : _t('选文件夹')}</button></div>`;
 }
 
 function updateWhere() {
   const hint = $('#phint'); if (!hint) return;
   $('#pdirs').innerHTML = dirList(pickedDirs, 'pd');
-  const name = $('#pname')?.value.trim() || '项目名';
+  const name = $('#pname')?.value.trim() || _t('项目名');
   const clash = pickedDirs[0] ? dirClash(pickedDirs[0]) : {};
-  hint.textContent = !pickedDirs.length ? `不选就在 ${S.root}/${name} 新建一个。前端、后端分开放的，一次把几个文件夹都选上（按住 ⌘），任务里都能改。`
-    : clash.same ? `项目「${clash.same.name}」也用这个文件夹。可以再建一个，两个项目的任务各管各的，改的是同一份代码。`
-    : clash.inside ? `这个文件夹在项目「${clash.inside.name}」里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`
-    : clash.contains ? `项目「${clash.contains.name}」在这个文件夹里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`
-    : pickedDirs.length > 1 ? '任务在主目录里开，其他几个目录也都能改。ADE 只显示你在这里新开的任务，以前的会话不会混进来。'
-    : 'ADE 只显示你在这里新开的任务，以前的会话不会混进来。';
+  hint.textContent = !pickedDirs.length ? `${_t(`不选就在`)} ${S.root}/${name} ${_t(`新建一个。前端、后端分开放的，一次把几个文件夹都选上（按住 ⌘），任务里都能改。`)}`
+    : clash.same ? `${_t(`项目「`)}${clash.same.name}${_t(`」也用这个文件夹。可以再建一个，两个项目的任务各管各的，改的是同一份代码。`)}`
+    : clash.inside ? `${_t(`这个文件夹在项目「`)}${clash.inside.name}${_t(`」里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`)}`
+    : clash.contains ? `${_t(`项目「`)}${clash.contains.name}${_t(`」在这个文件夹里面。可以建，两个项目的任务各管各的，但改的是同一份代码。`)}`
+    : pickedDirs.length > 1 ? _t('任务在主目录里开，其他几个目录也都能改。ADE 只显示你在这里新开的任务，以前的会话不会混进来。')
+    : _t('ADE 只显示你在这里新开的任务，以前的会话不会混进来。');
 }
 
 // 选的文件夹和已有项目的关系：同一个（不让建）、在某个项目里面、包含某个项目
@@ -1725,29 +1731,29 @@ function mountProjectForm() { pickedHost = null; pickedDirs = []; updateWhere();
 function refreshProjectForm() {
   const name = $('#pname')?.value;
   if (name === undefined) return;
-  if ($('#modal').hidden) { $('#body').dataset.key = ''; renderBody(); } else { modal(`<h3>新建项目</h3>${projectForm(true)}`); }
+  if ($('#modal').hidden) { $('#body').dataset.key = ''; renderBody(); } else { modal(`<h3>${_t(`新建项目`)}</h3>${projectForm(true)}`); }
   $('#pname').value = name; updateWhere();
 }
 
 async function createProject() {
   const name = $('#pname').value.trim();
-  if (!name && !pickedDirs.length) { $('#pname').focus(); return toast('先给项目起个名字'); }
+  if (!name && !pickedDirs.length) { $('#pname').focus(); return toast(_t('先给项目起个名字')); }
   try {
-    const btn = $('[data-create]'); btn.disabled = true; btn.textContent = '创建中…';
+    const btn = $('[data-create]'); btn.disabled = true; btn.textContent = _t('创建中…');
     const id = await invoke('create_project', {name, dir: pickedDirs[0] ?? null, host: null, dirs: pickedDirs.slice(1)});
     pickedHost = null; pickedDirs = []; closeModal();
     S.project = id; lastOverview = '';
     await refreshOverview();
     S.sel = null; renderTabs(); $('#body').dataset.key = ''; renderBody();
   } catch (e) {
-    toast('创建失败：' + e);
-    const btn = $('[data-create]'); if (btn) { btn.disabled = false; btn.textContent = '创建项目'; }
+    toast(_t('创建失败：') + e);
+    const btn = $('[data-create]'); if (btn) { btn.disabled = false; btn.textContent = _t('创建项目'); }
   }
 }
 
 function welcome() {
-  return `<div class="welcome"><h3>先建个项目</h3>
-    <p class="lead">起个名字就行，目录可以不选。建好之后说说要做什么，ADE 会叫模型来做。</p>${projectForm(false)}</div>`;
+  return `<div class="welcome"><h3>${_t(`先建个项目`)}</h3>
+    <p class="lead">${_t(`起个名字就行，目录可以不选。建好之后说说要做什么，ADE 会叫模型来做。`)}</p>${projectForm(false)}</div>`;
 }
 
 // ---------- 内置终端 ----------
@@ -1825,8 +1831,8 @@ T.event.listen('models-progress', ({payload: p}) => {
 });
 
 T.event.listen('pty-exit', ({payload: p}) => {
-  if (p.id.startsWith('shell:')) { terms.get(p.id)?.term.write('\r\n\x1b[90m—— shell 已退出，点右上角 ↻ 重开 ——\x1b[0m\r\n'); return; }
-  terms.get(p.id)?.term.write('\r\n\x1b[90m—— 已退出 ——\x1b[0m\r\n');
+  if (p.id.startsWith('shell:')) { terms.get(p.id)?.term.write(_t('\r\n\x1b[90m—— shell 已退出，点右上角 ↻ 重开 ——\x1b[0m\r\n')); return; }
+  terms.get(p.id)?.term.write(_t('\r\n\x1b[90m—— 已退出 ——\x1b[0m\r\n'));
   lastOverview = ''; refreshOverview(); refreshDetail();
 });
 
@@ -1863,28 +1869,28 @@ async function start(prompt) {
     lastOverview = '';
     await refreshOverview();
     open(id);
-  } catch (e) { toast('启动失败：' + e); }
+  } catch (e) { toast(_t('启动失败：') + e); }
 }
 
 // 远程跑之前：在那台机器上把仓库 clone / 更新到同一个分支。返回准备结果；准备不了返回 null
 async function prepareRemote(p, h) {
   const btn = $('[data-start="prompt"]'), label = btn?.textContent;
   document.querySelectorAll('[data-start]').forEach(b => b.disabled = true);
-  if (btn) btn.textContent = `正在准备 ${h.name} 上的代码…`;
+  if (btn) btn.textContent = `${_t(`正在准备`)} ${h.name} ${_t(`上的代码…`)}`;
   try {
     const r = await invoke('prepare_remote', {project: p.id, host: h.id});
     const repo = r.dir.split('/handoff/')[1]?.split('/')[0] ?? '';
-    const stop = {busy: `${h.name} 上这个仓库正在交接跑，先「收回本机」或「暂停」再开`, clone: `${h.name} 拉不下这个仓库，看看那台机器有没有这个 git 地址的权限`}[r.state];
+    const stop = {busy: `${h.name} ${_t(`上这个仓库正在交接跑，先「收回本机」或「暂停」再开`)}`, clone: `${h.name} ${_t(`拉不下这个仓库，看看那台机器有没有这个 git 地址的权限`)}`}[r.state];
     if (stop) { toast(stop); return null; }
     const notes = [
-      {dirty: `${h.name} 的 ~/handoff/${repo} 里有没提交的改动，没切分支，接着用那边现在的代码（${r.head}）`,
-       nobranch: `${r.branch} 分支还没推到 origin，${h.name} 上用的是 ${r.head}`,
-       diverged: `${h.name} 上的 ${r.branch} 和 origin 分叉了，没动它，用的是那边现在的代码（${r.head}）`}[r.state],
-      (r.local_dirty || r.local_ahead) && `本机还有 ${[r.local_dirty && `${r.local_dirty} 个文件没提交`, r.local_ahead && `${r.local_ahead} 个提交没推送`].filter(Boolean).join('、')}，${h.name} 上看不到`,
+      {dirty: `${h.name} ${_t(`的 ~/handoff/`)}${repo} ${_t(`里有没提交的改动，没切分支，接着用那边现在的代码（`)}${r.head}）`,
+       nobranch: `${r.branch} ${_t(`分支还没推到 origin，`)}${h.name} ${_t(`上用的是`)} ${r.head}`,
+       diverged: `${h.name} ${_t(`上的`)} ${r.branch} ${_t(`和 origin 分叉了，没动它，用的是那边现在的代码（`)}${r.head}）`}[r.state],
+      (r.local_dirty || r.local_ahead) && `${_t(`本机还有`)} ${[r.local_dirty && `${r.local_dirty} ${_t(`个文件没提交`)}`, r.local_ahead && `${r.local_ahead} ${_t(`个提交没推送`)}`].filter(Boolean).join('、')}，${h.name} ${_t(`上看不到`)}`,
     ].filter(Boolean);
     if (notes.length) toast(notes.join('；'));
     return r;
-  } catch (e) { toast('准备不了：' + e); return null; }
+  } catch (e) { toast(_t('准备不了：') + e); return null; }
   finally { document.querySelectorAll('[data-start]').forEach(b => b.disabled = false); if (btn) btn.textContent = label; }
 }
 
@@ -1901,7 +1907,7 @@ function showNewBtn() {
   const away = gapOf(b) > 120;
   let n = $('#newbtn');
   if (!away) { n?.remove(); return; }
-  if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}回到最新</button>`); n = $('#newbtn'); n.onclick = () => { stick = true; toBottom(b); n.remove(); }; }
+  if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}${_t(`回到最新`)}</button>`); n = $('#newbtn'); n.onclick = () => { stick = true; toBottom(b); n.remove(); }; }
 }
 {
   const b = $('#body');
@@ -1942,7 +1948,7 @@ function renderMsgs(d, c, fresh) {
   const old = fresh ? [] : (box._keys ?? []);
   if (!keys.length) {
     box._keys = [];
-    return setHtml(box, c.terminal ? '' : `<div class="empty">${!['claude', 'codex', 'agy'].includes(c.cli) ? `${esc(modelName(c.cli))} 的对话记录还读不了，在下面的终端里看（⌘J）` : '还没有消息'}</div>`);
+    return setHtml(box, c.terminal ? '' : `<div class="empty">${!['claude', 'codex', 'agy'].includes(c.cli) ? `${esc(modelName(c.cli))} ${_t(`的对话记录还读不了，在下面的终端里看（⌘J）`)}` : _t('还没有消息')}</div>`);
   }
   if (!old.length) { box.innerHTML = ''; delete box.dataset.html; }
   let same = 0;
@@ -1956,15 +1962,15 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
     // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
     if (g.role === 'skill') {
-      const t = g.parts[0].text, dir = (t.match(/^Base directory for this skill:\s*(\S+)/) ?? [])[1] ?? '', name = dir.split('/').filter(Boolean).pop() || '技能';
+      const t = g.parts[0].text, dir = (t.match(/^Base directory for this skill:\s*(\S+)/) ?? [])[1] ?? '', name = dir.split('/').filter(Boolean).pop() || _t('技能');
       (box._skill ??= {})[g.key] = {name, dir, body: t.replace(/^Base directory for this skill:[^\n]*\n?/, '')};
-      return `<div class="msg skillnote"><button class="skillchip" data-skill-msg="${esc(g.key)}" data-tip="${esc(dir)}">${icon('book')}<span>用了技能「${esc(name)}」</span><em>看说明</em></button></div>`;
+      return `<div class="msg skillnote"><button class="skillchip" data-skill-msg="${esc(g.key)}" data-tip="${esc(dir)}">${icon('book')}<span>${_t(`用了技能「`)}${esc(name)}」</span><em>${_t(`看说明`)}</em></button></div>`;
     }
     // 上下文压缩的那一处：一条居中的分隔线，上面是压缩前的
     // 它打开看过的图：直接摆缩略图，点了在抽屉里看大图
     // 用户自己贴的图：跟在用户那句话下面、靠右
     if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
-    if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}看了 ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
+    if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(g.parts[0].text)}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
@@ -1977,14 +1983,14 @@ function renderMsgs(d, c, fresh) {
         const pg = it.match(/^「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*阶段进展[：:]\s*/);
         if (pg) {
           const k = convs.find(c => c.id.startsWith(pg[2])), txt = it.slice(pg[0].length).replace(/（不用回[^）]*）\s*$/, '');
-          return `<button class="nitem" data-report="${pg[2]}">${stIcon('busy')}<b>「${esc(pg[1])}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}阶段进展</b><span class="nt">${esc(txt.replace(/\s+/g, ' ').slice(0, 140))}</span></button>`;
+          return `<button class="nitem" data-report="${pg[2]}">${stIcon('busy')}<b>「${esc(pg[1])}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}${_t(`阶段进展`)}</b><span class="nt">${esc(txt.replace(/\s+/g, ' ').slice(0, 140))}</span></button>`;
         }
         const m = it.match(/^([0-9a-f]{8})「([^」]*)」\s*(交回了|在问|停下来了|的终端关了|在等用户确认)/);
         if (!m) return `<div class="nitem"><span class="nt">${esc(it.slice(0, 140))}</span></div>`;
         const [, short, role, what] = m, rest = it.slice(m[0].length).replace(/^[：:（(，,]\s*/, '').replace(/（验收：.*$|（ade send.*$|（ade read.*$|[：:]\s*ade read.*$/, '').replace(/[）)]\s*$/, '');
         const st = what === '交回了' ? 'handed' : what === '在问' ? 'asking' : 'ended';
         const k = convs.find(c => c.id.startsWith(short));
-        return `<button class="nitem" data-report="${short}" data-tip="点一下在右边看「${esc(role)}」和主 agent 的来往">${stIcon(st)}<b>「${esc(role)}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}${what}</b><span class="nt">${esc(rest.replace(/\s+/g, ' ').slice(0, 120))}</span></button>`;
+        return `<button class="nitem" data-report="${short}${_t(`" data-tip="点一下在右边看「`)}${esc(role)}${_t(`」和主 agent 的来往">`)}${stIcon(st)}<b>「${esc(role)}」${k ? esc(subTitle(k).slice(0, 14)) + ' ' : ''}${what}</b><span class="nt">${esc(rest.replace(/\s+/g, ' ').slice(0, 120))}</span></button>`;
       }).join('');
       // 同一种超过 3 条：并成一行「17 个停下来了：研发 9 · 评审 5」，点开看每一条
       const parts = body.split(/；(?=[0-9a-f]{8}「)/);
@@ -1995,20 +2001,20 @@ function renderMsgs(d, c, fresh) {
       const big = [...kinds].filter(([, v]) => v.length > 3), bigIdx = new Set(big.flatMap(([, v]) => v.map(x => x[1])));
       const merged = big.map(([what, v]) => {
         // 停下来的按原因数（重启打断 / 出错 / 说完没交回），别的按角色数
-        const why = i => { const t = parts[i]; return /ADE 重启/.test(t) ? '重启打断' : /出错了/.test(t) ? '出错' : /就停了|没交回/.test(t) && !/可能做完忘了说/.test(t) ? '说完没交回' : null; };
-        const keyOf = what === '停下来了' && v.some(x => why(x[1])) ? x => why(x[1]) ?? '原因不明' : x => x[0];
+        const why = i => { const t = parts[i]; return /ADE 重启/.test(t) ? _t('重启打断') : /出错了/.test(t) ? _t('出错') : /就停了|没交回/.test(t) && !/可能做完忘了说/.test(t) ? _t('说完没交回') : null; };
+        const keyOf = what === '停下来了' && v.some(x => why(x[1])) ? x => why(x[1]) ?? _t('原因不明') : x => x[0];
         const by = [...v.reduce((m, x) => m.set(keyOf(x), (m.get(keyOf(x)) ?? 0) + 1), new Map())].map(([r, n]) => `${esc(r)} ${n}`).join(' · ');
         const st = what === '交回了' ? 'handed' : what === '在问' ? 'asking' : 'ended';
-        return `<details class="nmany"><summary class="nitem">${stIcon(st)}<b>${v.length} 个${what}</b><span class="nt">${by}</span><span class="nmore">展开</span></summary>${v.map(x => htmlItems[x[1]]).join('')}</details>`;
+        return `<details class="nmany"><summary class="nitem">${stIcon(st)}<b>${v.length} ${_t(`个`)}${what}</b><span class="nt">${by}</span><span class="nmore">${_t(`展开`)}</span></summary>${v.map(x => htmlItems[x[1]]).join('')}</details>`;
       }).join('');
       const rest = htmlItems.filter((_, i) => !bigIdx.has(i)).join('');
       // 紧凑：不单列标题，一条一行，时间放第一行右边
-      return `<div class="msg note" data-tip="ADE 转给主 agent 的子任务进展"><time class="ntime" data-at="${g.at}">${when(g.at)}</time>${merged}${rest}</div>`;
+      return `<div class="msg note" data-tip="${_t(`ADE 转给主 agent 的子任务进展`)}"><time class="ntime" data-at="${g.at}">${when(g.at)}</time>${merged}${rest}</div>`;
     }
     // 长的话也整段显示，不折成「查看全文」
     // 回复不折叠：长回复也整段摆出来，靠排版（小标题分段、列表、表格）读，不用一条条点「展开」
-    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}主任务派的活　<time data-at="${g.at}">${when(g.at)}</time></div><div class="bubble">${md(briefMd(text))}</div></div>`;
-    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? '你' : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time></div>
+    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${md(briefMd(text))}</div></div>`;
+    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time></div>
       <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
   });
   if (inPlace) {
@@ -2024,7 +2030,7 @@ function renderMsgs(d, c, fresh) {
 // 主任务下面按角色分组（按第一次派活的先后）；一个角色就是一个人（以前一件活开一个子任务的，也并在这个角色下面）
 function roleGroups(main) {
   // 以前开的交叉评审没记下角色名：按标题认出来
-  const roleOf = k => k.role || (/^(交叉评审|审 )/.test(k.title || '') ? '交叉评审' : '子任务');
+  const roleOf = k => k.role || (/^(交叉评审|审 )/.test(k.title || '') ? _t('交叉评审') : _t('子任务'));
   return [...kidsOf(main).reduce((m, k) => m.set(roleOf(k), [...(m.get(roleOf(k)) ?? []), k]), new Map())];
 }
 // 这个角色眼下在做的那件：在干活的里最新动过的 → 在问的 → 最近交回 / 动过的
@@ -2048,7 +2054,7 @@ function roleChips(main) {
     .filter(x => !roleHot(x.k)).sort((a, b) => (rank[a.f.cls] ?? 4) - (rank[b.f.cls] ?? 4));
   if (!list.length) return '';
   const shown = list.slice(0, 3), more = list.length - shown.length;
-  return `<span class="rchips">${shown.map(({r, k, f}) => `<span class="rchip ${f.cls}" data-open="${k.id}" data-tip="${esc(r)}：${esc(f.state)}" data-tip-sub="${esc(subTitle(k))}"><i></i>${esc(r)}</span>`).join('')}</span>${more ? `<span class="rchip more" data-rmore="${main}" data-tip="还有 ${more} 个角色">+${more}</span>` : ''}`;
+  return `<span class="rchips">${shown.map(({r, k, f}) => `<span class="rchip ${f.cls}" data-open="${k.id}" data-tip="${esc(r)}：${esc(f.state)}" data-tip-sub="${esc(subTitle(k))}"><i></i>${esc(r)}</span>`).join('')}</span>${more ? `<span class="rchip more" data-rmore="${main}${_t(`" data-tip="还有`)} ${more} ${_t(`个角色">+`)}${more}</span>` : ''}`;
 }
 // 有事的角色：一行「● 研发 在干活 · IAA 接线与 Uno 契约设计 …… 2 分 41 秒」
 function roleLine(role, g) {
@@ -2056,7 +2062,7 @@ function roleLine(role, g) {
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
   const busy = g.filter(k => k.status === 'busy').length;
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
-  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} 件` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${time}</button>`;
+  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${time}</button>`;
 }
 function roleRow(main, role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur);
@@ -2065,7 +2071,7 @@ function roleRow(main, role, g) {
   const L = S.live[cur.id];
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
-    <div class="l1">${stIcon(shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} 件">+${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
+    <div class="l1">${stIcon(shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
     <div class="l2"><span class="t">${esc(subTitle(cur))}</span></div>
   </button>`;
 }
@@ -2077,18 +2083,18 @@ function roleItem(main, role, g) {
   const st = busy ? 'busy' : g.some(k => k.report?.kind === 'ask') ? 'asking' : done === g.length ? 'handed' : shownStatus(latest, all);
   const on = S.mate === 'role:' + main + ':' + role;
   return `<button class="item child kid ${on ? 'on' : ''}" data-role-group="${main}" data-role="${esc(role)}">
-    <div class="l1">${stIcon(st)}<span class="t">${esc(role)}：${g.length} 件活</span></div>
-    <div class="l2">${busy ? `<span class="kst busy">${busy} 件在干活</span>` : ''}${done ? `<span class="kst done">${done} 件交回了</span>` : ''}<span>最近 ${when(latest.report?.at || latest.last_at)}</span></div>
-    <div class="l3">最近：${esc(subTitle(latest))}</div>
+    <div class="l1">${stIcon(st)}<span class="t">${esc(role)}：${g.length} ${_t(`件活`)}</span></div>
+    <div class="l2">${busy ? `<span class="kst busy">${busy} ${_t(`件在干活`)}</span>` : ''}${done ? `<span class="kst done">${done} ${_t(`件交回了`)}</span>` : ''}<span>${_t(`最近`)} ${when(latest.report?.at || latest.last_at)}</span></div>
+    <div class="l3">${_t(`最近：`)}${esc(subTitle(latest))}</div>
   </button>`;
 }
 function openRoleGroup(main, role) {
   const all = S.overview?.conversations ?? [];
-  const g = kidsOf(main).filter(k => (k.role || '子任务') === role).sort((a, b) => (b.status === 'busy') - (a.status === 'busy') || (b.report?.at || b.last_at) - (a.report?.at || a.last_at));
-  const row = k => { const f = mateFacts(k); return `<div class="grow" role="button" data-mate="${k.id}"><div class="g1">${stIcon(shownStatus(k, all))}<span class="gt">${esc(subTitle(k))}</span><span class="gm"><b class="kst ${f.cls}">${f.state}</b>第 ${f.rounds} 轮　${when(k.report?.at || k.last_at)}</span></div><div class="gl">${esc(f.last)}</div></div>`; };
+  const g = kidsOf(main).filter(k => (k.role || _t('子任务')) === role).sort((a, b) => (b.status === 'busy') - (a.status === 'busy') || (b.report?.at || b.last_at) - (a.report?.at || a.last_at));
+  const row = k => { const f = mateFacts(k); return `<div class="grow" role="button" data-mate="${k.id}"><div class="g1">${stIcon(shownStatus(k, all))}<span class="gt">${esc(subTitle(k))}</span><span class="gm"><b class="kst ${f.cls}">${f.state}</b>${_t(`第`)} ${f.rounds} ${_t(`轮`)}　${when(k.report?.at || k.last_at)}</span></div><div class="gl">${esc(f.last)}</div></div>`; };
   const live = g.filter(k => !staleKid(k)), old = g.filter(staleKid);
-  openSide(`「${role}」${g.length} 件活`, '', `<div class="sub" style="margin-bottom:10px">以前主 agent 每件活开一个子任务；以后同一个角色只有一个人，活都交给他。点一件看它和主 agent 的来往。</div>
-    <div class="glist">${live.map(row).join('')}</div>${old.length ? `<details class="gold"><summary>6 小时前就做完的 ${old.length} 件</summary><div class="glist">${old.map(row).join('')}</div></details>` : ''}`);
+  openSide(`「${role}」${g.length} ${_t(`件活`)}`, '', `<div class="sub" style="margin-bottom:10px">${_t(`以前主 agent 每件活开一个子任务；以后同一个角色只有一个人，活都交给他。点一件看它和主 agent 的来往。`)}</div>
+    <div class="glist">${live.map(row).join('')}</div>${old.length ? `<details class="gold"><summary>${_t(`6 小时前就做完的`)} ${old.length} ${_t(`件`)}</summary><div class="glist">${old.map(row).join('')}</div></details>` : ''}`);
   S.mate = 'role:' + main + ':' + role; $('#fileview').classList.add('mate'); renderItems();
 }
 // 和眼下的活没关系了：没在干活、没在问、6 小时没动静（交回、来往、对话都算动静）
@@ -2110,16 +2116,16 @@ function toggleKids(id) {
 // 每个角色派了几个子 agent（在干活的另算）：「研发 3（2 个在干活）· 产品 1」
 function roleCounts(ks) {
   const m = new Map();
-  for (const k of ks) { const r = k.role || '子任务', x = m.get(r) ?? {n: 0, busy: 0}; x.n++; if (k.status === 'busy') x.busy++; m.set(r, x); }
-  return [...m].map(([r, x]) => `<span class="rc"><b>${esc(r)}</b>${x.n} 人${x.busy ? `<em>${x.busy} 个在干活</em>` : ''}</span>`).join('');
+  for (const k of ks) { const r = k.role || _t('子任务'), x = m.get(r) ?? {n: 0, busy: 0}; x.n++; if (k.status === 'busy') x.busy++; m.set(r, x); }
+  return [...m].map(([r, x]) => `<span class="rc"><b>${esc(r)}</b>${x.n} ${_t(`人`)}${x.busy ? `<em>${x.busy} ${_t(`个在干活`)}</em>` : ''}</span>`).join('');
 }
 // 派出去的人：顶上一排，按派出去的先后排；每人一张小卡片：在干嘛、第几轮、一共多久、最近一次来往。点一下右边抽屉看来往
 const kidsOf = id => (S.overview?.conversations ?? []).filter(x => x.parent === id && !x.archived).sort((a, b) => (a.created_at || a.last_at) - (b.created_at || b.last_at));
-const KIND = {dispatch: '派活', send: '发来', progress: '阶段进展', done: '交回', ask: '提问'};
+const KIND = {dispatch: _t('派活'), send: _t('发来'), progress: _t('阶段进展'), done: _t('交回'), ask: _t('提问')};
 function whoSaid(it) {
-  if (it.who === 'kid') return it.kind === 'reply' ? '它回复' : KIND[it.kind] ?? '它说';
-  if (it.who === 'user') return it.kind === 'dispatch' ? '你派的' : '你说';
-  return it.kind === 'dispatch' ? '主 agent 派活' : '主 agent 让它改';
+  if (it.who === 'kid') return it.kind === 'reply' ? _t('它回复') : KIND[it.kind] ?? _t('它说');
+  if (it.who === 'user') return it.kind === 'dispatch' ? _t('你派的') : _t('你说');
+  return it.kind === 'dispatch' ? _t('主 agent 派活') : _t('主 agent 让它改');
 }
 function mateFacts(k) {
   const th = S.threads[k.parent]?.[k.id] ?? [], L = S.live[k.id], r = k.report;
@@ -2129,10 +2135,10 @@ function mateFacts(k) {
   const to = busy || !r ? Date.now() : r.at;
   // 交回后主 agent 验收没过、让它改：又开始干活，写「在返工」，别像是莫名其妙又动起来了
   // 在干活优先：交回后又接了新活（或交回的报告还没清），图标在转、文字也得是在干活
-  const [cls, state] = k.status === 'attn' ? ['attn', '要你处理'] : busy ? ['busy', rounds > 1 ? '在返工' : '在干活'] : r?.kind === 'done' ? ['done', '交回了'] : r?.kind === 'ask' ? ['ask', '在问'] : k.jobs?.length ? ['busy', `后台在跑 ${k.jobs.length} 条`] : k.terminal ? ['idle', '停下了'] : ['ended', '没在跑'];
+  const [cls, state] = k.status === 'attn' ? ['attn', _t('要你处理')] : busy ? ['busy', rounds > 1 ? _t('在返工') : _t('在干活')] : r?.kind === 'done' ? ['done', _t('交回了')] : r?.kind === 'ask' ? ['ask', _t('在问')] : k.jobs?.length ? ['busy', `${_t(`后台在跑`)} ${k.jobs.length} ${_t(`条`)}`] : k.terminal ? ['idle', _t('停下了')] : ['ended', _t('没在跑')];
   const lastIt = th.at(-1);
   // 最近一次来往；它在干活且最后一句是派给它的，就写它眼下在做什么
-  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `正在：${L?.problem ? probText(L) : L?.steps?.at(-1)?.text ?? '在想…'}`
+  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : L?.steps?.at(-1)?.text ?? _t('在想…')}`
     : lastIt ? `${whoSaid(lastIt)}：${lastIt.text.replace(/\s+/g, ' ')}` : '';
   return {th, rounds, from, to, cls, state, last, busy};
 }
@@ -2157,20 +2163,20 @@ function mateHtml(k) {
   const f = mateFacts(k), L = S.live[k.id];
   const items = mateTimeline(k, f.th).map(it => {
     const long = it.text.length > 360;
-    const body = long ? `<details class="tlong"><summary>${esc(it.text.replace(/\s+/g, ' ').slice(0, 200))}…<span class="more">展开</span></summary><div class="tx">${md(it.text)}</div></details>` : `<div class="tx">${md(it.text)}</div>`;
+    const body = long ? `<details class="tlong"><summary>${esc(it.text.replace(/\s+/g, ' ').slice(0, 200))}…<span class="more">${_t(`展开`)}</span></summary><div class="tx">${md(it.text)}</div></details>` : `<div class="tx">${md(it.text)}</div>`;
     return `<div class="ti ${it.who} k-${it.kind}"><div class="tw"><b>${whoSaid(it)}</b><time data-at="${it.at}">${when(it.at)}</time></div>${body}</div>`;
-  }).join('') || '<div class="sub">还没有来往记录</div>';
-  const now = f.busy ? `<div class="ti now"><div class="tw"><b>正在干活</b>${L?.started ? `<time data-tick="${L.started}">这一轮 ${dur(Date.now() - L.started)}</time>` : ''}</div>
-    <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || '在想…'}</div></div>` : '';
+  }).join('') || _t('<div class="sub">还没有来往记录</div>');
+  const now = f.busy ? `<div class="ti now"><div class="tw"><b>${_t(`正在干活`)}</b>${L?.started ? `<time data-tick="${L.started}${_t(`">这一轮`)} ${dur(Date.now() - L.started)}</time>` : ''}</div>
+    <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || _t('在想…')}</div></div>` : '';
   const all = S.overview?.conversations ?? [];
   const helpers = all.filter(x => x.parent === k.id);
-  const help = helpers.length ? `<div class="helpers"><div class="hh">他找的帮手 ${helpers.length} 个</div>${helpers.map(h => `<div class="grow" role="button" data-mate="${h.id}"><div class="g1">${stIcon(shownStatus(h, all))}<span class="gt">${esc(subTitle(h))}</span><span class="gm">${esc(mateFacts(h).state)}</span></div></div>`).join('')}</div>` : '';
-  return `${help}<div class="mfacts"><span class="mst ${f.cls}">${f.state}</span>第 ${f.rounds} 轮　从派出去到现在 ${dur(f.to - f.from)}　${esc(shortSpec({cli: k.cli, model: k.model, effort: k.effort, host: k.host}))}</div><div class="thread">${items}${now}</div>`;
+  const help = helpers.length ? `<div class="helpers"><div class="hh">${_t(`他找的帮手`)} ${helpers.length} ${_t(`个`)}</div>${helpers.map(h => `<div class="grow" role="button" data-mate="${h.id}"><div class="g1">${stIcon(shownStatus(h, all))}<span class="gt">${esc(subTitle(h))}</span><span class="gm">${esc(mateFacts(h).state)}</span></div></div>`).join('')}</div>` : '';
+  return `${help}<div class="mfacts"><span class="mst ${f.cls}">${f.state}</span>${_t(`第`)} ${f.rounds} ${_t(`轮　从派出去到现在`)} ${dur(f.to - f.from)}　${esc(shortSpec({cli: k.cli, model: k.model, effort: k.effort, host: k.host}))}</div><div class="thread">${items}${now}</div>`;
 }
 function openMate(id) {
   const k = convOf(id); if (!k) return;
-  openSide(`「${k.role || '子任务'}」${subTitle(k)}`, '和主 agent 的来往', mateHtml(k),
-    `${k.report?.html ? `<button class="primary sm" data-open-report="${esc(k.report.html)}">看 HTML 汇报</button>` : ''}<button class="ghost sm" data-pop="review" data-review="${k.id}">交叉评审</button><button class="ghost sm" data-file-close data-open="${k.id}">进到它的对话</button>`);
+  openSide(`「${k.role || _t('子任务')}」${subTitle(k)}`, _t('和主 agent 的来往'), mateHtml(k),
+    `${k.report?.html ? `<button class="primary sm" data-open-report="${esc(k.report.html)}${_t(`">看 HTML 汇报`)}</button>` : ''}<button class="ghost sm" data-pop="review" data-review="${k.id}${_t(`">交叉评审`)}</button><button class="ghost sm" data-file-close data-open="${k.id}${_t(`">进到它的对话`)}</button>`);
   $('#fileview').classList.add('mate'); S.mate = id;
   loadMateMsgs(id);
   renderItems();
@@ -2206,7 +2212,7 @@ function feedHtml(c) {
   const now = Date.now(), busy = c.status === 'busy';
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
-  const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>后台在跑${jobs.length > 1 ? ` ${jobs.length} 条` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
+  const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
   const list = (L?.steps ?? []).slice(jobs.length ? -1 : -2);
   const steps = (jobs.length ? [0] : [0, 1]).map(i => {
     const st = list[i];
@@ -2214,19 +2220,19 @@ function feedHtml(c) {
     const next = list[i + 1]?.at ?? L?.ended, ms = (next ?? now) - st.at;
     return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(st.text)}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
   }).join('');
-  const count = L?.count ? `<span class="dn">${L.count} 步</span>` : '';
+  const count = L?.count ? `<span class="dn">${L.count} ${_t(`步`)}</span>` : '';
   let head;
   if (L?.problem) {
-    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}打断</button>` : ''}</div>`;
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
-    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(L?.status || '在想…')}</span>${L?.started ? `<span class="dn">已经跑了 <b data-tick="${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">${icon('stop')}打断</button></div>`;
+    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(L?.status || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
-    head = `<div class="dhead bad">${icon('alert')}<span class="dt">它说要接着做，但这一轮已经停了，现在没人在做</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}让它接着做</button></div>`;
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
   } else if (L?.started && L?.ended) {
-    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">这一轮做完了</span><span class="dn">用了 <b>${dur(L.ended - L.started)}</b></span>${count}</div>`;
+    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(L.ended - L.started)}</b></span>${count}</div>`;
   } else {
-    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? '这一轮说完了，后台命令还在跑' : '在等你说话'}</span></div>`;
+    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : _t('在等你说话')}</span></div>`;
   }
   return `<div class="dock">${head}${steps}${jobRow}</div>`;
 }
@@ -2250,7 +2256,7 @@ T.event.listen('task-live', ({payload: p}) => {
 const pending = {};
 function pendHtml(id) {
   const p = pending[id]; if (!p) return '';
-  return `<div class="msg user pending"><div class="who">你　<time>发送中…</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
+  return `<div class="msg user pending"><div class="who">${_t(`你`)}　<time>${_t(`发送中…`)}</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
 }
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
@@ -2258,7 +2264,7 @@ function renderQuick() {
   const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
   if (!S.quick) { invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {}); return; }
   box.hidden = !!ta?.value.trim() || !S.quick.length;
-  box.innerHTML = S.quick.map(q => `<button data-quick="${esc(q)}" data-tip="点一下就发出去">${esc(q)}</button>`).join('');
+  box.innerHTML = S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
 function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
@@ -2302,23 +2308,23 @@ async function pollMenu(id) {
   if (sig === menuSig) return; menuSig = sig;
   asking = q ? {id, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
   card.hidden = !q && !m;
-  $('#reply') && ($('#reply').placeholder = q ? '选一个，或者直接写你的回答（回车发送）' : '接着跟它说…（回车发送，Shift+回车换行）');
+  $('#reply') && ($('#reply').placeholder = q ? _t('选一个，或者直接写你的回答（回车发送）') : _t('接着跟它说…（回车发送，Shift+回车换行）'));
   if (q) { setHtml($('#feedbox'), ''); return renderAsking(); }
   // 认识的问题和选项显示中文，鼠标停上去看原文；问的是哪条命令、哪些改动也列出来
-  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}">它在问：${esc(m.title || '要你选一下')}</span></div>
+  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}${_t(`">它在问：`)}${esc(m.title || _t('要你选一下'))}</span></div>
     ${m.detail.length ? `<pre class="mdetail">${esc(m.detail.join('\n'))}</pre>` : ''}
     <div class="opts">${m.options.length ? m.options.map(([k, l], i) => `<button class="ghost sm" data-menu="${id}" data-key="${esc(k)}" title="${esc(l)}">${esc(m.shown[i] ?? l)}</button>`).join('')
-      : `<button class="primary sm" data-key-press="enter" data-id="${id}">确认（回车）</button><button class="ghost sm" data-key-press="esc" data-id="${id}">取消（Esc）</button>`}</div>`;
+      : `<button class="primary sm" data-key-press="enter" data-id="${id}${_t(`">确认（回车）`)}</button><button class="ghost sm" data-key-press="esc" data-id="${id}${_t(`">取消（Esc）`)}</button>`}</div>`;
   if (m && !m.options.length) invoke('term_screen', {id}).then(t => { const c = $('#menucard'); if (t && c && S.sel === id && !c.querySelector('.mscreen')) c.querySelector('.opts')?.insertAdjacentHTML('beforebegin', `<pre class="mdetail mscreen">${esc(t)}</pre>`); });
 }
 function renderAsking() {
   const a = asking, multi = a.questions.length > 1;
   const done = a.picks.filter(p => p != null).length;
   // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
-  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>它在问你${multi ? ` ${a.questions.length} 个问题` : ''}</span></div>` + a.questions.map((q, qi) => `<div class="ask">
+  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${_t(`它在问你`)}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span></div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
       <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${a.picks[qi] === oi ? 'on' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
-    + `<div class="askfoot"><span>${multi ? `已选 ${done} / ${a.questions.length}，` : '点一个就发出去，'}也可以直接在下面写</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}>提交</button>` : ''}</div>`;
+    + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${_t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
 async function answerAsking(text) {
@@ -2339,7 +2345,7 @@ S.atts = {};   // 'new' 或任务 id → [{path, name}]
 const attKey = () => S.sel && S.sel !== 'new' ? S.sel : 'new';
 function attsHtml(key) {
   const list = S.atts[key] ?? [];
-  return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}<span>${esc(a.name)}</span><button data-att-del="${i}" data-tip="去掉">${icon('x')}</button></span>`).join('');
+  return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
 }
 function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
 function addAtt(path, name) { (S.atts[attKey()] ??= []).push({path, name: name || path.split('/').pop()}); renderAtts(); }
@@ -2348,7 +2354,7 @@ function withAtts(text) {
   const list = S.atts[attKey()] ?? [];
   if (!list.length) return text;
   delete S.atts[attKey()]; renderAtts();
-  return `${text}\n\n附件（请打开看）：\n${list.map(a => a.path).join('\n')}`;
+  return `${text}${_t(`\n\n附件（请打开看）：\n`)}${list.map(a => a.path).join('\n')}`;
 }
 document.addEventListener('paste', async e => {
   if (!e.target.matches?.('#prompt,#reply')) return;
@@ -2357,7 +2363,7 @@ document.addEventListener('paste', async e => {
   e.preventDefault();
   for (const f of files) {
     const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.readAsDataURL(f); });
-    const name = f.name && f.name !== 'image.png' ? f.name : `粘贴的图片-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+    const name = f.name && f.name !== 'image.png' ? f.name : `${_t(`粘贴的图片-`)}${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
     try { addAtt(await invoke('save_paste', {name, data}), name); } catch (err) { toast(String(err)); }
   }
 });
@@ -2394,14 +2400,14 @@ function openMedia(full) {
     ? `<video src="${esc(src)}" controls autoplay muted loop></video>`
     : `<img src="${esc(src)}" alt="${esc(name)}">`;
   const m = body.firstElementChild;
-  m.addEventListener('error', () => { body.innerHTML = `<div class="empty">打不开：${esc(abs)}（文件不在了，或者不在家目录 / 临时目录下）</div>`; });
+  m.addEventListener('error', () => { body.innerHTML = `<div class="empty">${_t(`打不开：`)}${esc(abs)}${_t(`（文件不在了，或者不在家目录 / 临时目录下）`)}</div>`; });
   if (m.tagName === 'IMG') m.addEventListener('click', () => m.classList.toggle('full'));
 }
 // HTML 汇报：宽抽屉里原样打开（脚本、图表都能跑）；还没生成就等着，生成了自动打开，改了自动刷新
 let htmlWatch = null;
 async function openHtml(full) {
   const name = full.split('/').pop(), sub = full.replace(/^\/Users\/[^/]+/, '~');
-  openSide(name, sub, '', `<button class="ghost sm" data-html-reload>刷新</button><button class="ghost sm" data-open-report="${esc(full)}">在浏览器打开</button>`);
+  openSide(name, sub, '', `<button class="ghost sm" data-html-reload>${_t(`刷新`)}</button><button class="ghost sm" data-open-report="${esc(full)}${_t(`">在浏览器打开`)}</button>`);
   const v = $('#fileview'); v.classList.add('wide', 'htmlview');
   const body = v.querySelector('.fvbody');
   const abs = full.startsWith('~/') ? null : full;
@@ -2414,7 +2420,7 @@ async function openHtml(full) {
   const tick = async () => {
     if (!v.classList.contains('htmlview') || v.hidden) { clearInterval(htmlWatch); htmlWatch = null; return; }
     const mt = await invoke('file_mtime', {path: full}).catch(() => null);
-    if (mt == null) { if (shown == null) body.innerHTML = `<div class="htmlwait">${icon('file')}<b>还没生成</b><span>它写好了这里会自动打开，不用关掉</span></div>`; return; }
+    if (mt == null) { if (shown == null) body.innerHTML = `<div class="htmlwait">${icon('file')}<b>${_t(`还没生成`)}</b><span>${_t(`它写好了这里会自动打开，不用关掉`)}</span></div>`; return; }
     if (mt !== shown) show(mt);
   };
   clearInterval(htmlWatch); htmlWatch = setInterval(tick, 2000); await tick();
@@ -2426,14 +2432,14 @@ function openSide(title, sub, html, extra = '') {
   if (!v) { $('#work').insertAdjacentHTML('beforeend', '<div id="fileview"></div>'); v = $('#fileview'); }
   v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview'); S.mate = null;
   $('#scrim') || $('#work').insertAdjacentHTML('beforeend', '<div id="scrim"></div>'); $('#scrim').hidden = false;
-  v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span><span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="关闭" data-tip-sub="Esc">${icon('x')}</button></div>
+  v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span><span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
     <div class="fvbody"><div class="bubble">${html}</div></div>`;
   v.hidden = false; v.querySelector('.fvbody').scrollTop = 0;
 }
 // 子任务交回 / 提问的全文（存下来的原话，有换行和格式）
 function openReport(short) {
   const k = (S.overview?.conversations ?? []).find(c => c.id.startsWith(short));
-  if (!k) return toast('找不到这个子任务了');
+  if (!k) return toast(_t('找不到这个子任务了'));
   openMate(k.id);
 }
 function closeFile() {
@@ -2446,7 +2452,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && $('#fileview') && !
 // 时长：12 秒、3 分 5 秒、1 小时 12 分
 function dur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`;
+  return s < 60 ? `${s} ${_t(`秒`)}` : s < 3600 ? `${Math.floor(s / 60)} ${_t(`分`)} ${s % 60} ${_t(`秒`)}` : `${Math.floor(s / 3600)} ${_t(`小时`)} ${Math.floor(s % 3600 / 60)} ${_t(`分`)}`;
 }
 // 进展里的时长每秒走一下
 setInterval(() => { if (!document.hidden) document.querySelectorAll('[data-tick]').forEach(e => { e.textContent = dur(Date.now() - +e.dataset.tick); }); }, 1000);
@@ -2457,7 +2463,7 @@ function syncSendBtn() {
   if (b.classList.contains('stop') === !!stop) return;
   b.classList.toggle('stop', !!stop);
   b.innerHTML = icon(stop ? 'stop' : 'up');
-  b.dataset.tip = stop ? '打断它手上这一步' : '发送'; b.dataset.tipSub = stop ? '' : '回车';
+  b.dataset.tip = stop ? _t('打断它手上这一步') : _t('发送'); b.dataset.tipSub = stop ? '' : _t('回车');
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
 document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); const qp = $('#qprompts'); if (qp) qp.hidden = !!e.target.value.trim() || !S.quick?.length; const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
@@ -2467,7 +2473,7 @@ document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.ta
 // 在原地把「＋ 标签」换成输入框，回车保存，Esc 取消
 function editTags(btn, id) {
   const c = convOf(id);
-  const input = Object.assign(document.createElement('input'), {className: 'taginput', value: c.tags.join(' '), placeholder: '多个标签用空格隔开，比如：排查 杂事'});
+  const input = Object.assign(document.createElement('input'), {className: 'taginput', value: c.tags.join(' '), placeholder: _t('多个标签用空格隔开，比如：排查 杂事')});
   btn.replaceWith(input); input.focus(); input.select();
   let done = false;
   const save = async ok => {
@@ -2487,7 +2493,7 @@ async function copy(text) {
     const ta = Object.assign(document.createElement('textarea'), {value: text});
     document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
   }
-  toast('已复制');
+  toast(_t('已复制'));
 }
 
 // 同一时间只留一条提示，新的顶掉旧的
@@ -2502,14 +2508,14 @@ function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
 function addProjectDialog() {
   if ($('#body #pname')) { $('#pname').focus(); return; }   // 欢迎页上就有这张表
-  modal(`<h3>新建项目</h3>${projectForm(true)}`);
+  modal(`<h3>${_t(`新建项目`)}</h3>${projectForm(true)}`);
   mountProjectForm();
 }
 
 function projectMenu(path, x, y) {
   document.querySelector('.menu')?.remove();
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = `<button data-dirs="${esc(path)}">关联目录…</button><button data-rename="${esc(path)}">重命名</button><button data-div-add="${esc(path)}">在下面加分割线</button><button class="danger" data-remove="${esc(path)}">从 ADE 移出</button>`;
+  m.innerHTML = `<button data-dirs="${esc(path)}${_t(`">关联目录…`)}</button><button data-rename="${esc(path)}${_t(`">重命名`)}</button><button data-div-add="${esc(path)}${_t(`">在下面加分割线`)}</button><button class="danger" data-remove="${esc(path)}${_t(`">从 ADE 移出`)}</button>`;
   m.style.left = x + 'px'; m.style.top = y + 'px';
   document.body.append(m);
 }
@@ -2524,7 +2530,7 @@ function editDivider(id) {
   document.querySelector('.menu')?.remove();
   const el = $(`[data-rail-key="d:${id}"]`), cur = S.rail.find(x => x.d === id)?.label ?? '';
   if (!el) return;
-  el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}" placeholder="分割线上的字（可以不写）" maxlength="20">`;
+  el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}${_t(`" placeholder="分割线上的字（可以不写）" maxlength="20">`)}`;
   const inp = el.querySelector('input'); inp.focus(); inp.select();
   const done = keep => { if (inp._done) return; inp._done = true; saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) done(true); if (e.key === 'Escape') done(false); });
@@ -2533,7 +2539,7 @@ function editDivider(id) {
 function dividerMenu(id, x, y) {
   document.querySelector('.menu')?.remove();
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = `<button data-div-edit="${esc(id)}">改分割线上的字</button><button class="danger" data-div-del="${esc(id)}">删掉分割线</button>`;
+  m.innerHTML = `<button data-div-edit="${esc(id)}${_t(`">改分割线上的字`)}</button><button class="danger" data-div-del="${esc(id)}${_t(`">删掉分割线`)}</button>`;
   m.style.left = x + 'px'; m.style.top = y + 'px';
   document.body.append(m);
 }
@@ -2587,22 +2593,22 @@ function dirsDialog(path) {
 }
 function renderDirsDialog() {
   const p = projectOf(editDirs.project);
-  modal(`<h3>「${esc(p.name)}」的关联目录</h3><div class="meta" style="margin:6px 0 12px">项目目录是 ${esc(p.path_display)}。加在这里的目录，以后新开的任务都能改。</div>
+  modal(`<h3>「${esc(p.name)}${_t(`」的关联目录`)}</h3><div class="meta" style="margin:6px 0 12px">${_t(`项目目录是`)} ${esc(p.path_display)}${_t(`。加在这里的目录，以后新开的任务都能改。`)}</div>
     <div id="edirs">${dirList(editDirs.dirs, 'ed')}</div>
-    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-ed-save>保存</button></div>`);
+    <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" data-ed-save>${_t(`保存`)}</button></div>`);
 }
 
 function renameDialog(path) {
   const p = projectOf(path);
-  modal(`<h3>重命名项目</h3><input id="rename" class="taginput" style="width:100%;margin-top:12px;font-size:14px;padding:6px 10px" value="${esc(p.name)}">
-    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-rename-ok="${esc(path)}">保存</button></div>`);
+  modal(`<h3>${_t(`重命名项目`)}</h3><input id="rename" class="taginput" style="width:100%;margin-top:12px;font-size:14px;padding:6px 10px" value="${esc(p.name)}">
+    <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" data-rename-ok="${esc(path)}${_t(`">保存`)}</button></div>`);
   $('#rename').select();
 }
 
 function removeDialog(path) {
   const p = projectOf(path);
-  modal(`<h3>从 ADE 移出「${esc(p.name)}」？</h3><div class="meta" style="margin-top:8px">只是在 ADE 里不显示了，任务列表也会一起清掉。文件和模型自己的会话记录都不会删。</div>
-    <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" style="background:var(--red)" data-remove-ok="${esc(path)}">移出</button></div>`);
+  modal(`<h3>${_t(`从 ADE 移出「`)}${esc(p.name)}」？</h3><div class="meta" style="margin-top:8px">${_t(`只是在 ADE 里不显示了，任务列表也会一起清掉。文件和模型自己的会话记录都不会删。`)}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" style="background:var(--red)" data-remove-ok="${esc(path)}${_t(`">移出`)}</button></div>`);
 }
 
 document.addEventListener('click', async e => {
@@ -2613,7 +2619,7 @@ document.addEventListener('click', async e => {
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
   if (e.target.closest('[data-skill-unify]')) {
-    try { const n = await invoke('unify_skills'); toast(n ? `补齐了 ${n} 个，两边都能用了` : '两边已经都有了'); S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); } catch (err) { toast(String(err)); }
+    try { const n = await invoke('unify_skills'); toast(n ? `${_t(`补齐了`)} ${n} ${_t(`个，两边都能用了`)}` : _t('两边已经都有了')); S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); } catch (err) { toast(String(err)); }
     return;
   }
   const sk = e.target.closest('[data-skill]');
@@ -2646,14 +2652,14 @@ document.addEventListener('click', async e => {
   const rgp = e.target.closest('[data-role-group]');
   if (rgp) { e.stopPropagation(); const k = 'role:' + rgp.dataset.roleGroup + ':' + rgp.dataset.role; return S.mate === k && !$('#fileview')?.hidden ? closeFile() : openRoleGroup(rgp.dataset.roleGroup, rgp.dataset.role); }
   const skm = e.target.closest('[data-skill-msg]');
-  if (skm) { const x = $('#msgs')?._skill?.[skm.dataset.skillMsg]; if (x) openSide(`技能「${x.name}」`, x.dir.replace(/^\/Users\/[^/]+/, '~'), md(x.body)); return; }
+  if (skm) { const x = $('#msgs')?._skill?.[skm.dataset.skillMsg]; if (x) openSide(`${_t(`技能「`)}${x.name}」`, x.dir.replace(/^\/Users\/[^/]+/, '~'), md(x.body)); return; }
   const ro = e.target.closest('[data-rev-off],[data-rev-on]');
   if (ro) {
     const id = ro.dataset.revOff ?? ro.dataset.revOn, off = 'revOff' in ro.dataset;
     (S.revOff ??= {})[id] = off; closePick();
     invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
     const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
-    toast(off ? '这个任务不交叉评审了' : '交叉评审打开了：方案、代码交回后自动审');
+    toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：方案、代码交回后自动审'));
     return;
   }
   const rr = e.target.closest('[data-rev-reset]');
@@ -2679,7 +2685,7 @@ document.addEventListener('click', async e => {
   if (ad) { S.atts[attKey()]?.splice(+ad.dataset.attDel, 1); return renderAtts(); }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -2710,7 +2716,7 @@ document.addEventListener('click', async e => {
   if ('edSave' in d) {
     // 显示的是 ~ 开头的路径，存的时候还原成完整路径
     await invoke('set_project_dirs', {project: editDirs.project, dirs: editDirs.dirs.map(expandHome)});
-    closeModal(); lastOverview = ''; await refreshOverview(); toast('保存好了，之后新开的任务都能用这些目录'); return;
+    closeModal(); lastOverview = ''; await refreshOverview(); toast(_t('保存好了，之后新开的任务都能用这些目录')); return;
   }
   if ('machine' in d) { S.popMachine = d.machine; S.addingHost = false; S.hostError = null; return renderPop(); }
   if (d.modelRow) { S.openModel = S.openModel === d.modelRow ? null : d.modelRow; return renderPop(); }
@@ -2761,6 +2767,11 @@ document.addEventListener('click', async e => {
   if (d.start) return start(d.start === 'blank' ? '' : $('#prompt').value);
   if (d.hint) { const p = $('#prompt'); p.value = d.hint; p.focus(); return; }
   if (d.send) return t.classList.contains('stop') ? taskAct('interrupt', d.send) : sendReply(d.send);
+  if (d.lang) {
+    if ((localStorage.getItem('lang') || 'auto') === d.lang) return;
+    localStorage.setItem('lang', d.lang);
+    return location.reload();
+  }
   if ('ctxMenu' in d) return ctxMenu(t);
   if (d.rmore) {
     document.querySelector('.menu')?.remove();
@@ -2772,15 +2783,15 @@ document.addEventListener('click', async e => {
   }
   if (d.goOn) {
     const ta = $('#reply');
-    if (ta) { ta.value = '接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我'; return sendReply(d.goOn); }
+    if (ta) { ta.value = _t('接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我'); return sendReply(d.goOn); }
     return;
   }
   if (d.switchGo) {
-    const b = t; b.disabled = true; b.textContent = '在交接…';
+    const b = t; b.disabled = true; b.textContent = _t('在交接…');
     try {
       const nid = await invoke('switch_vendor', {id: d.switchGo, spec: JSON.parse(d.switchSpec)});
       closeModal(); lastOverview = ''; await refreshOverview(); open(nid);
-      toast('交接好了，新任务在读交接说明，接着做');
+      toast(_t('交接好了，新任务在读交接说明，接着做'));
     } catch (err) { closeModal(); toast(String(err)); }
     return;
   }
@@ -2863,8 +2874,8 @@ function linkMenu(a, x, y) {
     full = p.startsWith('/') ? p : p.startsWith('~/') && S.home ? S.home + p.slice(1) : `${base}/${p.replace(/^\.\//, '')}`;
   }
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = (url ? `<button data-url="${esc(url)}">在浏览器打开</button>` : `<button data-file="${esc(file)}">打开</button>`)
-    + `<button data-copy="${esc(full)}">${url ? '复制链接' : '复制路径'}</button>`;
+  m.innerHTML = (url ? `<button data-url="${esc(url)}${_t(`">在浏览器打开`)}</button>` : `<button data-file="${esc(file)}${_t(`">打开`)}</button>`)
+    + `<button data-copy="${esc(full)}">${url ? _t('复制链接') : _t('复制路径')}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 100) + 'px';
   m.addEventListener('click', () => setTimeout(() => m.remove()), {once: true});
   document.body.append(m);
@@ -2874,10 +2885,10 @@ function taskMenu(id, x, y) {
   document.querySelector('.menu')?.remove();
   const c = convOf(id); if (!c) return;
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = `<button data-task-act="rename" data-id="${id}">重命名</button>`
-    + (c.terminal && c.status === 'busy' ? `<button data-task-act="interrupt" data-id="${id}" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断</button>` : '')
-    + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? '取消归档' : '归档'}</button>`
-    + `<button class="danger" data-task-act="remove" data-id="${id}">从 ADE 删除</button>`;
+  m.innerHTML = `<button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
+    + (c.terminal && c.status === 'busy' ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
+    + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
+    + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
   document.body.append(m);
 }
@@ -2885,13 +2896,13 @@ async function taskAct(act, id, title) {
   document.querySelector('.menu')?.remove();
   const c = convOf(id);
   if (act === 'rename' && title == null) {
-    modal(`<h3>重命名任务</h3><input id="trename" value="${esc(c?.title ?? '')}" maxlength="60" autocomplete="off" style="width:100%;margin-top:12px">
-      <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary" data-task-act="rename" data-id="${id}" data-ok>保存</button></div>`);
+    modal(`<h3>${_t(`重命名任务`)}</h3><input id="trename" value="${esc(c?.title ?? '')}" maxlength="60" autocomplete="off" style="width:100%;margin-top:12px">
+      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" data-task-act="rename" data-id="${id}${_t(`" data-ok>保存`)}</button></div>`);
     return $('#trename').select();
   }
   if (act === 'remove' && title == null) {
-    return modal(`<h3>从 ADE 删除「${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">它派出去的子任务也一起删。只是 ADE 里不显示了，代码和模型自己的对话记录都不动。</div>
-      <div class="foot"><button class="ghost" data-close-modal>取消</button><button class="primary danger" data-task-act="remove" data-id="${id}" data-ok>删除</button></div>`);
+    return modal(`<h3>${_t(`从 ADE 删除「`)}${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">${_t(`它派出去的子任务也一起删。只是 ADE 里不显示了，代码和模型自己的对话记录都不动。`)}</div>
+      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary danger" data-task-act="remove" data-id="${id}${_t(`" data-ok>删除`)}</button></div>`);
   }
   try {
     await invoke('task_action', {id, action: act, title: title ?? null});
@@ -2900,7 +2911,7 @@ async function taskAct(act, id, title) {
     if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
     lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
     if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
-    toast({archive: '已归档，在列表最下面「已归档」里', unarchive: '已放回列表', interrupt: '打断了，接着跟它说怎么改', remove: '已删除', rename: '改好了'}[act]);
+    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已删除'), rename: _t('改好了')}[act]);
   } catch (e) { toast(String(e)); }
 }
 
@@ -2960,7 +2971,7 @@ T.event.listen('tasks-changed', () => {
   lastOverview = ''; refreshOverview();
   const c = S.detail?.conversation; if (c) loadThreads(c.parent ?? c.id, true);
 });
-invoke('local_catalog').then(c => { S.catalog = normCatalog(c); renderSettings(); }).catch(e => toast('读取角色和技能失败：' + e));
+invoke('local_catalog').then(c => { S.catalog = normCatalog(c); renderSettings(); }).catch(e => toast(_t('读取角色和技能失败：') + e));
 invoke('workspace_root').then(r => { S.root = r; updateWhere(); }).catch(() => {});
 invoke('home_dir').then(h => { S.home = h; }).catch(() => {});
 invoke('get_compact_at').then(v => { S.compactAt = v ?? null; }).catch(() => {});
@@ -2975,7 +2986,7 @@ refreshOverview().then(() => {
   const put = (k, v) => app.style.setProperty('--' + k, v + 'px');
   try { const w = JSON.parse(localStorage.getItem('col-widths') || '{}'); if (w.rail) put('rail', w.rail); if (w.items) put('items', w.items); } catch {}
   for (const k of ['rail', 'items']) {
-    const g = Object.assign(document.createElement('div'), {className: 'colgrip ' + k, title: '拖动调宽度，双击恢复'});
+    const g = Object.assign(document.createElement('div'), {className: 'colgrip ' + k, title: _t('拖动调宽度，双击恢复')});
     app.append(g);
     g.addEventListener('dblclick', () => { app.style.removeProperty('--' + k); save(); place(); });
     g.addEventListener('pointerdown', e => {
@@ -3007,5 +3018,5 @@ refreshOverview().then(() => {
 // 模型页「自动更新」开关
 document.addEventListener('change', e => {
   const t = e.target.closest?.('[data-cli-auto]');
-  if (t) invoke('set_cli_autoupdate', {on: t.checked}).then(() => { S.cliAuto = t.checked; toast(t.checked ? '自动更新开了：每 6 小时检查一次' : '自动更新关了，要升级就点「检查更新」'); });
+  if (t) invoke('set_cli_autoupdate', {on: t.checked}).then(() => { S.cliAuto = t.checked; toast(t.checked ? _t('自动更新开了：每 6 小时检查一次') : _t('自动更新关了，要升级就点「检查更新」')); });
 });
