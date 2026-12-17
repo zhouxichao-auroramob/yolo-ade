@@ -1843,7 +1843,14 @@ function open(id) {
   if (!S.tabs.includes(tab)) S.tabs.push(tab);
   if (S.tabs.length > 8) S.tabs.splice(S.tabs.findIndex(x => x !== tab), 1);
   S.sel = id; lastDetail = '';
+  rememberSel(id);
   renderItems(); renderTabs(); refreshDetail();
+}
+// 每个项目最后选中的任务：换回这个项目时打开它（存在本机，重开 ADE 也记得）
+function projSel() { try { return JSON.parse(localStorage.getItem('proj-sel') || '{}'); } catch { return {}; } }
+function rememberSel(id) {
+  const p = convOf(id)?.project; if (!p) return;
+  const all = projSel(); all[p] = id; localStorage.setItem('proj-sel', JSON.stringify(all));
 }
 
 // 新任务：没开着任务时右边本来就是输入框，聚焦它；开着任务时开一个「新任务」标签
@@ -2752,7 +2759,10 @@ document.addEventListener('click', async e => {
   if (d.project) {
     // 换项目：右边换成那个项目上次开着的任务；没开过就打开它最近的一个任务；一个任务都没有才是输入框
     S.project = d.project; S.tag = null;
-    if (!projectTabs().includes(tabOf(S.sel))) S.sel = projectTabs().filter(x => x !== 'new').at(-1) || latestTask(d.project) || null;
+    // 先用你在这个项目里最后选的那个任务（还在的话），再退回到打开过的标签、最近的任务
+    const mine = projSel()[d.project];
+    if (mine && convOf(mine)?.project === d.project) S.sel = mine;
+    else if (!projectTabs().includes(tabOf(S.sel))) S.sel = projectTabs().filter(x => x !== 'new').at(-1) || latestTask(d.project) || null;
     if (S.sel && !S.tabs.includes(tabOf(S.sel))) S.tabs.push(tabOf(S.sel));
     lastDetail = ''; renderRail(); renderItems(); renderTabs();
     if (S.sel && S.sel !== 'new') refreshDetail(); else renderBody();
