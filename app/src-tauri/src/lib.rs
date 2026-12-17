@@ -1063,7 +1063,8 @@ fn hand_to(handle: &tauri::AppHandle, app: &App, lead: &Task, title: &str, promp
         progress::hand(&lead.id, text);
     } else {
         let cwd = lead.cwd.clone().or_else(|| app.store.project(&lead.project).map(|p| p.path)).ok_or("找不到他的目录")?;
-        resume_task(handle, app, &lead.id, cwd, Some(text), false)?;
+        // 记下来：起来又关了会按退火的节奏再起，不会一次没起来就没人管
+        resume_tracked(handle, app, &lead.id, cwd, Some(text), false)?;
     }
     let _ = handle.emit("tasks-changed", ());
     Ok(())
@@ -1246,6 +1247,7 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(15));
             relaunch_dead(&handle, &app);
+            release_stalled_reviews(&app);
         });
     }
     std::thread::spawn(move || loop {
@@ -1620,6 +1622,24 @@ pub(crate) fn is_reviewer(app: &App, t: &Task) -> bool {
 }
 
 /// 评审交回（或停了）：等着它的那几份交回，这次一起告诉主 agent，记成已送到
+/// 交回压着等评审，评审却一直没起来（终端没开、派过去 5 分钟一点动静都没有）：放给上级自己验收，别让整件事干等
+pub(crate) fn release_stalled_reviews(app: &App) {
+    let now = yade_core::now_ms();
+    for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
+        let Some(r) = app.store.setting(&format!("report:{}", t.id)).and_then(|v| serde_json::from_str::<Report>(&v).ok()) else { continue };
+        let Some(rid) = r.held_for.clone().filter(|_| !r.delivered && now - r.at > 300_000) else { continue };
+        let alive = app.terminals.activity(&rid).is_some_and(|(a, _)| a);
+        let moved = app.terminals.activity(&rid).is_some_and(|(_, last)| last > r.at + 5_000);
+        if alive && moved {
+            continue;
+        }
+        let held = release_held(app, &rid);
+        if let Some(up) = t.parent.as_deref() {
+            progress::tell(up, Some(&t.id), format!("Cross-review {} didn't start within 5 minutes{held}. Verify this hand-back yourself instead of waiting.", short(&rid)));
+        }
+    }
+}
+
 pub(crate) fn release_held(app: &App, review: &str) -> String {
     let mut out = String::new();
     for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
