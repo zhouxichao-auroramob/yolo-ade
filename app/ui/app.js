@@ -1050,7 +1050,7 @@ function handoffButton(c, p) {
     : !g.repo ? _t('这个项目不是 git 仓库，交接要靠 git 同步代码，交不了')
     : !g.remote ? _t('这个仓库没配远端（origin），代码推不上去，交不了')
     : (c.cli || 'claude') !== 'claude' ? _t('目前只有 Claude 的任务能交接（交接说明得由它来写）') : '';
-  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}${_t(`交给`)}${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : _t('其他机器')}</button>`;
+  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}<span class="hl">${_t(`交给`)}${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : _t('其他机器')}</span></button>`;
 }
 
 // 远程机器上这个仓库的交接状态条

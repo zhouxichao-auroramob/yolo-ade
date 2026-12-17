@@ -1422,3 +1422,8 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 #stickq [data-sq-more]{flex:none;font-size:12px}
 /* 从左边抽屉里点开的详情：接在抽屉右边，整屏高 */
 #fileview.cascade{position:fixed;top:0;bottom:0;right:auto;inset-inline-end:auto;z-index:13;border-left:1px solid var(--line);box-shadow:16px 0 40px rgba(0,0,0,.22);animation:drawer-in .18s ease-out}
+/* 窗口窄的时候：状态、按钮不换行（不会竖着排），任务名先缩；再窄就只留「交给」的图标、标签按钮 */
+.tabs .tabctx > *{flex:none;white-space:nowrap}
+.tabs .tabctx{min-width:0;max-width:none;flex:0 1 auto}
+@container (max-width:1000px){.tabs .tabctx .hbtn .hl{display:none}.tabs .tabctx .hbtn{padding:4px 7px}}
+@container (max-width:820px){.tabs .tabctx .tag,.tabs .tabctx .tagedit{display:none}}
