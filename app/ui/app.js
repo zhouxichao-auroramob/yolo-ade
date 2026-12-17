@@ -813,7 +813,7 @@ function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`
 function closePop() {
   if (!S.pop) return;
   if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }
-  S.pop = null; $('#pop').hidden = true; renderSettings();
+  S.pop = null; $('#pop').hidden = true; renderSettings(); placeSide();
 }
 addEventListener('resize', () => S.pop && placePop());
 
@@ -2609,7 +2609,17 @@ function openSide(title, sub, html, extra = '') {
   v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span><span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
     <div class="fvbody"><div class="bubble">${html}</div></div>`;
   v.hidden = false; v.querySelector('.fvbody').scrollTop = 0;
+  placeSide();
 }
+// 从左边抽屉（技能、角色…）里点开的：紧挨着抽屉右边出，像连着拉开的第二层；右边放不下就贴着窗口右边
+function placeSide() {
+  const v = $('#fileview'), pop = $('#pop.drawer'); if (!v) return;
+  if (!pop || pop.hidden || v.hidden) { v.classList.remove('cascade'); v.style.left = v.style.width = ''; return; }
+  const r = pop.getBoundingClientRect(), room = innerWidth - r.right, w = Math.min(780, Math.max(room, 460));
+  v.classList.add('cascade');
+  v.style.left = Math.min(r.right, innerWidth - w) + 'px'; v.style.width = w + 'px';
+}
+addEventListener('resize', () => placeSide());
 // 子任务交回 / 提问的全文（存下来的原话，有换行和格式）
 function openReport(short) {
   const k = (S.overview?.conversations ?? []).find(c => c.id.startsWith(short));

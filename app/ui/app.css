@@ -1420,3 +1420,5 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 #stickq .sqt{flex:1;min-width:0;font-size:13px;line-height:1.6;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
 #stickq.open .sqt{display:block;-webkit-line-clamp:unset;max-height:40vh;overflow:auto}
 #stickq [data-sq-more]{flex:none;font-size:12px}
+/* 从左边抽屉里点开的详情：接在抽屉右边，整屏高 */
+#fileview.cascade{position:fixed;top:0;bottom:0;right:auto;inset-inline-end:auto;z-index:13;border-left:1px solid var(--line);box-shadow:16px 0 40px rgba(0,0,0,.22);animation:drawer-in .18s ease-out}
