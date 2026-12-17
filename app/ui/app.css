@@ -1434,3 +1434,8 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 .rline.helper b{font-weight:400;color:var(--muted)}
 .rline.helper .t{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .rmore.helper{margin-left:40px}
+/* 角色行上的「N 个帮手」开关 */
+.rline .hfold{flex:none;display:inline-flex;align-items:center;gap:2px;margin-left:auto;padding:1px 6px;border-radius:5px;color:var(--weak);font-size:11.5px}
+.rline .hfold svg{width:11px;height:11px}
+.rline .hfold:hover{background:var(--wash);color:var(--ink)}
+.rline .hfold + time{margin-left:6px}
