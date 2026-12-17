@@ -137,10 +137,10 @@ body.rail-min .row{width:40px}
 .tabs .tool{align-self:center;padding:6px;color:var(--weak);border-bottom:0}
 .tabs .tool:hover{color:var(--ink)}
 #body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
-.page{padding:20px 28px;max-width:900px;width:100%}
+.page{padding:20px 28px;max-width:calc(var(--readw) + 56px);width:100%}
 body.focus .page{margin:0 auto}
-body.focus #live{margin:0 auto 8px;width:calc(100% - 56px);max-width:844px}
-body.focus #resume{padding-left:max(28px,calc((100% - 844px)/2));padding-right:max(28px,calc((100% - 844px)/2))}
+body.focus #live{margin:0 auto 8px;width:calc(100% - 56px);max-width:var(--readw)}
+body.focus #resume{padding-left:max(28px,calc((100% - var(--readw))/2));padding-right:max(28px,calc((100% - var(--readw))/2))}
 body.focus .termwrap{width:100%;max-width:1100px;margin:0 auto}
 .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .head h3{font-size:17px;font-weight:600;flex:0 1 auto;min-width:0}
@@ -210,8 +210,8 @@ details.bg .r time{flex:none;color:var(--weak);width:76px}
 .pform .primary{padding:7px 18px;font-size:14px}
 .dialog .pform{margin-top:14px}
 
-#live{margin:0 auto 8px;width:calc(100% - 56px);max-width:844px}
-body.focus #resume{padding-left:max(28px,calc((100% - 844px)/2));padding-right:max(28px,calc((100% - 844px)/2))}
+#live{margin:0 auto 8px;width:calc(100% - 56px);max-width:var(--readw)}
+body.focus #resume{padding-left:max(28px,calc((100% - var(--readw))/2));padding-right:max(28px,calc((100% - var(--readw))/2))}
 body.focus .termwrap{width:100%;max-width:1100px;margin:0 auto}
 .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .head h3{font-size:17px;font-weight:600;flex:0 1 auto;min-width:0}
@@ -535,14 +535,14 @@ body.rail-min .row .hostb{opacity:0}
 .pk-slider.unset .fill,.pk-slider.unset .knob{display:none}
 .drow .dmain{font-size:11px;color:var(--blue);background:var(--wash);border-radius:4px;padding:1px 6px}
 /* 新任务：标题在上，输入框贴底 */
-.compose-page{flex:1;display:flex;flex-direction:column;max-width:844px;margin:0 auto;padding:28px 28px 20px;width:100%}
+.compose-page{flex:1;display:flex;flex-direction:column;max-width:var(--readw);margin:0 auto;padding:28px 28px 20px;width:100%}
 .compose-page .grow{flex:1}
 .compose-page .hints{margin:0 0 10px}
 .compose-page .composer{margin-top:0}
 .composer textarea{resize:none;min-height:0;max-height:220px}
 /* 任务页底部：跟它说话的输入框，选项卡片在它上面 */
 #resume.replying{border-top:0;padding:4px 28px 16px;display:block}
-#resume.replying .rbox{max-width:844px;margin:0 auto}
+#resume.replying .rbox{max-width:var(--readw);margin:0 auto}
 #resume.replying button{margin-left:0}
 #resume.replying .bar .primary{margin-left:auto}
 .composer .bar .ghost.sm svg{width:14px;height:14px}
@@ -1398,3 +1398,6 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 #todocard .trow.sub .tbtns.wide{padding-left:28px}
 #todocard .tbtns.wide button{max-width:100%;white-space:normal;text-align:left;line-height:1.45;padding:4px 11px}
 #todocard .trow.sub > i{width:18px;height:18px;font-size:11px;color:var(--muted);background:var(--wash)}
+/* 对话这一栏的宽度跟着窗口走：占内容区 82%，最窄 844、最宽 1100，免得一行太长不好读；消息、状态框、输入框都按内容区算，左右对齐 */
+#work{container-type:inline-size}
+#work *{--readw:clamp(844px,82cqw,1100px)}
