@@ -1744,6 +1744,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
             let text = get("text").ok_or("要写这一阶段做成了什么")?;
             thread_push(&app, &me.id, "kid", "progress", &text);
+            progress::progressed(&me.id);
             let name = me.role.clone().unwrap_or_else(|| "子任务".into());
             progress::tell(up, None, format!("「{name}」（{}）阶段进展：{text}（不用回，它接着做；觉得方向不对就 ade send 它）", short(&me.id)));
             let _ = handle.emit("tasks-changed", ());
