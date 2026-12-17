@@ -1391,3 +1391,4 @@ button.ctxhud:hover{color:var(--ink)}
 .msg.brief .bq ul,.msg.brief .bq ol{margin:4px 0 6px;padding-left:20px}
 .msg.brief .bq strong{color:var(--ink)}
 #todocard .tfoot.one{display:none}
+a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed color-mix(in srgb,var(--blue) 60%,transparent);cursor:pointer}a.tid:hover code{background:var(--wash)}

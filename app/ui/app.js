@@ -355,6 +355,13 @@ function briefHtml(t) {
   flush();
   return out.join('');
 }
+// 回复里的任务编号（「cd963bdb」这种 8 位）：是 ADE 里的任务就做成链接，点了打开那个任务
+function linkIds(html) {
+  return html.replace(/<code>([0-9a-f]{8})<\/code>/g, (m, id) => {
+    const c = (S.overview?.conversations ?? []).find(x => x.id.startsWith(id));
+    return c ? `<a href="#" class="tid" data-open="${c.id}" data-tip="${esc(c.role ? c.role + '：' : '')}${esc(c.title)}"><code>${id}</code></a>` : m;
+  });
+}
 function md(text) {
   const out = [];
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
@@ -389,7 +396,7 @@ function md(text) {
     }
     flush();
   });
-  return out.join('');
+  return linkIds(out.join(''));
 }
 
 // ---------- 外观 ----------
