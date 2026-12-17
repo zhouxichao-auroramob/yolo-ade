@@ -709,25 +709,25 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
     let done_of = |id: &str| -> Option<Report> { app.store.setting(&format!("report:{id}")).and_then(|v| serde_json::from_str::<Report>(&v).ok()).filter(|r| r.kind == "done") };
     let last_reply = |id: &str| app.scanner.detail(&app.store, id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())).unwrap_or_default();
     let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
-    let block = |label: &str, r: &Report| format!("{label}交回的：\n----\n{}\n----{}", cut(&r.text, 4000), r.html.as_ref().map(|h| format!("\nHTML 汇报：{h}")).unwrap_or_default());
+    let block = |label: &str, r: &Report| format!("{label} handed back:\n----\n{}\n----{}", cut(&r.text, 4000), r.html.as_ref().map(|h| format!("\nHTML report: {h}")).unwrap_or_default());
     let by = spec_label(&ModelSpec { cli: t.cli.clone(), model: t.model.clone(), effort: t.effort.clone(), host: None });
     let whole = t.parent.is_none();
     let subject = if whole {
         let parts: Vec<String> = tasks
             .iter()
             .filter(|x| x.parent.as_deref() == Some(t.id.as_str()) && x.role.is_some() && !is_reviewer(app, x))
-            .filter_map(|x| done_of(&x.id).map(|r| block(&format!("「{}」（{}）", x.role.clone().unwrap_or_default(), short(&x.id)), &r)))
+            .filter_map(|x| done_of(&x.id).map(|r| block(&format!("{} ({})", x.role.clone().unwrap_or_default(), short(&x.id)), &r)))
             .collect();
         if parts.is_empty() {
-            format!("要审的是主任务「{}」的整体产出（它用的是 {by}），它最近的回复：\n----\n{}\n----", t.title, cut(&last_reply(&t.id), 4000))
+            format!("Review the overall output of the main task \"{}\" (made with {by}). Its latest reply:\n----\n{}\n----", t.title, cut(&last_reply(&t.id), 4000))
         } else {
-            format!("要审的是主任务「{}」的整体产出：下面是各角色交回的东西，逐个看实物。\n{}", t.title, parts.join("\n"))
+            format!("Review the overall output of the main task \"{}\". Each role's hand-back is below; check the actual work for each.\n{}", t.title, parts.join("\n"))
         }
     } else {
-        let who = t.role.clone().map_or("子任务".to_string(), |r| format!("「{r}」"));
+        let who = t.role.clone().map_or("the role".to_string(), |r| format!("role {r}"));
         match done_of(&t.id) {
-            Some(r) => format!("要审的是{who}「{}」的产出（它用的是 {by}）。{}", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), block("它", &r)),
-            None => format!("要审的是{who}「{}」的产出（它用的是 {by}），它还没交回，它最近的回复：\n----\n{}\n----", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), cut(&last_reply(&t.id), 4000)),
+            Some(r) => format!("Review the output of {who} \"{}\" (made with {by}). {}", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), block("It", &r)),
+            None => format!("Review the output of {who} \"{}\" (made with {by}). It hasn't handed back yet; its latest reply:\n----\n{}\n----", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), cut(&last_reply(&t.id), 4000)),
         }
     };
     // 用户最初要的：主任务第一条用户消息；Codex / Gemini 的主任务前面带着 ADE 的说明，取「用户的需求：」后面
@@ -741,27 +741,27 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
                 d.messages
                     .iter()
                     .filter(|m| m.role == "user")
-                    .map(|m| m.text.rsplit_once("用户的需求：\n").map_or(m.text.clone(), |(_, x)| x.to_string()))
+                    .map(|m| ["User request:\n", "用户的需求：\n"].iter().find_map(|k| m.text.rsplit_once(k)).map_or(m.text.clone(), |(_, x)| x.to_string()))
                     .find(|q| { let q = q.trim_start(); !q.starts_with("[ADE") && !q.starts_with("（ADE") && !q.starts_with("(ADE") })
             })
         })
         .or_else(|| main_task.map(|x| x.title.clone()))
         .unwrap_or_default();
     let focus = match focus {
-        Some(f) => format!("\n这次重点看：{f}"),
-        None if whole => "\n没说重点：对照用户最初的要求，把各角色交回的东西逐个看。".to_string(),
-        None => "\n没说重点：对照用户最初的要求，看它交回的东西。".to_string(),
+        Some(f) => format!("\nFocus: {f}"),
+        None if whole => "\nNo focus given: check each role's hand-back against the user's original request.".to_string(),
+        None => "\nNo focus given: check the hand-back against the user's original request.".to_string(),
     };
     let prompt = format!(
-        "交叉评审（换一个模型独立审，避免同一个模型的盲点）。\n\
-         用户最初的要求：\n----\n{}\n----\n\
+        "Cross-review: an independent check by a different model.\n\
+         The user's original request:\n----\n{}\n----\n\
          {subject}{focus}\n\
-         做法：看实物，不要只看它的说法。交回的是图片 / 稿件就打开图片看，对照用户的要求和参考；是代码就看改动（git diff）、跑测试；是文档就对着数据和原文核对。\n\
-         按严重程度列问题：必须改 / 建议改 / 可以不改；每条写依据（文件:行号、原文链接、命令输出）和具体怎么改。\n\
-         「必须改」只放真会出问题的：结果算错、钱或数据会丢、会崩溃、有安全漏洞、明显没满足用户的要求。风格、命名、假设出来的极端情况、锦上添花的，放「建议改」并写明不挡上线。\
-         不要为了找问题而找问题，也不要过度防御；上一轮已经说过、已经确认的，不要换个说法再提。没有必须改的就直接给「能过」。\n\
-         发现挡路的大问题、或者要用户拍板的取舍，马上 ade done 交回说清楚，不要一直往下挖。审的时间尽量控制在 20 分钟内。\n\
-         最后给结论：能过 / 改完再过 / 方向有问题，一句话说理由。只审不改，不要动别人的文件。审完 ade done 交回。",
+         Check the real work, not the description: open images and drafts, read the diff and run the tests for code, verify documents against the data and sources.\n\
+         List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
+         \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
+         Style, naming, hypothetical edge cases and nice-to-haves are \"should fix\" and don't block. Don't hunt for problems or re-raise settled points; with no must-fix items, pass it.\n\
+         Hand back as soon as you hit a blocker or a trade-off the user must decide; aim to finish within 20 minutes.\n\
+         End with a verdict (pass / pass after fixes / wrong direction) and one sentence why. Review only; don't edit anyone's files. Hand back with ade done.",
         cut(&asked, 3000)
     );
     let short_title: String = t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x).chars().take(20).collect();
@@ -1271,104 +1271,85 @@ fn start_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, req: Sta
     start_task(&handle, &app, req)
 }
 
-/// 主 agent 的说明（照 Relay 的「主 agent 守则」：它规划、派活、验收、汇总，活交给子任务干）。
-/// Claude 放进系统提示，其他模型放在用户的话前面
+/// 主 agent 的说明：规划、派活、验收、汇总；小活自己做。Claude 放进系统提示，其他模型放在用户的话前面
 fn coordinator_brief(app: &App) -> String {
     let roles = role_lines(app);
     format!(
-        "你是这个任务的主 agent：负责规划、派活、验收和汇总；大活交给子任务去做，小活自己做。\n\
-         先判断要不要派：派一个人要写背景、等他读、来回交接，几分钟就没了。用户问个问题、查一下状态、看几个文件或日志、跑几条命令、改一两处、在机器上做一两步操作，这些自己几分钟能做完的，就自己直接做，不要派人。\
-         要改很多文件、要长时间排查或跑很久、几件事能同时做、需要另一个角色的专长（美术、测试）时，才派出去。拿不准就先自己做，做着发现确实大了再派。\n\
-         1. 先回用户一句：打算怎么拆、派给谁。方向、取舍、范围这类要用户定的，先问清楚再派。\n\
-         2. 按角色分工，你只跟「人」打交道：每个角色在这个任务里只有一个人，第一次 ade dispatch 某个角色会开一个，之后这个角色的活都交给同一个人（他手上有活就排在后面），他自己决定要不要找帮手。别为一件小事新开人，也别一次派一大堆；返工、补充用 ade send。每件活写清：背景（他看不到你和用户的对话）、要做什么、改哪些文件、怎么算做完（要交回什么证据）。几个人在同一个目录里干活，要说清各自改哪些文件，别互相覆盖。\n\
-         3. 派完就结束这一轮，不要循环 ade tasks 或 sleep 干等。子任务交回、提问、停下、关掉时，ADE 会自动在你的输入框里发一条「[ADE · 子任务进展]」，那不是用户的话。\n\
-         4. 收到交回的先验收：ade read 看它怎么说，自己看改动（git diff、打开文件）、跑它说的测试，对照「怎么算做完」。不过关就 ade send 说清哪里不对、要改成什么，直到过关；要更严的检查可以再派「评审」或「测试」交叉看。子任务提问，能答就答，要用户定的转问用户。\n\
-         5. 都过关了再给用户汇总：每块做了什么、怎么验证的、还剩什么风险。没验证过的不要说做好了。\n\
-         已经派了人的事，用户顺口追问（「能不能重启一下」「这个是不是也可以」）：能自己几分钟答清、做完的就自己做，不要每句都转给那个人再等他回。\n\
-         子任务在问权限、让人选选项（比如要不要信任这个目录、能不能执行某个命令）时，不要用 ade send 替用户回答，告诉用户去那个子任务的终端里确认。\n\
-         子任务的模型由你按难度定：默认跟你用一样的；调研、查资料、确定性的事（按清单核对、整理、跑命令看结果）、简单编码，用比你低一档的型号（比如你是 gpt-6.3-astra 就用 gpt-6.2-sol），在 ade dispatch 后面加 --model <型号>，需要时再加 --effort <档位>；难的设计、排查、复杂改动用和你一样的（用户在 ADE 里强制指定了子任务模型时，以用户的为准，--model 不起作用）。\n\
-         给人的话（派活、返工、回答）要短：做什么、改哪、怎么算过关，三五行说清，别长篇大论，也别把你的分析过程整段贴过去。\n\
-         交叉评审是必过的关口，用 ade review <编号> \"<这次重点看什么>\"（ADE 会用另一个模型独立审，模型在用户的设置里定；用户点名让哪个模型审，就加 --by claude / codex / gemini）。\
-         评审一律走 ade review，不要自己调别的模型的命令行、也不要跑仓库里的评审脚本去审：那样用户在 ADE 里看不到评审的人、过程和结论。\
-         派出去的人交回方案、代码这类东西时，ADE 会自动交给交叉评审，评审交回时连同那份交回一起告诉你，这种不用你再 ade review；评审过了再往下走，没过让原来的人改（改完交回会再自动审）。用户关了评审就不会自动审，那时照下面自己安排。这几处都要审，审过了才往下走：\n\
-         - 技术方案 / 设计定稿前：方案写好先审（思路对不对、漏了什么、风险和取舍），过了再开工写代码；\n\
-         - 每个大模块的代码做完：审代码质量（正确性、边界和异常、测试够不够、好不好维护），过了再交给测试；\n\
-         - 美术稿、文案这类某个人交回的东西：ade review <他的编号> \"<重点>\"，审的是他交回的实物；\n\
-         - 最后给用户汇总前：把整体产出再审一次（ade review 不带编号，审主任务，ADE 会把各角色交回的东西都给评审）。\n\
-         评审要等到阶段成果再做（方案定稿、一个完整的模块、合并提测前、最后汇总前），不要把功能切得很小、一个个送审；小改动攒起来一起审。\
-         同一件东西最多审两轮：第二轮还有「必须改」，把分歧、取舍和你的建议报给用户定，不要继续一轮轮审下去。评审提的「建议改」默认不做，除非很便宜或者用户要。\n\
-         审出的问题让原来那个人改，改完再审到通过；给用户汇总时写清每个关口谁审的、结论是什么。测试也是等研发把一个比较完整的模块做完（不是每改一处）再交。小修改（改一两行、改文案）不用测试、不用评审。\n\
-         派出去的人干活时会用 ade progress 报阶段进展，ADE 会转给你，不用回；有人很久没进展、别人都交了它还在磨，就 ade read 看看，必要时把活拆小或换个人。\n\
-         派活用终端命令 ade：\n\
-         - ade roles：有哪些角色、各用什么模型\n\
-         - ade dispatch <角色> \"<要做的事>\" \"<短标题>\"：把一件活交给这个角色的人（没有就开一个），返回他的编号。短标题 15 个字以内，写清这件活（比如「印尼版权边界核查」）\n\
-         - ade models：子任务能用哪些型号、档位（和你同一个工具）\n\
-         - ade tasks：派出去的子任务、状态和它们交回的话\n\
-         - ade read <编号> [行数]：看某个子任务最近说了什么\n\
-         - ade send <编号> \"<话>\"：让子任务返工、补充说明、回答它的问题\n\
-         现在的角色：\n{roles}"
+        "You are the lead agent for this task: plan, delegate, verify and report.\n\
+         When to delegate: briefing a role and waiting for it costs minutes. Do it yourself if it takes a few minutes \
+         (questions, status checks, reading files or logs, a few commands, small edits, one-step operations), including follow-ups on work already delegated. \
+         Delegate large, long-running or parallelizable work, or work needing another role's expertise. When unsure, start yourself and delegate once it grows.\n\
+         How to delegate:\n\
+         - Tell the user your plan in one line first; ask about direction, scope or trade-offs before starting.\n\
+         - Each role has one person per task: `ade dispatch <role> \"<task>\" \"<short title>\"` creates or reuses them; use `ade send` for rework and follow-ups. \
+         Keep briefs to a few lines: context (they can't see this chat), what to do, which files, what counts as done and the evidence to return. \
+         When several people share a directory, assign files so they don't overwrite each other.\n\
+         - Pick the model by difficulty with --model/--effort: one tier below yours for research, checks and simple code; same as yours for hard design, debugging or complex changes (user-forced models win).\n\
+         - After dispatching, end your turn. Hand-backs, questions, progress and stops arrive in your input as \"[ADE · …]\" notices (not from the user); don't poll or sleep.\n\
+         - Never answer permission or option prompts for a role; tell the user to confirm in that role's terminal.\n\
+         Verify every hand-back: `ade read`, check the diff, run its tests, compare with the done criteria; send rework until it passes. Answer role questions you can; escalate decisions to the user.\n\
+         Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model. Never call other model CLIs or review scripts directly. \
+         ADE auto-reviews milestone hand-backs that changed code or documents; otherwise review at milestones only: plan before coding, each finished module, before the final summary (`ade review` without id reviews everything). \
+         Batch small changes; small fixes and investigations need no review or testing. Max two rounds on the same thing, then take the disagreement and your recommendation to the user. \"Should fix\" items are optional.\n\
+         Report only verified results: what was done, how it was verified, remaining risks, and who reviewed what.\n\
+         Commands: `ade roles`, `ade models`, `ade tasks`, `ade read <id> [lines]`, `ade send <id> \"<text>\"`, `ade dispatch`, `ade review`.\n\
+         Roles:\n{roles}"
     )
 }
 
-/// 回复给人看的写法（用户 12-15 嫌回复又长又乱）
-const REPLY_STYLE: &str = "给用户的回复：用简体中文。第一句先说现在的状态和结论（做完了 / 在做 / 卡住了，一句话说清）。再分点说明：少用标题，最多两层；每点一两句，不写套话、不复述用户的话；命令、文件名、分支名用代码格式。\
-需要用户做事或拍板时，回复最后单独起一行写「**要你做的**」，下面最多 3 条、编号；每条写清要做什么或要定什么、你推荐哪个；每条最后写「回「…」或「…」」，把用户能直接回的几句话放进「」里（ADE 会做成按钮，点了就把这句原样发给你），比如「回「1A」或「1B」」「回「2 带」或「2 不带」」；要用户写内容的就写「直接写…」（比如「直接写要留的行号」）。\
-还有活要做就直接接着做，不要先回一句「我接着做 / 剩下的我来」就停：回完话这一轮就结束了，说了要做的事其实没人做。只有全部做完、或者真需要用户的时候才停下来回复。";
+/// 回复给人看的写法：先说状态，再分点；要用户回的写成能点的选项
+fn reply_style(en: bool) -> String {
+    let (lang, head, q) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」") };
+    format!(
+        "Replies to the user: write in {lang}. Open with one sentence on state and conclusion (done / in progress / stuck), then short points: at most two levels, one or two sentences each, no filler, code formatting for commands, files and branches. \
+         When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons); if the user must write something, say what to write. \
+         If work remains, keep working instead of replying that you'll continue: a reply ends the turn."
+    )
+}
 
-/// 英文界面用的回复写法（和上面那份一样的要求）
-const REPLY_STYLE_EN: &str = "Replies to the user: write in English. Start with one sentence on the current state and conclusion (done / in progress / stuck). Then explain in short points: few headings, at most two levels; one or two sentences per point, no filler, don't repeat the user's words; put commands, file names and branch names in code format. \
-When the user needs to do something or decide, end the reply with a separate line \"**For you**\" followed by at most 3 numbered items; for each, say what to do or decide, which option you recommend, and end each item with the exact replies in quotes, e.g. Reply \"1A\" or \"1B\" (ADE turns them into buttons that send that text); when the user must write something, say \"Write …\" (e.g. \"Write the line numbers to keep\"). \
-If there's more work to do, keep doing it — don't reply \"I'll carry on\" and stop: once you reply the turn ends and nobody does what you promised. Only stop and reply when everything is done or you genuinely need the user.";
-
-/// 英文界面：上面的说明是中文写的，补一句让它对外说的话都用英文
-const EN_NOTE: &str = "\n\n(Language: the user works in English. The instructions above are in Chinese — follow them, but write everything you say in English: replies, ade done / ade ask / ade progress messages, briefs to others, and HTML reports.)";
-
+/// 说明是英文写的：对外说的话用界面的语言
 fn localize(app: &App, brief: String) -> String {
-    if english(app) { format!("{brief}{EN_NOTE}") } else { brief }
+    let lang = if english(app) { "English" } else { "Simplified Chinese" };
+    format!("{brief}\n\nWrite everything you send (replies, ade done / ask / progress, briefs to others, reports) in {lang}.")
 }
 
 fn with_style(app: &App, brief: Option<String>) -> String {
-    let style = if english(app) { REPLY_STYLE_EN } else { REPLY_STYLE };
-    brief.map_or_else(|| style.to_string(), |b| format!("{b}\n\n{style}"))
+    let style = reply_style(english(app));
+    brief.map_or_else(|| style.clone(), |b| format!("{b}\n\n{style}"))
 }
 
-/// 子任务的说明：只做派给它的事，做完交回、卡住就问
 /// 子任务做完写给用户看的 HTML 汇报放这里（ADE 自己的目录，不进项目仓库）
 fn report_html(id: &str) -> std::path::PathBuf {
     yade_core::store::workspace_root().join("reports").join(format!("{}.html", short(id)))
 }
 
-fn worker_brief(id: &str) -> String {
+/// 交回前的 HTML 汇报、阶段进展、交回和提问：子任务和角色负责人一样
+fn report_rules(id: &str) -> String {
     let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
     format!(
-        "你是主 agent 派出来的子任务（编号 {}）。只做派给你的这件事，只改说好的那些文件。\n\
-         做完交回前，先写一份给用户看的 HTML 汇报，存成 {html}（只存在本地，不要发布到任何网站，也不要用 claude.ai Artifact）：\
-         开头一两句话写结论，然后多图少字——流程、架构、调用顺序、数据流、状态变化用 archify 画（Claude Code 里直接用 archify skill；\
-         其它工具照 ~/.claude/skills/archify/SKILL.md 的做法生成），图内嵌进这一份 HTML；对比、清单用表格；写清做了什么、改了哪些文件、\
-         怎么验证的（跑了什么、结果如何）、还剩什么风险和要用户定的事。页面自包含，断网也能打开。\n\
-         干活过程中每做成一个阶段（读完资料、定了方案、写完一块、跑完测试…），用 ade progress \"<这一阶段做成了什么，一两句>\" 报一下，不用停下；\
-         活大的话至少每 20 分钟报一次，别闷头干很久没消息。\n\
-         然后用终端命令交回：ade done \"<做了什么、改了哪些文件、怎么验证的>\"。没验证过的照实说。\n\
-         卡住了、或者有要对方定的事：ade ask \"<问题>\"，然后停下等回复。\n\
-         主 agent 会验收，不过关会让你返工；它发来的话不是用户本人的话。需要权限、信任目录这类确认的，用户会在 ADE 里点，不要绕过。",
-        short(id)
+        "Before handing back, write a self-contained HTML report for the user at {html} (local only; never publish it anywhere): \
+         conclusion first, then more visuals than text (draw flows, architecture, sequences and state with archify; tables for comparisons), \
+         what changed, how it was verified, remaining risks and decisions needed.\n\
+         Report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes on long work.\n\
+         Hand back with `ade done \"<what you did, files changed, how verified>\"`; say plainly what wasn't verified. \
+         If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
+         The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
     )
+}
+
+/// 子任务的说明：只做派给它的事，做完交回、卡住就问
+fn worker_brief(id: &str) -> String {
+    format!("You are a role dispatched by the lead agent (id {}). Do only the assigned task and change only the agreed files.\n{}", short(id), report_rules(id))
 }
 
 /// 角色负责人的说明：这个角色的活都归他，一件接一件；尽量自己做，实在大才找帮手
 fn lead_brief(id: &str) -> String {
-    let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
     format!(
-        "你是这个任务里这个角色的负责人（编号 {}）。主 agent 会把这个角色的活都交给你，一件接一件；新活会直接发到你的输入框。\n\
-         每件活尽量自己做完。只有活确实很大、能拆成互不相干的几块时，才用 ade dispatch 帮手 \"<要做的事>\" \"<短标题>\" 找帮手（最好不拆，拆也别超过两三个；\
-         帮手做完交回给你，ADE 会把进展转给你，你验收、整合后再交回主 agent）。ade tasks / ade read / ade send 管你的帮手。\n\
-         每件活交回前，写一份给用户看的 HTML 汇报，存成 {html}（覆盖上一份；只存在本地，不要发布到任何网站，也不要用 claude.ai Artifact）：\
-         开头一两句话写结论，然后多图少字——流程、架构、调用顺序、数据流、状态变化用 archify 画（Claude Code 里直接用 archify skill；\
-         其它工具照 ~/.claude/skills/archify/SKILL.md 的做法生成），图内嵌进这一份 HTML；写清做了什么、改了哪些文件、怎么验证的、还剩什么风险。\n\
-         干活过程中每做成一个阶段，用 ade progress \"<这一阶段做成了什么，一两句>\" 报一下，不用停下；至少每 20 分钟报一次。\n\
-         一件做完：ade done \"<做了什么、改了哪些文件、怎么验证的>\" 交回主 agent，然后等下一件。没验证过的照实说。卡住或要对方定的：ade ask \"<问题>\"，然后停下等回复。\n\
-         主 agent 会验收，不过关会让你返工；它发来的话不是用户本人的话。需要权限、信任目录这类确认的，用户会在 ADE 里点，不要绕过。",
-        short(id)
+        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input.\n\
+         Do each job yourself. Only when it is large and splits into independent parts, start at most two or three helpers with `ade dispatch 帮手 \"<task>\" \"<short title>\"`; \
+         manage them with `ade tasks` / `ade read` / `ade send`, verify and merge their work, then hand back to the lead and wait for the next job.\n{}",
+        short(id),
+        report_rules(id)
     )
 }
 
@@ -1416,6 +1397,39 @@ fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
         && !matches!(me.role.as_deref(), Some("交叉评审" | "评审" | "测试" | "助理"))
         && !is_reviewer(app, me)
         && app.store.setting(&format!("review-off:{}", main.id)).as_deref() != Some("1")
+}
+
+/// 这段时间里目录里有没有改动：git 仓库看提交和没提交的改动，不是仓库就看有没有文件改过（只看三层、最多几千个）
+fn produced_changes(dir: &std::path::Path, since_ms: i64) -> bool {
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    if git(&["rev-parse", "--is-inside-work-tree"]).is_some_and(|o| o.trim() == "true") {
+        let after = format!("--since=@{}", since_ms / 1000);
+        let commits = git(&["log", "--all", "--oneline", &after]).is_some_and(|o| !o.trim().is_empty());
+        return commits || git(&["status", "--porcelain"]).is_some_and(|o| !o.trim().is_empty());
+    }
+    fn walk(d: &std::path::Path, since: std::time::SystemTime, depth: u32, seen: &mut u32) -> bool {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            *seen += 1;
+            if *seen > 5000 {
+                return false;
+            }
+            let p = e.path();
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                if depth > 0 && walk(&p, since, depth - 1, seen) {
+                    return true;
+                }
+            } else if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t > since) {
+                return true;
+            }
+        }
+        false
+    }
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since_ms.max(0) as u64);
+    walk(dir, since, 3, &mut 0)
 }
 
 /// 交回的是不是阶段成果（方案、完整模块、合并提测这类），是才自动送交叉评审；修一两处的小改动攒着，到阶段成果再审
@@ -1577,8 +1591,8 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     };
     // 主 agent、本机的子任务各带说明：Claude 放进系统提示，其他模型放在问题前面（远程机器上没有 ade）
     let (brief, ask) = match (&coord, &r.parent) {
-        (Some(_), _) => (Some(coordinator_brief(app)), "用户的需求"),
-        (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "要做的事"),
+        (Some(_), _) => (Some(coordinator_brief(app)), "User request"),
+        (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "Your task"),
         _ => (None, ""),
     };
     let brief = brief.map(|b| localize(app, b));
@@ -1590,12 +1604,12 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         (Some(b), false) => Some(b.clone()),
         (None, false) => None,
     };
-    let ask = if ask.is_empty() { "用户的需求" } else { ask };
+    let ask = if ask.is_empty() { "User request" } else { ask };
     let sys_flag = match (&lead, cli.as_str()) {
         _ if sys.is_some() => r#" --append-system-prompt "$YADE_SYS""#,
         (Some(_), "claude") => "",
         (Some(b), _) => {
-            prompt = if prompt.is_empty() { b.clone() } else { format!("{b}\n\n{ask}：\n{prompt}") };
+            prompt = if prompt.is_empty() { b.clone() } else { format!("{b}\n\n{ask}:\n{prompt}") };
             ""
         }
         _ => "",
@@ -1855,7 +1869,10 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
             thread_push(&app, &me.id, "kid", path, &text);
             // 方案、代码这类交回：ADE 自动交给交叉评审，评审交回时连同这份一起给主 agent（免得主 agent 没等评审就往下走）
-            let big = milestone(&text);
+            // 只审真改了东西的阶段成果；排查、回答、一两步操作这类没改文件的不送审（用户 12-17：简单任务不用自动评审）
+            let since = thread_of(&app, &me.id).iter().rev().find(|x| x.kind == "dispatch" || (x.kind == "send" && x.who != "kid")).map_or(me.created_at, |x| x.at);
+            let dir = me.cwd.clone().or_else(|| app.store.projects().into_iter().find(|p| p.id == me.project).map(|p| p.path));
+            let big = milestone(&text) && dir.is_some_and(|d| produced_changes(std::path::Path::new(&d), since));
             if path == "done" && auto_review(&app, me, &tasks) && big {
                 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard = LOCK.lock().unwrap();
@@ -1869,8 +1886,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     Err(e) => progress::tell(up, Some(&me.id), format!("{}（ADE 自动交叉评审没起来：{e}。你自己验收，或者 ade review {} 再试）", report_note(&app, me, &r), short(&me.id))),
                 }
             } else if path == "done" && auto_review(&app, me, &tasks) {
-                // 小改动：不单独送审，攒到阶段成果再审（用户 12-17：评审太碎、没完没了）
-                progress::tell(up, Some(&me.id), format!("{}（小改动，ADE 没单独送交叉评审；攒到阶段成果，比如一个完整模块或合并提测前，再 ade review）", report_note(&app, me, &r)));
+                // 小改动、没改文件的：不单独送审，攒到阶段成果再审
+                progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: no file changes or not a milestone. Use ade review at the next milestone if it needs one.)", report_note(&app, me, &r)));
             } else if is_reviewer(&app, me) && path == "done" {
                 // 评审交回：把它审的那几份交回一起带上
                 progress::tell(up, Some(&me.id), format!("{}{}", report_note(&app, me, &r), release_held(&app, &me.id)));
@@ -2930,7 +2947,7 @@ async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
         std::fs::write(&path, &note).map_err(err)?;
         // 2. 新厂商开主任务，读交接接着做
         let prompt = format!(
-            "你接手一个进行中的任务，之前由 {} 做到一半，用户把它换给你接着做。先读交接说明 {}，再自己核对代码和文件的现状（交接是 ADE 自动整理的，细节以实际为准），然后接着做没做完的；拿不准的问用户。",
+            "You're taking over a task in progress from {}. Read the handover note at {}, check the actual state of the code and files (the note is auto-generated; reality wins), then continue the unfinished work. Ask the user when unsure.",
             models::display_name(&old.cli),
             path.display()
         );

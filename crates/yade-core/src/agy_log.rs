@@ -154,7 +154,7 @@ fn error_of(r: &Row) -> Option<String> {
 
 /// 用户的话：ADE 放在前面的说明不算，只留「用户的需求：」后面那段
 fn user_words(t: &str) -> String {
-    let t = ["用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
+    let t = ["User request:\n", "Your task:\n", "用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
     t.trim().to_string()
 }
 

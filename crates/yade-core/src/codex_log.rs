@@ -144,7 +144,7 @@ fn user_words(t: &str) -> Option<String> {
     if t.starts_with('#') || t.starts_with('<') {
         return None;
     }
-    let t = ["用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
+    let t = ["User request:\n", "Your task:\n", "用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
     Some(t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
