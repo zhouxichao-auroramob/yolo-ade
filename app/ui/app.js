@@ -871,7 +871,7 @@ function renderItems() {
     const groups = roleGroups(id), showAll = S.showOld.has(id);
     const old = groups.filter(([, g]) => g.every(staleKid));
     const shown = showAll ? groups : groups.filter(([, g]) => !g.every(staleKid));
-    return shown.map(([r, g]) => roleLine(r, g)).join('')
+    return shown.map(([r, g]) => roleLine(r, g) + helperLines(g)).join('')
       + (old.length ? `<button class="rmore" data-kold="${id}">${showAll ? _t('收起早做完的') : `${_t(`还有`)} ${old.length} ${_t(`个早做完的`)}`}</button>` : '');
   };
 
@@ -2238,6 +2238,21 @@ function roleLine(role, g) {
   const busy = g.filter(k => k.status === 'busy').length;
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${time}</button>`;
+}
+// 角色自己派的帮手（ade dispatch）：缩进挂在角色下面。在干活、在问、6 小时内做完的列出来，早做完的收成一行
+function helperLines(g) {
+  const all = S.overview?.conversations ?? [];
+  const hs = all.filter(x => !x.archived && g.some(k => x.parent === k.id)).sort((a, b) => (b.report?.at || b.last_at) - (a.report?.at || a.last_at));
+  if (!hs.length) return '';
+  const key = 'h:' + g[0].id, showAll = S.showOld.has(key);
+  const fresh = hs.filter(h => !staleKid(h)), old = hs.length - fresh.length;
+  const line = h => {
+    const f = mateFacts(h), L = S.live[h.id];
+    const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(h.report?.at || h.last_at)}</time>`;
+    return `<button class="rline helper ${S.sel === h.id ? 'on' : ''} ${roleHot(h) ? '' : 'quiet'}" data-open="${h.id}">${stIcon(shownStatus(h, all))}<b>${_t('帮手')}</b><span class="kst ${f.cls}">${f.state}</span>${probBadge(h.id)}<span class="t">· ${esc(h.title.replace(/^[^：:]{1,8}[：:]\s*/, ''))}</span>${time}</button>`;
+  };
+  return (showAll ? hs : fresh).map(line).join('')
+    + (old ? `<button class="rmore helper" data-kold="${key}">${showAll ? _t('收起早做完的帮手') : `${_t('还有')} ${old} ${_t('个帮手早做完了')}`}</button>` : '');
 }
 function roleRow(main, role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur);
