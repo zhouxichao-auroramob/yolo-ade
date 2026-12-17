@@ -145,6 +145,8 @@ fn user_words(t: &str) -> Option<String> {
         return None;
     }
     let t = ["User request:\n", "Your task:\n", "用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
+    let owned = crate::transcript::own_words(t);
+    let t = owned.as_str();
     Some(t.trim().to_string()).filter(|t| !t.is_empty())
 }
 

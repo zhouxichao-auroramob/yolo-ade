@@ -372,12 +372,24 @@ fn user_text(v: &Value) -> Option<String> {
 /// 一次贴进去的长段话：Claude Code 记成 <pasted_content id="…">原话</pasted_content>。去掉这层，留原话
 /// （不去的话整条以「<」开头，被当成系统消息丢掉：页面上一直「发送中」，这一轮的计时也从上一句算起）
 fn unwrap_pasted(t: &str) -> String {
-    let mut out = t.replace("</pasted_content>", "");
-    while let Some(i) = out.find("<pasted_content") {
-        let Some(j) = out[i..].find('>') else { break };
-        out.replace_range(i..i + j + 1, "");
+    let mut out = t.to_string();
+    // 开头和结尾的标记都可能带 id：<pasted_content id="8972"> … </pasted_content id="8972">
+    for tag in ["</pasted_content", "<pasted_content"] {
+        while let Some(i) = out.find(tag) {
+            let Some(j) = out[i..].find('>') else { break };
+            out.replace_range(i..i + j + 1, "");
+        }
     }
-    out.trim().to_string()
+    own_words(out.trim())
+}
+
+/// 用户的话里 ADE 加的东西去掉：前面带的说明更新（「[ADE · Updated instructions…] … --- 你的话」）只留你的话
+pub fn own_words(t: &str) -> String {
+    let t = t.trim();
+    if t.starts_with("[ADE · Updated instructions") {
+        return t.rsplit_once("\n---\n").map_or("", |(_, r)| r).trim().to_string();
+    }
+    t.to_string()
 }
 
 /// 行里夹着的「[Image #7]」去掉
@@ -561,6 +573,14 @@ mod tests {
         let (msgs, _, _) = read_window(&p, 4 << 20, 50);
         let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
         assert_eq!(roles, vec![("user", "已经完成了"), ("user-image", "/tmp/up/粘贴的图片.png")]);
+    }
+
+    #[test]
+    fn user_words_survive_paste_wrapper_and_instruction_update() {
+        let raw = "\n\n<pasted_content id=\"8972\">\n[ADE · Updated instructions. They replace the ones you got at the start.]\nYou are the lead.\n\n---\n1A\n</pasted_content id=\"8972\">\n";
+        assert_eq!(unwrap_pasted(raw), "1A");
+        assert_eq!(unwrap_pasted("<pasted_content id=\"1\">一大段日志</pasted_content id=\"1\">"), "一大段日志");
+        assert_eq!(own_words("普通的话"), "普通的话");
     }
 
     #[test]
