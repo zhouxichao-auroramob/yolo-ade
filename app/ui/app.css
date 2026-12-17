@@ -1390,3 +1390,4 @@ button.ctxhud:hover{color:var(--ink)}
 .msg.brief .bq p{margin:4px 0}
 .msg.brief .bq ul,.msg.brief .bq ol{margin:4px 0 6px;padding-left:20px}
 .msg.brief .bq strong{color:var(--ink)}
+#todocard .tfoot.one{display:none}

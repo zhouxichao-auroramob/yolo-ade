@@ -131,7 +131,14 @@ function todoItems(body) {
   return items;
 }
 // 能用 是 / 不是 回答的问题（「哪个 / 什么 / 多少 / 怎么」这类要写字回答，不给按钮）
-const isQ = t => /[?？]\s*$/.test(t) && !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥/.test(t.split(/[，,。]/).at(-1) ?? t);
+// 一条里任何一句以问号结尾就算在问（「要不要这样？我建议这样做，因为…。」后面跟着解释也算）；
+// 问的那句是「哪个 / 什么 / 多少」这种要写字回答的，不给按钮
+const isQ = t => {
+  const q = t.split(/(?<=[?？])/).filter(x => /[?？]\s*$/.test(x)).at(-1);
+  if (!q) return false;
+  const last = q.split(/[，,。.;；]/).filter(x => x.trim()).at(-1) ?? q;
+  return !/哪|什么|多少|怎么|几[个条天点]|谁|为什么|何时|啥|\b(which|what|how|when|why|who|where)\b/i.test(last);
+};
 const TODO_ACT = [_t('做完了'), _t('知道了'), _t('先不做')], TODO_ANS = [_t('是'), _t('不是'), _t('不确定')];
 S.todoPicks = {};   // 「消息 key」→ {「条-问」: 选的}
 function todoForm(key, items) {
@@ -143,7 +150,7 @@ function todoForm(key, items) {
     const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(it.text).replace(/^<p>|<\/p>$/g, '')}</span>${qs.length ? '' : btns(`${i}`, isQ(it.text) ? TODO_ANS : TODO_ACT)}</div>`;
     const subs = it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${isQ(q) ? btns(`${i}-${j}`, TODO_ANS) : ''}</div>`).join('');
     return head + subs;
-  }).join('')}<div class="tfoot"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
+  }).join('')}<div class="tfoot ${items.reduce((n, it) => n + (it.subs.filter(isQ).length || 1), 0) === 1 ? 'one' : ''}"><span>${Object.keys(picks).length ? `${_t(`选了`)} ${Object.keys(picks).length} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${Object.keys(picks).length ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
@@ -2826,6 +2833,12 @@ document.addEventListener('click', async e => {
     const p = S.todoPicks[d.tpick] ??= {};
     p[d.tk] === d.tv ? delete p[d.tk] : p[d.tk] = d.tv;
     const box = $('#todocard'), td = box?._todo;
+    // 只有一处要回（一组按钮）：点了就发，不用再点「发送」
+    if (td && box.querySelectorAll('.tbtns').length === 1 && p[d.tk]) {
+      const ta = $('#reply'); if (!ta) return;
+      const msg = todoReply(td.key, td.items); delete S.todoPicks[td.key];
+      ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
+    }
     if (td) { const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items); }
     return;
   }
