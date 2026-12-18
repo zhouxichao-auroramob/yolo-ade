@@ -381,10 +381,10 @@ function ctxMenu(el) {
     const b = e.target.closest('button'); if (!b) return;
     m.remove();
     if ('ctxNow' in b.dataset) {
-      const id = S.detail?.conversation?.id, ta = $('#reply');
-      if (!id || !ta) return;
+      const id = S.detail?.conversation?.id;
+      if (!id) return;
       if (S.detail.conversation.status === 'busy') return toast(_t('它在干活，等这一轮停下来再压'));
-      ta.value = '/compact'; return sendReply(id);
+      return sendReply(id, '/compact');
     }
     const v = b.dataset.ctxAt ? +b.dataset.ctxAt : null;
     try {
@@ -2642,14 +2642,17 @@ function saveDraft(id, text) {
   localStorage.setItem('drafts', JSON.stringify(all));
 }
 function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); stick = true; follow(); }
-async function sendReply(id) {
-  const ta = $('#reply');
-  if (!ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
-  const raw = ta.value, text = withAtts(ta.value.trim());
+// fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
+async function sendReply(id, fixed) {
+  const ta = $('#reply'), own = fixed == null;
+  if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
+  const raw = own ? ta.value : '', text = own ? withAtts(ta.value.trim()) : String(fixed).trim();
+  if (!text) return;
+  const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); } };
   const c = convOf(id) ?? S.detail?.conversation;
-  if (asking?.id === id) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); return answerAsking(text); }
+  if (asking?.id === id) { clear(); return answerAsking(text); }
   // 回车后马上上屏、拉到底，不等终端和对话记录
-  pending[id] = {text, at: Date.now()}; ta.value = ''; saveDraft(id, ''); autoGrow(ta); showPending(id);
+  pending[id] = {text, at: Date.now()}; clear(); showPending(id);
   try {
     if (c?.terminal) await invoke('send_to_task', {id, text});
     else {
@@ -2662,7 +2665,7 @@ async function sendReply(id) {
   } catch (e) {
     // 没发出去：话放回输入框，别丢
     delete pending[id]; showPending(id);
-    if (!ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); }
+    if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); }
     toast(String(e));
   }
 }
@@ -3213,9 +3216,7 @@ document.addEventListener('click', async e => {
     return document.body.append(m);
   }
   if (d.goOn) {
-    const ta = $('#reply');
-    if (ta) { ta.value = _t('接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我'); return sendReply(d.goOn); }
-    return;
+    return sendReply(d.goOn, _t('接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我'));
   }
   if (d.switchGo) {
     const b = t; b.disabled = true; b.textContent = _t('在交接…');
@@ -3242,9 +3243,9 @@ document.addEventListener('click', async e => {
       const foot = box.querySelector('.tfoot');
       if (foot) { foot.classList.remove('one'); foot.innerHTML = `<span>${_t('已选')} ${esc(msg)} · ${_t('2 秒后发出')}</span><button class="link" data-tundo>${_t('撤销')}</button>`; }
       S.todoTimer = setTimeout(() => {
-        const ta = $('#reply'); if (!ta || $('#todocard')?._todo?.key !== td.key) return;
+        if ($('#todocard')?._todo?.key !== td.key) return;
         delete S.todoPicks[td.key];
-        ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; sendReply(td.id);
+        sendReply(td.id, msg);
       }, 2000);
       return;
     }
@@ -3273,19 +3274,18 @@ document.addEventListener('click', async e => {
     return;
   }
   if (d.tsend) {
-    const td = $('#todocard')?._todo, ta = $('#reply');
-    if (!td || !ta) return;
+    const td = $('#todocard')?._todo;
+    if (!td) return;
     const msg = todoReply(td.key, td.items); if (!msg) return;
     delete S.todoPicks[td.key]; delete S.todoNotes[td.key];
-    ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + msg; return sendReply(td.id);
+    return sendReply(td.id, msg);
   }
   if (d.quick) {
-    const ta = $('#reply'), id = S.detail?.conversation?.id; if (!ta || !id) return;
-    ta.value = d.quick; return sendReply(id);
+    const id = S.detail?.conversation?.id; if (!id) return;
+    return sendReply(id, d.quick);
   }
   if (d.todoPick) {
-    const ta = $('#reply'); if (!ta) return;
-    ta.value = d.todoPick; return sendReply(d.id);
+    return sendReply(d.id, d.todoPick);
   }
   if (d.todoHide) { todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
   if (d.menu) return chooseMenu(d.menu, d.key);
