@@ -1390,6 +1390,8 @@ struct Relaunch {
     cwd: String,
     prompt: Option<String>,
     started: i64,
+    /// 第一次带着这句话开的时间（看这句话进没进对话记录用）
+    first: i64,
     tries: u32,
 }
 static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relaunch>>> = std::sync::Mutex::new(None);
@@ -1403,7 +1405,9 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     let mut m = RELAUNCH.lock().unwrap();
     let m = m.get_or_insert_with(Default::default);
     let tries = m.get(id).map_or(0, |r| r.tries);
-    m.insert(id.to_string(), Relaunch { cwd, prompt, started: yade_core::now_ms(), tries });
+    let now = yade_core::now_ms();
+    let first = m.get(id).filter(|r| r.prompt == prompt).map_or(now, |r| r.first);
+    m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries });
     Ok(out)
 }
 
@@ -1413,9 +1417,14 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         let mut m = RELAUNCH.lock().unwrap();
         let m = m.get_or_insert_with(Default::default);
         m.retain(|id, r| {
-            let alive = app.terminals.activity(id).is_some_and(|(a, _)| a);
-            // 撑过 2 分钟算起来了；没起来就一直隔着越来越长的时间再试（最多 30 分钟一次），不放弃
-            let ok = alive && now - r.started > 120_000;
+            let act = app.terminals.activity(id);
+            let alive = act.is_some_and(|(a, _)| a);
+            // 撑过 2 分钟算起来了；没起来就一直隔着越来越长的时间再试（最多 30 分钟一次），不放弃。
+            // 终端是 ADE 关的（你点了停下 / 删了任务 / 闲着回收）：不是没起来，不再拉起；
+            // 带的话已经送到了、之后才关的（多半是你自己退出的）：也不再拉起
+            let ok = (alive && now - r.started > 120_000)
+                || act.is_none()
+                || (!alive && r.prompt.as_deref().is_some_and(|p| prompt_landed(app, id, p, r.first)));
             if ok {
                 let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
             }
@@ -1435,8 +1444,6 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         let why = app.terminals.tail(&id, 8).and_then(|t| {
             t.lines().rev().map(str::trim).find(|l| l.to_lowercase().contains("error") || l.contains("失败") || l.contains("错误")).map(|l| l.chars().take(200).collect::<String>())
         });
-        // 话其实已经送到了（终端是之后才关的）：再接上就别再发一遍
-        let prompt = prompt.filter(|p| !prompt_landed(app, &id, p, now - 6 * 3_600_000));
         let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
         let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt}));
         log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}{}", why.map(|w| format!("（它报：{w}）")).unwrap_or_default(), res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
@@ -2147,7 +2154,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     }
     // 第一句话：启动参数带不了的（Kimi）等它准备好再打；带了的，弹过确认框后没收到就补打
     if !prompt.is_empty() && (host.is_none() || mode == Prompt::Type) {
-        redeliver_after_prompt(handle.state::<Shared>().inner().clone(), id.clone(), prompt.clone(), mode == Prompt::Type, 0);
+        redeliver_after_prompt(handle.state::<Shared>().inner().clone(), id.clone(), prompt.clone(), mode == Prompt::Type, yade_core::now_ms());
     }
     Ok(Started { id, typed: false })
 }
@@ -2155,8 +2162,8 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
 /// 第一次在某个目录里开，CLI 先问「信不信任这个目录」；用户确认以后，有的 CLI（Gemini）会把启动时带的第一句话丢掉，
 /// 然后干等着，看起来像卡住。确认框消失几秒后它还没收到这句话，就替它把这句话打进去（确认本身还是用户点，ADE 不替他答）
 /// always：启动时根本没带（Kimi 这种），等屏幕安静、没有确认框时打进去
-/// before：开之前对话里已经有几句用户的话（接着做的时候不是 0）
-fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool, before: usize) {
+/// since：开的时间，这之后对话记录里出现这句话就算收到了
+fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool, since: i64) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let mut menu_gone_at: Option<std::time::Instant> = None;
@@ -2166,7 +2173,8 @@ fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool,
             if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
                 return;
             }
-            let got = || app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.iter().filter(|m| m.role == "user").count() > before);
+            // 按这句话本身认（开之后进了对话记录），不数用户消息的条数：长对话只读最近一段，条数可能不变
+            let got = || prompt_landed(&app, &id, &prompt, since);
             if in_menu(&app, &id) {
                 saw_menu = true;
                 menu_gone_at = None;
@@ -2741,8 +2749,7 @@ fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
 /// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
 fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     unreap(id);
-    let users = |a: &App| a.scanner.detail(&a.store, id).map_or(0, |d| d.messages.iter().filter(|m| m.role == "user").count());
-    let before = users(app);
+    let before = yade_core::now_ms();
     let r = resume_inner(handle, app, id, cwd, prompt.clone(), fresh)?;
     // 接着做时带的话，弹过确认框后没收到也补打一次
     if let Some(p) = prompt.filter(|p| !p.is_empty()) {
