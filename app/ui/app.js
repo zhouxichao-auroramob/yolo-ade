@@ -586,11 +586,8 @@ async function refreshDetail() {
     const o = convOf(d.conversation.id);
     d.conversation.report = o?.report ?? null;
     d.conversation.status = shownStatus(d.conversation, S.overview?.conversations ?? []);
-    // 刚发的话在对话记录里出现了：去掉「发送中」那条
-    const pd = pending[d.conversation.id];
-    if (pd && (d.messages ?? []).some(m => m.role === 'user' && m.at >= pd.at - 5000)) { delete pending[d.conversation.id]; stick = true; }
-    if (pd && (d.messages ?? []).some(m => m.role === 'command' && m.at >= pd.at - 5000)) delete pending[d.conversation.id];
-    if (pd && Date.now() - pd.at > (isSlash(pd.text) ? 10000 : 120000)) delete pending[d.conversation.id];
+    // 刚发的话在对话记录里出现了：去掉对应的「发送中」（按内容认，几条被 CLI 并成一条的一起去掉）
+    if (prunePending(d.conversation.id, d.messages ?? [], d.conversation.status === 'busy')) stick = true;
     const key = JSON.stringify(d);
     if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); return; }
     lastDetail = key; S.detail = d; renderBody();
@@ -2655,11 +2652,29 @@ T.event.listen('task-live', ({payload: p}) => {
 });
 
 // 输入框里的话打进它的终端
-// 刚发出去、对话记录里还没有的话：先显示在消息下面（灰一点），记录里有了就去掉
-const pending = {};
+// 刚发出去、对话记录里还没有的话：一条条显示在消息下面（灰一点），记录里有了就去掉。
+// 它在干活时发的，CLI 先排着队，手上这步做完才进记录；排着的几条有的 CLI（Claude Code）会并成一条发出去，
+// 所以按内容认哪条到了，不按先后，也不因为别的话先到了就把它去掉
+const pending = {};   // 任务 id → [{text, at}]
+const pendNorm = t => String(t).replace(/<\/?pasted_content[^>]*>/g, '').replace(/\s+/g, '');
+function prunePending(id, msgs, busy) {
+  const list = pending[id]; if (!list) return false;
+  const now = Date.now();
+  const left = list.filter(p => {
+    const key = pendNorm(p.text).slice(0, 40);
+    if (msgs.some(m => (m.role === 'user' || m.role === 'command') && m.at >= p.at - 5000 && pendNorm(m.text).includes(key))) return false;
+    // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
+    if (isSlash(p.text)) return now - p.at < 10000;
+    // 还在排队（它在干活）就一直挂着；闲下来 2 分钟还没到、或者挂了半小时，就不挂了
+    return now - p.at < 1800000 && (busy || now - p.at < 120000);
+  });
+  if (left.length) pending[id] = left; else delete pending[id];
+  return left.length < list.length;
+}
 function pendHtml(id) {
-  const p = pending[id]; if (!p) return '';
-  return `<div class="msg user pending"><div class="who">${_t(`你`)}　<time>${_t(`发送中…`)}</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
+  const list = pending[id]; if (!list?.length) return '';
+  const busy = convOf(id)?.status === 'busy' || S.detail?.conversation?.status === 'busy';
+  return list.map(p => `<div class="msg user pending"><div class="who">${_t(`你`)}　<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`).join('');
 }
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
@@ -2687,7 +2702,8 @@ async function sendReply(id, fixed) {
   const c = convOf(id) ?? S.detail?.conversation;
   if (asking?.id === id) { clear(); return answerAsking(text); }
   // 回车后马上上屏、拉到底，不等终端和对话记录
-  pending[id] = {text, at: Date.now()}; clear(); showPending(id);
+  const mine = {text, at: Date.now()};
+  (pending[id] ??= []).push(mine); clear(); showPending(id);
   try {
     if (c?.terminal) await invoke('send_to_task', {id, text});
     else {
@@ -2699,7 +2715,8 @@ async function sendReply(id, fixed) {
     lastDetail = ''; setTimeout(refreshDetail, 600);
   } catch (e) {
     // 没发出去：话放回输入框，别丢
-    delete pending[id]; showPending(id);
+    pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id];
+    showPending(id);
     if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); }
     toast(String(e));
   }

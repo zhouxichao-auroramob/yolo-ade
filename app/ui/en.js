@@ -666,3 +666,4 @@ Object.assign(EN, { [`它在问：`]: `It is asking: `, [`看它在做什么`]: 
 Object.assign(EN, { [`你确认过了，接着干`]: `you confirmed, carrying on` });
 Object.assign(EN, Object.fromEntries(Object.entries({ [`在问你`]: ` is asking you`, [`在问：`]: ` is asking: ` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, { [`免费重置：在读…`]: `Free reset: loading…`, [`在浏览器里登录 Codex，登录完这里会自己刷新`]: `Log in to Codex in your browser; this refreshes when you're done`, [`免费重置：读不到，Codex 的登录过期了`]: `Free reset: can't read it, Codex login has expired`, [`免费重置：这次没读到`]: `Free reset: couldn't read it this time`, [`重新登录 Codex`]: `Log in to Codex again`, [`再读一次`]: `Try again`, [`Codex 重新登录好了`]: `Logged in to Codex again` });
+Object.assign(EN, { [`排队中…`]: `Queued…`, [`它手上这一步做完就会收到`]: `It gets this when its current step finishes` });
