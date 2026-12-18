@@ -2382,7 +2382,8 @@ fn prepare_remote_now(app: &App, project: &str, host: &str) -> Result<Prepared, 
         };
         let branch = git(&row.path, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| b != "HEAD").ok_or("现在不在任何分支上，先切到一个分支")?;
         let repo = std::path::Path::new(&root).file_name().map(|n| n.to_string_lossy().to_string()).ok_or("仓库目录不对")?;
-        let local_dirty = git(&row.path, &["status", "--porcelain", "--untracked-files=no"]).map_or(0, |s| s.lines().count());
+        // 新加的、还没 git add 的文件也算：远程那边拉不到它们
+        let local_dirty = git(&row.path, &["status", "--porcelain"]).map_or(0, |s| s.lines().count());
         let local_ahead = git(&row.path, &["rev-list", "--count", "@{u}..HEAD"]).and_then(|n| n.parse().ok()).unwrap_or(0);
         let (dir, state, head) = models::prepare_repo(&h, &repo, &url, &branch).map_err(err)?;
         // 项目是仓库里的子目录：那边也进同一个子目录

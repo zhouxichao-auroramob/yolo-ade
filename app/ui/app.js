@@ -659,6 +659,9 @@ async function refreshOverview() {
     noticeAttention(ov.conversations);
     // 「要你处理」横条跟着总览刷：处理完了马上消失，不等页面重画
     const sc = S.sel && convOf(S.sel); if (sc) renderAttn(sc);
+    // 远程交接的进展、Git 信息跟着总览刷（本机对话没变时也要更新：远程那边做完了，这里不能一直写「正在做」）
+    const scp = sc && projectOf(sc.project)?.path;
+    if (scp && !sc.host) { loadGit(scp).then(ch => { if (ch) { $('#body').dataset.key = ''; renderBody(); } }); if (S.git[scp]) pollHandoff(scp); }
     // 它或者它派出去的人弹了确认 / 刚处理完：确认卡跟着总览刷，不等对话内容变了才刷（不然总览有提醒、输入框上面却没卡片）
     const shownCard = !$('#menucard')?.hidden;
     if (sc?.terminal && (attnOf(sc).length || shownCard)) pollMenu(sc.id);
@@ -696,8 +699,8 @@ async function refreshDetail() {
     const main = d.conversation.parent ?? d.conversation.id;
     if (kidsOf(main).length) loadThreads(main);
     const pp = projectOf(d.conversation.project)?.path;
-    if (pp && !S.git[pp]) loadGit(pp).then(() => { $('#body').dataset.key = ''; renderBody(); });
-    else if (pp) pollHandoff(pp);
+    if (pp) loadGit(pp).then(ch => { if (ch) { $('#body').dataset.key = ''; renderBody(); } });
+    if (pp && S.git[pp]) pollHandoff(pp);
   } catch (e) { toast(_t('读取任务失败：') + e); }
 }
 
@@ -1988,10 +1991,21 @@ async function pollHandoff(project, force) {
   if (S.detail && projectOf(S.detail.conversation.project)?.path === project) { $('#head') && ($('#head').innerHTML = headHtml(S.detail)); }
 }
 
+// Git 信息隔一阵再查一次（后来才配上远端、才 git init 的，按钮跟着变）；查失败的 30 秒后再试
 async function loadGit(project) {
-  if (!project || S.git[project] || S.overview?.projects.some(p => p.path === project && p.host)) return;
-  S.git[project] = await invoke('git_info', {project}).catch(() => ({repo: false, remote: false, handoff: false}));
+  if (!project || S.overview?.projects.some(p => p.path === project && p.host)) return;
+  const g = S.git[project];
+  if (g && Date.now() - (g.at ?? 0) < (g.failed ? 30_000 : 300_000)) return;
+  // 查着的时候别再发第二次
+  S.gitLoading ??= new Set();
+  if (S.gitLoading.has(project)) return;
+  S.gitLoading.add(project);
+  const fresh = await invoke('git_info', {project}).then(x => ({...x, at: Date.now()})).catch(() => ({repo: false, remote: false, handoff: false, failed: true, at: Date.now()}));
+  S.gitLoading.delete(project);
+  const changed = !g || JSON.stringify({...g, at: 0}) !== JSON.stringify({...fresh, at: 0});
+  S.git[project] = fresh;
   pollHandoff(project, true);
+  return changed;
 }
 
 const expandHome = d => d.startsWith('~/') && S.home ? S.home + d.slice(1) : d;
