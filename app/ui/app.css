@@ -1494,3 +1494,17 @@ pre.code:hover .cpy{opacity:1}
 pre.code .cpy:hover{color:var(--ink)}
 pre.code .cpy svg{width:14px;height:14px}
 pre.code .cpy.done{color:var(--green,#22c55e);border-color:currentColor;opacity:1}
+/* 终端放右边：工作区分左右两栏，终端占右栏（标签栏下面到底），左边拖动调宽；里面任务 CLI 在上、shell 在下 */
+:root{--drawerw:560px}
+body.dock-r #work{display:grid;grid-template-columns:minmax(0,1fr) var(--drawerw);grid-template-rows:auto minmax(0,1fr) auto auto auto}
+body.dock-r #work > #tabs{grid-column:1/-1;grid-row:1}
+body.dock-r #work > #body{grid-column:1;grid-row:2}
+body.dock-r #work > #live{grid-column:1;grid-row:3}
+body.dock-r #work > #resume{grid-column:1;grid-row:4}
+body.dock-r #work > #drawer{grid-column:2;grid-row:2/6;height:auto;border-top:0;border-left:1px solid var(--line)}
+body.dock-r #work > #drawer[hidden]{display:none}
+body.dock-r #work:has(> #drawer[hidden]){grid-template-columns:minmax(0,1fr) 0}
+body.dock-r .dgrip{top:0;bottom:0;left:-3px;right:auto;width:6px;height:auto;cursor:col-resize}
+body.dock-r #drawer .dsplit{flex-direction:column}
+body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:0;border-top:1px solid var(--line)}
+.dbar .dockbtn{font-size:13px}

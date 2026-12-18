@@ -1832,8 +1832,24 @@ function drawerTask() {
   const c = S.sel && S.detail?.conversation;
   return c && c.id === S.sel && c.terminal ? c : null;
 }
+// 终端放下面还是右边：没选过时，窗口宽（工作区 ≥ 1500）放右边，否则放下面；点「换位置」记住你的选择
+const dockPref = () => { try { return localStorage.getItem('dock') || 'auto'; } catch { return 'auto'; } };
+function applyDock() {
+  const pref = dockPref(), w = $('#work')?.clientWidth ?? 0;
+  const right = pref === 'right' || (pref === 'auto' && w >= 1500);
+  document.body.classList.toggle('dock-r', right);
+  document.querySelectorAll('[data-dock]').forEach(b => { b.innerHTML = right ? '⬓' : '◨'; b.dataset.tip = right ? _t('放到下面') : _t('放到右边'); });
+}
+new ResizeObserver(() => applyDock()).observe(document.getElementById('work'));
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('[data-dock]')) return;
+  const next = document.body.classList.contains('dock-r') ? 'bottom' : 'right';
+  try { localStorage.setItem('dock', next); } catch {}
+  applyDock();
+});
+try { const w = localStorage.getItem('drawer-w'); if (w) document.documentElement.style.setProperty('--drawerw', w + 'px'); } catch {}
 async function toggleDrawer(show = $('#drawer').hidden) {
-  const dr = $('#drawer');
+  const dr = $('#drawer'); applyDock();
   if (!show) { dr.hidden = true; renderTabs(); return; }
   const p = projectOf(S.project);
   if (!p) { dr.hidden = true; return toast(_t('先建一个项目')); }
@@ -1857,7 +1873,7 @@ let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
   const tabs = p.host ? [] : shellTabs(p.path);
   $('#dpa').hidden = $('#dvg').hidden = !c; $('#dps').hidden = !!p.host;
-  $('#dxa').hidden = !p.host;
+  $('#dxa').hidden = !p.host; $('#dpa [data-dock]').hidden = !p.host;
   if (c) { $('#dta').textContent = c.title; $('#dsa').textContent = `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`; }
   setHtml($('#dtabs'), tabs.map((n, i) => `<button class="dtab${on === n ? ' on' : ''}" data-dtab="${n}" data-tip="${esc(p.path_display)}"><span>${tabs.length > 1 ? `shell ${i + 1}` : 'shell'}</span>${tabs.length > 1 ? `<i data-dtab-close="${n}">×</i>` : ''}</button>`).join('')
     + (p.host ? '' : `<button class="dtab add" data-dtab-new data-tip="${_t('再开一个 shell')}">+</button>`));
@@ -1891,7 +1907,8 @@ document.addEventListener('mousedown', e => {
   if (e.target.id !== 'dvg') return;
   e.preventDefault();
   const box = $('#drawer .dsplit').getBoundingClientRect();
-  const move = ev => { const pct = Math.max(25, Math.min(80, (ev.clientX - box.left) / box.width * 100)); document.documentElement.style.setProperty('--dsplit', pct + '%'); try { localStorage.setItem('dsplit', pct); } catch {} };
+  const right = document.body.classList.contains('dock-r');
+  const move = ev => { const pct = Math.max(20, Math.min(80, right ? (ev.clientY - box.top) / box.height * 100 : (ev.clientX - box.left) / box.width * 100)); document.documentElement.style.setProperty('--dsplit', pct + '%'); try { localStorage.setItem('dsplit', pct); } catch {} };
   const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 });
@@ -1922,8 +1939,13 @@ document.addEventListener('click', e => {
 document.addEventListener('mousedown', e => {
   if (!e.target.classList.contains('dgrip')) return;
   e.preventDefault();
-  const startY = e.clientY, startH = $('#drawer').offsetHeight;
-  const move = ev => drawerHeight(Math.max(120, Math.min(innerHeight - 160, startH + startY - ev.clientY)));
+  const startY = e.clientY, startH = $('#drawer').offsetHeight, startX = e.clientX, startW = $('#drawer').offsetWidth;
+  const right = document.body.classList.contains('dock-r');
+  const move = ev => {
+    if (!right) return drawerHeight(Math.max(120, Math.min(innerHeight - 160, startH + startY - ev.clientY)));
+    const w = Math.max(320, Math.min($('#work').clientWidth - 420, startW + startX - ev.clientX));
+    document.documentElement.style.setProperty('--drawerw', w + 'px'); try { localStorage.setItem('drawer-w', w); } catch {}
+  };
   const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 });
