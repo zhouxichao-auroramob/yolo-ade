@@ -229,7 +229,7 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     }
     // 停下来了、最后一句话里有「要你做的」：标成要你处理（列表、项目上都有提醒，用户回了话就消失）
     let now = yade_core::now_ms();
-    for c in ov.conversations.iter_mut().filter(|c| c.status != "busy" && !c.archived && c.attention.is_none() && now - c.last_at < 3 * 86_400_000) {
+    for c in ov.conversations.iter_mut().filter(|c| c.parent.is_none() && c.status != "busy" && !c.archived && c.attention.is_none() && now - c.last_at < 3 * 86_400_000) {
         if let Some(n) = decisions_pending(app, &c.id, c.last_at) {
             c.attention = Some(if english(app) { format!("{n} decision(s) for you") } else { format!("要你定 {n} 件") });
         }
@@ -887,7 +887,7 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
          List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
          \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
          Style, naming, hypothetical edge cases and nice-to-haves are \"should fix\" and don't block. Don't hunt for problems or re-raise settled points; with no must-fix items, pass it.\n\
-         Hand back as soon as you hit a blocker or a trade-off the user must decide; aim to finish within 20 minutes.\n\
+         Hand back as soon as you hit a blocker or a trade-off, with your recommendation; the lead decides, not you or the user directly. Aim to finish within 20 minutes.\n\
          End with a verdict (pass / pass after fixes / wrong direction) and one sentence why. Review only; don't edit anyone's files. Hand back with ade done.",
         cut(&asked, 3000)
     );
@@ -1449,14 +1449,16 @@ fn coordinator_brief(app: &App) -> String {
 }
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 2;
+const BRIEF_VERSION: u32 = 3;
 
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let key = format!("brief-ver:{id}");
     let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
     let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
-    if had >= BRIEF_VERSION || t.host.is_some() {
+    // 第 3 版只改了角色的说明：主 agent 停在第 2 版就够，不重发
+    let need = if t.parent.is_some() { BRIEF_VERSION } else { 2 };
+    if had >= need || t.host.is_some() {
         return text.to_string();
     }
     let _ = app.store.set_setting(&key, &BRIEF_VERSION.to_string());
@@ -1465,7 +1467,8 @@ fn with_update(app: &App, id: &str, text: &str) -> String {
         Some(_) => worker_brief(id),
         None => coordinator_brief(app),
     };
-    format!("[ADE · Updated instructions. They replace the ones you got at the start; follow them from now on.]\n{}\n\n---\n{text}", with_style(app, Some(localize(app, brief))))
+    let brief = if t.parent.is_some() { format!("{}\n\n{}", localize(app, brief), role_style()) } else { with_style(app, Some(localize(app, brief))) };
+    format!("[ADE · Updated instructions. They replace the ones you got at the start; follow them from now on.]\n{brief}\n\n---\n{text}")
 }
 
 /// 回复给人看的写法：先说状态，再分点；要用户回的写成能点的选项
@@ -1482,6 +1485,12 @@ fn reply_style(en: bool) -> String {
 fn localize(app: &App, brief: String) -> String {
     let lang = if english(app) { "English" } else { "Simplified Chinese" };
     format!("{brief}\n\nWrite everything you send (replies, ade done / ask / progress, briefs to others, reports) in {lang}.")
+}
+
+/// 角色的回复给主 agent 看，不写「要你做的」：要定的事写在交回里，由主 agent 定或去问用户
+fn role_style() -> &'static str {
+    "Your replies are read by the lead agent, not the user. Don't address the user or end with questions or options for them; \
+     put trade-offs in your hand-back under \"Decisions needed\" with your recommendation."
 }
 
 fn with_style(app: &App, brief: Option<String>) -> String {
@@ -1505,7 +1514,7 @@ fn report_rules(id: &str) -> String {
          On long work, report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes.\n\
          Hand back with `ade done \"<what you did, files changed, how verified>\"`; say plainly what wasn't verified. \
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
-         You don't talk to the user directly: put decisions the user must make in your hand-back under \"Decisions needed\" (or `ade ask` if you're blocked); the lead relays them.\n\
+         You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\" (or `ade ask` if you're blocked); the lead decides or asks the user.\n\
          The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
     )
 }
@@ -1789,10 +1798,14 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     let brief = brief.map(|b| localize(app, b));
     let _ = app.store.set_setting(&format!("brief-ver:{id}"), &BRIEF_VERSION.to_string());
     // 本机的 Claude：说明 + 回复写法放进系统提示
-    let sys = (cli == "claude" && host.is_none()).then(|| with_style(app, brief.clone()));
+    let sys = (cli == "claude" && host.is_none()).then(|| match (&r.parent, &brief) {
+        (Some(_), Some(b)) => format!("{b}\n\n{}", role_style()),
+        _ => with_style(app, brief.clone()),
+    });
     // Codex、Gemini 这些没有系统提示：说明拼在第一句话前面；本机的主任务（不管派不派活）再带上回复写法
     let lead = match (&brief, r.parent.is_none() && host.is_none()) {
         (b, true) => Some(with_style(app, b.clone())),
+        (Some(b), false) if r.parent.is_some() => Some(format!("{b}\n\n{}", role_style())),
         (Some(b), false) => Some(b.clone()),
         (None, false) => None,
     };
@@ -2547,11 +2560,10 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     }
     let flags = task.as_ref().map(|t| models::spec_flags("claude", t.model.as_deref(), t.effort.as_deref())).unwrap_or_default() + &perm_flags("claude", &perm_of(app, &id));
     // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
-    let sys = with_style(app, Some(localize(app, match task.as_ref().and_then(|t| t.parent.as_ref()) {
-        Some(_) if is_lead(app, &id) => lead_brief(&id),
-        Some(_) => worker_brief(&id),
-        None => coordinator_brief(app),
-    })));
+    let sys = match task.as_ref().and_then(|t| t.parent.as_ref()) {
+        Some(_) => format!("{}\n\n{}", localize(app, if is_lead(app, &id) { lead_brief(&id) } else { worker_brief(&id) }), role_style()),
+        None => with_style(app, Some(localize(app, coordinator_brief(app)))),
+    };
     app.terminals
         .start(
             handle.clone(),
