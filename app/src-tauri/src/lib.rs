@@ -50,12 +50,42 @@ fn attention_of(app: &App, id: &str) -> Option<String> {
             return Some(format!("屏幕 {m} 分钟没动了，可能在等你确认，去终端看看"));
         }
     }
-    let e = live::error_line(&app.terminals.tail(id, 30)?)?;
-    let low = e.to_lowercase();
-    ["401", "403", "unauthorized", "forbidden", "login", "log in", "credit", "quota", "billing", "expired"]
-        .iter()
-        .any(|m| low.contains(m))
-        .then(|| format!("要你登录或授权：{e}"))
+    // 登录、授权这类重试没用的：要人处理。额度、限流 ADE 自己隔一阵再试，不算要你处理
+    let e = current_error(app, id)?;
+    needs_human(&e).then(|| format!("要你登录或授权：{e}"))
+}
+
+/// 任务的对话记录最后一次改动的时间（Claude 会话文件、Codex 会话记录、Gemini 会话库）
+pub(crate) fn record_mtime(app: &App, t: &Task) -> Option<i64> {
+    let mt = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+    match t.cli.as_str() {
+        "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| yade_core::agy_log::modified_ms(&p)),
+        "codex" => {
+            let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
+            yade_core::codex_log::find(&t.id, &cwd, t.created_at, &t.title).and_then(|p| mt(&p))
+        }
+        "claude" => transcript_of(&t.id).and_then(|p| mt(&p)),
+        _ => None,
+    }
+}
+
+/// 屏幕上那条报错还是不是眼下的：第一次看到它以后，对话记录又写过（它自己重连上、接着回了话），就是旧的，不算
+static ERR_SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, (String, i64)>>> = std::sync::Mutex::new(None);
+pub(crate) fn current_error(app: &App, id: &str) -> Option<String> {
+    let e = live::error_line(&app.terminals.tail(id, 20)?)?;
+    let now = yade_core::now_ms();
+    let first = {
+        let mut m = ERR_SEEN.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        let entry = m.entry(id.to_string()).or_insert_with(|| (e.clone(), now));
+        if entry.0 != e {
+            *entry = (e.clone(), now);
+        }
+        entry.1
+    };
+    let t = app.store.tasks().into_iter().find(|t| t.id == id)?;
+    let wrote = record_mtime(app, &t).unwrap_or(0);
+    (wrote <= first + 3000).then_some(e)
 }
 
 /// 各个终端里还在跑的命令：CLI 开的 shell（模型让跑的命令都经过 shell）和它下面的进程，跑了 5 秒以上的。
@@ -204,6 +234,16 @@ fn status_idle_prompt(tail: &str) -> bool {
 
 fn merge_terminals(app: &App, ov: &mut Overview) {
     let tasks = app.store.tasks();
+    // Codex / Gemini 没有 Claude 那样的会话文件给 last_at：用它们自己的记录最后改动的时间（终端开着或者 3 天内开的才查，查要找文件）
+    let now = yade_core::now_ms();
+    for c in ov.conversations.iter_mut().filter(|c| matches!(c.cli.as_str(), "codex" | "agy") && c.host.is_none()) {
+        let Some(t) = tasks.iter().find(|t| t.id == c.id) else { continue };
+        if now - t.created_at < 3 * 86_400_000 || app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
+            if let Some(at) = record_mtime(app, t) {
+                c.last_at = c.last_at.max(at.min(now));
+            }
+        }
+    }
     let mut jobs = terminal_jobs(app);
     for t in app.terminals.list() {
         if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == t.id) {
@@ -1185,7 +1225,7 @@ fn clear_interrupt(id: &str) {
 
 /// 子任务停下来、没交回的原因，说具体的：被 ADE 重启打断 / 报错 / 说完话就停了（带它最后那句）
 pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
-    if let Some(e) = app.terminals.tail(&t.id, 30).and_then(|s| live::error_line(&s)) {
+    if let Some(e) = current_error(app, &t.id) {
         return format!("出错了：{e}");
     }
     // Gemini 的出错记在会话里（屏幕上不一定有）：这一轮最后一步是出错，就是出错停的
@@ -1255,7 +1295,7 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
                 .and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()))
                 .and_then(|s| s.strip_prefix("出错：").map(str::to_string))
         };
-        let err = app.terminals.tail(&c.id, 20).and_then(|t| live::error_line(&t)).or_else(logged).filter(|e| !needs_human(e));
+        let err = current_error(app, &c.id).or_else(logged).filter(|e| !needs_human(e));
         let Some(err) = err.filter(|_| c.status != "busy" && !in_menu(app, &c.id)) else {
             // 重试后它真的接着干起来、5 分钟没再出错，才从头算；刚打完「继续」那一会儿在忙不算好了
             if tries.get(&c.id).is_some_and(|(_, last)| now - last > 300_000) {

@@ -192,15 +192,19 @@ fn untimed(tail: &str) -> String {
 
 /// 终端最后几行里 CLI 自己报的错（API 出错、断流、鉴权、限流、连不上…）；模型回复里顺带提到的 error 不算
 pub(crate) fn error_line(tail: &str) -> Option<String> {
-    const MARKS: [&str; 16] = [
-        "api error", "stream error", "stream disconnected", "unauthorized", "forbidden", "rate limit", "429 ", "401 ", "403 ", "econnreset",
-        "etimedout", "econnrefused", "connection error", "request timed out", "reconnecting", "exceeded retry",
+    const MARKS: [&str; 22] = [
+        "api error", "stream error", "stream disconnected", "unauthorized", "forbidden", "rate limit", "429", "401", "403", "econnreset",
+        "etimedout", "econnrefused", "connection error", "request timed out", "reconnecting", "exceeded retry", "unexpected status",
+        "invalid api key", "api key not valid", "please log in", "not logged in", "authentication",
     ];
     tail.lines().rev().map(str::trim).filter(|l| l.chars().count() <= 300).find_map(|l| {
-        let low = l.to_lowercase();
-        let cli_line = l.starts_with(['⚠', '■', '✗', '×', '!']) || low.starts_with("error") || low.contains("api error");
-        (cli_line && MARKS.iter().any(|m| low.contains(m)) || low.starts_with("api error"))
-            .then(|| yade_core::transcript::shorten(l.trim_start_matches(['⚠', '■', '✗', '×', '!', '⎿', '●', ' ']), 200))
+        // 只认 CLI 自己的报错行：开头是它们的报错记号（Claude「⎿ API Error」、Codex「■ / ⚠」、Gemini「✕」），
+        // 或者一行就以 Error / API Error 开头。模型回复里说到 API Error（「已经修好 API Error: 500」）不算
+        let marked = l.starts_with(['⚠', '■', '✗', '×', '✕', '!', '⎿']);
+        let body = l.trim_start_matches(['⚠', '■', '✗', '×', '✕', '!', '⎿', ' ', '[']);
+        let low = body.to_lowercase();
+        let head = low.starts_with("error") || low.starts_with("api error");
+        ((marked || head) && MARKS.iter().any(|m| low.contains(m))).then(|| yade_core::transcript::shorten(body.trim_end_matches(']'), 200))
     })
 }
 
@@ -275,6 +279,13 @@ mod tests {
         assert_eq!(error_line("■ stream error: stream disconnected before completion; retrying 3/5").as_deref(), Some("stream error: stream disconnected before completion; retrying 3/5"));
         // 回复正文里提到 error 不算
         assert_eq!(error_line("修好了 error handling 的问题\n❯ "), None);
+        // 回复里说到 API Error 不是报错
+        assert_eq!(error_line("● 已经修复 API Error: 500 的处理逻辑，测试全部通过。\n❯ "), None);
+        assert_eq!(error_line("  历史上的 API Error: 401 已经解决，现在返回 200。"), None);
+        // CLI 自己的报错
+        assert_eq!(error_line("■ unexpected status 401 Unauthorized: token expired").as_deref(), Some("unexpected status 401 Unauthorized: token expired"));
+        assert_eq!(error_line("✕ [API Error: invalid api key]").as_deref(), Some("API Error: invalid api key"));
+        assert_eq!(error_line("Error: Please log in").as_deref(), Some("Error: Please log in"));
     }
 }
 

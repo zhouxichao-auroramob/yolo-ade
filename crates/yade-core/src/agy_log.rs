@@ -220,6 +220,12 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
                 let calls = r.fields.iter().any(|(k, _)| k.len() >= 2 && k[0] == 20 && k[1] == 7);
                 let end = r.int(&[5, 8, 1]).map(|s| s as i64 * 1000);
                 turn.ended = if said && !calls && r.int(&[4]) == Some(3) { end.or(Some(r.at())) } else { None };
+                // 它自己重试成功、回完话了：前面那几条「API error (attempt N)」是过程，不是这一轮的结果
+                if turn.ended.is_some() {
+                    while turn.steps.last().is_some_and(|s| s.text.starts_with("出错：") && s.text.contains("(attempt")) {
+                        turn.steps.pop();
+                    }
+                }
             }
             _ => {}
         }
