@@ -227,9 +227,15 @@ fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String,
 
 /// 屏幕停在空输入框上（做完了在等下一句），不算卡住
 fn status_idle_prompt(tail: &str) -> bool {
-    let last = tail.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    let low = last.to_lowercase();
-    low.contains("type your message") || low.contains("? for shortcuts") || last == ">" || last == "❯"
+    // 看最后几行（各家输入框下面还有固定的底栏：模型、Ctx 剩余、用量…，不能只看最后一行）；有「在干活」那行就不算
+    let lines: Vec<&str> = tail.lines().rev().map(str::trim).filter(|l| !l.is_empty()).take(6).collect();
+    if lines.iter().any(|l| live::is_working_line(l)) {
+        return false;
+    }
+    lines.iter().any(|l| {
+        let low = l.to_lowercase();
+        low.contains("type your message") || low.contains("? for shortcuts") || low.contains("ask codex to do anything") || matches!(*l, ">" | "❯" | "›")
+    })
 }
 
 fn merge_terminals(app: &App, ov: &mut Overview) {
@@ -3893,6 +3899,14 @@ mod menu_tests {
         assert_eq!(decision_count("**要你做的**\n1. 不用回滚，请确认上线时间。"), Some(1));
         assert_eq!(decision_count("**要你做的**\n1. 不需要你改代码，只需要提供测试账号。"), Some(1));
         assert_eq!(decision_count("**要你做的**\n1. 只是告知结果。"), None);
+    }
+
+    #[test]
+    fn idle_prompt_sees_past_footer() {
+        assert!(super::status_idle_prompt(" >   Type your message or @path/to/file\n\nGemini 4 Neon (High) | Ctx剩余: 95% | 用量剩余 80%"));
+        assert!(super::status_idle_prompt("› Ask Codex to do anything\n  Context 96% left · GPT-6.3-Astra\n  ← for agents · ? for shortcuts"));
+        assert!(!super::status_idle_prompt("✻ Pondering… (12s · esc to interrupt)\n> \n? for shortcuts"));
+        assert!(!super::status_idle_prompt("正在改 app.js\nGemini 4 Neon (High) | Ctx剩余: 95%"));
     }
 
     #[test]

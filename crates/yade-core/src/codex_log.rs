@@ -342,15 +342,38 @@ pub fn context_of(path: &Path) -> Option<crate::model::ContextUse> {
 
 /// 这一轮做完了没有：最后一个 task_started 之后有没有 task_complete / turn_aborted
 pub fn turn_done(path: &Path) -> bool {
-    let mut done = false;
-    for line in tail_lines(path, 200_000) {
-        if line.contains("\"task_started\"") {
-            done = false;
-        } else if line.contains("\"task_complete\"") || line.contains("\"turn_aborted\"") {
-            done = true;
+    // 文件没变就用上次的结果（往前多读一次可能要读几十 MB）
+    static MEMO: Mutex<Option<HashMap<PathBuf, (u64, bool)>>> = Mutex::new(None);
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    if let Some(&(l, d)) = MEMO.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
+        if l == len {
+            return d;
         }
     }
-    done
+    let d = turn_done_read(path);
+    MEMO.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, d));
+    d
+}
+
+fn turn_done_read(path: &Path) -> bool {
+    // 末尾一段里一个开始 / 结束都没有（这一轮工具输出特别多，把结束那行挤到前面去了）：往前多读，别当成「还在干」
+    for bytes in [200_000, 5_000_000, 40_000_000] {
+        let mut done = None;
+        for line in tail_lines(path, bytes) {
+            if line.contains("\"task_started\"") {
+                done = Some(false);
+            } else if line.contains("\"task_complete\"") || line.contains("\"turn_aborted\"") {
+                done = Some(true);
+            }
+        }
+        if let Some(d) = done {
+            return d;
+        }
+        if std::fs::metadata(path).is_ok_and(|m| m.len() <= bytes) {
+            break;
+        }
+    }
+    false
 }
 
 /// 最后一句用户的话之后：几点开始、做过的步骤（每步带开始时间）
