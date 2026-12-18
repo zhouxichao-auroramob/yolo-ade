@@ -261,11 +261,17 @@ fn decision_count(text: &str) -> Option<usize> {
         let t = l.trim().trim_start_matches(['*', '#', ' ']).to_lowercase();
         heads.iter().any(|h| t.strip_prefix(h).is_some_and(|r| { let r = r.trim_start_matches('*').trim(); r.is_empty() || r.starts_with([':', '：']) }))
     })?;
-    let n = lines[at + 1..].iter().filter(|l| {
+    let items: Vec<&&str> = lines[at + 1..].iter().filter(|l| {
         let t = l.trim_start();
         let d = t.chars().take_while(|c| c.is_ascii_digit()).count();
         d > 0 && t[d..].starts_with(['.', '、', ')', '）'])
-    }).count();
+    }).collect();
+    // 「期间无需操作」「只是提醒」这种告诉你一声的不算要你定的事；全是这种就不提醒
+    let notice = ["无需操作", "无需你", "无需处理", "无需回复", "不用操作", "不用你", "不用回", "不需要你", "只是提醒", "仅供参考", "FYI", "no action"];
+    let n = items.iter().filter(|l| !notice.iter().any(|k| l.contains(k))).count();
+    if !items.is_empty() && n == 0 {
+        return None;
+    }
     Some(n.max(1))
 }
 
@@ -3507,6 +3513,8 @@ mod menu_tests {
 
     #[test]
     fn counts_pending_decisions() {
+        assert_eq!(decision_count("**要你做的**\n1. 继续等段 4 跑完（期间无需操作）。\n2. 跑完告诉我选「A」还是「B」。"), Some(1));
+        assert_eq!(decision_count("**要你做的**\n1. 继续等，期间无需操作。"), None);
         assert_eq!(decision_count("做完了。\n\n**要你做的**\n\n1. 选 A 还是 B\n2. 回「2 带」\n3. 回「3 同意」"), Some(3));
         assert_eq!(decision_count("Done.\n\n**For you**\n1. Reply \"1A\""), Some(1));
         assert_eq!(decision_count("要你做的：看一下报告"), Some(1));

@@ -146,8 +146,15 @@ function replyOpts(text) {
   const qs = [];
   for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/gi))
     for (const x of m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)) if (x[1].trim() && !qs.includes(x[1].trim())) qs.push(x[1].trim());
+  // 「选「A」（…）还是「B」（…）」：选 + 两个短的引号选项，中间用「还是 / 或」连着
+  if (!qs.length) {
+    const m = plain.match(/(?:选|挑|choose|pick)\s*[「“"]([^」”"\n]{1,12})[」”"][^「“"\n]{0,40}?(?:还是|或者|或|or)\s*[「“"]([^」”"\n]{1,12})[」”"]/i);
+    if (m) qs.push(m[1].trim(), m[2].trim());
+  }
   return qs.length ? qs : null;
 }
+// 只是告诉你一声、不用你回的条目（「期间无需操作」「不用回」「只是提醒」）：不给输入框
+const isNotice = t => /无需(你)?(操作|处理|回复|动手)|不用(你)?(操作|处理|回|管)|不需要你(操作|处理|做|回)|只是(提醒|告知|说一声)|仅供参考|\bFYI\b|no action (needed|required)/i.test(t);
 // 要不要再给一个「其他…」：它说了「或说… / 或者写… / 直接写… / or tell me…」，或者本来就只有一个选项
 const wantsOther = t => /或(者)?(说|写|告诉|直接写)|直接写|\bor (tell|write|say)\b/i.test(t);
 function optsOf(it) {
@@ -206,7 +213,8 @@ function todoForm(key, items) {
     // 小问题自己写了回法的，各给各的按钮；[单选] 下面那几行是选项，不当小问题
     const qs = choice ? [] : it.subs.filter(q => replyOpts(q));
     const prev = !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
-    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length ? '' : btns(`${i}`, optsOf(it), it.text);
+    const o = optsOf(it);
+    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length || (!o && isNotice(it.text)) ? '' : btns(`${i}`, o, it.text);
     const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(untag(it.text)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
     // 展开的那几个问题放在这一条下面，各自的选项照样点
     if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p), p.text)}</div>`).join('');
@@ -235,6 +243,19 @@ function todoReply(key, items) {
     return j == null ? `${_t(`第`)} ${it.n} ${_t(`条：`)}${v}` : `${_t(`第`)} ${it.n} ${_t(`条「`)}${short(it.subs[j])}」：${v}`;
   }).filter(Boolean).join('；');
 }
+// 卡片出来了：最后一条回复里那节「要你做的」就不再重复显示（卡片收起来再放回去）
+const TODO_HEAD = /^\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的|For you|Your turn|What I need from you)\s*[:：]?\s*$/i;
+// 用一条样式藏，不改消息里面的 HTML（原地刷新时比较的是里面的 HTML）
+function foldTodoSection() {
+  let st = $('#foldcss'); if (!st) { st = Object.assign(document.createElement('style'), {id: 'foldcss'}); document.head.append(st); }
+  document.querySelectorAll('#msgs .msg[data-fold]').forEach(e => delete e.dataset.fold);
+  st.textContent = '';
+  const box = $('#todocard'); if (!box || box.hidden) return;
+  const bodies = document.querySelectorAll('#msgs .msg.assistant .bubble'), b = bodies[bodies.length - 1]; if (!b) return;
+  const at = [...b.children].findLastIndex(e => TODO_HEAD.test(e.textContent)); if (at < 0) return;
+  b.closest('.msg').dataset.fold = '1';
+  st.textContent = `#msgs .msg[data-fold] .bubble > :nth-child(n+${at + 1}){display:none}`;
+}
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
   const m = d.messages?.at(-1), key = m ? m.at + ':' + m.text.length : '';
@@ -245,11 +266,14 @@ function setTodo(d, c) {
   const many = body && todoItems(body).length >= 2;
   const opts = ok && !many && (body || /[?？]\s*$/.test(m.text.trim())) ? choicesOf(m.text) : null;
   box.hidden = !body && !opts;
-  if (box.hidden) return setHtml(box, '');
+  if (box.hidden) { foldTodoSection(); return setHtml(box, ''); }
   const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`${_t(`选`)} ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? _t('<em>推荐</em>') : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
   const items = !opts && body ? todoItems(body) : [];
+  // 列的几条全是「告诉你一声、不用你做」的：不出卡片，话里本来就写着
+  if (!opts && items.length && items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q)))) { box.hidden = true; foldTodoSection(); return setHtml(box, ''); }
   box._todo = {key, items, id: c.id};
   const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
+  queueMicrotask(foldTodoSection);
   setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? _t('要你选') : _t('要你做的')}</b><span>${opts ? _t('点一个就发出去，也可以直接在下面写') : ''}</span><button class="link" data-todo-hide="${esc(key)}${_t(`" data-tip="收起">×`)}</button></div>${main}`);
 }
 document.addEventListener('input', e => {
@@ -2302,6 +2326,7 @@ function renderMsgs(d, c, fresh) {
     else if (next && cur) cur.replaceWith(next);
   } else box.insertAdjacentHTML('beforeend', parts.join(''));
   box._keys = keys;
+  foldTodoSection();
 }
 
 // 它在干活时，消息下面像 Claude Code 终端那样一条条出它做的步骤，最下面是正在转的那一行
@@ -3220,7 +3245,7 @@ document.addEventListener('click', async e => {
     const ta = $('#reply'); if (!ta) return;
     ta.value = d.todoPick; return sendReply(d.id);
   }
-  if (d.todoHide) { todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } return; }
+  if (d.todoHide) { todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
   if (d.menu) return chooseMenu(d.menu, d.key);
   if (d.ask != null && asking) {
     asking.picks[+d.ask] = +d.opt;
