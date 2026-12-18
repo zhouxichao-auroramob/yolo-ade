@@ -2257,6 +2257,19 @@ function ownWords(t) {
   if (t.startsWith('[ADE · Updated instructions')) { const i = t.lastIndexOf('\n---\n'); t = i >= 0 ? t.slice(i + 5).trim() : ''; }
   return t;
 }
+// ADE 转给主 agent 的子任务进展里，每条是谁、什么事：「8 位 id「研发」 交回了：…」，老格式「「研发」（8 位 id）阶段进展」
+function noteWho(t) {
+  const body = t.replace(/^\[ADE · [^\]]*\]\s*/, ''), out = [];
+  const re = /([0-9a-f]{8})「([^」]*)」\s*(阶段进展|交回了|在问|停下来了|的终端关了|在等用户确认)|「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*(阶段进展)/g;
+  const ms = [...body.matchAll(re)];
+  ms.forEach((m, i) => {
+    const short = m[1] ?? m[5], role = m[2] ?? m[4], what = m[3] ?? m[6];
+    const rest = body.slice(m.index + m[0].length, ms[i + 1]?.index ?? body.length).replace(/^[（(][^）)]*[）)]/, '').replace(/^[：:\s]+/, '').replace(/（(验收|ade send|ade read)[^）]*）|[；;]\s*$/g, '').trim();
+    const same = out.find(x => x.short === short && x.what === what);
+    if (same) same.text = rest.slice(0, 200) || same.text; else out.push({short, role, what, text: `「${role}」${what}${rest ? '：' + rest.slice(0, 200) : ''}`});
+  });
+  return out;
+}
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
@@ -2298,7 +2311,14 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(_tb(g.parts[0].text))}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
-    if (g.role === 'note' && !c.parent) return `<div class="msg note gone" hidden></div>`;
+    // 只留一行「收到 研发 交回了 · 文档 阶段进展」，主 agent 下面那段话是回应谁的一眼看得出；点了在右边看那个角色的来往
+    if (g.role === 'note' && !c.parent) {
+      const who = noteWho(text);
+      if (!who.length) return `<div class="msg note gone" hidden></div>`;
+      const st = w => w === '交回了' ? 'handed' : w === '在问' ? 'asking' : w === '阶段进展' ? 'busy' : 'ended';
+      const chips = who.slice(0, 5).map(w => `<button class="fromchip" data-report="${w.short}" data-tip="${esc(w.text)}">${stIcon(st(w.what))}<b>${esc(w.role)}</b>${esc(_t(w.what))}</button>`).join('');
+      return `<div class="msg from"><span class="fl">${_t('收到')}</span>${chips}${who.length > 5 ? `<span class="fl">${_t('等')} ${who.length} ${_t('条')}</span>` : ''}<time data-at="${g.at}">${when(g.at)}</time></div>`;
+    }
     if (g.role === 'note') {
       const convs = S.overview?.conversations ?? [];
       const body = text.replace(/^\[ADE · [^\]]*\]\s*/, '');

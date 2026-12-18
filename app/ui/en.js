@@ -661,3 +661,4 @@ Object.assign(EN, { [`这一轮用了`]: `turn took`, [`在等`]: `Waiting for`,
 Object.assign(EN, { [`放到下面`]: `Dock at bottom`, [`放到右边`]: `Dock on the right`, [`换位置`]: `Move`, [`拖动调大小`]: `Drag to resize` });
 Object.assign(EN, { [`复制链接`]: `Copy link` });
 Object.assign(EN, { [`复制这条`]: `Copy message` });
+Object.assign(EN, Object.fromEntries(Object.entries({ [`收到`]: `From`, [`等`]: `and more,`, [`阶段进展`]: `progress`, [`停下来了`]: `stopped`, [`的终端关了`]: `terminal closed`, [`在等用户确认`]: `waiting for you` }).filter(([k]) => !(k in EN))));

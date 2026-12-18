@@ -1517,3 +1517,11 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .msg .who .mcopy:hover{background:var(--hover);color:var(--ink)}
 .msg .who .mcopy.done{opacity:1;color:var(--green,#2ea043)}
 .msg .who .mcopy svg{width:13px;height:13px}
+
+/* 主任务页：主 agent 那段话前面，一行「收到 研发 交回了」，点了在右边看 */
+.msg.from{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--weak);margin:2px 0 -8px}
+.msg.from time{margin-left:2px}
+.fromchip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;background:var(--hover);color:var(--muted);font-size:12px;cursor:pointer}
+.fromchip:hover{color:var(--ink)}
+.fromchip b{font-weight:600;color:var(--ink)}
+.fromchip svg{width:12px;height:12px}
