@@ -145,10 +145,7 @@ fn deliver(app: &Shared) {
         go
     };
     for (p, text) in hands {
-        if app.terminals.write(&p, &format!("\x1b[200~{text}\x1b[201~")).is_ok() {
-            std::thread::sleep(Duration::from_millis(400));
-            let _ = app.terminals.write(&p, "\r");
-        }
+        crate::submit(app, &p, &text);
     }
     let mut ready: Vec<(String, Vec<String>, Vec<String>)> = vec![];
     {
@@ -198,12 +195,9 @@ fn deliver(app: &Shared) {
     for (p, notes, reports) in ready {
         let text = format!("[ADE · 子任务进展，ADE 自动发的，不是用户的话] {}", notes.join("；"));
         // 整段粘贴进去再回车（Claude、Codex 都认括号粘贴，不会被当成一个个按键）
-        if app.terminals.write(&p, &format!("\x1b[200~{text}\x1b[201~")).is_ok() {
-            std::thread::sleep(Duration::from_millis(400));
-            if app.terminals.write(&p, "\r").is_ok() {
-                for c in reports {
-                    crate::mark_delivered(app, &c);
-                }
+        if crate::submit(app, &p, &text) {
+            for c in reports {
+                crate::mark_delivered(app, &c);
             }
         }
     }

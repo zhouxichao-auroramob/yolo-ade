@@ -1386,9 +1386,7 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
         if now - last.max(typed) < wait {
             continue;
         }
-        if app.terminals.write(&c.id, "\x1b[200~继续（上一轮模型连不上中断了，接着做）\x1b[201~").is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            let _ = app.terminals.write(&c.id, "\r");
+        if submit(app, &c.id, "继续（上一轮模型连不上中断了，接着做）") {
             tries.insert(c.id.clone(), (n + 1, now));
             log_retry(&c.id, n + 1, &err);
         }
@@ -2235,10 +2233,24 @@ fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool,
 fn type_into(app: &App, id: &str, text: &str) {
     clear_interrupt(id);
     let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-    if app.terminals.write(id, &format!("\x1b[200~{clean}\x1b[201~")).is_ok() {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        let _ = app.terminals.write(id, "\r");
+    submit(app, id, &clean);
+}
+
+/// 一个终端一把锁：「粘贴 → 等一下 → 回车」整个做完，下一条才能进来（不然两条前后脚的话会粘成一段再回两次车）
+pub(crate) fn submit_lock(id: &str) -> std::sync::Arc<Mutex<()>> {
+    static LOCKS: Mutex<Option<std::collections::HashMap<String, std::sync::Arc<Mutex<()>>>>> = Mutex::new(None);
+    LOCKS.lock().unwrap().get_or_insert_with(Default::default).entry(id.to_string()).or_default().clone()
+}
+
+/// 整段贴进终端再回车；回车也打进去了才算送到
+pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
+    let lock = submit_lock(id);
+    let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if app.terminals.write(id, &format!("\x1b[200~{text}\x1b[201~")).is_err() {
+        return false;
     }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    app.terminals.write(id, "\r").is_ok()
 }
 
 /// 一键导入：在登录 shell 里查本机每个模型怎么启动、走什么代理，装了的存下来。
@@ -2662,9 +2674,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     return Ok(format!("{} 的终端之前闲着关了，已经接上它的对话把话发过去了", short(&t.id)));
                 }
                 let sent = with_update(&app, &t.id, &text);
-                app.terminals.write(&t.id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                app.terminals.write(&t.id, "\r").map_err(err)?;
+                if !submit(&app, &t.id, &sent) {
+                    return Err("它的终端已经关了，没发出去".into());
+                }
                 Ok(format!("已发给 {}", short(&t.id)))
             }
             _ => Err("不认识的命令".into()),
@@ -3728,14 +3740,15 @@ async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Resul
         clear_interrupt(&id);
         let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
         let sent = with_update(&app, &id, &clean);
-        app.terminals.write(&id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
+        if !submit(&app, &id, &sent) {
+            return Err("它的终端已经关了，没发出去".to_string());
+        }
         if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
             thread_push(&app, &id, "user", "send", &clean);
             // 你直接给它派了新话：它之前交回的那句作废（不然它这次停下没交回，页面还写着「交回了」）
             let _ = app.store.set_setting(&format!("report:{id}"), "");
         }
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        app.terminals.write(&id, "\r").map_err(err)
+        Ok(())
     })
     .await?
 }
