@@ -154,6 +154,9 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                         Some(_) => (None, None),
                         // 屏幕还在变（token 数在涨、在输出）：在干活
                         None if calm_mins < STALL_MIN => (None, None),
+                        // 它自己的「在干活」提示还在（Working… esc to interrupt）：模型在想，长的一步想几分钟很正常；想过 20 分钟才提
+                        None if thinking_on_screen(&tail) && calm_mins < THINK_MIN => (None, None),
+                        None if thinking_on_screen(&tail) => (Some(format!("已经想了 {calm_mins} 分钟还没有新步骤，可能卡住了")), Some("stall")),
                         None => {
                             let at = screen_line(&tail).map(|l| format!("，屏幕停在「{l}」")).unwrap_or_default();
                             (Some(format!("已经 {calm_mins} 分钟没动静了{at}")), Some("stall"))
@@ -280,5 +283,26 @@ fn retry_note(e: &str, stopped: bool) -> &'static str {
         "（停下来了，ADE 过一会儿会自动让它接着做，没好就越隔越久接着试）"
     } else {
         "（停下来后 ADE 会自动重试，没好就越隔越久接着试）"
+    }
+}
+
+/// 想得久不算卡住：过了这么多分钟还没新步骤才提醒
+const THINK_MIN: i64 = 20;
+
+/// 屏幕最后几行里有 CLI 自己的「在干活」提示：Codex「Working (… esc to interrupt)」、Claude Code「esc to interrupt」、Gemini「esc to cancel」
+fn thinking_on_screen(tail: &str) -> bool {
+    tail.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
+        let l = l.to_lowercase();
+        l.contains("esc to interrupt") || l.contains("esc to cancel") || l.trim_start_matches(['•', '·', '◦', ' ']).starts_with("working (")
+    })
+}
+
+#[cfg(test)]
+mod think_tests {
+    #[test]
+    fn working_indicator_means_thinking() {
+        assert!(super::thinking_on_screen("> 看一下\n\n• Working (5m 12s • esc to interrupt)\n\n  Context 66% left · 475K window\n"));
+        assert!(super::thinking_on_screen("✻ Pondering… (3m · ↓ 1.2k tokens · esc to interrupt)\n"));
+        assert!(!super::thinking_on_screen("› 接着说\n\n  Context 66% left\n"));
     }
 }
