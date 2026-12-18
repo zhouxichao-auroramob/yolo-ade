@@ -261,7 +261,8 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             c.attention = if t.alive { attention_of(app, &t.id) } else { None };
             c.jobs = jobs.remove(&t.id).unwrap_or_default();
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
-            terminal_status(c, t.alive, quiet, &tasks, app.terminals.started(&t.id));
+            let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));
+            terminal_status(c, t.alive, quiet, &tasks, app.terminals.started(&t.id), idle_screen);
             // 「屏幕定住」只对在干活的算：做完了停在输入框上也是定住的
             if c.status != "busy" && c.attention.as_deref().is_some_and(|a| a.starts_with("屏幕")) {
                 c.attention = None;
@@ -367,7 +368,8 @@ fn is_notice(l: &str) -> bool {
 
 /// 在 ADE 终端里开着的任务是什么状态。Claude 有自己的会话文件；Codex 看它的会话记录：这一轮做完了就是等你回复；
 /// 其他读不到记录的，进程开着就当在干活
-fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms: i64, tasks: &[yade_core::store::Task], term_started: Option<i64>) {
+/// idle_screen：屏幕停在空输入框上、5 秒没输出（本机读不到记录时——远程任务、没有记录的 CLI——靠它认「做完了」）
+fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms: i64, tasks: &[yade_core::store::Task], term_started: Option<i64>, idle_screen: bool) {
     c.terminal = alive;
     if alive && c.status == "ended" {
         // Codex：记录里这一轮结束了算闲着；被打断的那一轮不会再写结束，记录和终端都 10 分钟没动静也算闲着
@@ -376,19 +378,22 @@ fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms
             age > 600_000 && quiet_ms > 600_000
         };
         let task = tasks.iter().find(|x| x.id == c.id);
-        let done = match c.cli.as_str() {
+        let local = c.host.is_none();
+        let rec: Option<bool> = match c.cli.as_str() {
             // 这一轮是在上一个终端里开始的（ADE 重启、终端关过）：早就被打断了，不会再接着跑
-            "codex" => task.and_then(|x| yade_core::codex_log::find(&c.id, &c.cwd, x.created_at, &x.title)).is_some_and(|p| {
+            "codex" if local => task.and_then(|x| yade_core::codex_log::find(&c.id, &c.cwd, x.created_at, &x.title)).map(|p| {
                 yade_core::codex_log::turn_done(&p) || stale(&p) || term_started.is_some_and(|ts| yade_core::codex_log::steps_since_prompt(&p).started.is_some_and(|s| s < ts - 3000))
             }),
             // Gemini：会话库里这一轮回了话就是等你回复
             // 点过「打断」、之后会话再没动过：也算停了（agy 被打断、或者早就出错停了，不会再写「这一轮完了」）
-            "agy" => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).is_some_and(|p| {
+            "agy" if local => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).map(|p| {
                 let t = yade_core::agy_log::steps_since_prompt(&p);
                 t.ended.is_some() || interrupted_turn(&c.id, &t).is_some()
             }),
-            _ => false,
+            _ => None,
         };
+        // 本机找不到它的记录（远程任务、没有记录的 CLI）：以前一律算在干活，做完了也一直转圈；现在看屏幕是不是停在输入框上
+        let done = rec.unwrap_or(idle_screen);
         c.status = if done { "idle" } else { "busy" }.into();
         c.live = true;
     }
@@ -1199,7 +1204,8 @@ async fn conversation(app: State<'_, Shared>, id: String) -> Result<Option<Conve
         let mut d = app.scanner.detail(&app.store, &id)?;
         if let Some(t) = app.terminals.list().into_iter().find(|t| t.id == id) {
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
-            terminal_status(&mut d.conversation, t.alive, quiet, &app.store.tasks(), app.terminals.started(&t.id));
+            let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));
+            terminal_status(&mut d.conversation, t.alive, quiet, &app.store.tasks(), app.terminals.started(&t.id), idle_screen);
         }
         Some(d)
     })
