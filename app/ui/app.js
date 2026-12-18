@@ -2908,7 +2908,12 @@ S.quick = null;
 function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta) qp.hidden = !!ta.value.trim() || !S.quick?.length; }
 function renderQuick() {
   const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
-  if (!S.quick) { invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {}); return; }
+  // 一小时换一次（ADE 一直开着，常说的话也会变）
+  if (!S.quick || Date.now() - (S.quickAt ?? 0) > 3600_000) {
+    S.quickAt = Date.now();
+    invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {});
+    if (!S.quick) return;
+  }
   box.hidden = !!ta?.value.trim() || !S.quick.length;
   box.innerHTML = S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }

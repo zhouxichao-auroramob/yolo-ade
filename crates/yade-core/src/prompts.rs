@@ -75,6 +75,11 @@ pub fn canonical(raw: &str) -> Option<String> {
         return None;
     }
     let has = |ks: &[&str]| ks.iter().any(|k| low.contains(k));
+    // 「不要继续」「先别接着改」「don't continue」：意思正相反，不并进「继续」，原样算一句
+    let neg = has(&["不要", "别", "不用", "停", "暂停", "don't", "do not", "stop", "no "]);
+    if neg {
+        return Some(t.trim_end_matches(['。', '.']).to_string());
+    }
     if has(&["进度", "如何了", "怎么样了", "好了吗", "现在呢", "到哪了", "how is it going", "status"]) {
         return Some("现在进度怎么样了？".into());
     }
@@ -117,11 +122,18 @@ fn lines(f: &Path) -> impl Iterator<Item = String> {
     std::fs::File::open(f).ok().map(BufReader::new).into_iter().flat_map(|r| r.lines().map_while(Result::ok))
 }
 
+/// 这一行是不是最近 30 天的（文件是最近改过的，里面可能还有很早的话）
+fn fresh(v: &Value) -> bool {
+    let cutoff = crate::now_ms() - (DAYS as i64) * 86_400_000;
+    v.get("timestamp").and_then(Value::as_str).and_then(crate::transcript::parse_rfc3339_ms).is_none_or(|t| t >= cutoff)
+}
+
 /// Claude：人打的话（不是工具结果、隐藏消息、子 agent）
 fn claude_prompts(f: &Path) -> Vec<String> {
     lines(f)
         .filter(|l| l.len() < 20_000 && l.contains("\"type\":\"user\"") && !l.contains("\"isMeta\":true") && !l.contains("\"isSidechain\":true") && !l.contains("tool_result"))
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+        .filter(fresh)
         .filter_map(|v| match v.pointer("/message/content")? {
             Value::String(s) => Some(s.clone()),
             Value::Array(a) => Some(a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")),
@@ -135,6 +147,7 @@ fn codex_prompts(f: &Path) -> Vec<String> {
     lines(f)
         .filter(|l| l.len() < 20_000 && l.contains("\"user_message\""))
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+        .filter(fresh)
         .filter(|v| v.pointer("/payload/type").and_then(Value::as_str) == Some("user_message"))
         .filter_map(|v| v.pointer("/payload/message").and_then(Value::as_str).map(str::to_string))
         .collect()
@@ -155,5 +168,9 @@ mod tests {
         assert_eq!(canonical("A"), None);
         assert_eq!(canonical("推").as_deref(), Some("推"));
         assert_eq!(canonical("[ADE · 子任务进展] x"), None);
+        assert_eq!(canonical("不要继续").as_deref(), Some("不要继续"));
+        assert_eq!(canonical("先别接着改了").as_deref(), Some("先别接着改了"));
+        assert_eq!(canonical("Don't continue").as_deref(), Some("Don't continue"));
+        assert_eq!(canonical("继续").as_deref(), Some("继续"));
     }
 }
