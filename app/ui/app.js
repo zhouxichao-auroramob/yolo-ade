@@ -285,7 +285,7 @@ document.addEventListener('input', e => {
   const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
 });
 document.addEventListener('keydown', e => {
-  if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+  if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || composing(e) || e.shiftKey) return;
   e.preventDefault(); $('#todocard [data-tsend]')?.click();
 });
 // 点了会去做事的按钮：转个圈、点第二下不算，直到界面重画（新的按钮）或者 2.5 秒
@@ -2940,7 +2940,7 @@ function editDivider(id) {
   el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}${_t(`" placeholder="分割线上的字（可以不写）" maxlength="20">`)}`;
   const inp = el.querySelector('input'); inp.focus(); inp.select();
   const done = keep => { if (inp._done) return; inp._done = true; saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) done(true); if (e.key === 'Escape') done(false); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) done(true); if (e.key === 'Escape') done(false); });
   inp.addEventListener('blur', () => done(true));
 }
 function dividerMenu(id, x, y) {
@@ -3374,7 +3374,11 @@ async function taskAct(act, id, title) {
 }
 
 // 输入法正在选字（拼音还没上屏）时按的回车是确认候选词，不是提交
-const composing = e => e.isComposing || e.keyCode === 229;
+// 输入法在拼字：这时的回车是选字，不是发送。macOS 的 WebKit 先发 compositionend 再发这个回车的 keydown（那时 isComposing 已经是 false），
+// 所以刚结束拼字 100 毫秒内的回车也算选字
+let compEnd = 0;
+document.addEventListener('compositionend', () => { compEnd = performance.now(); }, true);
+const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && performance.now() - compEnd < 100);
 
 document.addEventListener('keydown', e => {
   if (composing(e)) return;
