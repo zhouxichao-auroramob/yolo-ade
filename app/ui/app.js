@@ -2338,7 +2338,7 @@ function renderMsgs(d, c, fresh) {
     // 长的话也整段显示，不折成「查看全文」
     // 回复不折叠：长回复也整段摆出来，靠排版（小标题分段、列表、表格）读，不用一条条点「展开」
     if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
-    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time></div>
+    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div>
       <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
   });
   if (inPlace) {
@@ -2892,6 +2892,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-code-copy]'); if (!b) return;
   e.stopPropagation();
   copy(b.parentElement.querySelector('code')?.textContent ?? '');
+  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200);
+});
+// 每条消息名字旁边的复制：复制原文（回复是 markdown 原文）
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-msg-copy]'); if (!b) return;
+  e.stopPropagation();
+  copy(b.dataset.msgCopy);
   b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200);
 });
 async function copy(text) {

@@ -1510,3 +1510,10 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .dbar .dockbtn{font-size:13px}
 .fvbar .fvcopy{display:inline-flex;align-items:center;gap:4px;flex:none}
 .fvbar .fvcopy svg{width:13px;height:13px}
+
+/* 消息的复制：名字那行，移上去才显出来 */
+.msg .who .mcopy{display:inline-flex;vertical-align:-2px;margin-left:6px;padding:1px 3px;border-radius:4px;color:var(--weak);opacity:0;transition:opacity .12s}
+.msg:hover .who .mcopy,.msg .who .mcopy:focus-visible{opacity:1}
+.msg .who .mcopy:hover{background:var(--hover);color:var(--ink)}
+.msg .who .mcopy.done{opacity:1;color:var(--green,#2ea043)}
+.msg .who .mcopy svg{width:13px;height:13px}

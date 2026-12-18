@@ -86,8 +86,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                             _ => yade_core::transcript::steps_since_prompt(p),
                         };
                         (started, ended, count) = (turn.started, turn.ended, turn.steps.len());
-                        if *kind == 2 && ended.is_none() && crate::interrupted_since(&t.id, now as i64) {
-                            ended = Some(yade_core::now_ms());
+                        if *kind == 2 && ended.is_none() {
+                            ended = crate::interrupted_turn(&t.id, &turn);
                         }
                         steps = turn.steps;
                         steps.drain(..count.saturating_sub(8));
@@ -95,8 +95,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 }
                 let now = yade_core::now_ms();
                 // Gemini 点了「打断」、之后会话没再动：这一轮停了（不会再写结束的那一步）
-                if ended.is_none() && files.get(&t.id).is_some_and(|(p, _, k)| *k == 2 && crate::interrupted_since(&t.id, yade_core::agy_log::modified_ms(p))) {
-                    ended = Some(now);
+                if ended.is_none() && files.get(&t.id).is_some_and(|(_, _, k)| *k == 2) {
+                    ended = crate::interrupted_turn(&t.id, &yade_core::model::Turn { started, ended: None, steps: steps.clone() });
                 }
                 // 没记录可读：屏幕变了就算有进展
                 let no_log = !files.contains_key(&t.id);
@@ -297,6 +297,14 @@ fn thinking_on_screen(tail: &str) -> bool {
     })
 }
 
+/// 屏幕上还有「正在干活、按 Esc 停」的那一行（不算菜单底下的「Esc to cancel」）：打断没生效时再按一次 Esc 用
+pub(crate) fn working_on_screen(tail: &str) -> bool {
+    tail.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
+        let l = l.to_lowercase();
+        l.contains("esc to interrupt") || l.contains("(esc to cancel") || l.trim_start_matches(['•', '·', '◦', ' ']).starts_with("working (")
+    })
+}
+
 #[cfg(test)]
 mod think_tests {
     #[test]
@@ -304,5 +312,28 @@ mod think_tests {
         assert!(super::thinking_on_screen("> 看一下\n\n• Working (5m 12s • esc to interrupt)\n\n  Context 66% left · 475K window\n"));
         assert!(super::thinking_on_screen("✻ Pondering… (3m · ↓ 1.2k tokens · esc to interrupt)\n"));
         assert!(!super::thinking_on_screen("› 接着说\n\n  Context 66% left\n"));
+    }
+
+    #[test]
+    fn working_line_not_menu() {
+        assert!(super::working_on_screen("⠋ Thinking… (esc to cancel, 5s)\n"));
+        assert!(super::working_on_screen("• Working (3s • esc to interrupt)\n"));
+        assert!(!super::working_on_screen("Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend\n"));
+    }
+
+    #[test]
+    fn interrupt_ends_turn_until_new_step() {
+        use yade_core::model::{Step, Turn};
+        let now = yade_core::now_ms();
+        crate::INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert("t-int".into(), now);
+        // 打断前开始的这一轮：停了（会话库之后还在落盘也一样）
+        let before = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "x".into(), at: now - 5_000 }] };
+        assert_eq!(crate::interrupted_turn("t-int", &before), Some(now));
+        // 打断后又开始了新的一步：在干活
+        let after = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "y".into(), at: now + 10_000 }] };
+        assert_eq!(crate::interrupted_turn("t-int", &after), None);
+        // 又发了话：打断作废
+        crate::clear_interrupt("t-int");
+        assert_eq!(crate::interrupted_turn("t-int", &before), None);
     }
 }

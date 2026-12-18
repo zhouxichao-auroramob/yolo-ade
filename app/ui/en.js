@@ -660,3 +660,4 @@ Object.assign(EN, { [`自己的窗口`]: `own window`, [`再开一个 shell`]: `
 Object.assign(EN, { [`这一轮用了`]: `turn took`, [`在等`]: `Waiting for`, [`交回`]: `to hand back` });
 Object.assign(EN, { [`放到下面`]: `Dock at bottom`, [`放到右边`]: `Dock on the right`, [`换位置`]: `Move`, [`拖动调大小`]: `Drag to resize` });
 Object.assign(EN, { [`复制链接`]: `Copy link` });
+Object.assign(EN, { [`复制这条`]: `Copy message` });

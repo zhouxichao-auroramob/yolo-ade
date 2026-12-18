@@ -293,7 +293,10 @@ fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms
             }),
             // Gemini：会话库里这一轮回了话就是等你回复
             // 点过「打断」、之后会话再没动过：也算停了（agy 被打断、或者早就出错停了，不会再写「这一轮完了」）
-            "agy" => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).is_some_and(|p| yade_core::agy_log::turn_done(&p) || interrupted_since(&c.id, yade_core::agy_log::modified_ms(&p))),
+            "agy" => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).is_some_and(|p| {
+                let t = yade_core::agy_log::steps_since_prompt(&p);
+                t.ended.is_some() || interrupted_turn(&c.id, &t).is_some()
+            }),
             _ => false,
         };
         c.status = if done { "idle" } else { "busy" }.into();
@@ -1093,10 +1096,20 @@ fn title_line(prompt: &str) -> String {
     }
 }
 
-/// 用户点「打断」的时间：之后会话记录再没动过，就当这一轮停了
+/// 用户点「打断」的时间。Gemini 被打断不写「这一轮完了」，点过打断、之后没开始新的一步就算停了。
+/// 不看会话库的改动时间：SQLite 打断后还会落盘（WAL、检查点），按那个算会一直显示「在想」
 static INTERRUPTED: std::sync::Mutex<Option<std::collections::HashMap<String, i64>>> = std::sync::Mutex::new(None);
-pub(crate) fn interrupted_since(id: &str, last_write_ms: i64) -> bool {
-    INTERRUPTED.lock().unwrap().as_ref().and_then(|m| m.get(id)).is_some_and(|at| *at > last_write_ms)
+/// 这一轮被打断了：返回打断的时间（打断后 3 秒内开始的步骤算收尾，不算接着干）
+pub(crate) fn interrupted_turn(id: &str, turn: &yade_core::model::Turn) -> Option<i64> {
+    let at = *INTERRUPTED.lock().unwrap().as_ref()?.get(id)?;
+    let last = turn.steps.last().map(|s| s.at).into_iter().chain(turn.started).max().unwrap_or(0);
+    (last < at + 3000).then_some(at)
+}
+/// 又跟它说话了：之前的打断作废
+fn clear_interrupt(id: &str) {
+    if let Some(m) = INTERRUPTED.lock().unwrap().as_mut() {
+        m.remove(id);
+    }
 }
 
 /// 子任务停下来、没交回的原因，说具体的：被 ADE 重启打断 / 报错 / 说完话就停了（带它最后那句）
@@ -1959,6 +1972,7 @@ fn redeliver_after_prompt(app: Shared, id: String, prompt: String, always: bool,
 
 /// 把一段话贴进终端再回车（括号粘贴，多行不会被当成好几次回车）
 fn type_into(app: &App, id: &str, text: &str) {
+    clear_interrupt(id);
     let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
     if app.terminals.write(id, &format!("\x1b[200~{clean}\x1b[201~")).is_ok() {
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -3156,7 +3170,15 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
         // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
         "interrupt" => {
             app.terminals.write(&id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
-            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id, yade_core::now_ms());
+            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), yade_core::now_ms());
+            // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次
+            let app = app.inner().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                if app.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t)) {
+                    let _ = app.terminals.write(&id, "\x1b");
+                }
+            });
             Ok(())
         }
         "remove" => {
