@@ -1560,3 +1560,4 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .pop-body.review .foot{position:sticky;bottom:0;background:var(--pop-bg,var(--bg));padding:8px 0 2px;margin-top:4px;z-index:1}
 .msg.user.pending .pfail { color: var(--amber); }
 .msg.user.pending .who .link { margin-left: 8px; font-size: 12px; }
+.aopt.multi em { border-radius: 3px; }

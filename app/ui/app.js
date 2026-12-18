@@ -2948,7 +2948,7 @@ async function sendReply(id, fixed, viaTarget) {
   const c = convOf(id) ?? S.detail?.conversation;
   if (asking?.id === id) {
     // 问了好几个：写的这句算第一个还没选的；别的还没选完就先不发，话留在输入框里
-    const left = asking.picks.map((p, i) => p == null ? i : -1).filter(i => i >= 0);
+    const left = asking.picks.map((p, i) => answered(p) ? -1 : i).filter(i => i >= 0);
     if (!left.length) return toast(_t('几个问题都选好了，点「提交」'));
     if (left.length > 1) return toast(`${_t('还有')} ${left.length - 1} ${_t('个问题没选，先在上面选好')}`);
     clear(); return answerAsking(text);
@@ -3013,15 +3013,18 @@ async function pollMenu(id) {
       : `<button class="primary sm" data-key-press="enter" data-id="${tid}${_t(`">确认（回车）`)}</button><button class="ghost sm" data-key-press="esc" data-id="${tid}${_t(`">取消（Esc）`)}</button>`}</div>`;
   if (m && !m.options.length) invoke('term_screen', {id: tid}).then(t => { const c = $('#menucard'); if (t && c && S.sel === id && !c.querySelector('.mscreen')) c.querySelector('.opts')?.insertAdjacentHTML('beforebegin', `<pre class="mdetail mscreen">${esc(t)}</pre>`); });
 }
+// 多选题（multiSelect）：这一题选的是一组，点一下勾上 / 去掉，选完点提交
+const picked = (a, qi, oi) => Array.isArray(a.picks[qi]) ? a.picks[qi].includes(oi) : a.picks[qi] === oi;
+const answered = p => Array.isArray(p) ? p.length > 0 : p != null;
 function renderAsking() {
-  const a = asking, multi = a.questions.length > 1;
-  const done = a.picks.filter(p => p != null).length;
+  const a = asking, multi = a.questions.length > 1 || a.questions.some(q => q.multi);
+  const done = a.picks.filter(answered).length;
   // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
   const who = a.from ? `「${esc(a.from.role || _t('子任务'))}」` : '';
   const goKid = a.from ? `<button class="link kidgo" data-report="${a.from.id.slice(0, 8)}">${_t('看它在做什么')}</button>` : '';
   $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${who ? who + _t('在问你') : _t(`它在问你`)}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
-      <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${a.picks[qi] === oi ? 'on' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
+      <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
     + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
@@ -3029,8 +3032,8 @@ async function answerAsking(text) {
   const a = asking; if (!a) return;
   lockCard();
   // 自己写的话，算第一个还没选的问题的回答
-  const free = text ? a.picks.findIndex(p => p == null) : -1;
-  const answers = a.questions.map((q, i) => i === free ? {pick: null, text} : {pick: a.picks[i], text: null});
+  const free = text ? a.picks.findIndex(p => !answered(p)) : -1;
+  const answers = a.questions.map((q, i) => i === free ? {pick: null, picks: [], text} : Array.isArray(a.picks[i]) ? {pick: null, picks: a.picks[i], text: null} : {pick: a.picks[i], picks: [], text: null});
   try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
   catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
 }
@@ -3640,8 +3643,14 @@ document.addEventListener('click', async e => {
   if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
   if (d.menu) return chooseMenu(d.menu, d.key);
   if (d.ask != null && asking) {
-    asking.picks[+d.ask] = +d.opt;
-    // 只问一个：点了就答；问好几个：选完点提交
+    const qi = +d.ask, oi = +d.opt;
+    if (asking.questions[qi]?.multi) {
+      const cur = Array.isArray(asking.picks[qi]) ? asking.picks[qi] : [];
+      asking.picks[qi] = cur.includes(oi) ? cur.filter(x => x !== oi) : [...cur, oi];
+      return renderAsking();
+    }
+    asking.picks[qi] = oi;
+    // 只问一个单选：点了就答；问好几个、或者有多选题：选完点提交
     if (asking.questions.length === 1) return answerAsking(null);
     return renderAsking();
   }

@@ -3465,6 +3465,9 @@ fn pending_question(app: State<'_, Shared>, id: String) -> Option<Asking> {
 #[derive(serde::Deserialize)]
 struct Answer {
     pick: Option<usize>,
+    /// 多选题选的几项
+    #[serde(default)]
+    picks: Vec<usize>,
     text: Option<String>,
 }
 
@@ -3480,13 +3483,16 @@ async fn answer_question(app: State<'_, Shared>, id: String, tool: String, answe
         let w = |s: &str| app.terminals.write(&id, s).map_err(err);
         let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
         // 先全部核对完再按键：按到一半才发现后面没答，前面的已经打进终端了
-        if asking.questions.iter().zip(&answers).any(|(q, a)| a.text.as_deref().is_none_or(|t| t.trim().is_empty()) && a.pick.is_none_or(|i| i >= q.options.len())) {
+        if asking.questions.iter().zip(&answers).any(|(q, a)| {
+            a.text.as_deref().is_none_or(|t| t.trim().is_empty()) && a.pick.is_none_or(|i| i >= q.options.len()) && (a.picks.is_empty() || a.picks.iter().any(|&i| i >= q.options.len()))
+        }) {
             return Err("每个问题都要选一个或写一句".to_string());
         }
         for (q, a) in asking.questions.iter().zip(&answers) {
             // 多选题也当成自己写的回答，把选的几项连起来
             let text = match (a.pick, &a.text) {
                 (_, Some(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                _ if q.multi && !a.picks.is_empty() => Some(a.picks.iter().filter_map(|&i| q.options.get(i).map(|o| o.label.clone())).collect::<Vec<_>>().join("、")),
                 (Some(i), _) if q.multi => q.options.get(i).map(|o| o.label.clone()),
                 _ => None,
             };
