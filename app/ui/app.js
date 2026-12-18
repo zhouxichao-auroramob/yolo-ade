@@ -1434,7 +1434,11 @@ function pickModels(s) {
 }
 // 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
 function pickChanged() {
-  if (pk.key === 'coord') invoke('set_coordinator', {spec: S.coord}).catch(e => toast(String(e)));
+  if (pk.key === 'coord') {
+    invoke('set_coordinator', {spec: S.coord}).catch(e => toast(String(e)));
+    // 换了模型：权限胶囊跟着换（Gemini 默认是「全放开」，不能还显示「自动」）
+    document.querySelectorAll('#ppick').forEach(pp => { if (pp.querySelector('[data-perm="new"]')) pp.innerHTML = permPill('new', S.coord.cli); });
+  }
   // 交叉评审弹窗里选的模型：记成这个任务的评审模型，下次直接用
   if (pk.key === 'review' && S.review?.main) {
     const main = S.review.main, spec = {...S.review.spec, host: null};
@@ -2197,8 +2201,11 @@ function newTask() {
   open('new');
 }
 
+// 开任务只开一次：回车按两下、按住回车、按钮和回车一起，都只算一次
+let starting = false;
 async function start(prompt) {
-  if (!S.project) return;
+  if (!S.project || starting) return;
+  starting = true;
   prompt = withAtts(prompt);
   try {
     const p = projectOf(S.project), d = S.coord, h = d && !p?.host && hostOf(d.host);
@@ -2214,6 +2221,7 @@ async function start(prompt) {
     await refreshOverview();
     open(id);
   } catch (e) { toast(_t('启动失败：') + e); }
+  finally { starting = false; }
 }
 
 // 远程跑之前：在那台机器上把仓库 clone / 更新到同一个分支。返回准备结果；准备不了返回 null
@@ -2801,20 +2809,34 @@ function saveDraft(id, text) {
 }
 function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); stick = true; follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
-async function sendReply(id, fixed) {
+async function sendReply(id, fixed, viaTarget) {
   const ta = $('#reply'), own = fixed == null;
+  // 选了「发给：研发」：直接打进他的终端，主 agent 那边不上屏。选的人已经没在跑了：不偷偷改发给主 agent，话（和附件）留着让你重选
+  const chose = (own || viaTarget) ? S.sendTo[id] : null;
+  const to = chose ? sendTarget(id) : null;
+  if (chose && !to) {
+    setHtml($('#tgtpick'), tgtPill(id)); if (ta) ta.placeholder = _t('接着跟它说…（回车发送，Shift+回车换行）');
+    return toast(_t('你选的那个人已经没在跑了，话没发出去；看一下发给谁再发'));
+  }
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
+  const attSnap = own ? (S.atts[attKey()] ?? []).slice() : [];
   const raw = own ? ta.value : '', text = own ? withAtts(ta.value.trim()) : String(fixed).trim();
+  // 没发出去：附件也放回去（不然输入框里的「[图1]」对不上图）
+  const restore = () => { if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); if (attSnap.length) { S.atts[attKey()] = attSnap; renderAtts(); } } };
   if (!text) return;
   const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); } };
   const c = convOf(id) ?? S.detail?.conversation;
-  if (asking?.id === id) { clear(); return answerAsking(text); }
-  // 选了「发给：研发」：直接打进他的终端，主 agent 那边不上屏
-  const to = own ? sendTarget(id) : null;
+  if (asking?.id === id) {
+    // 问了好几个：写的这句算第一个还没选的；别的还没选完就先不发，话留在输入框里
+    const left = asking.picks.map((p, i) => p == null ? i : -1).filter(i => i >= 0);
+    if (!left.length) return toast(_t('几个问题都选好了，点「提交」'));
+    if (left.length > 1) return toast(`${_t('还有')} ${left.length - 1} ${_t('个问题没选，先在上面选好')}`);
+    clear(); return answerAsking(text);
+  }
   if (to) {
     clear();
     try { await invoke('send_to_task', {id: to.id, text}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); }
-    catch (e) { if (!ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); } toast(String(e)); }
+    catch (e) { restore(); toast(String(e)); }
     return;
   }
   // 回车后马上上屏、拉到底，不等终端和对话记录
@@ -2833,7 +2855,7 @@ async function sendReply(id, fixed) {
     // 没发出去：话放回输入框，别丢
     pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id];
     showPending(id);
-    if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); }
+    restore();
     toast(String(e));
   }
 }
@@ -2885,7 +2907,7 @@ async function answerAsking(text) {
   const a = asking; if (!a) return;
   lockCard();
   // 自己写的话，算第一个还没选的问题的回答
-  const free = text ? Math.max(0, a.picks.findIndex(p => p == null)) : -1;
+  const free = text ? a.picks.findIndex(p => p == null) : -1;
   const answers = a.questions.map((q, i) => i === free ? {pick: null, text} : {pick: a.picks[i], text: null});
   try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
   catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
@@ -3421,8 +3443,12 @@ document.addEventListener('click', async e => {
     return renderPop();
   }
   if (d.tpick) {
+    // 改选、取消选：之前那个「2 秒后发出」作废
+    clearTimeout(S.todoTimer); S.todoTimer = null;
     const p = S.todoPicks[d.tpick] ??= {};
     p[d.tk] === d.tv ? delete p[d.tk] : p[d.tk] = d.tv;
+    // 换成不用写字的选项：之前在「其他…」里写的字不要了，免得一起发出去
+    if (!needNote(p[d.tk]) && S.todoNotes[d.tpick]) delete S.todoNotes[d.tpick][d.tk];
     const box = $('#todocard'), td = box?._todo;
     // 只有一处要回（一组按钮）：点了就发，不用再点「发送」
     if (td && box.querySelectorAll('.tbtns').length === 1 && !box.querySelector('.tnote') && p[d.tk] && !needNote(p[d.tk])) {
@@ -3430,8 +3456,12 @@ document.addEventListener('click', async e => {
       clearTimeout(S.todoTimer);
       const foot = box.querySelector('.tfoot');
       if (foot) { foot.classList.remove('one'); foot.innerHTML = `<span>${_t('已选')} ${esc(msg)} · ${_t('2 秒后发出')}</span><button class="link" data-tundo>${_t('撤销')}</button>`; }
+      const picked = p[d.tk];
       S.todoTimer = setTimeout(() => {
-        if ($('#todocard')?._todo?.key !== td.key) return;
+        S.todoTimer = null;
+        // 发之前再看一眼：卡片还在、没被收起、选的还是这个
+        const card = $('#todocard');
+        if (!card || card.hidden || card._todo?.key !== td.key || todoHidden.has(td.key) || S.todoPicks[td.key]?.[d.tk] !== picked) return;
         delete S.todoPicks[td.key];
         sendReply(td.id, msg);
       }, 2000);
@@ -3470,12 +3500,12 @@ document.addEventListener('click', async e => {
   }
   if (d.quick) {
     const id = S.detail?.conversation?.id; if (!id) return;
-    return sendReply(id, d.quick);
+    return sendReply(id, d.quick, true);
   }
   if (d.todoPick) {
     return sendReply(d.id, d.todoPick);
   }
-  if (d.todoHide) { todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
+  if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
   if (d.menu) return chooseMenu(d.menu, d.key);
   if (d.ask != null && asking) {
     asking.picks[+d.ask] = +d.opt;
@@ -3585,7 +3615,13 @@ document.addEventListener('keydown', e => {
   if (e.metaKey && e.key.toLowerCase() === 'n' && S.project) { e.preventDefault(); return newTask(); }
   // 回车发送，Shift+回车换行；输入法还在选字时的回车不算
   if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'prompt') { e.preventDefault(); return start(e.target.value); }
-  if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'reply') { e.preventDefault(); return sendReply(S.sel); }
+  if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'reply') {
+    e.preventDefault();
+    // 输入框是哪个任务的（切任务时新任务还没画出来，框里还是上一个的草稿）：对不上就不发
+    const k = $('#resume')?.dataset.key;
+    if (!k || k !== S.sel) return;
+    return sendReply(k);
+  }
   if (e.key === 'Escape' && !inTerm) {
     if (!$('#modal').hidden) return closeModal();
     if (pk) return closePick();

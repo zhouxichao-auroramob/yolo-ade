@@ -269,11 +269,31 @@ fn refresh_agy(f: &Path) {
     });
 }
 
+/// agy 每个开着的会话都会写这份快照，有的会话只报一部分额度（比如只有 5 小时的）：
+/// 后写的会把「每周」盖掉，页面上的数就在 83% 和 7% 之间跳。按名字记住每项最近一次的值，这次没报的用上次的（还没到重置时间才用）
+static AGY_LAST: std::sync::Mutex<Vec<Window>> = std::sync::Mutex::new(Vec::new());
+
+fn merge_agy(mut windows: Vec<Window>) -> Vec<Window> {
+    let now = crate::now_ms();
+    let mut last = AGY_LAST.lock().unwrap();
+    for w in &windows {
+        last.retain(|x| x.label != w.label);
+        last.push(w.clone());
+    }
+    for x in last.iter() {
+        if !windows.iter().any(|w| w.label == x.label) && x.resets_at.is_some_and(|r| r > now) {
+            windows.push(x.clone());
+        }
+    }
+    windows.sort_by_key(|w| (!w.label.starts_with("Gemini"), w.label.contains("每周")));
+    windows
+}
+
 fn agy() -> Usage {
     let f = crate::store::workspace_root().join("usage/agy.json");
     refresh_agy(&f);
     match fs::read_to_string(&f).ok().and_then(|t| parse_agy(&t)) {
-        Some((windows, at)) => Usage { cli: "agy".into(), plan: None, windows, note: None, at },
+        Some((windows, at)) => Usage { cli: "agy".into(), plan: None, windows: merge_agy(windows), note: None, at },
         None => Usage { cli: "agy".into(), plan: None, windows: vec![], note: Some("正在读 agy 的额度，过一会儿再看".into()), at: None },
     }
 }
@@ -323,6 +343,15 @@ mod tests {
         assert_eq!(plan.as_deref(), Some("pro"));
         assert_eq!(w[0], Window { label: "每周".into(), used: 4.0, resets_at: Some(1_797_900_675_000) });
         assert_eq!(w[1].label, "5 小时");
+    }
+
+    #[test]
+    fn agy_keeps_missing_weekly() {
+        let far = crate::now_ms() + 86_400_000;
+        let full = vec![Window { label: "Gemini 5 小时".into(), used: 7.0, resets_at: Some(far) }, Window { label: "Gemini 每周".into(), used: 83.0, resets_at: Some(far) }];
+        merge_agy(full);
+        let only5h = merge_agy(vec![Window { label: "Gemini 5 小时".into(), used: 8.0, resets_at: Some(far) }]);
+        assert_eq!(only5h.iter().map(|w| (w.label.as_str(), w.used as i64)).collect::<Vec<_>>(), vec![("Gemini 5 小时", 8), ("Gemini 每周", 83)]);
     }
 
     #[test]
