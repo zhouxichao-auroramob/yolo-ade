@@ -332,6 +332,9 @@ document.addEventListener('keydown', e => {
   const done = k => picks[k] != null && !needNote(picks[k]) || !!notes[k]?.trim();
   const ks = [...new Set([...box.querySelectorAll('[data-tk]')].map(x => x.dataset.tk))];
   const next = ks.find(k => !done(k));
+  // 还有「展开这 N 个问题」没点开的：那几个也没回，先去那里
+  const fold = box.querySelector('[data-texpand]');
+  if (next == null && fold) { fold.focus(); fold.scrollIntoView({block: 'nearest'}); const row = fold.closest('.trow'); if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); } return; }
   if (next == null) return box.querySelector('[data-tsend]')?.click();
   const el = box.querySelector(`.tnote[data-tk="${next}"]`) || box.querySelector(`[data-tpick][data-tk="${next}"]`);
   el?.focus(); el?.scrollIntoView({block: 'nearest'});
@@ -364,13 +367,27 @@ S.slash = {};   // 「工具|目录」→ [{name, desc}]
 const isSlash = t => /^\/[A-Za-z][\w:.-]*(\s|$)/.test(t ?? '');
 async function loadSlash(cli, cwd) {
   const k = cli + '|' + (cwd ?? '');
-  if (!S.slash[k]) S.slash[k] = await invoke('slash_commands', {cli, cwd: cwd ?? null}).catch(() => []);
+  // 读失败不记（下次再读）；读完了，输入框里还停在「/…」就马上把候选列出来，不用再多打一个字
+  if (!S.slash[k]) {
+    // 正在读的不再读第二遍（每打一个字都会来问）
+    S.slashLoading ??= new Set();
+    if (S.slashLoading.has(k)) return [];
+    S.slashLoading.add(k);
+    const l = await invoke('slash_commands', {cli, cwd: cwd ?? null}).catch(() => null);
+    S.slashLoading.delete(k);
+    if (!l) return [];
+    S.slash[k] = l;
+    const ta = document.activeElement;
+    if (ta?.matches?.('#prompt,#reply') && /^\/[\w:.-]*$/.test(ta.value)) slashUpdate(ta);
+  }
   return S.slash[k];
 }
 let slash = null;   // {ta, list, i}
 function slashCmds(ta) {
   if (ta.id === 'prompt') { const cli = (S.coord ?? {cli: 'claude'}).cli, cwd = S.overview?.projects.find(p => p.id === S.project)?.path; loadSlash(cli, cwd); return S.slash[cli + '|' + (cwd ?? '')] ?? []; }
-  const c = S.detail?.conversation; return c ? S.slash[c.cli + '|' + (c.cwd ?? '')] ?? [] : [];
+  const c = S.detail?.conversation; if (!c) return [];
+  loadSlash(c.cli, c.cwd);
+  return S.slash[c.cli + '|' + (c.cwd ?? '')] ?? [];
 }
 function slashUpdate(ta) {
   const v = ta.value, m = v.match(/^\/([\w:.-]*)$/);
@@ -394,7 +411,9 @@ function slashClose() { slash = null; const el = $('#slashpop'); if (el) el.hidd
 function slashPick(i) {
   const c = slash?.list[i]; if (!c) return;
   const ta = slash.ta; ta.value = '/' + c.name + ' '; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
-  slashClose(); autoGrow(ta);
+  slashClose();
+  // 走一遍输入事件：草稿、发送按钮、常用的话都跟着更新（切走再回来不会变回补全前的样子）
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
 }
 // 弹层开着时吃掉 ↑↓ / 回车 / Tab / Esc；Shift+回车照常换行
 function slashKey(e) {
