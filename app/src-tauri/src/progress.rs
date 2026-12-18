@@ -52,6 +52,8 @@ struct Seen {
     asking: bool,
     /// 上次说「停下来了」时，它最后一次收到输入是什么时候：之后没人再给它新话，就不再说第二遍
     told_input: Option<i64>,
+    /// 上次去记录里核对「是不是真停了」的时间（终端没输出不等于停了：可能在等模型）
+    checked: i64,
 }
 
 pub fn start(app: Shared) {
@@ -72,7 +74,7 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
         let Some((alive, last)) = app.terminals.activity(&t.id) else { continue };
         let parent = t.parent.as_deref().unwrap_or_default();
         let name = crate::child_name(t);
-        let s = seen.entry(t.id.clone()).or_insert(Seen { alive, told: last, asking: false, told_input: None });
+        let s = seen.entry(t.id.clone()).or_insert(Seen { alive, told: last, asking: false, told_input: None, checked: 0 });
         if s.alive && !alive && !crate::reaped(&t.id) {
             tell(parent, None, format!("{name} 的终端关了"));
         }
@@ -91,7 +93,17 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
             tell(parent, None, format!("{name} 等的确认用户已经处理了（不用回）"));
         }
         s.asking = asking;
-        if !asking && last > s.told && now - last >= IDLE_MS {
+        // 终端 45 秒没输出只是「可能停了」：按各家记录算出来还在这一轮里（在等模型、网络慢），就不说停了，过 30 秒再看
+        let quiet = !asking && last > s.told && now - last >= IDLE_MS;
+        let still_busy = quiet && {
+            if now - s.checked < 30_000 {
+                true
+            } else {
+                s.checked = now;
+                crate::merged_overview(app).conversations.iter().any(|c| c.id == t.id && c.status == "busy")
+            }
+        };
+        if quiet && !still_busy {
             // 这一段干活里交回过、问过的，那条已经说了
             // 交回 / 问过以后没再给它派新话（派了会清掉），就不算「停下来了」：重启 ADE 后接回的做完了的子任务不该刷一屏
             let reported = crate::report(app, &t.id).is_some();
