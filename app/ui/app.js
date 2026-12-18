@@ -1108,7 +1108,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
+        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -1116,6 +1116,7 @@ function renderBody() {
       renderAtts();
     }
     loadTaskOpts(c);
+    if ($('#tgtpick')) setHtml($('#tgtpick'), tgtPill(c.id));
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
     setHtml($('#feedbox'), feedHtml(c));
     renderAttn(c);
@@ -1298,6 +1299,37 @@ function revPill(id) {
   if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('check')}${_t(`交叉评审：另一个模型`)}</button>`;
   const {eff, name} = specInfo(s);
   return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('check')}${_t(`交叉评审：`)}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
+}
+// 输入框发给谁：默认主 agent；派出去的人正在做的活，可以直接发给他（主 agent 不用再转一遍，省一轮）
+S.sendTo = {};
+const liveKids = id => kidsOf(id).filter(k => k.terminal && !k.archived);
+function sendTarget(id) {
+  const k = S.sendTo[id] && convOf(S.sendTo[id]);
+  if (!k || !k.terminal || k.parent !== id) { delete S.sendTo[id]; return null; }
+  return k;
+}
+function tgtPill(id) {
+  const kids = liveKids(id); if (!kids.length) return '';
+  const k = sendTarget(id);
+  return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('send')}${_t('发给：')}${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</button>`;
+}
+function tgtMenu(el, id) {
+  document.querySelector('.menu')?.remove();
+  const r = el.getBoundingClientRect(), cur = sendTarget(id)?.id ?? '';
+  const opts = [['', _t('主 agent'), _t('它来决定怎么做、派给谁')], ...liveKids(id).map(k => [k.id, k.role || _t('子任务'), subTitle(k)])];
+  const m = Object.assign(document.createElement('div'), {className: 'menu ctxmenu'});
+  m.innerHTML = `<div class="mhead">${_t('输入框里的话发给')}</div>` + opts.map(([v, n, sub]) => `<button data-tgt="${v}" class="${v === cur ? 'on' : ''}"><b>${esc(n)}</b> <span class="msub">${esc(sub.slice(0, 24))}</span>${v === cur ? icon('check') : ''}</button>`).join('');
+  document.body.append(m);
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
+  m.addEventListener('click', e => {
+    const b = e.target.closest('[data-tgt]'); if (!b) return;
+    m.remove();
+    if (b.dataset.tgt) S.sendTo[id] = b.dataset.tgt; else delete S.sendTo[id];
+    setHtml($('#tgtpick'), tgtPill(id));
+    const ta = $('#reply'); if (ta) { ta.placeholder = sendTarget(id) ? `${_t('直接跟「')}${sendTarget(id).role || _t('子任务')}${_t('」说…（回车发送）')}` : _t('接着跟它说…（回车发送，Shift+回车换行）'); ta.focus(); }
+  });
+  setTimeout(() => addEventListener('click', ev => { if (!m.contains(ev.target)) m.remove(); }, {once: true}), 0);
 }
 function kidPill(id) {
   const s = S.kidSpec[id];
@@ -2733,6 +2765,14 @@ async function sendReply(id, fixed) {
   const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); } };
   const c = convOf(id) ?? S.detail?.conversation;
   if (asking?.id === id) { clear(); return answerAsking(text); }
+  // 选了「发给：研发」：直接打进他的终端，主 agent 那边不上屏
+  const to = own ? sendTarget(id) : null;
+  if (to) {
+    clear();
+    try { await invoke('send_to_task', {id: to.id, text}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); }
+    catch (e) { if (!ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); } toast(String(e)); }
+    return;
+  }
   // 回车后马上上屏、拉到底，不等终端和对话记录
   const mine = {text, at: Date.now()};
   (pending[id] ??= []).push(mine); clear(); showPending(id);
@@ -3218,7 +3258,7 @@ document.addEventListener('click', async e => {
   }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -3309,6 +3349,7 @@ document.addEventListener('click', async e => {
     return location.reload();
   }
   if ('ctxMenu' in d) return ctxMenu(t);
+  if (d.tgtMenu) return tgtMenu(t, d.tgtMenu);
   if (d.rmore) {
     document.querySelector('.menu')?.remove();
     const r = t.getBoundingClientRect(), m = Object.assign(document.createElement('div'), {className: 'menu'});
