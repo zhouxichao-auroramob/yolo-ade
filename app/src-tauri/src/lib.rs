@@ -892,7 +892,7 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
         "Cross-review: an independent check by a different model.\n\
          The user's original request:\n----\n{}\n----\n\
          {subject}{focus}\n\
-         Check the real work, not the description: open images and drafts, read the diff and run the tests for code, verify documents against the data and sources.\n\
+         Check the real work, not the description: open images and drafts, read the diff for code and check its reported test results (run the affected tests only if they're missing or doubtful), verify documents against the data and sources.\n\
          List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
          \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
          Style, naming, hypothetical edge cases and nice-to-haves are \"should fix\" and don't block. Don't hunt for problems or re-raise settled points; with no must-fix items, pass it.\n\
@@ -1445,7 +1445,8 @@ fn coordinator_brief(app: &App) -> String {
         "You are the lead agent for this task: plan, delegate, verify and report.\n\
          When to delegate: briefing a role and waiting for it costs minutes. Do it yourself if it takes a few minutes \
          (questions, status checks, reading files or logs, a few commands, small edits, one-step operations), including follow-ups on work already delegated. \
-         Delegate large, long-running or parallelizable work, or work needing another role's expertise. When unsure, start yourself and delegate once it grows.\n\
+         Delegate large, long-running or parallelizable work, or work needing another role's expertise. When unsure, start yourself and delegate once it grows. \
+         Don't route a small change through a role that is busy or has helpers; make it yourself.\n\
          Keep effort proportional: answer what the user actually asked with the least work and evidence that settles it. \
          Don't widen the scope, add verification rounds, reviews or reports beyond what the stakes need; stop and report once the question is answered.\n\
          How to delegate:\n\
@@ -1456,7 +1457,9 @@ fn coordinator_brief(app: &App) -> String {
          - Pick the model by difficulty with --model/--effort: one tier below yours for research, checks and simple code; same as yours for hard design, debugging or complex changes (user-forced models win).\n\
          - After dispatching, end your turn. Hand-backs, questions, progress and stops arrive in your input as \"[ADE · …]\" notices (not from the user); don't poll or sleep.\n\
          - Never answer permission or option prompts for a role; tell the user to confirm in that role's terminal.\n\
-         Verify every hand-back: `ade read`, check the diff, run its tests, compare with the done criteria; send rework until it passes. \
+         Verify every hand-back: `ade read`, check the diff and the test evidence it reports against the done criteria; send rework until it passes. \
+         Test once, where the change is made: rerun tests only if the evidence is missing or doubtful, or after you combine changes (then only the affected tests). \
+         Run a full test suite once, before the final hand-off, not after every step; if the user wants it sooner, ship first and test after.\n\
          Answer role questions you can; decisions in hand-backs that you can't make yourself go to the user in your reply's decision section.\n\
          Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model. Never call other model CLIs or review scripts directly. \
          ADE auto-reviews milestone hand-backs that changed code or documents; otherwise review at milestones only: plan before coding, each finished module, before the final summary (`ade review` without id reviews everything). \
@@ -1468,15 +1471,15 @@ fn coordinator_brief(app: &App) -> String {
 }
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 3;
+const BRIEF_VERSION: u32 = 4;
 
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let key = format!("brief-ver:{id}");
     let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
     let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
-    // 第 3 版只改了角色的说明：主 agent 停在第 2 版就够，不重发
-    let need = if t.parent.is_some() { BRIEF_VERSION } else { 2 };
+    // 第 4 版主 agent 和角色都改了（测一次、在改的那一层测）
+    let need = BRIEF_VERSION;
     if had >= need || t.host.is_some() {
         return text.to_string();
     }
@@ -1531,7 +1534,8 @@ fn report_rules(id: &str) -> String {
          conclusion first, then more visuals than text (draw flows, architecture, sequences and state with archify; tables for comparisons), \
          what changed, how it was verified, remaining risks and decisions needed.\n\
          On long work, report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes.\n\
-         Hand back with `ade done \"<what you did, files changed, how verified>\"`; say plainly what wasn't verified. \
+         Run the tests that cover your change (not the whole suite unless asked) and hand back with `ade done \"<what you did, files changed, test command and result>\"`, \
+         so whoever checks your work doesn't have to rerun them; say plainly what wasn't verified. \
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
          You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\" (or `ade ask` if you're blocked); the lead decides or asks the user.\n\
          The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
@@ -1548,7 +1552,7 @@ fn lead_brief(id: &str) -> String {
     format!(
         "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input.\n\
          Do each job yourself. Only when it is large and splits into independent parts, start at most two or three helpers with `ade dispatch 帮手 \"<task>\" \"<short title>\"`; \
-         manage them with `ade tasks` / `ade read` / `ade send`, verify and merge their work, then hand back to the lead and wait for the next job.\n{}",
+         manage them with `ade tasks` / `ade read` / `ade send`, check their diffs and reported test results, merge, run only the affected tests once, then hand back to the lead and wait for the next job.\n{}",
         short(id),
         report_rules(id)
     )
@@ -1584,7 +1588,7 @@ fn report_note(app: &App, me: &Task, r: &Report) -> String {
         } else {
             format!("；还没交叉评审：是技术方案或一块完整的代码，验收后先 ade review {} \"<重点>\" 过了再往下走", short(&me.id))
         };
-        format!("{name} 交回了：{}（验收：ade read {} 看详情，自己看改动、跑测试{html}{review}）", r.text, short(&me.id))
+        format!("{name} 交回了：{}（验收：ade read {} 看详情，看改动和它给的测试结果，缺了或可疑才自己重跑{html}{review}）", r.text, short(&me.id))
     } else {
         format!("{name} 在问：{}（ade send {} \"…\" 回它；要用户定的就问用户）", r.text, short(&me.id))
     }
