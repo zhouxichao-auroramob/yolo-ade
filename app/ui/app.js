@@ -1112,7 +1112,7 @@ function renderBody() {
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
-      if (ta && dr) { ta.value = dr; autoGrow(ta); }
+      if (ta && dr) { ta.value = dr; autoGrow(ta); syncQuick(); }
       renderAtts();
     }
     loadTaskOpts(c);
@@ -2708,6 +2708,8 @@ function pendHtml(id) {
 }
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
+// 常用的话：输入框空着才显示（发出去以后输入框是代码清空的，没有 input 事件，也要显示回来）
+function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta) qp.hidden = !!ta.value.trim() || !S.quick?.length; }
 function renderQuick() {
   const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
   if (!S.quick) { invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {}); return; }
@@ -2728,7 +2730,7 @@ async function sendReply(id, fixed) {
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
   const raw = own ? ta.value : '', text = own ? withAtts(ta.value.trim()) : String(fixed).trim();
   if (!text) return;
-  const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); } };
+  const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); } };
   const c = convOf(id) ?? S.detail?.conversation;
   if (asking?.id === id) { clear(); return answerAsking(text); }
   // 回车后马上上屏、拉到底，不等终端和对话记录
@@ -2747,7 +2749,7 @@ async function sendReply(id, fixed) {
     // 没发出去：话放回输入框，别丢
     pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id];
     showPending(id);
-    if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); }
+    if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); }
     toast(String(e));
   }
 }
@@ -2967,7 +2969,7 @@ function syncSendBtn() {
   b.dataset.tip = stop ? _t('打断它手上这一步') : _t('发送'); b.dataset.tipSub = stop ? '' : _t('回车');
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
-document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); const qp = $('#qprompts'); if (qp) qp.hidden = !!e.target.value.trim() || !S.quick?.length; const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
+document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); syncQuick(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
 document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') setTimeout(() => { if (!document.activeElement?.matches?.('#reply,#prompt')) slashClose(); }, 150); });
 
 

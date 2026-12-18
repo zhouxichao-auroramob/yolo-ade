@@ -227,6 +227,10 @@ fn status_line(tail: &str) -> Option<String> {
         if rest.chars().count() > 120 {
             return None;
         }
+        // Codex 排队的提示「Messages to be submitted after next tool call (press esc to interrupt and send immediately)」不是在干活的那行
+        if low.contains("to be submitted") || low.contains("press esc") {
+            return None;
+        }
         let looks = low.contains("esc to interrupt") || (rest.contains('…') && rest.contains('('));
         if !looks || rest.is_empty() {
             return None;
@@ -257,6 +261,7 @@ mod tests {
     fn reads_spinner_line() {
         assert_eq!(status_line("> 两个项目\n\n✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)\n\n❯ ").as_deref(), Some("Pondering… (12s · ↓ 340 tokens)"));
         assert_eq!(status_line("• Working (3s • esc to interrupt)").as_deref(), Some("Working (3s)"));
+        assert_eq!(status_line("• Working (2m • esc to interrupt)\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)").as_deref(), Some("Working (2m)"));
         assert_eq!(status_line("✻ Thundering… (running SessionStart hooks… 3/4 · 2s)").as_deref(), Some("Thundering… (running SessionStart hooks… 3/4 · 2s)"));
         assert_eq!(status_line("* Churned for 26s · done 12:12 AM\n❯ "), None);
         assert_eq!(status_line("• 两个仓库都已经是最新的"), None);
