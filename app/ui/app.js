@@ -1574,10 +1574,24 @@ document.addEventListener('click', e => {
 function resetsHtml() {
   const r = S.codexResets;
   if (r === undefined) return '';
-  if (r?.error) return `<div class="sub">${_t(`免费重置：读不到（`)}${esc(r.error)}）</div>`;
+  if (r?.loading) return `<div class="sub">${_t('免费重置：在读…')}</div>`;
+  if (S.codexLogin) return `<div class="sub">${_t('在浏览器里登录 Codex，登录完这里会自己刷新')}</div>`;
+  // 读不到：不贴一大段原始报错（鼠标停上去看），说人话，给能直接点的按钮
+  if (r?.error) {
+    const auth = /401|token|expired|unauthori[sz]ed|not logged in|login/i.test(r.error);
+    return `<div class="ufail"><span data-tip="${esc(r.error.slice(0, 600))}">${auth ? _t('免费重置：读不到，Codex 的登录过期了') : _t('免费重置：这次没读到')}</span>`
+      + `${auth ? `<button class="primary sm" data-codex-login>${_t('重新登录 Codex')}</button>` : ''}<button class="ghost sm" data-codex-reread>${_t('再读一次')}</button></div>`;
+  }
   const list = (r?.credits ?? []).filter(c => c.status === 'available');
   if (!list.length) return `<div class="sub">${_t(`免费重置：没有`)}</div>`;
   return list.map(c => `<div class="ureset">${icon('reset')}<span>${_t(`免费重置 ·`)} ${esc(c.title || 'Full reset')}${c.expiresAt ? `<em>${esc(new Date(c.expiresAt * 1000).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'}))} ${_t(`前有效`)}</em>` : ''}</span><button class="primary sm" data-codex-reset="${esc(c.id)}${_t(`">重置`)}</button></div>`).join('');
+}
+async function codexLogin() {
+  S.codexLogin = true; if (S.pop?.kind === 'usage') renderPop();
+  try { await invoke('codex_login'); toast(_t('Codex 重新登录好了')); }
+  catch (e) { toast(String(e)); }
+  S.codexLogin = false; S.codexResets = {loading: true}; if (S.pop?.kind === 'usage') renderPop();
+  await loadCodexResets(true); refreshUsage();
 }
 async function loadCodexResets(force) {
   if (!(S.usage ?? []).some(u => u.cli === 'codex')) return;
@@ -3096,6 +3110,8 @@ document.addEventListener('click', async e => {
   if (ag) { e.stopPropagation(); goAttention(ag.dataset.attnGo); return; }
   const cr = e.target.closest('[data-codex-reset]');
   if (cr) { e.stopPropagation(); askCodexReset(cr.dataset.codexReset); return; }
+  if (e.target.closest('[data-codex-login]')) { e.stopPropagation(); codexLogin(); return; }
+  if (e.target.closest('[data-codex-reread]')) { e.stopPropagation(); S.codexResets = {loading: true}; if (S.pop?.kind === 'usage') renderPop(); loadCodexResets(true); return; }
   const cro = e.target.closest('[data-codex-reset-ok]');
   if (cro) { e.stopPropagation(); useCodexReset(cro.dataset.codexResetOk); return; }
   const kf = e.target.closest('[data-kfold]');

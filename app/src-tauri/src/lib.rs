@@ -3488,7 +3488,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

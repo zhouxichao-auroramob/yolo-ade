@@ -98,3 +98,35 @@ pub async fn codex_reset_use(credit_id: String) -> Result<String, String> {
     let _ = tauri::async_runtime::spawn_blocking(read_limits).await;
     Ok(r.get("outcome").and_then(Value::as_str).unwrap_or("reset").to_string())
 }
+
+/// 页面上点「重新登录 Codex」：跑 codex login，它自己开浏览器；在浏览器里登录完它就退出。最多等 5 分钟
+#[tauri::command]
+pub async fn codex_login() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut child = Command::new("/bin/zsh")
+            .args(["-l", "-i", "-c", "codex login"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("起不来 codex：{e}"))?;
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) if st.success() => break,
+                Ok(Some(_)) => return Err("没登录成功，再点一次试试".to_string()),
+                Ok(None) if started.elapsed() > Duration::from_secs(300) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("等了 5 分钟没登录完，再点一次试试".to_string());
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(500)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        *CACHE.lock().unwrap() = None;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
