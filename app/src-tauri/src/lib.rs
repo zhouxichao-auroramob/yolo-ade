@@ -1061,7 +1061,11 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
     );
     let short_title: String = t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x).chars().take(20).collect();
     // 同一个工具的交叉评审已经有人了：交给他
-    if let Some(lead) = tasks.iter().find(|x| x.parent.as_deref() == Some(main.as_str()) && is_reviewer(app, x) && x.cli == spec.cli && is_lead(app, &x.id)) {
+    if let Some(lead) = tasks.iter().find(|x| x.parent.as_deref() == Some(main.as_str()) && is_reviewer(app, x) && x.cli == spec.cli && is_lead(app, &x.id)
+        // 你点名换了型号 / 档位：不接着用原来那个评审（不然选了也白选）
+        && spec.model.as_ref().is_none_or(|m| x.model.as_ref() == Some(m))
+        && spec.effort.as_ref().is_none_or(|e| x.effort.as_ref() == Some(e)))
+    {
         hand_to(handle, app, lead, &format!("审 {short_title}"), &prompt)?;
         mark();
         return Ok(lead.id.clone());

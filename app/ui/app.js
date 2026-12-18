@@ -1044,7 +1044,8 @@ function renderItems() {
 
   // 任务不多（≤3 个）时不分组：每行前面的图标已经说了状态，分组标题只是多占地方
   const few = top.filter(c => !c.archived).length <= 3;
-  const html = Object.entries(STATUS).map(([st, label]) => {
+  // 按标签筛完、主任务不在了的子任务也排在顶层：它们的「交回了 / 在问主任务 / 停下了」也要有一组，不然整行不见
+  const html = Object.entries(STATUS_ALL).map(([st, label]) => {
     const list = top.filter(c => c.status === st && !c.archived);
     if (few) return list.map(c => tgroup(c)).join('');
     return list.length ? `<div class="gtitle">${stIcon(st)}${label}<span>${list.length}</span></div>` + list.map(c => tgroup(c)).join('') : '';
@@ -2489,7 +2490,8 @@ function noteWho(t) {
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
-  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40);
+  // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
+  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40);
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
@@ -2787,10 +2789,11 @@ function refreshMate() {
   body.dataset.html = html; body.innerHTML = html;
   const ds = body.querySelectorAll('details'); open.forEach(i => ds[i] && (ds[i].open = true));
 }
-let threadsAt = 0;
+// 每个主任务各记各的：快速切换两个主任务时，第二个的来往记录不会被跳过
+const threadsAt = {};
 async function loadThreads(id, force) {
-  if (!force && Date.now() - threadsAt < 3000) return;
-  threadsAt = Date.now();
+  if (!force && Date.now() - (threadsAt[id] ?? 0) < 3000) return;
+  threadsAt[id] = Date.now();
   try {
     const list = await invoke('team_threads', {parent: id});
     S.threads[id] = Object.fromEntries(list);
