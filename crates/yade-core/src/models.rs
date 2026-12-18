@@ -603,6 +603,21 @@ pub fn pick_version(out: &str) -> Option<String> {
     out.lines().next()?.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(str::to_string)
 }
 
+/// 本机 agy 自己的默认型号和档位（settings.json 里「"model": "Gemini 4 Neon (High)"」）：
+/// 没选档位的任务按这个跑，页面上照这个显示。每次现读，用户在 agy 里 /model 改了也跟着变
+pub fn agy_default(variants: &[Variant]) -> Option<(String, String)> {
+    let t = std::fs::read_to_string(home().join(".gemini/antigravity-cli/settings.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&t).ok()?;
+    agy_default_of(v.get("model")?.as_str()?, variants)
+}
+
+fn agy_default_of(name: &str, variants: &[Variant]) -> Option<(String, String)> {
+    let (base, eff) = name.trim().rsplit_once(" (")?;
+    let eff = eff.trim_end_matches(')').trim().to_lowercase();
+    let v = variants.iter().find(|v| v.name == base.trim())?;
+    v.efforts.contains(&eff).then(|| (v.id.clone(), eff))
+}
+
 /// 升级后刷新这台机器上各模型的型号表，新型号马上能选
 pub fn refresh_variants(models: &mut [LocalModel], host: Option<&Host>) {
     fill_variants(models, host);
@@ -1025,4 +1040,16 @@ fn parse_remote(h: &Host, out: &str) -> Vec<LocalModel> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod agy_default_tests {
+    use super::*;
+    #[test]
+    fn reads_agy_default_model_and_effort() {
+        let vs = vec![Variant { id: "gemini-4-neon".into(), name: "Gemini 4 Neon".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()] }];
+        assert_eq!(agy_default_of("Gemini 4 Neon (High)", &vs), Some(("gemini-4-neon".into(), "high".into())));
+        assert_eq!(agy_default_of("Gemini 4 Neon (XHigh)", &vs), Some(("gemini-4-neon".into(), "xhigh".into())));
+        assert_eq!(agy_default_of("Orchestrator (Neon)", &vs), None);
+    }
 }

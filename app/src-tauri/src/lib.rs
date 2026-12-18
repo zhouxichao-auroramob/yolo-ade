@@ -2487,7 +2487,15 @@ fn remove_host(app: State<'_, Shared>, id: String) -> Result<(), String> {
 
 #[tauri::command]
 fn local_models(app: State<'_, Shared>) -> Vec<LocalModel> {
-    app.store.models()
+    let mut ms = app.store.models();
+    // 本机 agy 没选档位时用它自己的默认（现读它的设置），页面上的模型按钮才能写出「高」
+    for m in ms.iter_mut().filter(|m| m.id == "agy") {
+        if let Some((v, e)) = models::agy_default(&m.variants) {
+            m.default_variant.get_or_insert(v);
+            m.default_effort.get_or_insert(e);
+        }
+    }
+    ms
 }
 
 /// 在 ADE 的终端里接着聊一个已结束的对话。对话还在别的终端里跑时不接，避免两个进程写同一个会话。
