@@ -258,6 +258,12 @@ function todoForm(key, items) {
 function todoReply(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
   const keys = [...new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())])];
+  // 只答了一条、点的是它写明「回「同意」」的那个按钮：原样发「同意」，不改成「第 1 条：同意」
+  if (keys.length === 1 && !notes[keys[0]]?.trim() && !keys[0].includes(':')) {
+    const [i, j] = keys[0].split('-').map(Number), it = items[i], pk = picks[keys[0]];
+    const os = j == null ? optsOf(it) : optsOf(it?.subs[j] ?? '');
+    if (os?.some(o => o.raw && o.v === pk)) return pk;
+  }
   return keys.sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(k => {
     const n = notes[k]?.trim(), pk = picks[k];
     const v = pk === OTHER ? n : /\{[^}]+\}/.test(pk ?? '') ? pk.replace(/\{[^}]+\}/, n || '…') : pk && n ? `${pk}，${n}` : pk || n;
@@ -662,9 +668,11 @@ async function refreshDetail() {
     d.conversation.run = d.conversation.status;
     d.conversation.status = shownStatus(d.conversation, S.overview?.conversations ?? []);
     // 刚发的话在对话记录里出现了：去掉对应的「发送中」（按内容认，几条被 CLI 并成一条的一起去掉）
-    if (prunePending(d.conversation.id, d.messages ?? [], working(d.conversation))) stick = true;
+    const pruned = prunePending(d.conversation.id, d.messages ?? [], working(d.conversation));
+    if (pruned) stick = true;
     const key = JSON.stringify(d);
-    if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); return; }
+    // 内容没变：「发送中」去掉了的话，被它挡着的「要你做的」卡片也要放回来
+    if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); else if (pruned) showPending(d.conversation.id); if (pruned && S.detail) setTodo(S.detail, S.detail.conversation); return; }
     lastDetail = key; S.detail = d; renderBody();
     const main = d.conversation.parent ?? d.conversation.id;
     if (kidsOf(main).length) loadThreads(main);
@@ -2265,12 +2273,15 @@ let starting = false;
 async function start(prompt) {
   if (!S.project || starting) return;
   starting = true;
+  // 没开成：附件放回去（不然输入框里的「[图1]」对不上图）
+  const ak = attKey(), attSnap = (S.atts[ak] ?? []).slice();
+  const putBack = () => { if (attSnap.length && !(S.atts[ak]?.length)) { S.atts[ak] = attSnap; renderAtts(); } };
   prompt = withAtts(prompt);
   try {
     const p = projectOf(S.project), d = S.coord, h = d && !p?.host && hostOf(d.host);
     let remote = null;
     if (h) remote = await prepareRemote(p, h);
-    if (h && !remote) return;
+    if (h && !remote) { putBack(); return; }
     const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? ((d?.cli ?? S.coord?.cli) === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
     closePop();
@@ -2279,7 +2290,7 @@ async function start(prompt) {
     lastOverview = '';
     await refreshOverview();
     open(id);
-  } catch (e) { toast(_t('启动失败：') + e); }
+  } catch (e) { putBack(); toast(_t('启动失败：') + e); }
   finally { starting = false; }
 }
 
@@ -2840,10 +2851,20 @@ const pending = {};   // 任务 id → [{text, at}]
 const pendNorm = t => String(t).replace(/<\/?pasted_content[^>]*>/g, '').replace(/\s+/g, '');
 function prunePending(id, msgs, busy) {
   const list = pending[id]; if (!list) return false;
-  const now = Date.now();
+  const now = Date.now(), used = new Map();
+  // 短的话（「好」「好的」）要和记录里某一行一模一样才算到了，一行只认一次；长的按前 40 个字认（几条被并成一条的也认得出）
+  const landed = p => {
+    const whole = pendNorm(p.text), key = whole.slice(0, 40), short = whole.length < 8;
+    return msgs.some((m, mi) => {
+      if (!((m.role === 'user' || m.role === 'command') && m.at >= p.at - 5000)) return false;
+      if (!short) return pendNorm(m.text).includes(key);
+      const u = used.get(mi) ?? new Set(), li = String(m.text).split('\n').map(pendNorm).findIndex((l, i) => !u.has(i) && l === whole);
+      if (li < 0) return false;
+      u.add(li); used.set(mi, u); return true;
+    });
+  };
   const left = list.filter(p => {
-    const key = pendNorm(p.text).slice(0, 40);
-    if (msgs.some(m => (m.role === 'user' || m.role === 'command') && m.at >= p.at - 5000 && pendNorm(m.text).includes(key))) return false;
+    if (landed(p)) return false;
     // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
     if (isSlash(p.text)) return now - p.at < 10000;
     // 还在排队（它在干活）就一直挂着；闲下来 2 分钟还没到、或者挂了半小时，就不挂了
@@ -2907,7 +2928,8 @@ async function sendReply(id, fixed, viaTarget) {
   const to = chose ? sendTarget(id) : null;
   if (chose && !to) {
     setHtml($('#tgtpick'), tgtPill(id)); if (ta) ta.placeholder = _t('接着跟它说…（回车发送，Shift+回车换行）');
-    return toast(_t('你选的那个人已经没在跑了，话没发出去；看一下发给谁再发'));
+    toast(_t('你选的那个人已经没在跑了，话没发出去；看一下发给谁再发'));
+    return false;
   }
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
   const attSnap = own ? (S.atts[attKey()] ?? []).slice() : [];
@@ -2926,9 +2948,8 @@ async function sendReply(id, fixed, viaTarget) {
   }
   if (to) {
     clear();
-    try { await invoke('send_to_task', {id: to.id, text}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); }
-    catch (e) { restore(); toast(String(e)); }
-    return;
+    try { await invoke('send_to_task', {id: to.id, text}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); return true; }
+    catch (e) { restore(); toast(String(e)); return false; }
   }
   // 回车后马上上屏、拉到底，不等终端和对话记录
   const mine = {text, at: Date.now()};
@@ -2942,12 +2963,14 @@ async function sendReply(id, fixed, viaTarget) {
       lastOverview = ''; await refreshOverview();
     }
     lastDetail = ''; setTimeout(refreshDetail, 600);
+    return true;
   } catch (e) {
     // 没发出去：话放回输入框，别丢
     pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id];
     showPending(id);
     restore();
     toast(String(e));
+    return false;
   }
 }
 // 它在问你：Claude 用提问工具问的（从对话记录读，选项原样列出来），或者终端里的确认菜单（信任目录、允许执行…）。
@@ -3020,8 +3043,10 @@ function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.in
 function addAtt(path, name) {
   const list = (S.atts[attKey()] ??= []);
   const img = /\.(png|jpe?g|gif|webp|heic)$/i.test(name || path);
-  const n = list.filter(a => a.img === img).length + 1;
-  const tag = `[${img ? _t('图') : _t('文件')}${n}]`;
+  // 编号取没用过的最小的那个（删了图1 再加，不会出现两个图2）
+  const kind = img ? _t('图') : _t('文件'), used = new Set(list.map(a => a.tag));
+  let n = 1; while (used.has(`[${kind}${n}]`)) n++;
+  const tag = `[${kind}${n}]`;
   list.push({path, name: name || path.split('/').pop(), tag, img});
   const ta = $('#reply') || $('#prompt');
   if (ta) {
@@ -3587,8 +3612,16 @@ document.addEventListener('click', async e => {
     const td = $('#todocard')?._todo;
     if (!td) return;
     const msg = todoReply(td.key, td.items); if (!msg) return;
+    // 发出去了再清；没发出去（终端关了、在等确认…）选的和写的都留着，卡片照原样
+    const keep = [S.todoPicks[td.key], S.todoNotes[td.key]];
     delete S.todoPicks[td.key]; delete S.todoNotes[td.key];
-    return sendReply(td.id, msg);
+    const ok = await sendReply(td.id, msg);
+    if (ok === false) {
+      if (keep[0]) S.todoPicks[td.key] = keep[0];
+      if (keep[1]) S.todoNotes[td.key] = keep[1];
+      const box = $('#todocard'), f = box?._todo?.key === td.key && box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+    }
+    return;
   }
   if (d.quick) {
     const id = S.detail?.conversation?.id; if (!id) return;
@@ -3693,9 +3726,10 @@ async function taskAct(act, id, title) {
 // 输入法正在选字（拼音还没上屏）时按的回车是确认候选词，不是提交
 // 输入法在拼字：这时的回车是选字，不是发送。macOS 的 WebKit 先发 compositionend 再发这个回车的 keydown（那时 isComposing 已经是 false），
 // 所以刚结束拼字 100 毫秒内的回车也算选字
-let compEnd = 0;
-document.addEventListener('compositionend', () => { compEnd = performance.now(); }, true);
-const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && performance.now() - compEnd < 100);
+// 只算刚在同一个输入框里拼完字的那一下回车，别的框里的回车照常
+let compEnd = 0, compEl = null;
+document.addEventListener('compositionend', e => { compEnd = performance.now(); compEl = e.target; }, true);
+const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && e.target === compEl && performance.now() - compEnd < 100);
 
 document.addEventListener('keydown', e => {
   if (composing(e)) return;
