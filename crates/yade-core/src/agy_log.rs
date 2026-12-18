@@ -72,6 +72,12 @@ fn walk(b: &[u8], path: &mut Vec<u32>, out: &mut Vec<(Vec<u32>, Val)>, depth: us
                 let mut sub = vec![];
                 if depth < 10 && v.len() > 1 && walk(v, path, &mut sub, depth + 1) {
                     out.extend(sub);
+                    // 用户的话（19.2）、它的回复（20.1）：「hi」这种短字也能被硬解成子消息（字段 13、值 105），是正常的文字就把字符串也留着，不然这句话就没了。
+                    // 只对这两处这么做：别处（工具名之类）多出来的字符串会被当成步骤
+                    let text_field = matches!(path.as_slice(), [19, 2] | [20, 1]);
+                    if let Some(s) = std::str::from_utf8(v).ok().filter(|s| text_field && s.chars().all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'))) {
+                        out.push((path.clone(), Val::Str(s.to_string())));
+                    }
                 } else if let Ok(s) = std::str::from_utf8(v) {
                     out.push((path.clone(), Val::Str(s.to_string())));
                 }
@@ -390,6 +396,15 @@ pub fn conversation_id(db: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_short_text_that_also_parses_as_protobuf() {
+        // 19.2（用户的话）里是「hi」两个字节：0x68 0x69 也能解成字段 13 = 105
+        let msg = [0x9a, 0x01, 0x04, 0x12, 0x02, b'h', b'i'];
+        let mut out = vec![];
+        assert!(super::walk(&msg, &mut vec![], &mut out, 0));
+        assert!(out.iter().any(|(p, v)| p == &vec![19, 2] && matches!(v, super::Val::Str(s) if s == "hi")));
+    }
+
     use super::*;
 
     #[test]
