@@ -2439,6 +2439,8 @@ function feedHtml(c) {
   const L = S.live[c.id];
   if (!c.terminal || asking?.id === c.id) return '';
   const now = Date.now(), busy = c.status === 'busy';
+  // 不在干活、可记录里没写这一轮的结束时间（Gemini 常这样）：用它最后说话的时间当结束，不让最后一步一直往上数、看着像还在跑
+  const ended = L?.ended ?? (!busy && L?.started && c.last_at >= L.started ? c.last_at : null);
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
@@ -2446,7 +2448,7 @@ function feedHtml(c) {
   const steps = (jobs.length ? [0] : [0, 1]).map(i => {
     const st = list[i];
     if (!st) return '<div class="dstep empty"></div>';
-    const next = list[i + 1]?.at ?? L?.ended, ms = (next ?? now) - st.at;
+    const next = list[i + 1]?.at ?? ended, ms = Math.max(0, (next ?? now) - st.at);
     return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
   }).join('');
   const count = L?.count ? `<span class="dn">${L.count} ${_t(`步`)}</span>` : '';
@@ -2458,8 +2460,8 @@ function feedHtml(c) {
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
-  } else if (L?.started && L?.ended) {
-    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(L.ended - L.started)}</b></span>${count}</div>`;
+  } else if (L?.started && ended) {
+    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
   } else {
     head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : _t('在等你说话')}</span></div>`;
   }
