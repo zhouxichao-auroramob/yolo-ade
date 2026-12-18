@@ -1800,7 +1800,6 @@ async function pickDirInto(list, rerender) {
 }
 
 // ---------- 底部终端：每个项目一个普通 shell，⌘J 开关 ----------
-let drawerId = null;
 function drawerHeight(h) {
   if (h) { document.documentElement.style.setProperty('--drawer', h + 'px'); try { localStorage.setItem('drawer-h', h); } catch {} }
 }
@@ -1818,7 +1817,7 @@ async function toggleDrawer(show = $('#drawer').hidden) {
   dr.hidden = false; renderTabs();
   await mountDrawer(p);
 }
-// 底部可以开好几个 shell，加上任务自己的窗口，用标签切换。每个项目开了哪几个、在看哪个，存在本机
+// 底部分两半：左边是当前任务自己的 CLI 窗口（任务在 ADE 里跑才有），右边是项目目录的 shell（可以开好几个，用标签切）
 const shellId = (path, n) => n ? `shell:${path}#${n}` : `shell:${path}`;
 function shellTabs(path) {
   S.shellTabs ??= (() => { try { return JSON.parse(localStorage.getItem('shell-tabs') || '{}'); } catch { return {}; } })();
@@ -1829,31 +1828,30 @@ function saveShellTabs(path, list) {
   try { localStorage.setItem('shell-tabs', JSON.stringify(S.shellTabs)); } catch {}
 }
 S.drawerOn = {};
-// 现在看哪个：'task' 是任务自己的窗口，数字是第几个 shell
-function drawerPick(p, c) {
-  const tabs = p.host ? [] : shellTabs(p.path);
-  let on = S.drawerOn[p.path];
-  if (on === 'task' && !c) on = undefined;
-  if (typeof on === 'number' && !tabs.includes(on)) on = undefined;
-  return on ?? (c ? 'task' : tabs[0]);
-}
+const shellPick = p => { const tabs = shellTabs(p.path), on = S.drawerOn[p.path]; return tabs.includes(on) ? on : tabs[0]; };
+let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
   const tabs = p.host ? [] : shellTabs(p.path);
-  const t = (key, label, tip, close) => `<button class="dtab${on === key ? ' on' : ''}" data-dtab="${key}" data-tip="${esc(tip)}"><span>${esc(label)}</span>${close ? `<i data-dtab-close="${key}">×</i>` : ''}</button>`;
-  setHtml($('#dtabs'), (c ? t('task', c.title, `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`, false) : '')
-    + tabs.map((n, i) => t(n, tabs.length > 1 ? `shell ${i + 1}` : 'shell', p.path_display, tabs.length > 1)).join('')
+  $('#dpa').hidden = $('#dvg').hidden = !c; $('#dps').hidden = !!p.host;
+  $('#dxa').hidden = !p.host;
+  if (c) { $('#dta').textContent = c.title; $('#dsa').textContent = `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`; }
+  setHtml($('#dtabs'), tabs.map((n, i) => `<button class="dtab${on === n ? ' on' : ''}" data-dtab="${n}" data-tip="${esc(p.path_display)}"><span>${tabs.length > 1 ? `shell ${i + 1}` : 'shell'}</span>${tabs.length > 1 ? `<i data-dtab-close="${n}">×</i>` : ''}</button>`).join('')
     + (p.host ? '' : `<button class="dtab add" data-dtab-new data-tip="${_t('再开一个 shell')}">+</button>`));
-  $('#dsub').textContent = on === 'task' ? _t('在这里打字和在终端里用它一样') : p.path_display;
-  $('[data-drawer-new]').hidden = on === 'task';
+  $('#dsub').textContent = p.path_display;
 }
-async function mountDrawer(p, fresh) {
-  const c = drawerTask(), on = drawerPick(p, c);
+async function mountDrawer(p, fresh, focusShell) {
+  const c = drawerTask(), on = p.host ? null : shellPick(p);
   try {
-    if (fresh && on !== 'task') { const old = terms.get(shellId(p.path, on)); old?.term.dispose(); terms.delete(shellId(p.path, on)); await invoke('close_shell', {id: shellId(p.path, on)}).catch(() => {}); }
-    const id = on === 'task' ? c.id : await invoke('open_shell', {project: p.path, n: on});
     renderDtabs(p, c, on);
-    if (drawerId !== id || fresh) { $('#dhost').innerHTML = ''; drawerId = id; }
-    mountTerm(id, $('#dhost'));
+    if (c) { const was = drawerA; if (drawerA !== c.id) { $('#dha').innerHTML = ''; drawerA = c.id; } mountTerm(c.id, $('#dha'), focusShell || was === c.id); }
+    else { $('#dha').innerHTML = ''; drawerA = null; }
+    if (on != null) {
+      const sid = shellId(p.path, on);
+      if (fresh) { terms.get(sid)?.term.dispose(); terms.delete(sid); await invoke('close_shell', {id: sid}).catch(() => {}); }
+      const id = await invoke('open_shell', {project: p.path, n: on});
+      if (drawerS !== id || fresh) { $('#dhs').innerHTML = ''; drawerS = id; }
+      mountTerm(id, $('#dhs'), !!c && !focusShell && !fresh);
+    } else { $('#dhs').innerHTML = ''; drawerS = null; }
   } catch (e) { toast(_t('打不开终端：') + e); }
 }
 // 换项目、换任务时，开着的抽屉跟着换
@@ -1861,9 +1859,19 @@ function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
   if (p.host && !c) { $('#drawer').hidden = true; return; }
-  const on = drawerPick(p, c), want = on === 'task' ? c.id : shellId(p.path, on);
-  if (drawerId !== want) mountDrawer(p); else renderDtabs(p, c, on);
+  const on = p.host ? null : shellPick(p);
+  if (drawerA !== (c?.id ?? null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
 }
+// 拖中间的竖条调左右宽度
+document.addEventListener('mousedown', e => {
+  if (e.target.id !== 'dvg') return;
+  e.preventDefault();
+  const box = $('#drawer .dsplit').getBoundingClientRect();
+  const move = ev => { const pct = Math.max(25, Math.min(80, (ev.clientX - box.left) / box.width * 100)); document.documentElement.style.setProperty('--dsplit', pct + '%'); try { localStorage.setItem('dsplit', pct); } catch {} };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
+try { const v = localStorage.getItem('dsplit'); if (v) document.documentElement.style.setProperty('--dsplit', v + '%'); } catch {}
 document.addEventListener('click', e => {
   const p = projectOf(S.project); if (!p) return;
   const x = e.target.closest?.('[data-dtab-close]');
@@ -1880,11 +1888,11 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('[data-dtab-new]')) {
     const list = shellTabs(p.path), n = Math.max(...list) + 1;
     saveShellTabs(p.path, [...list, n]); S.drawerOn[p.path] = n;
-    return mountDrawer(p);
+    return mountDrawer(p, false, true);
   }
   const b = e.target.closest?.('[data-dtab]'); if (!b) return;
-  const k = b.dataset.dtab; S.drawerOn[p.path] = k === 'task' ? 'task' : +k;
-  mountDrawer(p);
+  S.drawerOn[p.path] = +b.dataset.dtab;
+  mountDrawer(p, false, true);
 });
 // 拖上边沿调高度
 document.addEventListener('mousedown', e => {
@@ -2005,11 +2013,11 @@ function ensureTerm(id) {
 }
 
 // 不支持带着问题启动的模型：等它的界面安静 1.5 秒（最多 20 秒），再把问题输进去
-function mountTerm(id, host) {
+function mountTerm(id, host, noFocus) {
   const t = ensureTerm(id);
-  host.append(t.el);
+  if (t.el.parentNode !== host) host.append(t.el);
   if (!t.opened) { t.term.open(t.el); t.opened = true; }
-  requestAnimationFrame(() => { try { t.fit.fit(); } catch {} t.term.focus(); });
+  requestAnimationFrame(() => { try { t.fit.fit(); } catch {} if (!noFocus) t.term.focus(); });
 }
 
 T.event.listen('pty-output', ({payload: p}) => {

@@ -424,8 +424,20 @@ body.rail-min .row .hostb{opacity:0}
 .dbar{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 16px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
 .dbar #dtitle{color:var(--ink);font-weight:500}
 .dbar .icon-btn{font-size:12px;width:24px;height:24px;justify-content:center}
-#dhost{flex:1;min-height:0;display:flex;padding:4px 6px 4px 12px}
-#dhost .termbox{border:0;padding:0;border-radius:0}
+/* 左边任务自己的 CLI，右边项目 shell；中间竖条拖宽度 */
+:root{--dsplit:55%}
+#drawer .dsplit{flex:1;min-height:0;display:flex}
+#drawer .dpane{display:flex;flex-direction:column;min-width:0;min-height:0}
+#drawer .dpane[hidden]{display:none}
+#dpa{flex:0 0 var(--dsplit)}
+#dps{flex:1}
+#dpa[hidden] + .dvgrip + #dps{flex:1}
+.dvgrip{flex:none;width:5px;cursor:col-resize;border-left:1px solid var(--line)}
+.dvgrip[hidden]{display:none}
+.dvgrip:hover{background:var(--wash)}
+.dbar .dname{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:50%}
+.dhost{flex:1;min-height:0;display:flex;padding:4px 6px 4px 12px}
+.dhost .termbox{border:0;padding:0;border-radius:0}
 .tabs .tool.on{color:var(--blue)}
 /* xterm 自带的滚动条阴影是纯黑一条，去掉；滚动条用和界面一样的灰 */
 .xterm{--vscode-scrollbar-shadow:transparent;--vscode-scrollbarSlider-background:var(--line);--vscode-scrollbarSlider-hoverBackground:var(--weak);--vscode-scrollbarSlider-activeBackground:var(--weak)}
