@@ -990,19 +990,39 @@ async function reviewPop(id, anchor) {
   const main = c.parent ?? c.id;
   // 这个任务选过评审模型就用选过的（输入框下面「交叉评审」那个胶囊是同一个设置）
   if (!S.revSpec[main]) { const saved = await invoke('get_review_spec', {id: main}).catch(() => null); if (saved) S.revSpec[main] = {...saved, forced: true}; }
-  S.review = {id, main, spec: S.revSpec[main]?.forced ? (({forced, ...x}) => x)(S.revSpec[main]) : reviewDefault(c.cli)};
+  S.review = {id, main, spec: S.revSpec[main]?.forced ? (({forced, ...x}) => x)(S.revSpec[main]) : reviewDefault(c.cli), pre: null, focus: ''};
   openPop('review', anchor);
+  // 先给你看：审的是什么、对照你的哪些要求、这段时间改了哪些文件
+  const pre = await invoke('review_preview', {target: id}).catch(e => ({error: String(e)}));
+  if (S.review?.id === id) { S.review.pre = pre; if (S.pop?.kind === 'review') renderPop(); }
 }
 function reviewHtml() {
   const r = S.review, c = r && convOf(r.id); if (!c) return '';
   return `<div class="pop-title">${_t(`交叉评审`)}</div><div class="pop-body review">
-    <div class="sub">${_t(`换一个模型独立审「`)}${esc(c.parent ? subTitle(c) : c.title)}${_t(`」的产出（它用的是`)} ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}${_t(`）。审的人会自己看文件和改动，按「必须改 / 建议改」列问题，审完交回给主 agent。`)}</div>
+    <div class="sub">${_t(`换一个模型独立审「`)}${esc(c.parent ? subTitle(c) : c.title)}${_t(`」的产出（它用的是`)} ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}${_t(`），按「必须改 / 建议改」列问题，审完交回给主 agent。`)}</div>
+    ${reviewPreHtml(r.pre)}
+    <textarea class="rvfocus" data-rv-focus rows="2" placeholder="${_t('想让它重点看什么（不写就对照你的要求全面看）')}">${esc(r.focus || '')}</textarea>
     <div class="rline"><span>${_t(`用哪个模型审`)}</span>${pill(r.spec, 'review')}</div>
     <div class="foot"><button class="primary" data-review-go="${c.id}${_t(`">开始评审`)}</button></div></div>`;
 }
+// 审什么：交回的话、对照的要求、改了哪些文件（多的收起来）
+function reviewPreHtml(p) {
+  if (!p) return `<div class="rvpre muted">${_t('在看要审的内容…')}</div>`;
+  if (p.error) return `<div class="rvpre muted">${esc(p.error)}</div>`;
+  const files = p.files ?? [], commits = p.commits ?? [];
+  const sec = (title, body, open) => `<details class="rvsec" ${open ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
+  return `<div class="rvpre">
+    ${sec(`${_t('审的是')}：${esc(p.label)}`, `<pre>${esc(p.excerpt || _t('（没有内容）'))}</pre>`, true)}
+    ${sec(`${_t('改动')}：${files.length ? `${files.length} ${_t('个文件')}` : _t('没看到改动')}${commits.length ? ` · ${commits.length} ${_t('个提交')}` : ''}<em>${esc(p.dir || '')}</em>`,
+      `${commits.length ? `<div class="rvlist">${commits.map(x => `<code>${esc(x)}</code>`).join('')}</div>` : ''}<div class="rvlist">${files.map(f => `<code>${esc(f)}</code>`).join('')}</div>`, files.length && files.length <= 8)}
+    ${sec(`${_t('对照你的要求')}${p.latest?.length ? `（${_t('最初的 + 后来说的')} ${p.latest.length} ${_t('条')}）` : ''}`,
+      `<pre>${esc(p.asked)}</pre>${(p.latest ?? []).map(x => `<pre class="later">${esc(x)}</pre>`).join('')}`, false)}
+  </div>`;
+}
+document.addEventListener('input', e => { if (e.target.matches?.('[data-rv-focus]') && S.review) S.review.focus = e.target.value; });
 async function startReview(id) {
   try {
-    const kid = await invoke('cross_review', {target: id, spec: S.review.spec});
+    const kid = await invoke('cross_review', {target: id, spec: S.review.spec, focus: S.review.focus || null});
     closePop(); closePick();
     toast(_t('交叉评审派出去了，审完会交回给主 agent'));
     lastOverview = ''; await refreshOverview(); ensureTerm?.(kid);

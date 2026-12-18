@@ -44,36 +44,6 @@ fn one_line(s: &str) -> String {
     }
 }
 
-/// 子任务上次自己报进展（ade progress）或 ADE 替它转进展的时间：10 分钟内不再替它转
-static FORWARDED: Mutex<Option<HashMap<String, (i64, String)>>> = Mutex::new(None);
-const FORWARD_EVERY: i64 = 10 * 60_000;
-
-/// 子任务自己 ade progress 报过了
-pub fn progressed(id: &str) {
-    FORWARDED.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (now_ms(), String::new()));
-}
-
-/// 子任务在干活、但很久没 ade progress（Gemini 之类常常只在回复里说「已修复 X，正在跑 Y」）：
-/// 每 10 分钟把它最近说的一句转给主 agent，主 agent 不用回
-fn forward_said(app: &Shared, t: &yade_core::store::Task, parent: &str, name: &str) {
-    let now = now_ms();
-    let last = FORWARDED.lock().unwrap().get_or_insert_with(HashMap::new).get(&t.id).cloned();
-    if last.as_ref().is_some_and(|(at, _)| now - at < FORWARD_EVERY) {
-        return;
-    }
-    let Some(d) = app.scanner.detail(&app.store, &t.id) else { return };
-    let Some(m) = d.messages.iter().rev().find(|m| m.role == "assistant") else { return };
-    let since = last.as_ref().map_or(0, |(at, _)| *at);
-    let text = one_line(&m.text);
-    if m.at <= since || last.as_ref().is_some_and(|(_, prev)| *prev == text) || text.chars().count() < 8 {
-        return;
-    }
-    let cut: String = text.chars().take(240).collect();
-    let more = if cut.chars().count() < text.chars().count() { "…" } else { "" };
-    FORWARDED.lock().unwrap().get_or_insert_with(HashMap::new).insert(t.id.clone(), (now, text.clone()));
-    tell(parent, None, format!("{name} 阶段进展（ADE 从它最近的回复里摘的，不用回）：{cut}{more}"));
-}
-
 /// 每个子任务上次看到的样子
 struct Seen {
     alive: bool,
@@ -82,8 +52,6 @@ struct Seen {
     asking: bool,
     /// 上次说「停下来了」时，它最后一次收到输入是什么时候：之后没人再给它新话，就不再说第二遍
     told_input: Option<i64>,
-    /// 上次看它有没有新进展的时间
-    checked: i64,
 }
 
 pub fn start(app: Shared) {
@@ -104,7 +72,7 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
         let Some((alive, last)) = app.terminals.activity(&t.id) else { continue };
         let parent = t.parent.as_deref().unwrap_or_default();
         let name = crate::child_name(t);
-        let s = seen.entry(t.id.clone()).or_insert(Seen { alive, told: last, asking: false, told_input: None, checked: now });
+        let s = seen.entry(t.id.clone()).or_insert(Seen { alive, told: last, asking: false, told_input: None });
         if s.alive && !alive && !crate::reaped(&t.id) {
             tell(parent, None, format!("{name} 的终端关了"));
         }
@@ -112,11 +80,7 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
         if !alive {
             continue;
         }
-        // 在干活：隔一阵把它最近说的转给主 agent（它自己 ade progress 报过就不转）
-        if now - last < IDLE_MS && now - s.checked >= 60_000 {
-            s.checked = now;
-            forward_said(app, t, parent, &name);
-        }
+        // 在干活时不再把它说的转给主 agent：页面上看得到，转过去只会让主 agent 白跑一轮
         let asking = crate::in_menu(app, &t.id);
         // 已经交回了的停在确认提示上：不用告诉主 agent（ADE 过一会儿会把它关掉），免得主 agent 让用户去点
         if asking && !s.asking && !crate::report(app, &t.id).is_some_and(|r| r.kind == "done") {

@@ -801,18 +801,118 @@ fn start_compactor(app: Shared) {
 
 #[tauri::command]
 fn get_review_off(app: State<'_, Shared>, id: String) -> bool {
-    app.store.setting(&format!("review-off:{id}")).as_deref() == Some("1")
+    review_off(&app, &id)
+}
+
+/// 交叉评审默认关：用户在这个任务上点开过（存的是 0）才自动审
+fn review_off(app: &App, id: &str) -> bool {
+    app.store.setting(&format!("review-off:{id}")).as_deref() != Some("0")
 }
 
 /// 关掉 / 打开这个主任务的交叉评审：关了，方案、代码交回后 ADE 不再自动交给评审
 #[tauri::command]
 fn set_review_off(app: State<'_, Shared>, id: String, off: bool) -> Result<(), String> {
-    app.store.set_setting(&format!("review-off:{id}"), if off { "1" } else { "" }).map_err(err)
+    app.store.set_setting(&format!("review-off:{id}"), if off { "1" } else { "0" }).map_err(err)
 }
 
 #[tauri::command]
 fn get_review_spec(app: State<'_, Shared>, id: String) -> Option<ModelSpec> {
     app.store.setting(&format!("review-spec:{id}")).and_then(|v| serde_json::from_str(&v).ok()).filter(valid_spec)
+}
+
+/// 交叉评审要审的东西：审谁、他交回的话、用户最初和后来的要求、这段时间的改动
+#[derive(serde::Serialize, Clone, Default)]
+struct ReviewMaterial {
+    /// 给评审的那段（英文说明 + 原文）
+    #[serde(skip)]
+    subject: String,
+    /// 页面上写的：审的是什么
+    label: String,
+    excerpt: String,
+    asked: String,
+    latest: Vec<String>,
+    dir: String,
+    files: Vec<String>,
+    commits: Vec<String>,
+}
+
+fn review_material(app: &App, tasks: &[Task], t: &Task, main: &str) -> ReviewMaterial {
+    let done_of = |id: &str| -> Option<Report> { app.store.setting(&format!("report:{id}")).and_then(|v| serde_json::from_str::<Report>(&v).ok()).filter(|r| r.kind == "done") };
+    let last_reply = |id: &str| app.scanner.detail(&app.store, id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())).unwrap_or_default();
+    let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
+    let block = |label: &str, r: &Report| format!("{label} handed back:\n----\n{}\n----{}", cut(&r.text, 4000), r.html.as_ref().map(|h| format!("\nHTML report: {h}")).unwrap_or_default());
+    let by = spec_label(&ModelSpec { cli: t.cli.clone(), model: t.model.clone(), effort: t.effort.clone(), host: None });
+    let title = t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x).to_string();
+    let (subject, label, excerpt) = if t.parent.is_none() {
+        let done: Vec<(String, Report)> = tasks
+            .iter()
+            .filter(|x| x.parent.as_deref() == Some(t.id.as_str()) && x.role.is_some() && !is_reviewer(app, x))
+            .filter_map(|x| done_of(&x.id).map(|r| (format!("{} ({})", x.role.clone().unwrap_or_default(), short(&x.id)), r)))
+            .collect();
+        if done.is_empty() {
+            let last = last_reply(&t.id);
+            (format!("Review the overall output of the main task \"{}\" (made with {by}). Its latest reply:\n----\n{}\n----", t.title, cut(&last, 4000)), "主任务最近的回复".to_string(), cut(&last, 600))
+        } else {
+            let names: Vec<String> = done.iter().map(|(n, _)| n.clone()).collect();
+            (
+                format!("Review the overall output of the main task \"{}\". Each role's hand-back is below; check the actual work for each.\n{}", t.title, done.iter().map(|(n, r)| block(n, r)).collect::<Vec<_>>().join("\n")),
+                format!("各角色交回的：{}", names.join("、")),
+                done.iter().map(|(n, r)| format!("{n}：{}", cut(&r.text, 200))).collect::<Vec<_>>().join("\n"),
+            )
+        }
+    } else {
+        let who = t.role.clone().map_or("the role".to_string(), |r| format!("role {r}"));
+        let role = t.role.clone().unwrap_or_else(|| "子任务".into());
+        match done_of(&t.id) {
+            Some(r) => (format!("Review the output of {who} \"{title}\" (made with {by}). {}", block("It", &r)), format!("「{role}」交回的"), cut(&r.text, 600)),
+            None => {
+                let last = last_reply(&t.id);
+                (format!("Review the output of {who} \"{title}\" (made with {by}). It hasn't handed back yet; its latest reply:\n----\n{}\n----", cut(&last, 4000)), format!("「{role}」还没交回，审它最近的回复"), cut(&last, 600))
+            }
+        }
+    };
+    // 用户的话：最初的要求（存过的，或者第一句不是 ADE 发的），和后来说的最近几句
+    let said: Vec<String> = app
+        .scanner
+        .detail(&app.store, main)
+        .map(|d| {
+            d.messages
+                .iter()
+                .filter(|m| m.role == "user")
+                .map(|m| ["User request:\n", "用户的需求：\n"].iter().find_map(|k| m.text.rsplit_once(k)).map_or(m.text.clone(), |(_, x)| x.to_string()))
+                .map(|q| yade_core::transcript::own_words(&q))
+                .filter(|q| { let q = q.trim_start(); !q.is_empty() && !q.starts_with("[ADE") && !q.starts_with("（ADE") && !q.starts_with("(ADE") })
+                .collect()
+        })
+        .unwrap_or_default();
+    let asked = app.store.setting(&format!("ask:{main}")).or_else(|| said.first().cloned()).or_else(|| tasks.iter().find(|x| x.id == main).map(|x| x.title.clone())).unwrap_or_default();
+    let latest: Vec<String> = said.iter().skip(1).rev().take(4).rev().map(|q| cut(q, 400)).collect();
+    // 这个任务开始以后的改动：还没提交的文件、提交过的
+    let dir = t.cwd.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| t.project.clone());
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let since = format!("@{}", t.created_at / 1000);
+    let commits: Vec<String> = git(&["log", "--since", &since, "--pretty=%h %s", "-n", "12"]).lines().map(|l| cut(l, 80)).collect();
+    let mut files: Vec<String> = git(&["status", "--porcelain"]).lines().map(|l| format!("未提交 {}", l.get(3..).unwrap_or(l).trim())).collect();
+    for f in git(&["log", "--since", &since, "--name-only", "--pretty=format:"]).lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !files.iter().any(|x| x.ends_with(f)) {
+            files.push(f.to_string());
+        }
+    }
+    files.truncate(40);
+    ReviewMaterial { subject, label, excerpt, asked: cut(&asked, 3000), latest, dir: dir.replace(&*yade_core::home().to_string_lossy(), "~"), files, commits }
+}
+
+/// 点「交叉评审」时先给用户看：审的是什么、对照哪些要求、这段时间改了哪些文件
+#[tauri::command]
+async fn review_preview(app: State<'_, Shared>, target: String) -> Result<ReviewMaterial, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let tasks = app.store.tasks();
+        let t = tasks.iter().find(|x| x.id == target).ok_or("找不到这个任务")?.clone();
+        let main = t.parent.clone().unwrap_or_else(|| t.id.clone());
+        Ok(review_material(&app, &tasks, &t, &main))
+    })
+    .await?
 }
 
 /// 交叉评审：用另一个模型独立审某个任务（主任务或某个人）的产出。交给主任务下面的「交叉评审」这个人（同一个工具的评审只开一个，之后的评审都交给他），审完交回给主 agent。
@@ -840,58 +940,26 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
     if !valid_spec(&spec) {
         return Err("模型写得不对".to_string());
     }
-    // 要审的东西：审某个人就是他交回的话（和 HTML 汇报）；审主任务就是各角色交回的东西。
-    // 主任务最后一句回复多半是在说进度（「评审卡在确认上」），不能当成要审的产出
-    let done_of = |id: &str| -> Option<Report> { app.store.setting(&format!("report:{id}")).and_then(|v| serde_json::from_str::<Report>(&v).ok()).filter(|r| r.kind == "done") };
-    let last_reply = |id: &str| app.scanner.detail(&app.store, id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())).unwrap_or_default();
-    let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
-    let block = |label: &str, r: &Report| format!("{label} handed back:\n----\n{}\n----{}", cut(&r.text, 4000), r.html.as_ref().map(|h| format!("\nHTML report: {h}")).unwrap_or_default());
-    let by = spec_label(&ModelSpec { cli: t.cli.clone(), model: t.model.clone(), effort: t.effort.clone(), host: None });
+    let m = review_material(app, &tasks, t, &main);
+    let subject = m.subject.clone();
     let whole = t.parent.is_none();
-    let subject = if whole {
-        let parts: Vec<String> = tasks
-            .iter()
-            .filter(|x| x.parent.as_deref() == Some(t.id.as_str()) && x.role.is_some() && !is_reviewer(app, x))
-            .filter_map(|x| done_of(&x.id).map(|r| block(&format!("{} ({})", x.role.clone().unwrap_or_default(), short(&x.id)), &r)))
-            .collect();
-        if parts.is_empty() {
-            format!("Review the overall output of the main task \"{}\" (made with {by}). Its latest reply:\n----\n{}\n----", t.title, cut(&last_reply(&t.id), 4000))
-        } else {
-            format!("Review the overall output of the main task \"{}\". Each role's hand-back is below; check the actual work for each.\n{}", t.title, parts.join("\n"))
-        }
+    let cut = |s: &str, n: usize| -> String { let c: String = s.chars().take(n).collect(); if c.len() < s.len() { format!("{c}…") } else { c } };
+    let asked = m.asked.clone();
+    let latest = if m.latest.is_empty() { String::new() } else { format!("The user's later messages (newer ones override older ones):\n----\n{}\n----\n", m.latest.join("\n---\n")) };
+    let changes = if m.files.is_empty() && m.commits.is_empty() {
+        String::new()
     } else {
-        let who = t.role.clone().map_or("the role".to_string(), |r| format!("role {r}"));
-        match done_of(&t.id) {
-            Some(r) => format!("Review the output of {who} \"{}\" (made with {by}). {}", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), block("It", &r)),
-            None => format!("Review the output of {who} \"{}\" (made with {by}). It hasn't handed back yet; its latest reply:\n----\n{}\n----", t.title.split_once('：').map_or(t.title.as_str(), |(_, x)| x), cut(&last_reply(&t.id), 4000)),
-        }
+        format!("\nChanges in {} since the task started — review these, not the whole repo:\n{}{}", m.dir, if m.commits.is_empty() { String::new() } else { format!("commits: {}\n", m.commits.join("; ")) }, m.files.join("\n"))
     };
-    // 用户最初要的：主任务第一条用户消息；Codex / Gemini 的主任务前面带着 ADE 的说明，取「用户的需求：」后面
-    let main_task = tasks.iter().find(|x| x.id == main);
-    // 以前开的任务没存：找第一条不是 ADE 发的用户消息，再不行用标题
-    let asked = app
-        .store
-        .setting(&format!("ask:{main}"))
-        .or_else(|| {
-            app.scanner.detail(&app.store, &main).and_then(|d| {
-                d.messages
-                    .iter()
-                    .filter(|m| m.role == "user")
-                    .map(|m| ["User request:\n", "用户的需求：\n"].iter().find_map(|k| m.text.rsplit_once(k)).map_or(m.text.clone(), |(_, x)| x.to_string()))
-                    .find(|q| { let q = q.trim_start(); !q.starts_with("[ADE") && !q.starts_with("（ADE") && !q.starts_with("(ADE") })
-            })
-        })
-        .or_else(|| main_task.map(|x| x.title.clone()))
-        .unwrap_or_default();
     let focus = match focus {
         Some(f) => format!("\nFocus: {f}"),
-        None if whole => "\nNo focus given: check each role's hand-back against the user's original request.".to_string(),
-        None => "\nNo focus given: check the hand-back against the user's original request.".to_string(),
+        None if whole => "\nNo focus given: check each role's hand-back against what the user asked (latest messages win).".to_string(),
+        None => "\nNo focus given: check the hand-back against what the user asked (latest messages win).".to_string(),
     };
     let prompt = format!(
         "Cross-review: an independent check by a different model.\n\
          The user's original request:\n----\n{}\n----\n\
-         {subject}{focus}\n\
+         {latest}{subject}{changes}{focus}\n\
          Check the real work, not the description: open images and drafts, read the diff for code and check its reported test results (run the affected tests only if they're missing or doubtful), verify documents against the data and sources.\n\
          List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
          \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
@@ -935,9 +1003,10 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
 }
 
 #[tauri::command]
-async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: String, spec: Option<ModelSpec>) -> Result<String, String> {
+async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: String, spec: Option<ModelSpec>, focus: Option<String>) -> Result<String, String> {
     let app = app.inner().clone();
-    blocking(move || start_review(&handle, &app, &target, spec, None, true)).await?
+    let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+    blocking(move || start_review(&handle, &app, &target, spec, focus, true)).await?
 }
 
 /// 技能补齐：一边有一边没有的，链接过去，Claude Code 和 Codex 都能用
@@ -1442,43 +1511,44 @@ fn start_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, req: Sta
 fn coordinator_brief(app: &App) -> String {
     let roles = role_lines(app);
     format!(
-        "You are the lead agent for this task: plan, delegate, verify and report.\n\
-         When to delegate: briefing a role and waiting for it costs minutes. Do it yourself if it takes a few minutes \
-         (questions, status checks, reading files or logs, a few commands, small edits, one-step operations), including follow-ups on work already delegated. \
-         Delegate large, long-running or parallelizable work, or work needing another role's expertise. When unsure, start yourself and delegate once it grows. \
-         Don't route a small change through a role that is busy or has helpers; make it yourself.\n\
-         Keep effort proportional: answer what the user actually asked with the least work and evidence that settles it. \
-         Don't widen the scope, add verification rounds, reviews or reports beyond what the stakes need; stop and report once the question is answered.\n\
+        "You are the lead for this task and its main implementer: do the work yourself by default and optimize for the time until the user has a usable result.\n\
+         Delegate only when independent pieces of work can run in parallel and that saves real time, when the work needs a role's expertise or tools you lack, or when the user asks. \
+         Size alone is not a reason. Don't delegate work the user is iterating on with feedback; do it yourself so their words reach whoever is doing it.\n\
+         Keep effort proportional: answer what the user actually asked with the least work and evidence that settles it; don't widen the scope or add rounds of checks, reviews or reports. \
+         Proceed on clear requests; ask only when a missing decision materially changes the outcome.\n\
+         Each change has one owner. Once delegated, pass follow-ups straight to that person with `ade send` (the user's words, not a long rewrite) and don't edit the same files yourself.\n\
+         Testing — when and what:\n\
+         - While iterating on look or feel, don't run test suites after each tweak: make sure it builds and runs, then show the result (how to run it, a screenshot).\n\
+         - Test what changed: run the tests covering the changed behaviour; add or update a test for bug fixes and new logic; pure visual or config tweaks need a way to see them, not a suite.\n\
+         - Test once, where the change is made. Run the affected tests before a merge or push; run a full suite only when a release or the project requires it, once, at the end.\n\
+         - Don't block the user on slow tests: show or ship the result first and run long suites in the background, reporting only failures.\n\
          How to delegate:\n\
-         - Tell the user your plan in one line first; ask about direction, scope or trade-offs before starting.\n\
-         - Each role has one person per task: `ade dispatch <role> \"<task>\" \"<short title>\"` creates or reuses them; use `ade send` for rework and follow-ups. \
-         Keep briefs to a few lines: context (they can't see this chat), what to do, which files, what counts as done and the evidence to return. \
-         When several people share a directory, assign files so they don't overwrite each other.\n\
-         - Pick the model by difficulty with --model/--effort: one tier below yours for research, checks and simple code; same as yours for hard design, debugging or complex changes (user-forced models win).\n\
-         - After dispatching, end your turn. Hand-backs, questions, progress and stops arrive in your input as \"[ADE · …]\" notices (not from the user); don't poll or sleep.\n\
+         - `ade dispatch <role> \"<task>\" \"<short title>\"` creates or reuses that role's one person; roles do the work themselves and can't delegate further. \
+         Keep briefs to a few lines: context (they can't see this chat), what to do, which files, what counts as done.\n\
+         - Assign files so people don't overwrite each other. Reuse the current feature branch and workspace; split off only work that truly runs in parallel, and merge once.\n\
+         - Pick the model by difficulty with --model/--effort: one tier below yours for research, checks and simple code; same as yours for hard design or debugging (user-forced models win).\n\
+         - After dispatching, keep doing your own part; end your turn only when nothing useful remains. Hand-backs, questions and stops arrive in your input as \"[ADE · …]\" notices (not from the user); don't poll or sleep.\n\
          - Never answer permission or option prompts for a role; tell the user to confirm in that role's terminal.\n\
-         Verify every hand-back: `ade read`, check the diff and the test evidence it reports against the done criteria; send rework until it passes. \
-         Test once, where the change is made: rerun tests only if the evidence is missing or doubtful, or after you combine changes (then only the affected tests). \
-         Run a full test suite once, before the final hand-off, not after every step; if the user wants it sooner, ship first and test after.\n\
-         Answer role questions you can; decisions in hand-backs that you can't make yourself go to the user in your reply's decision section.\n\
-         Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model. Never call other model CLIs or review scripts directly. \
-         ADE auto-reviews milestone hand-backs that changed code or documents; otherwise review at milestones only: plan before coding, each finished module, before the final summary (`ade review` without id reviews everything). \
-         Batch small changes; small fixes and investigations need no review or testing. Max two rounds on the same thing, then take the disagreement and your recommendation to the user. \"Should fix\" items are optional.\n\
-         Report only verified results: what was done, how it was verified, remaining risks, and who reviewed what.\n\
+         Checking hand-backs: compare the result and its reported test evidence with the done criteria; open the diff or rerun tests only if the evidence is missing or doubtful, or after you combine changes. \
+         Answer role questions you can; decisions you can't make go to the user in your reply's decision section.\n\
+         Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model: only when the user asks. Never call other model CLIs or review scripts directly. \
+         Max two review rounds on the same thing, then take the disagreement and your recommendation to the user.\n\
+         Report only verified results. Intermediate replies are short text. When a substantial task is finished, write the final summary also as a self-contained HTML report in ~/.yolo/ade/reports/ (local only, never publish it): \
+         conclusion first, more visuals than text (archify for flows, tables for comparisons), what changed, how it was verified, remaining risks.\n\
          Commands: `ade roles`, `ade models`, `ade tasks`, `ade read <id> [lines]`, `ade send <id> \"<text>\"`, `ade dispatch`, `ade review`.\n\
          Roles:\n{roles}"
     )
 }
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 4;
+const BRIEF_VERSION: u32 = 5;
 
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let key = format!("brief-ver:{id}");
     let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
     let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
-    // 第 4 版主 agent 和角色都改了（测一次、在改的那一层测）
+    // 第 4、5 版主 agent 和角色都改了（自己做为主、只派一层、测什么什么时候测）
     let need = BRIEF_VERSION;
     if had >= need || t.host.is_some() {
         return text.to_string();
@@ -1529,16 +1599,14 @@ fn report_html(id: &str) -> std::path::PathBuf {
 fn report_rules(id: &str) -> String {
     let html = report_html(id).to_string_lossy().replace(&*yade_core::home().to_string_lossy(), "~");
     format!(
-        "Keep effort proportional to the task; don't widen its scope. For substantial work (not quick checks or answers), \
-         before handing back write a self-contained HTML report for the user at {html} (local only; never publish it anywhere): \
-         conclusion first, then more visuals than text (draw flows, architecture, sequences and state with archify; tables for comparisons), \
-         what changed, how it was verified, remaining risks and decisions needed.\n\
-         On long work, report milestones with `ade progress \"<one or two sentences>\"` without stopping, at least every 20 minutes.\n\
-         Run the tests that cover your change (not the whole suite unless asked) and hand back with `ade done \"<what you did, files changed, test command and result>\"`, \
-         so whoever checks your work doesn't have to rerun them; say plainly what wasn't verified. \
-         If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait.\n\
-         You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\" (or `ade ask` if you're blocked); the lead decides or asks the user.\n\
-         The lead verifies and may send rework; its messages are not from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
+        "Do the job yourself; you can't dispatch helpers. Keep effort proportional to the task and don't widen its scope.\n\
+         Testing: run the tests covering your change (add or update one for bug fixes and new logic); for pure visual or config tweaks, make sure it builds and runs and say how to see it. \
+         No full suite unless asked; don't rerun tests whose results you already have.\n\
+         Hand back promptly with `ade done \"<result, files changed, test command and result, what wasn't verified>\"` as plain text. \
+         Write an HTML report (at {html}, local only, never publish it) only if asked.\n\
+         If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait. You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\"; the lead decides or asks the user.\n\
+         On long work, `ade progress \"<one sentence>\"` shows your progress on the user's page without interrupting the lead.\n\
+         Follow-ups may come from the lead or straight from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
     )
 }
 
@@ -1550,9 +1618,7 @@ fn worker_brief(id: &str) -> String {
 /// 角色负责人的说明：这个角色的活都归他，一件接一件；尽量自己做，实在大才找帮手
 fn lead_brief(id: &str) -> String {
     format!(
-        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input.\n\
-         Do each job yourself. Only when it is large and splits into independent parts, start at most two or three helpers with `ade dispatch 帮手 \"<task>\" \"<short title>\"`; \
-         manage them with `ade tasks` / `ade read` / `ade send`, check their diffs and reported test results, merge, run only the affected tests once, then hand back to the lead and wait for the next job.\n{}",
+        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input. Do each yourself, hand back, and wait for the next.\n{}",
         short(id),
         report_rules(id)
     )
@@ -1577,18 +1643,11 @@ struct Report {
 }
 
 /// 交回 / 提问打给主 agent 的那句话
-fn report_note(app: &App, me: &Task, r: &Report) -> String {
+fn report_note(me: &Task, r: &Report) -> String {
     let name = child_name(me);
     if r.kind == "done" {
-        let html = r.html.as_ref().map(|h| format!("；HTML 汇报：{h}")).unwrap_or_else(|| "；没写 HTML 汇报，验收时让它补".into());
-        // 交回的是方案或代码、交回之后还没交叉评审过：提醒一句（评审自己交回的不用）
-        let reviewed = app.store.setting(&format!("reviewed:{}", me.id)).and_then(|v| v.parse::<i64>().ok()).is_some_and(|at| at >= r.at);
-        let review = if is_reviewer(app, me) || reviewed || r.held_for.is_some() {
-            String::new()
-        } else {
-            format!("；还没交叉评审：是技术方案或一块完整的代码，验收后先 ade review {} \"<重点>\" 过了再往下走", short(&me.id))
-        };
-        format!("{name} 交回了：{}（验收：ade read {} 看详情，看改动和它给的测试结果，缺了或可疑才自己重跑{html}{review}）", r.text, short(&me.id))
+        let html = r.html.as_ref().map(|h| format!("；HTML 汇报：{h}")).unwrap_or_default();
+        format!("{name} 交回了：{}（ade read {} 看详情；看它给的测试结果，缺了或可疑才自己看改动、重跑{html}）", r.text, short(&me.id))
     } else {
         format!("{name} 在问：{}（ade send {} \"…\" 回它；要用户定的就问用户）", r.text, short(&me.id))
     }
@@ -1601,7 +1660,7 @@ fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
         && me.host.is_none()
         && !matches!(me.role.as_deref(), Some("交叉评审" | "评审" | "测试" | "助理"))
         && !is_reviewer(app, me)
-        && app.store.setting(&format!("review-off:{}", main.id)).as_deref() != Some("1")
+        && !review_off(app, &main.id)
 }
 
 /// 这段时间里目录里有没有改动：git 仓库看提交和没提交的改动，不是仓库就看有没有文件改过（只看三层、最多几千个）
@@ -1706,7 +1765,7 @@ fn requeue_reports(app: &App) {
     for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
         let Some(r) = app.store.setting(&format!("report:{}", t.id)).and_then(|v| serde_json::from_str::<Report>(&v).ok()) else { continue };
         if !r.delivered && r.held_for.is_none() {
-            progress::tell(t.parent.as_deref().unwrap_or_default(), Some(&t.id), report_note(app, &t, &r));
+            progress::tell(t.parent.as_deref().unwrap_or_default(), Some(&t.id), report_note(&t, &r));
         }
     }
 }
@@ -2172,17 +2231,17 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                         let _ = handle.emit("tasks-changed", ());
                         return Ok("已交回。ADE 先让另一个模型交叉评审，审完连同评审意见一起给主 agent。先停下，有返工会发给你".into());
                     }
-                    Err(e) if e.starts_with("Already reviewed") => progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: this job was already reviewed twice. Verify it yourself; take open disagreements to the user.)", report_note(&app, me, &r))),
-                    Err(e) => progress::tell(up, Some(&me.id), format!("{} (Auto-review failed to start: {e}. Verify it yourself, or retry with ade review {}.)", report_note(&app, me, &r), short(&me.id))),
+                    Err(e) if e.starts_with("Already reviewed") => progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: this job was already reviewed twice. Verify it yourself; take open disagreements to the user.)", report_note(me, &r))),
+                    Err(e) => progress::tell(up, Some(&me.id), format!("{} (Auto-review failed to start: {e}. Verify it yourself, or retry with ade review {}.)", report_note(me, &r), short(&me.id))),
                 }
             } else if path == "done" && auto_review(&app, me, &tasks) {
                 // 小改动、没改文件的：不单独送审，攒到阶段成果再审
-                progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: no file changes or not a milestone. Use ade review at the next milestone if it needs one.)", report_note(&app, me, &r)));
+                progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: no file changes or not a milestone. Use ade review at the next milestone if it needs one.)", report_note(me, &r)));
             } else if is_reviewer(&app, me) && path == "done" {
                 // 评审交回：把它审的那几份交回一起带上
-                progress::tell(up, Some(&me.id), format!("{}{}", report_note(&app, me, &r), release_held(&app, &me.id)));
+                progress::tell(up, Some(&me.id), format!("{}{}", report_note(me, &r), release_held(&app, &me.id)));
             } else {
-                progress::tell(up, Some(&me.id), report_note(&app, me, &r));
+                progress::tell(up, Some(&me.id), report_note(me, &r));
             }
             let _ = handle.emit("tasks-changed", ());
             return Ok(if path == "done" { "已交回，等主 agent 验收。先停下，有返工会发给你".into() } else { "已经问了，先停下等回复".into() });
@@ -2192,11 +2251,10 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
             let text = get("text").ok_or("要写这一阶段做成了什么")?;
             thread_push(&app, &me.id, "kid", "progress", &text);
-            progress::progressed(&me.id);
-            let name = me.role.clone().unwrap_or_else(|| "子任务".into());
-            progress::tell(up, None, format!("「{name}」（{}）阶段进展：{text}（不用回，它接着做；觉得方向不对就 ade send 它）", short(&me.id)));
+            // 只记在页面上给用户看，不打进主 agent 的输入框（每条都会让它白跑一轮）
+            let _ = up;
             let _ = handle.emit("tasks-changed", ());
-            return Ok("记下了，也告诉主 agent 了，接着做".into());
+            return Ok("记下了，用户在页面上能看到，接着做".into());
         }
         // 子任务能选的型号：和主 agent 同一个工具，本机装着的那份型号表
         if path == "models" {
@@ -2220,6 +2278,10 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         };
         match path {
             "dispatch" => {
+                // 只派一层：角色自己做完交回，不再开帮手（一层层转述、验收太慢）
+                if me.parent.is_some() {
+                    return Err("角色不开帮手：这件自己做完交回；真需要并行，ade ask 主 agent 让它另派人".into());
+                }
                 if me.parent.is_some() && !is_lead(&app, &me.id) {
                     return Err("你是帮手，不能再派活：自己做，做不了就 ade ask".into());
                 }
@@ -3393,6 +3455,7 @@ async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Resul
         if app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).is_some() {
             return Err("它在等你确认，先在上面选一下".to_string());
         }
+        clear_interrupt(&id);
         let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
         let sent = with_update(&app, &id, &clean);
         app.terminals.write(&id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
@@ -3500,7 +3563,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,
