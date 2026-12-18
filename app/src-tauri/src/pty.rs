@@ -21,8 +21,23 @@ struct Scroll {
     last: i64,
     /// 最后一次往里打字的时间
     input: i64,
+    /// 输入框里打了字还没回车（半句话）：ADE 自动发的进展别打进去拼成一句
+    draft: bool,
     /// 按终端的规矩把输出画出来的屏幕：Claude、Codex 会挪光标重画，只去掉颜色码会把几次重画拼成乱码
     screen: Option<vt100::Parser>,
+}
+
+/// 往终端里写了 data 之后，输入框里还有没有没回车的半句话。
+/// 回车 / Ctrl-C / Ctrl-U / 单按 Esc：清了或交了；打了能看见的字（方向键这类控制序列不算）：有半句话
+fn draft_after(prev: bool, data: &str) -> bool {
+    if data.contains(['\r', '\n', '\x03', '\x15']) || data == "\x1b" {
+        false
+    } else if (data.starts_with("\x1b[200~") || !data.starts_with('\x1b')) && data.chars().any(|c| !c.is_control()) {
+        // 粘贴进来的（括号粘贴）也算半句话
+        true
+    } else {
+        prev
+    }
 }
 
 fn size(n: u16) -> std::num::NonZeroU16 {
@@ -161,7 +176,11 @@ impl Terminals {
     pub fn write(&self, id: &str, data: &str) -> anyhow::Result<()> {
         let mut map = self.sessions.lock().unwrap();
         let s = map.get_mut(id).ok_or_else(|| anyhow::anyhow!("终端已关闭"))?;
-        s.scroll.lock().unwrap().input = yade_core::now_ms();
+        {
+            let mut sc = s.scroll.lock().unwrap();
+            sc.input = yade_core::now_ms();
+            sc.draft = draft_after(sc.draft, data);
+        }
         s.writer.write_all(data.as_bytes())?;
         s.writer.flush()?;
         Ok(())
@@ -192,6 +211,15 @@ impl Terminals {
         let alive = matches!(s.child.try_wait(), Ok(None));
         let last = s.scroll.lock().unwrap().last;
         Some((alive, last))
+    }
+
+    /// 输入框里有打了一半、没回车的话（10 分钟内打的；更早的多半已经删掉或不要了）
+    pub fn has_draft(&self, id: &str) -> bool {
+        let map = self.sessions.lock().unwrap();
+        map.get(id).is_some_and(|s| {
+            let sc = s.scroll.lock().unwrap();
+            sc.draft && yade_core::now_ms() - sc.input < 600_000
+        })
     }
 
     /// 最后一次往里打字是什么时候（用户打的或 ADE 打的）
@@ -320,6 +348,17 @@ mod tests {
     }
 
     /// 走和真实启动一样的路径：登录 shell、工作目录、环境变量传参（带引号和中文也不会坏）
+    #[test]
+    fn tracks_half_typed_input() {
+        assert!(draft_after(false, "帮我看"));
+        assert!(draft_after(true, "\x1b[A"));
+        assert!(!draft_after(true, "\r"));
+        assert!(!draft_after(true, "\x15"));
+        assert!(draft_after(false, "\x1b[200~粘进来的一段\x1b[201~"));
+        assert!(!draft_after(true, "\x1b"));
+        assert!(!draft_after(false, "\x1b[B"));
+    }
+
     #[test]
     fn launches_through_login_shell() {
         let l = Launch {

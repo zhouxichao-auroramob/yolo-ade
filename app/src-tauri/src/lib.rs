@@ -1807,6 +1807,9 @@ struct Report {
     /// 交回后 ADE 自动交给了这个交叉评审：先不告诉主 agent，评审交回时和评审结论一起送过去
     #[serde(default)]
     held_for: Option<String>,
+    /// 评审交回了、和评审结论拼在一起排着队要送给主 agent：真送到了（评审那条记成送到）才算送到
+    #[serde(default)]
+    released_by: Option<String>,
 }
 
 /// 交回 / 提问打给主 agent 的那句话
@@ -1893,7 +1896,7 @@ pub(crate) fn release_stalled_reviews(app: &App) {
         }
         let held = release_held(app, &rid);
         if let Some(up) = t.parent.as_deref() {
-            progress::tell(up, Some(&t.id), format!("Cross-review {} didn't start within 5 minutes{held}. Verify this hand-back yourself instead of waiting.", short(&rid)));
+            progress::tell(up, Some(&rid), format!("Cross-review {} didn't start within 5 minutes{held}. Verify this hand-back yourself instead of waiting.", short(&rid)));
         }
     }
 }
@@ -1908,7 +1911,8 @@ pub(crate) fn release_held(app: &App, review: &str) -> String {
         }
         let html = r.html.as_ref().map(|h| format!("；HTML 汇报：{h}")).unwrap_or_default();
         out.push_str(&format!("。这是给 {} 交回的东西做的交叉评审，它交回的原话：{}（ade read {} 看详情{html}）", child_name(&t), r.text, short(&t.id)));
-        r.delivered = true;
+        // 还没送到：只是拼进了评审那条，等那条真打进主 agent 的终端才记成送到（重启前没送出去的，重启后单独再送）
+        r.released_by = Some(review.to_string());
         r.held_for = None;
         let _ = app.store.set_setting(&key, &serde_json::to_string(&r).unwrap_or_default());
     }
@@ -1924,6 +1928,15 @@ pub(crate) fn mark_delivered(app: &App, child: &str) {
     if let Some(mut r) = app.store.setting(&key).and_then(|v| serde_json::from_str::<Report>(&v).ok()) {
         r.delivered = true;
         let _ = app.store.set_setting(&key, &serde_json::to_string(&r).unwrap_or_default());
+    }
+    // 拼在这条里一起送的、被评审的那份交回：也送到了
+    for t in app.store.tasks().into_iter().filter(|t| t.parent.is_some()) {
+        let k = format!("report:{}", t.id);
+        let Some(mut r) = app.store.setting(&k).and_then(|v| serde_json::from_str::<Report>(&v).ok()) else { continue };
+        if r.released_by.as_deref() == Some(child) && !r.delivered {
+            r.delivered = true;
+            let _ = app.store.set_setting(&k, &serde_json::to_string(&r).unwrap_or_default());
+        }
     }
 }
 
@@ -2388,7 +2401,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
             let text = get("text").ok_or(if path == "done" { "要写做了什么、怎么验证的" } else { "要写问什么" })?;
             let html = Some(report_html(&me.id)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
-            let mut r = Report { kind: path.into(), text: text.clone(), at: yade_core::now_ms(), delivered: false, html, held_for: None };
+            let mut r = Report { kind: path.into(), text: text.clone(), at: yade_core::now_ms(), delivered: false, html, held_for: None, released_by: None };
             app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
             thread_push(&app, &me.id, "kid", path, &text);
             // 方案、代码这类交回：ADE 自动交给交叉评审，评审交回时连同这份一起给主 agent（免得主 agent 没等评审就往下走）

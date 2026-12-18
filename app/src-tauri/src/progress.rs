@@ -103,7 +103,9 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
                 s.told_input = Some(input.unwrap_or(0));
                 // 评审停了没交回：等它的那几份交回不能一直压着，一起告诉主 agent
                 let held = if crate::is_reviewer(app, t) { crate::release_held(app, &t.id) } else { String::new() };
-                tell(parent, None, format!("{name} 停下来了：{}（ade read {} 看看）{held}", crate::stop_reason(app, t), crate::short(&t.id)));
+                // 拼进来的交回跟着这条送到才算送到（mark_delivered 认评审的 id）
+                let of = (!held.is_empty()).then_some(t.id.as_str());
+                tell(parent, of, format!("{name} 停下来了：{}（ade read {} 看看）{held}", crate::stop_reason(app, t), crate::short(&t.id)));
             }
             s.told = last;
         }
@@ -136,6 +138,7 @@ fn deliver(app: &Shared) {
         let (go, wait): (Vec<_>, Vec<_>) = h.drain(..).partition(|(p, _)| {
             app.terminals.activity(p).is_some_and(|(alive, last)| alive && now - last >= QUIET_MS)
                 && !app.terminals.last_input(p).is_some_and(|t| now - t < TYPING_MS)
+                && !app.terminals.has_draft(p)
                 && !crate::in_menu(app, p)
         });
         *h = wait;
@@ -156,7 +159,7 @@ fn deliver(app: &Shared) {
         for p in parents {
             let act = app.terminals.activity(&p);
             let quiet = act.is_some_and(|(alive, last)| alive && now - last >= QUIET_MS);
-            let typing = app.terminals.last_input(&p).is_some_and(|t| now - t < TYPING_MS);
+            let typing = app.terminals.last_input(&p).is_some_and(|t| now - t < TYPING_MS) || app.terminals.has_draft(&p);
             let menu = crate::in_menu(app, &p);
             let idle = quiet && !typing && !menu;
             if !idle {
@@ -165,21 +168,35 @@ fn deliver(app: &Shared) {
                     None => "终端没开".to_string(),
                     Some((false, _)) => "终端关了".to_string(),
                     Some((_, last)) if now - last < QUIET_MS => format!("它还在输出（{} 毫秒前）", now - last),
-                    _ if typing => "用户在打字".to_string(),
+                    _ if typing => "用户在打字（或输入框里有没回车的半句话）".to_string(),
                     _ => format!("屏幕上像是确认菜单：{}", app.terminals.tail(&p, 6).unwrap_or_default().replace('\n', " ⏎ ")),
                 };
                 log_wait(&p, &why);
             }
             if idle && !ready.iter().any(|(r, _, _)| *r == p) {
-                let notes = q.iter().filter(|(x, _, _, _)| *x == p).map(|(_, _, n, _)| n.clone()).collect();
-                let reports = q.iter().filter(|(x, _, _, _)| *x == p).filter_map(|(_, _, _, c)| c.clone()).collect();
-                q.retain(|(x, _, _, _)| *x != p);
+                // 一次最多 MAX_CHARS 个字：装得下的这次送，装不下的留到下一次（不截断，不然后面几个交回的话主 agent 看不到却记成送到了）
+                let mut notes: Vec<String> = vec![];
+                let mut reports: Vec<String> = vec![];
+                let mut len = 0;
+                q.retain(|(x, _, n, c)| {
+                    if *x != p {
+                        return true;
+                    }
+                    let n_len = n.chars().count() + 1;
+                    if !notes.is_empty() && len + n_len > MAX_CHARS {
+                        return true;
+                    }
+                    len += n_len;
+                    notes.push(n.clone());
+                    reports.extend(c.clone());
+                    false
+                });
                 ready.push((p, notes, reports));
             }
         }
     }
     for (p, notes, reports) in ready {
-        let text = one_line(&format!("[ADE · 子任务进展，ADE 自动发的，不是用户的话] {}", notes.join("；")));
+        let text = format!("[ADE · 子任务进展，ADE 自动发的，不是用户的话] {}", notes.join("；"));
         // 整段粘贴进去再回车（Claude、Codex 都认括号粘贴，不会被当成一个个按键）
         if app.terminals.write(&p, &format!("\x1b[200~{text}\x1b[201~")).is_ok() {
             std::thread::sleep(Duration::from_millis(400));
