@@ -2444,14 +2444,18 @@ function feedHtml(c) {
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
-  const list = (L?.steps ?? []).slice(jobs.length ? -1 : -2);
-  const steps = (jobs.length ? [0] : [0, 1]).map(i => {
+  // 平时只放最近两步；点「N 步」展开最近 8 步（再早的只说个数）
+  const open = S.feedOpen?.has(c.id) && (L?.steps?.length ?? 0) > 2;
+  const list = open ? L.steps : (L?.steps ?? []).slice(jobs.length ? -1 : -2);
+  const steps = (open ? list.map((_, i) => i) : jobs.length ? [0] : [0, 1]).map(i => {
     const st = list[i];
     if (!st) return '<div class="dstep empty"></div>';
     const next = list[i + 1]?.at ?? ended, ms = Math.max(0, (next ?? now) - st.at);
     return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
   }).join('');
-  const count = L?.count ? `<span class="dn">${L.count} ${_t(`步`)}</span>` : '';
+  const more = (L?.steps?.length ?? 0) > 2;
+  const count = L?.count ? (more ? `<button class="dn dmore" data-feed-more="${c.id}" data-tip="${open ? _t('收起') : _t('看最近几步')}">${L.count} ${_t(`步`)} ${icon(open ? 'up' : 'down')}</button>` : `<span class="dn">${L.count} ${_t(`步`)}</span>`) : '';
+  const earlier = open && L.count > list.length ? `<div class="dstep past early">${_t('更早还有')} ${L.count - list.length} ${_t('步')}</div>` : '';
   let head;
   if (L?.problem) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
@@ -2465,8 +2469,14 @@ function feedHtml(c) {
   } else {
     head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : _t('在等你说话')}</span></div>`;
   }
-  return `<div class="dock">${head}${steps}${jobRow}</div>`;
+  return `<div class="dock">${head}${earlier}${steps}${jobRow}</div>`;
 }
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-feed-more]'); if (!b) return;
+  const id = b.dataset.feedMore; S.feedOpen ??= new Set();
+  S.feedOpen.has(id) ? S.feedOpen.delete(id) : S.feedOpen.add(id);
+  const c = S.detail?.conversation; if (c?.id === id) setHtml($('#feedbox'), feedHtml(c));
+});
 T.event.listen('task-live', ({payload: p}) => {
   const hadProblem = S.live[p.id]?.problem;
   S.live[p.id] = p;

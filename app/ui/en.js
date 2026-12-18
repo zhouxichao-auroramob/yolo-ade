@@ -654,3 +654,4 @@ EN_RE.push(
 );
 Object.assign(EN, { [`已选`]: `Picked`, [`2 秒后发出`]: `sending in 2 s`, [`撤销`]: `Undo` });
 Object.assign(EN, { [`我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置`]: `I'm going offline. Handle things with best practices and don't touch production code or config.`, [`我先睡了`]: `I'm off`, [`右键改这句话`]: `Right-click to edit the message`, [`点「我先睡了」时发的话：`]: `Message sent by "I'm off":` });
+Object.assign(EN, { [`看最近几步`]: `Show recent steps`, [`更早还有`]: `Earlier:` });
