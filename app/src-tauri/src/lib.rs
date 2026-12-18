@@ -238,10 +238,15 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     let now = yade_core::now_ms();
     for c in ov.conversations.iter_mut().filter(|c| matches!(c.cli.as_str(), "codex" | "agy") && c.host.is_none()) {
         let Some(t) = tasks.iter().find(|t| t.id == c.id) else { continue };
-        if now - t.created_at < 3 * 86_400_000 || app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
-            if let Some(at) = record_mtime(app, t) {
-                c.last_at = c.last_at.max(at.min(now));
-            }
+        let at = if now - t.created_at < 3 * 86_400_000 || app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
+            record_mtime(app, t)
+        } else {
+            // 开了好几天的：已经对上了记录的照样看记录最后改的时间（几天前开、今天又聊过的，「要你定」、最近任务都要算上）
+            let mt = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+            if t.cli == "agy" { yade_core::agy_log::known(&t.id).map(|p| yade_core::agy_log::modified_ms(&p)) } else { yade_core::codex_log::known(&t.id).and_then(|p| mt(&p)) }
+        };
+        if let Some(at) = at {
+            c.last_at = c.last_at.max(at.min(now));
         }
     }
     let mut jobs = terminal_jobs(app);

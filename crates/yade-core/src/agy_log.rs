@@ -254,6 +254,13 @@ pub fn modified_ms(db: &Path) -> i64 {
 }
 
 /// 这个任务对应的 Gemini 会话：记过就用记下的；没记过按开始时间（第一句话的时间）和第一句话里的标题对，对上了记下来
+/// 已经记下的这个任务的 Gemini 会话（不去找，便宜）
+pub fn known(task: &str) -> Option<PathBuf> {
+    let mut found = FOUND.lock().unwrap();
+    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    map.get(task).cloned()
+}
+
 pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
     let mut found = FOUND.lock().unwrap();
     let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());

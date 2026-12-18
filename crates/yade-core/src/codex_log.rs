@@ -77,6 +77,12 @@ fn candidates(cwd: &str, since_ms: i64) -> Vec<(i64, PathBuf)> {
     cands
 }
 
+/// 已经记下的这个任务的 Codex 记录（不去找，便宜）
+pub fn known(task: &str) -> Option<PathBuf> {
+    let mut found = FOUND.lock().unwrap();
+    load(&mut found).get(task).cloned()
+}
+
 /// 这个任务对应的 Codex 记录。先查记下的对应关系；没记过（以前开的）就按目录、时间和标题对，对上了也记下来
 pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
     let mut found = FOUND.lock().unwrap();
