@@ -455,7 +455,9 @@ function renderAttn(c) {
 const attnTip = c => attnOf(c).map(x => (x.id === c.id ? '' : `「${x.role || _t('子任务')}」`) + x.attention).join('\n');
 const stIconOf = (c, st) => stIcon(st, st === 'attn' ? attnTip(c) : '');
 function attnBanner(c) {
-  const list = attnOf(c); if (!list.length) return '';
+  // 输入框上面已经有这个确认 / 提问的卡片（能直接点）：横条里不再重复说这一条
+  const card = $('#menucard'), carded = card && !card.hidden ? (shownMenu?.id ?? asking?.id) : null;
+  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^Waiting for/.test(x.attention))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -2881,6 +2883,7 @@ async function pollMenu(id) {
   asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
   shownMenu = m ? {id: tid, question: m.question} : null;
   card.hidden = !q && !m;
+  { const sc = convOf(S.sel); if (sc) renderAttn(sc); }
   $('#reply') && ($('#reply').placeholder = q && !from ? _t('选一个，或者直接写你的回答（回车发送）') : _t('接着跟它说…（回车发送，Shift+回车换行）'));
   if (q) { if (!from) setHtml($('#feedbox'), ''); return renderAsking(); }
   // 认识的问题和选项显示中文，鼠标停上去看原文；问的是哪条命令、哪些改动也列出来

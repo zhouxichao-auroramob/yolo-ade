@@ -1995,6 +1995,11 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     let flags = models::spec_flags(&cli, model.as_deref(), effort.as_deref()) + &perm_flags(&cli, &perm);
     let command = format!("{cli}{session}{flags}{add_dirs}{sys_flag}{with_prompt}");
     let project_dir = project.clone();
+    // 用户自己加进 ADE 的项目：先在这家 CLI 里记成信任，不再弹「信任这个文件夹吗」（权限照旧由 CLI 问）
+    if host.is_none() {
+        yade_core::trust::ensure(&cli, &project);
+        dirs.iter().for_each(|d| yade_core::trust::ensure(&cli, d));
+    }
     let launch = match &host {
         // 本机：在登录 shell 里按名字调用，.zshrc 里的函数和代理照常生效。主 agent 用 ade 派活，子任务用 ade 交回
         None => pty::Launch {
@@ -2641,6 +2646,9 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
         return Err("远程机器上的任务，暂时不能在这里接着做".into());
     }
     let dirs = row.map(|p| app.store.project_dirs(&p.id)).unwrap_or_default();
+    let cli = task.as_ref().map_or("claude", |t| t.cli.as_str());
+    yade_core::trust::ensure(cli, &cwd);
+    dirs.iter().for_each(|d| yade_core::trust::ensure(cli, d));
     // Codex：找到它自己的会话记录，codex resume 接上
     if let Some(t) = task.as_ref().filter(|t| t.cli == "codex") {
         let sid = yade_core::codex_log::find(&id, &cwd, t.created_at, &t.title)
@@ -2970,6 +2978,9 @@ struct Menu {
     shown: Vec<String>,
     /// 问题和选项之间的内容，比如要运行的那条命令
     detail: Vec<String>,
+    /// 编号菜单里现在选中（带箭头）的是第几项
+    #[serde(skip)]
+    cur: Option<usize>,
 }
 
 /// 常见的确认菜单翻成中文；不认识的返回 None，页面上原样显示
@@ -3020,6 +3031,7 @@ fn parse_menu(tail: &str) -> Option<Menu> {
     let mut options = vec![];
     let mut first = None;
     let mut last_opt = None;
+    let mut cur = None;
     // 「1. 文字」这种一行：(编号, 文字, 前面有没有选中箭头)
     let numbered = |l: &str| -> Option<(u32, String, bool)> {
         let t = l.trim_start_matches(['❯', '›', '>', ' ']);
@@ -3057,6 +3069,7 @@ fn parse_menu(tail: &str) -> Option<Menu> {
                 None => gap += if lines[i].is_empty() { 0 } else { 1 },
             }
         }
+        cur = group.iter().position(|g| g.0 == m);
         first = group.first().map(|g| g.0);
         last_opt = group.last().map(|g| g.0);
         options = group.into_iter().map(|(_, n, lab)| (n.to_string(), lab)).collect();
@@ -3132,7 +3145,7 @@ fn parse_menu(tail: &str) -> Option<Menu> {
         menu_zh(&question).map_or(question.clone(), str::to_string)
     };
     let shown = options.iter().map(|(_, l)| menu_zh(l).map_or(l.clone(), str::to_string)).collect();
-    Some(Menu { question, options, title, shown, detail })
+    Some(Menu { question, options, title, shown, detail, cur })
 }
 
 #[tauri::command]
@@ -3184,7 +3197,18 @@ fn choose_menu(app: State<'_, Shared>, id: String, key: String, question: Option
             }
             app.terminals.write(&id, "\r").map_err(err)
         }
-        None => app.terminals.write(&id, &key).map_err(err),
+        // 编号菜单：有的 CLI 按数字就选上（Claude），有的只认上下键加回车（Codex 的「信任这个文件夹」按 1 没反应）。
+        // 一律从当前选中那项按上下键挪过去再回车，哪家都一样
+        None => {
+            let to = menu.options.iter().position(|(k, _)| *k == key).unwrap_or(0) as i64;
+            let Some(from) = menu.cur.map(|c| c as i64) else { return app.terminals.write(&id, &key).map_err(err) };
+            let arrow = if to > from { "\x1b[B" } else { "\x1b[A" };
+            for _ in 0..(to - from).abs() {
+                app.terminals.write(&id, arrow).map_err(err)?;
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            app.terminals.write(&id, "\r").map_err(err)
+        }
     }
 }
 

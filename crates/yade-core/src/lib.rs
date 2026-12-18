@@ -12,6 +12,7 @@ pub mod sessions;
 pub mod store;
 pub mod tokens;
 pub mod transcript;
+pub mod trust;
 pub mod usage;
 
 use std::path::PathBuf;
