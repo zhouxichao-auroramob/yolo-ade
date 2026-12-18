@@ -641,7 +641,7 @@ function settingsList() {
   const rows = [
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     ['roles', 'user', _t('角色'), c ? `${c.roles.length} ${_t(`个`)}` : ''],
-    ['skills', 'book', _t('技能'), c ? `${c.skills.length} ${_t(`个`)}` : ''],
+    ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
   ];
@@ -766,16 +766,36 @@ function mergedSkills(c) {
   }
   return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+// 技能说明一般很长（还带「触发场景：…」）：列表里只放第一句，全文点开看
+function skillGist(d) {
+  let t = (d || '').replace(/\s+/g, ' ').trim();
+  const cut = (re, min) => { const m = t.slice(min).search(re); if (m >= 0) t = t.slice(0, min + m); };
+  cut(/(触发场景|触发[:：]|用户说|Use when|Use this|Triggers? on|Trigger[:：])/i, 8);
+  cut(/[。；;]|\. /, 8);
+  return t.replace(/[\s,，、:：;；—–(（-]+$/, '');
+}
+function skillRows(list) {
+  if (!list.length) return `<div class="skempty">${_t('没找到')}</div>`;
+  return list.map(k => {
+    const on = S.skillOpen === k.name;
+    const one = !k.dirs.claude ? _t('只装在 Codex') : !k.dirs.codex ? _t('只装在 Claude Code') : '';
+    return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${one ? `<span class="tag">${one}</span>` : ''}</div>`;
+  }).join('');
+}
+function skillsShown(c) {
+  const q = (S.skillQ || '').trim().toLowerCase(), list = mergedSkills(c);
+  return q ? list.filter(k => (k.name + ' ' + k.description).toLowerCase().includes(q)) : list;
+}
 function skillsHtml(c) {
   const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
-  const fix = missing ? `<div class="skfix"><span>${_t(`有`)} ${missing} ${_t(`个只装在 Claude Code 或 Codex 一边`)}</span><button class="primary sm" data-skill-unify>${_t(`补齐，两边都能用`)}</button></div>` : '';
-  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length} ${_t(`个，Claude Code 和 Codex 都能用；点一个看它怎么用`)}</span></div><div class="pop-body">${fix}${
-    list.map(k => {
-      const on = S.skillOpen === k.name, t = S.skillText[k.name];
-      const one = !k.dirs.claude ? _t('只有 Codex 有') : !k.dirs.codex ? _t('只有 Claude Code 有') : '';
-      return `<div class="pr sk${on ? ' on' : ''}" data-skill="${esc(k.name)}"><div class="l1"><b>${esc(k.name)}</b>${one ? `<span class="tag">${one}</span>` : ''}<span class="skarrow">${icon('right')}</span></div><div class="sub clamp">${esc(k.description)}</div></div>`;
-    }).join('')}</div>`;
+  const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
+  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillRows(skillsShown(c))}</div>`;
 }
+document.addEventListener('input', e => {
+  if (!e.target.matches?.('[data-skq]')) return;
+  S.skillQ = e.target.value;
+  const b = $('#pop .skbody'); if (b) b.innerHTML = skillRows(skillsShown(S.catalog));
+});
 async function toggleSkill(name) {
   if (S.skillOpen === name && !$('#fileview')?.hidden) { S.skillOpen = null; closeFile(); return renderPop(); }
   S.skillOpen = name; renderPop();

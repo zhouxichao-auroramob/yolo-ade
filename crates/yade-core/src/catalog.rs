@@ -114,14 +114,19 @@ pub fn clis() -> Vec<Cli> {
         .collect()
 }
 
-/// 读 Markdown 开头的 --- 头信息里某个字段（只认单行 key: value）。
+/// 读 Markdown 开头的 --- 头信息里某个字段：单行 key: value，或者 YAML 的多行写法（key: >- / | 后面缩进的几行）
 fn front_matter(text: &str, key: &str) -> Option<String> {
     let body = text.strip_prefix("---")?;
     let end = body.find("\n---")?;
-    body[..end].lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        (k.trim() == key).then(|| v.trim().trim_matches('"').to_string())
-    })
+    let lines: Vec<&str> = body[..end].lines().collect();
+    let i = lines.iter().position(|l| !l.starts_with([' ', '\t']) && l.split_once(':').is_some_and(|(k, _)| k.trim() == key))?;
+    let v = lines[i].split_once(':')?.1.trim();
+    if matches!(v, ">" | ">-" | ">+" | "|" | "|-" | "|+") {
+        let folded = v.starts_with('>');
+        let more: Vec<&str> = lines[i + 1..].iter().take_while(|l| l.trim().is_empty() || l.starts_with([' ', '\t'])).map(|l| l.trim()).collect();
+        return Some(more.join(if folded { " " } else { "\n" }).trim().to_string()).filter(|t| !t.is_empty());
+    }
+    Some(v.trim_matches('"').trim_matches('\'').to_string())
 }
 
 fn skills_in(dir: &Path, source: &str) -> Vec<Skill> {
@@ -219,5 +224,8 @@ mod tests {
         assert_eq!(front_matter(t, "name").as_deref(), Some("cross-review"));
         assert_eq!(front_matter(t, "description").as_deref(), Some("交叉审"));
         assert_eq!(front_matter("没有头信息", "name"), None);
+        let y = "---\nname: radar\ndescription: >-\n  第一行\n  第二行\nother: x\n---\n正文";
+        assert_eq!(front_matter(y, "description").as_deref(), Some("第一行 第二行"));
+        assert_eq!(front_matter(y, "other").as_deref(), Some("x"));
     }
 }
