@@ -28,6 +28,7 @@ window.ICONS = {
  "chevron": "<path d=\"m6 9 6 6 6-6\" />",
  "gauge": "<path d=\"m12 14 4-4\" /> <path d=\"M3.34 19a10 10 0 1 1 17.32 0\" />",
  "reset": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\" /> <path d=\"M3 3v5h5\" />",
+ "copy": "<rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\" /> <path d=\"M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1\" />",
  "check": "<path d=\"M20 6 9 17l-5-5\" />",
  "right": "<path d=\"m9 18 6-6-6-6\" />",
  "left": "<path d=\"m15 18-6-6 6-6\" />",

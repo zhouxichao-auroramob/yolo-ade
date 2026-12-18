@@ -1487,3 +1487,10 @@ button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-l
 .dtab i:hover{opacity:1;background:var(--hover)}
 .dtab.add{padding:0 8px;font-size:14px}
 .dbar #dsub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* 代码块右上角的复制按钮：平时淡一点，移上去清楚 */
+pre.code{position:relative}
+pre.code .cpy{position:absolute;top:6px;right:6px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--muted);cursor:pointer;opacity:.55;transition:opacity .15s}
+pre.code:hover .cpy{opacity:1}
+pre.code .cpy:hover{color:var(--ink)}
+pre.code .cpy svg{width:14px;height:14px}
+pre.code .cpy.done{color:var(--green,#22c55e);border-color:currentColor;opacity:1}

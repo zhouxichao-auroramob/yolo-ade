@@ -498,7 +498,7 @@ function linkIds(html) {
 function md(text) {
   const out = [];
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
-    if (i % 2) { out.push(`<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`); return; }
+    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code></pre>`); return; }
     let para = [], list = null, table = null, quote = [], m;
     const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
     const flushL = () => {
@@ -2863,6 +2863,13 @@ function editTags(btn, id) {
   input.addEventListener('blur', () => save(true));
 }
 
+// 代码块右上角的复制：复制里面的代码（去掉 ``` 后面写的语言名那行）
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-code-copy]'); if (!b) return;
+  e.stopPropagation();
+  copy(b.parentElement.querySelector('code')?.textContent ?? '');
+  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200);
+});
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); }
   catch {
