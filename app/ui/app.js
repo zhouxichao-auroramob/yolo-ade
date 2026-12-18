@@ -1818,14 +1818,40 @@ async function toggleDrawer(show = $('#drawer').hidden) {
   dr.hidden = false; renderTabs();
   await mountDrawer(p);
 }
+// 底部可以开好几个 shell，加上任务自己的窗口，用标签切换。每个项目开了哪几个、在看哪个，存在本机
+const shellId = (path, n) => n ? `shell:${path}#${n}` : `shell:${path}`;
+function shellTabs(path) {
+  S.shellTabs ??= (() => { try { return JSON.parse(localStorage.getItem('shell-tabs') || '{}'); } catch { return {}; } })();
+  return S.shellTabs[path]?.length ? S.shellTabs[path] : [0];
+}
+function saveShellTabs(path, list) {
+  S.shellTabs[path] = list;
+  try { localStorage.setItem('shell-tabs', JSON.stringify(S.shellTabs)); } catch {}
+}
+S.drawerOn = {};
+// 现在看哪个：'task' 是任务自己的窗口，数字是第几个 shell
+function drawerPick(p, c) {
+  const tabs = p.host ? [] : shellTabs(p.path);
+  let on = S.drawerOn[p.path];
+  if (on === 'task' && !c) on = undefined;
+  if (typeof on === 'number' && !tabs.includes(on)) on = undefined;
+  return on ?? (c ? 'task' : tabs[0]);
+}
+function renderDtabs(p, c, on) {
+  const tabs = p.host ? [] : shellTabs(p.path);
+  const t = (key, label, tip, close) => `<button class="dtab${on === key ? ' on' : ''}" data-dtab="${key}" data-tip="${esc(tip)}"><span>${esc(label)}</span>${close ? `<i data-dtab-close="${key}">×</i>` : ''}</button>`;
+  setHtml($('#dtabs'), (c ? t('task', c.title, `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`, false) : '')
+    + tabs.map((n, i) => t(n, tabs.length > 1 ? `shell ${i + 1}` : 'shell', p.path_display, tabs.length > 1)).join('')
+    + (p.host ? '' : `<button class="dtab add" data-dtab-new data-tip="${_t('再开一个 shell')}">+</button>`));
+  $('#dsub').textContent = on === 'task' ? _t('在这里打字和在终端里用它一样') : p.path_display;
+  $('[data-drawer-new]').hidden = on === 'task';
+}
 async function mountDrawer(p, fresh) {
-  const c = drawerTask();
+  const c = drawerTask(), on = drawerPick(p, c);
   try {
-    if (fresh && !c) { terms.delete(`shell:${p.path}`); }
-    const id = c ? c.id : await invoke('open_shell', {project: p.path});
-    $('#dtitle').textContent = c ? `${_t(`终端 ·`)} ${c.title}` : `${_t(`终端 ·`)} ${p.name}`;
-    $('#dsub').textContent = c ? `${_t(`就是`)} ${modelName(c.cli || 'claude')} ${_t(`自己的窗口，在这里打字和在终端里用它一样`)}` : p.path_display;
-    $('[data-drawer-new]').hidden = !!c;
+    if (fresh && on !== 'task') { const old = terms.get(shellId(p.path, on)); old?.term.dispose(); terms.delete(shellId(p.path, on)); await invoke('close_shell', {id: shellId(p.path, on)}).catch(() => {}); }
+    const id = on === 'task' ? c.id : await invoke('open_shell', {project: p.path, n: on});
+    renderDtabs(p, c, on);
     if (drawerId !== id || fresh) { $('#dhost').innerHTML = ''; drawerId = id; }
     mountTerm(id, $('#dhost'));
   } catch (e) { toast(_t('打不开终端：') + e); }
@@ -1834,10 +1860,32 @@ async function mountDrawer(p, fresh) {
 function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
-  const want = c ? c.id : p.host ? null : `shell:${p.path}`;
-  if (!want) { $('#drawer').hidden = true; return; }
-  if (drawerId !== want) mountDrawer(p);
+  if (p.host && !c) { $('#drawer').hidden = true; return; }
+  const on = drawerPick(p, c), want = on === 'task' ? c.id : shellId(p.path, on);
+  if (drawerId !== want) mountDrawer(p); else renderDtabs(p, c, on);
 }
+document.addEventListener('click', e => {
+  const p = projectOf(S.project); if (!p) return;
+  const x = e.target.closest?.('[data-dtab-close]');
+  if (x) {
+    e.stopPropagation();
+    const n = +x.dataset.dtabClose, list = shellTabs(p.path), id = shellId(p.path, n);
+    if (list.length < 2) return;
+    terms.get(id)?.term.dispose(); terms.delete(id); invoke('close_shell', {id}).catch(() => {});
+    const i = list.indexOf(n), rest = list.filter(k => k !== n);
+    saveShellTabs(p.path, rest);
+    if (S.drawerOn[p.path] === n) S.drawerOn[p.path] = rest[Math.max(0, i - 1)];
+    return mountDrawer(p);
+  }
+  if (e.target.closest?.('[data-dtab-new]')) {
+    const list = shellTabs(p.path), n = Math.max(...list) + 1;
+    saveShellTabs(p.path, [...list, n]); S.drawerOn[p.path] = n;
+    return mountDrawer(p);
+  }
+  const b = e.target.closest?.('[data-dtab]'); if (!b) return;
+  const k = b.dataset.dtab; S.drawerOn[p.path] = k === 'task' ? 'task' : +k;
+  mountDrawer(p);
+});
 // 拖上边沿调高度
 document.addEventListener('mousedown', e => {
   if (!e.target.classList.contains('dgrip')) return;

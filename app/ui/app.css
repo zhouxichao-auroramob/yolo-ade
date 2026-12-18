@@ -1465,3 +1465,13 @@ button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-l
 .skrow .skg{flex:1;min-width:0;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .skrow .tag{flex:none;font-size:11px}
 .skempty{padding:20px;color:var(--muted);text-align:center;font-size:13px}
+/* 底部终端的标签：任务自己的窗口 + 几个 shell */
+#dtabs{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.dtab{display:inline-flex;align-items:center;gap:6px;height:24px;max-width:220px;padding:0 10px;border:0;border-radius:5px;background:none;color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap}
+.dtab span{overflow:hidden;text-overflow:ellipsis}
+.dtab:hover{background:var(--hover);color:var(--ink)}
+.dtab.on{background:var(--wash);color:var(--ink);font-weight:500}
+.dtab i{font-style:normal;opacity:.5;padding:0 2px;border-radius:3px}
+.dtab i:hover{opacity:1;background:var(--hover)}
+.dtab.add{padding:0 8px;font-size:14px}
+.dbar #dsub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

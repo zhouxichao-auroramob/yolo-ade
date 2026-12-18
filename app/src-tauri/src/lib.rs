@@ -2656,10 +2656,10 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
     }
 }
 
-/// 底部终端：在项目目录里开一个普通的登录 shell，每个项目一个，已经开着就直接用
+/// 底部终端：在项目目录里开普通的登录 shell。每个项目可以开好几个（n 是第几个，0 是第一个），已经开着就直接用
 #[tauri::command]
-fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String) -> Result<String, String> {
-    let id = format!("shell:{project}");
+fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String, n: Option<u32>) -> Result<String, String> {
+    let id = match n.unwrap_or(0) { 0 => format!("shell:{project}"), n => format!("shell:{project}#{n}") };
     if app.terminals.list().iter().any(|t| t.id == id && t.alive) {
         return Ok(id);
     }
@@ -2668,6 +2668,14 @@ fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String)
         .start(handle, pty::Launch { id: id.clone(), project: cwd, script: r#"exec "$SHELL" -l"#.into(), env: vec![] })
         .map_err(err)?;
     Ok(id)
+}
+
+/// 关掉底部的一个 shell（只管 shell，不碰任务的终端）
+#[tauri::command]
+fn close_shell(app: State<'_, Shared>, id: String) {
+    if id.starts_with("shell:") {
+        app.terminals.kill(&id);
+    }
 }
 
 #[tauri::command]
@@ -3465,7 +3473,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
-            pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, pty_write, pty_resize, pty_snapshot
+            pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
         .expect("YOLO ADE 启动失败")
