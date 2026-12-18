@@ -1508,3 +1508,5 @@ body.dock-r .dgrip{top:0;bottom:0;left:-3px;right:auto;width:6px;height:auto;cur
 body.dock-r #drawer .dsplit{flex-direction:column}
 body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:0;border-top:1px solid var(--line)}
 .dbar .dockbtn{font-size:13px}
+.fvbar .fvcopy{display:inline-flex;align-items:center;gap:4px;flex:none}
+.fvbar .fvcopy svg{width:13px;height:13px}

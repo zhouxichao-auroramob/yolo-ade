@@ -2774,14 +2774,14 @@ async function openFile(path) {
   try {
     const f = await invoke('read_text_file', {path: full});
     const name = f.path.split('/').pop();
-    openSide(name, f.path.replace(/^\/Users\/[^/]+/, '~'), /\.md$/i.test(name) ? md(f.text) : `<pre>${esc(f.text)}</pre>`);
+    openSide(name, f.path.replace(/^\/Users\/[^/]+/, '~'), /\.md$/i.test(name) ? md(f.text) : `<pre>${esc(f.text)}</pre>`, '', fileUrl(f.path));
   } catch (e) { toast(String(e)); }
 }
 // 图片、视频：宽抽屉里直接看（adefile:// 读本机文件），点图片看原尺寸
 function openMedia(full) {
   const abs = full.startsWith('~/') && S.home ? S.home + full.slice(1) : full;
   const name = abs.split('/').pop(), src = `adefile://localhost${encodeURI(abs)}?t=${Date.now()}`;
-  openSide(name, abs.replace(/^\/Users\/[^/]+/, '~'), '');
+  openSide(name, abs.replace(/^\/Users\/[^/]+/, '~'), '', '', fileUrl(abs));
   const v = $('#fileview'); v.classList.add('wide', 'mediaview');
   const body = v.querySelector('.fvbody');
   body.innerHTML = /\.(mp4|webm|mov)$/i.test(abs)
@@ -2795,7 +2795,7 @@ function openMedia(full) {
 let htmlWatch = null;
 async function openHtml(full) {
   const name = full.split('/').pop(), sub = full.replace(/^\/Users\/[^/]+/, '~');
-  openSide(name, sub, '', `<button class="ghost sm" data-html-reload>${_t(`刷新`)}</button><button class="ghost sm" data-open-report="${esc(full)}${_t(`">在浏览器打开`)}</button>`);
+  openSide(name, sub, '', `<button class="ghost sm" data-html-reload>${_t(`刷新`)}</button><button class="ghost sm" data-open-report="${esc(full)}${_t(`">在浏览器打开`)}</button>`, fileUrl(full));
   const v = $('#fileview'); v.classList.add('wide', 'htmlview');
   const body = v.querySelector('.fvbody');
   const abs = full.startsWith('~/') ? null : full;
@@ -2815,12 +2815,14 @@ async function openHtml(full) {
   v.querySelector('[data-html-reload]')?.addEventListener('click', () => { shown = null; tick(); });
 }
 // 右边滑出来的抽屉：看文件、看子任务交回的全文；Esc 或 ✕ 关掉，不离开当前任务
-function openSide(title, sub, html, extra = '') {
+// 本机文件的链接（file://…），粘到浏览器地址栏就能打开
+const fileUrl = p => 'file://' + p.replace(/[ #?%]/g, encodeURIComponent);
+function openSide(title, sub, html, extra = '', link = '') {
   let v = $('#fileview');
   if (!v) { $('#work').insertAdjacentHTML('beforeend', '<div id="fileview"></div>'); v = $('#fileview'); }
   v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview'); S.mate = null;
   $('#scrim') || $('#work').insertAdjacentHTML('beforeend', '<div id="scrim"></div>'); $('#scrim').hidden = false;
-  v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span><span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
+  v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span>${link ? `<button class="ghost sm fvcopy" data-copy="${esc(link)}" data-tip="${esc(link)}">${icon('copy')}${_t('复制链接')}</button>` : ''}<span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
     <div class="fvbody"><div class="bubble">${html}</div></div>`;
   v.hidden = false; v.querySelector('.fvbody').scrollTop = 0;
   placeSide();
