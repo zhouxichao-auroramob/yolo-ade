@@ -673,3 +673,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`几个问题都选好了
 Object.assign(EN, Object.fromEntries(Object.entries({ [`你选的那个人已经没在跑了，话没发出去；看一下发给谁再发`]: `The one you chose is no longer running; message not sent. Pick who to send to.` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`打断了，在等你说话`]: `Interrupted; waiting for you`, [`你处理了它的确认`]: `you handled its prompt` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`还没送到：它的终端起来又关了`]: `Not delivered yet: its terminal started and closed`, [`，ADE 在重试`]: `; ADE is retrying`, [`取回`]: `Take back` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`这一轮停了，有事等你处理`]: `Stopped; something needs you`, [`有事等你处理`]: `Something needs you` }).filter(([k]) => !(k in EN))));
