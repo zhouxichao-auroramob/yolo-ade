@@ -2542,6 +2542,9 @@ function feedHtml(c) {
   const now = Date.now(), busy = c.status === 'busy';
   // 不在干活、可记录里没写这一轮的结束时间（Gemini 常这样）：用它最后说话的时间当结束，不让最后一步一直往上数、看着像还在跑
   const ended = L?.ended ?? (!busy && L?.started && c.last_at >= L.started ? c.last_at : null);
+  // 它这一轮说完了、可派出去的角色还在干：写清楚在等谁交回，不是在等你
+  const working = busy ? [] : [...new Set(kidsOf(c.id).filter(k => k.status === 'busy').map(k => k.role || (k.title || '').split('：')[0]))].filter(Boolean);
+  const waitFor = working.length ? `${_t('在等')} ${working.slice(0, 3).join('、')}${working.length > 3 ? ` ${_t('等')} ${working.length} ${_t('个')}` : ''} ${_t('交回')}` : '';
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
@@ -2566,9 +2569,10 @@ function feedHtml(c) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
   } else if (L?.started && ended) {
-    head = `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
+    head = waitFor ? `<div class="dhead done">${stIcon('wait')}<span class="dt">${waitFor}</span><span class="dn">${_t(`这一轮用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`
+      : `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
   } else {
-    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : _t('在等你说话')}</span></div>`;
+    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : waitFor ? 'wait' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : waitFor || _t('在等你说话')}</span></div>`;
   }
   return `<div class="dock">${head}${earlier}${steps}${jobRow}</div>`;
 }

@@ -657,3 +657,4 @@ Object.assign(EN, { [`我睡觉了，按最佳实践来处理问题吧，不要�
 Object.assign(EN, { [`看最近几步`]: `Show recent steps`, [`更早还有`]: `Earlier:` });
 Object.assign(EN, { [`没找到`]: `No match`, [`只装在 Codex`]: `Codex only`, [`只装在 Claude Code`]: `Claude Code only`, [`个只装在一边`]: `installed on one side only`, [`两边都装上`]: `Install on both`, [`搜技能`]: `Search skills` });
 Object.assign(EN, { [`自己的窗口`]: `own window`, [`再开一个 shell`]: `New shell`, [`在这里打字和在终端里用它一样`]: `Typing here is the same as using it in a terminal`, [`重开这个 shell`]: `Restart this shell` });
+Object.assign(EN, { [`这一轮用了`]: `turn took`, [`在等`]: `Waiting for`, [`交回`]: `to hand back` });
