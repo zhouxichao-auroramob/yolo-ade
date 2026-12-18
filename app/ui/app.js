@@ -1762,7 +1762,9 @@ async function loadCodexResets(force) {
   if (S.pop?.kind === 'usage') renderPop();
 }
 function askCodexReset(id) {
-  const w = (S.usage ?? []).find(u => u.cli === 'codex')?.windows?.[0];
+  // 说的是周额度：挑「每周」那个窗口（没写就挑重置得最晚的），不是 5 小时那个
+  const ws = (S.usage ?? []).find(u => u.cli === 'codex')?.windows ?? [];
+  const w = ws.find(x => /周|week/i.test(x.label)) ?? [...ws].sort((a, b) => (b.resets_at ?? 0) - (a.resets_at ?? 0))[0];
   closePop();
   modal(`<h3>${_t(`用掉这次免费重置？`)}</h3><div class="meta" style="margin-top:8px">${_t(`Codex 的周额度会清零重来`)}${w ? `${_t(`（现在用了`)} ${Math.round(w.used)}${_t(`%，原本`)} ${esc(resetText(w.resets_at))}）` : ''}${_t(`。这次机会只有一次，用了就没了。`)}</div>
     <div class="foot"><button class="ghost" data-close-modal>${_t(`先不用`)}</button><button class="primary" data-codex-reset-ok="${esc(id)}${_t(`">重置`)}</button></div>`);

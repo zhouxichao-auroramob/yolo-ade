@@ -445,7 +445,16 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
         let mut out = AdeStats::default();
         let (mut total, mut tools, mut projects, mut by_model) =
             (Usage::default(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new());
-        let names: std::collections::HashMap<String, String> = app.store.projects().into_iter().map(|p| (p.id, p.name)).collect();
+        // 按项目 id 记账；两个项目同名时名字后面带上目录名，分得开
+        let rows = app.store.projects();
+        let names: std::collections::HashMap<String, String> = rows
+            .iter()
+            .map(|p| {
+                let dup = rows.iter().filter(|x| x.name == p.name).count() > 1;
+                let dir = p.path.rsplit('/').next().unwrap_or("");
+                (p.id.clone(), if dup { format!("{}（{dir}）", p.name) } else { p.name.clone() })
+            })
+            .collect();
         for t in app.store.tasks() {
             let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
             let file = match t.cli.as_str() {
@@ -468,7 +477,7 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
             total.add(&u);
             tools.entry(t.cli.clone()).or_default().add(&u);
             let project = names.get(&t.project).cloned().unwrap_or_default();
-            projects.entry(project.clone()).or_default().add(&u);
+            projects.entry(t.project.clone()).or_default().add(&u);
             out.top.push(TaskTokens { id: t.id, title: t.title, cli: t.cli, project, parent: t.parent, all: u.all, today: u.since(today), week: u.since(today - 6) });
         }
         let sum = |t: &yade_core::tokens::Tokens| t.input + t.output + t.cache_read + t.cache_write;
@@ -481,7 +490,7 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
         out.tools.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
         out.models = by_model.iter().map(|(k, u)| (k.clone(), span(u))).collect();
         out.models.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
-        out.projects = projects.iter().map(|(k, u)| (k.clone(), span(u))).collect();
+        out.projects = projects.iter().map(|(k, u)| (names.get(k).cloned().unwrap_or_default(), span(u))).collect();
         out.projects.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
         out
     })
