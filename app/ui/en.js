@@ -662,3 +662,6 @@ Object.assign(EN, { [`放到下面`]: `Dock at bottom`, [`放到右边`]: `Dock 
 Object.assign(EN, { [`复制链接`]: `Copy link` });
 Object.assign(EN, { [`复制这条`]: `Copy message` });
 Object.assign(EN, Object.fromEntries(Object.entries({ [`收到`]: `From`, [`等`]: `and more,`, [`阶段进展`]: `progress`, [`停下来了`]: `stopped`, [`的终端关了`]: `terminal closed`, [`在等用户确认`]: `waiting for you` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, { [`它在问：`]: `It is asking: `, [`看它在做什么`]: `See what it is doing`, [`回给它；下面输入框是跟主 agent 说的`]: `goes to it; the box below talks to the lead` });
+Object.assign(EN, { [`你确认过了，接着干`]: `you confirmed, carrying on` });
+Object.assign(EN, Object.fromEntries(Object.entries({ [`在问你`]: ` is asking you`, [`在问：`]: ` is asking: ` }).filter(([k]) => !(k in EN))));

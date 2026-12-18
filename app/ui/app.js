@@ -2260,7 +2260,7 @@ function ownWords(t) {
 // ADE 转给主 agent 的子任务进展里，每条是谁、什么事：「8 位 id「研发」 交回了：…」，老格式「「研发」（8 位 id）阶段进展」
 function noteWho(t) {
   const body = t.replace(/^\[ADE · [^\]]*\]\s*/, ''), out = [];
-  const re = /([0-9a-f]{8})「([^」]*)」\s*(阶段进展|交回了|在问|停下来了|的终端关了|在等用户确认)|「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*(阶段进展)/g;
+  const re = /([0-9a-f]{8})「([^」]*)」\s*(阶段进展|交回了|在问|停下来了|的终端关了|在等用户确认|等的确认用户已经处理了)|「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*(阶段进展)/g;
   const ms = [...body.matchAll(re)];
   ms.forEach((m, i) => {
     const short = m[1] ?? m[5], role = m[2] ?? m[4], what = m[3] ?? m[6];
@@ -2315,8 +2315,9 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'note' && !c.parent) {
       const who = noteWho(text);
       if (!who.length) return `<div class="msg note gone" hidden></div>`;
-      const st = w => w === '交回了' ? 'handed' : w === '在问' ? 'asking' : w === '阶段进展' ? 'busy' : 'ended';
-      const chips = who.slice(0, 5).map(w => `<button class="fromchip" data-report="${w.short}" data-tip="${esc(w.text)}">${stIcon(st(w.what))}<b>${esc(w.role)}</b>${esc(_t(w.what))}</button>`).join('');
+      const st = w => w === '交回了' ? 'handed' : w === '在问' || w === '在等用户确认' ? 'asking' : w === '阶段进展' || w.startsWith('等的确认') ? 'busy' : 'ended';
+      const label = w => w.startsWith('等的确认') ? _t('你确认过了，接着干') : _t(w);
+      const chips = who.slice(0, 5).map(w => `<button class="fromchip" data-report="${w.short}" data-tip="${esc(w.text)}">${stIcon(st(w.what))}<b>${esc(w.role)}</b>${esc(label(w.what))}</button>`).join('');
       return `<div class="msg from"><span class="fl">${_t('收到')}</span>${chips}${who.length > 5 ? `<span class="fl">${_t('等')} ${who.length} ${_t('条')}</span>` : ''}<time data-at="${g.at}">${when(g.at)}</time></div>`;
     }
     if (g.role === 'note') {
@@ -2692,30 +2693,44 @@ async function sendReply(id, fixed) {
 // 它在问你：Claude 用提问工具问的（从对话记录读，选项原样列出来），或者终端里的确认菜单（信任目录、允许执行…）。
 // 卡片出在输入框上面，点选项就答；想自己写，直接在输入框里写
 let menuSig = null, asking = null;
+// 主任务页也看它派出去的角色：哪个角色在等你确认 / 在问你，卡片照样出在这里，点了直接回给那个角色；
+// 两边看的是同一个终端，在哪边回了，另一边的卡片都会消失
+const askOf = tid => Promise.all([invoke('pending_question', {id: tid}).catch(() => null), invoke('term_menu', {id: tid}).catch(() => null)]);
 async function pollMenu(id) {
-  const [q, m] = await Promise.all([invoke('pending_question', {id}).catch(() => null), invoke('term_menu', {id}).catch(() => null)]);
+  let [q, m] = await askOf(id), from = null;
+  const c = convOf(id);
+  if (!q && !m && c && !c.parent) {
+    const kids = kidsOf(id).filter(k => k.terminal);
+    const got = await Promise.all(kids.map(k => askOf(k.id)));
+    const i = got.findIndex(([kq, km]) => kq || km);
+    if (i >= 0) [[q, m], from] = [got[i], kids[i]];
+  }
   const card = $('#menucard'); if (!card || S.sel !== id) return;
-  const sig = id + JSON.stringify(q ?? m ?? null);
+  const tid = from?.id ?? id, who = from ? `「${esc(from.role || _t('子任务'))}」` : '';
+  const sig = tid + JSON.stringify(q ?? m ?? null);
   if (sig === menuSig) return; menuSig = sig;
-  asking = q ? {id, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
+  asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
   card.hidden = !q && !m;
-  $('#reply') && ($('#reply').placeholder = q ? _t('选一个，或者直接写你的回答（回车发送）') : _t('接着跟它说…（回车发送，Shift+回车换行）'));
-  if (q) { setHtml($('#feedbox'), ''); return renderAsking(); }
+  $('#reply') && ($('#reply').placeholder = q && !from ? _t('选一个，或者直接写你的回答（回车发送）') : _t('接着跟它说…（回车发送，Shift+回车换行）'));
+  if (q) { if (!from) setHtml($('#feedbox'), ''); return renderAsking(); }
   // 认识的问题和选项显示中文，鼠标停上去看原文；问的是哪条命令、哪些改动也列出来
-  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}${_t(`">它在问：`)}${esc(m.title || _t('要你选一下'))}</span></div>
+  const goKid = from ? `<button class="link kidgo" data-report="${from.id.slice(0, 8)}">${_t('看它在做什么')}</button>` : '';
+  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}">${who ? who + _t('在问：') : _t('它在问：')}${esc(m.title || _t('要你选一下'))}</span>${goKid}</div>
     ${m.detail.length ? `<pre class="mdetail">${esc(m.detail.join('\n'))}</pre>` : ''}
-    <div class="opts">${m.options.length ? m.options.map(([k, l], i) => `<button class="ghost sm" data-menu="${id}" data-key="${esc(k)}" title="${esc(l)}">${esc(m.shown[i] ?? l)}</button>`).join('')
-      : `<button class="primary sm" data-key-press="enter" data-id="${id}${_t(`">确认（回车）`)}</button><button class="ghost sm" data-key-press="esc" data-id="${id}${_t(`">取消（Esc）`)}</button>`}</div>`;
-  if (m && !m.options.length) invoke('term_screen', {id}).then(t => { const c = $('#menucard'); if (t && c && S.sel === id && !c.querySelector('.mscreen')) c.querySelector('.opts')?.insertAdjacentHTML('beforebegin', `<pre class="mdetail mscreen">${esc(t)}</pre>`); });
+    <div class="opts">${m.options.length ? m.options.map(([k, l], i) => `<button class="ghost sm" data-menu="${tid}" data-key="${esc(k)}" title="${esc(l)}">${esc(m.shown[i] ?? l)}</button>`).join('')
+      : `<button class="primary sm" data-key-press="enter" data-id="${tid}${_t(`">确认（回车）`)}</button><button class="ghost sm" data-key-press="esc" data-id="${tid}${_t(`">取消（Esc）`)}</button>`}</div>`;
+  if (m && !m.options.length) invoke('term_screen', {id: tid}).then(t => { const c = $('#menucard'); if (t && c && S.sel === id && !c.querySelector('.mscreen')) c.querySelector('.opts')?.insertAdjacentHTML('beforebegin', `<pre class="mdetail mscreen">${esc(t)}</pre>`); });
 }
 function renderAsking() {
   const a = asking, multi = a.questions.length > 1;
   const done = a.picks.filter(p => p != null).length;
   // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
-  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${_t(`它在问你`)}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span></div>` + a.questions.map((q, qi) => `<div class="ask">
+  const who = a.from ? `「${esc(a.from.role || _t('子任务'))}」` : '';
+  const goKid = a.from ? `<button class="link kidgo" data-report="${a.from.id.slice(0, 8)}">${_t('看它在做什么')}</button>` : '';
+  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${who ? who + _t('在问你') : _t(`它在问你`)}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
       <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${a.picks[qi] === oi ? 'on' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
-    + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${_t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
+    + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
 async function answerAsking(text) {
@@ -2724,12 +2739,12 @@ async function answerAsking(text) {
   // 自己写的话，算第一个还没选的问题的回答
   const free = text ? Math.max(0, a.picks.findIndex(p => p == null)) : -1;
   const answers = a.questions.map((q, i) => i === free ? {pick: null, text} : {pick: a.picks[i], text: null});
-  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => pollMenu(a.id), 1500); }
-  catch (e) { toast(String(e)); menuSig = null; pollMenu(a.id); }
+  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
+  catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
 }
 async function chooseMenu(id, key) {
   lockCard();
-  try { await invoke('choose_menu', {id, key}); menuSig = null; setTimeout(() => pollMenu(id), 600); } catch (e) { toast(String(e)); menuSig = null; pollMenu(id); }
+  try { await invoke('choose_menu', {id, key}); menuSig = null; setTimeout(() => S.sel && pollMenu(S.sel), 600); } catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]

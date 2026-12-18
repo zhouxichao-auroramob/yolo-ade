@@ -122,6 +122,10 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
         if asking && !s.asking && !crate::report(app, &t.id).is_some_and(|r| r.kind == "done") {
             tell(parent, None, format!("{name} 在等用户确认（权限或选项）：用户会在 ADE 里点，不要替用户回答"));
         }
+        // 用户回了（在主任务页、它自己的页面、还是终端里回的都一样）：告诉主 agent 它接着干了，主 agent 不用再等、也不用再让用户去点
+        if s.asking && !asking && app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
+            tell(parent, None, format!("{name} 等的确认用户已经处理了，它接着干（不用回）"));
+        }
         s.asking = asking;
         if !asking && last > s.told && now - last >= IDLE_MS {
             // 这一段干活里交回过、问过的，那条已经说了

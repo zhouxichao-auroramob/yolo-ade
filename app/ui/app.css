@@ -1525,3 +1525,5 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .fromchip:hover{color:var(--ink)}
 .fromchip b{font-weight:600;color:var(--ink)}
 .fromchip svg{width:12px;height:12px}
+/* 主任务页上角色的提问卡：标题右边「看它在做什么」 */
+#menucard .kidgo{margin-left:auto;font-size:12px;flex:none}
