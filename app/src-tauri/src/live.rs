@@ -42,6 +42,9 @@ struct Live {
     problem_kind: Option<&'static str>,
 }
 
+/// 页面要一份全量的：下一轮把每个任务的进展都重推一遍
+pub static RESYNC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn start(handle: tauri::AppHandle, app: Shared) {
     std::thread::spawn(move || {
         let mut last: HashMap<String, Live> = HashMap::new();
@@ -56,6 +59,11 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
         let mut rebind_at: HashMap<String, i64> = HashMap::new();
         loop {
             std::thread::sleep(Duration::from_millis(TICK_MS));
+            // 页面重新加载了：忘掉推过什么，这一轮全部重推
+            let resync = RESYNC.swap(false, std::sync::atomic::Ordering::Relaxed);
+            if resync {
+                last.clear();
+            }
             // 后台命令一轮只查一次，而且只在有任务记录停了一分钟以上时才查（查要跑 ps）
             let mut jobs: Option<HashMap<String, Vec<yade_core::model::Job>>> = None;
             for t in app.terminals.list().into_iter().filter(|t| t.alive && !t.id.starts_with("shell:")) {
@@ -99,7 +107,7 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     let now = if *kind == 2 { yade_core::agy_log::modified_ms(p) as u64 } else { std::fs::metadata(&*p).map(|m| m.len()).unwrap_or(0) };
                     // Gemini 写完最后一句的头几秒不算结束（它可能还要写），之后文件不再变也要再算一遍，不然一直像在干活
                     let settle = *kind == 2 && ended.is_none() && (yade_core::now_ms() - now as i64) < 30_000;
-                    if now != *size || settle {
+                    if now != *size || settle || resync {
                         grew = now != *size && (*size > 0 || now > 0);
                         *size = now;
                         let turn = match kind {

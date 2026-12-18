@@ -85,21 +85,28 @@ pub fn read_tail(path: &Path, limit: usize) -> (Vec<Message>, Activity, Option<S
 }
 
 pub(crate) type Tail = (Vec<Message>, Activity, Option<String>);
-pub(crate) type Grown = std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, (u64, u64, Tail)>>>;
+/// 文件 → (读的时候多大, 读了末尾多少字节, 当时要的条数, 结果)
+pub(crate) type Grown = std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, (u64, u64, usize, Tail)>>>;
 
 /// 末尾 limit 条消息：先读最后 1.5MB，不够、文件还更长，就往前多读（×4，最多 64MB）。
 /// 记住每个文件上次读到多大才够、读出来的结果：文件没变直接用上次的（几十 MB 的记录不用每次刷新都重读），变了从上次的大小开始读
 pub(crate) fn grow_read(cache: &Grown, path: &Path, limit: usize, read: fn(&Path, u64, usize) -> Tail) -> Tail {
     let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    // 文件没变、上次要的条数不比这次少：用上次的，只留末尾 limit 条（先要 1 条、再要 60 条时不能拿那 1 条凑数）
     let mut window = match cache.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
-        Some((l, _, out)) if *l == len => return out.clone(),
-        Some((_, w, _)) => *w,
+        Some((l, _, n, out)) if *l == len && *n >= limit => {
+            let mut out = out.clone();
+            let cut = out.0.len().saturating_sub(limit);
+            out.0.drain(..cut);
+            return out;
+        }
+        Some((_, w, _, _)) => *w,
         None => TAIL_BYTES,
     };
     loop {
         let out = read(path, window, limit);
         if out.0.len() >= limit || window >= len || window >= 64_000_000 {
-            cache.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, window, out.clone()));
+            cache.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, window, limit, out.clone()));
             return out;
         }
         window = (window * 4).min(64_000_000);

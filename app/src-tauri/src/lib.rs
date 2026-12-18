@@ -3825,6 +3825,8 @@ fn set_theme(app: State<'_, Shared>, window: WebviewWindow, theme: String) -> Re
 #[tauri::command]
 fn ui_ready(handle: tauri::AppHandle, projects: usize, conversations: usize) {
     println!("ui_ready projects={projects} conversations={conversations}");
+    // 页面刚（重新）加载：它手上没有各任务眼下的进展 / 报错，让后台把现在的样子全推一遍
+    live::RESYNC.store(true, std::sync::atomic::Ordering::Relaxed);
     if std::env::var_os("YADE_SELFTEST").is_some() {
         handle.exit(0);
     }
