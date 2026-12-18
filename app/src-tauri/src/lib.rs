@@ -2744,7 +2744,12 @@ async fn handoff(app: State<'_, Shared>, project: String, host: String, action: 
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(err)?;
-        Ok(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        // 暂停 / 停下没成（脚本报错退出）：别让页面说「暂停了」
+        if !out.status.success() && action.starts_with("stop") {
+            return Err(format!("没停下来：{}", text.trim().lines().last().unwrap_or("脚本出错了")));
+        }
+        Ok(text)
     })
     .await?
 }

@@ -96,7 +96,8 @@ pub async fn codex_reset_use(credit_id: String) -> Result<String, String> {
     *CACHE.lock().unwrap() = None;
     // 用完马上再读一次：用量条立刻变成重置后的样子（本地记录要等 Codex 下一次请求才更新）
     let _ = tauri::async_runtime::spawn_blocking(read_limits).await;
-    Ok(r.get("outcome").and_then(Value::as_str).unwrap_or("reset").to_string())
+    // 没写结果：不能当成重置成功，页面上写「没确认」，让你看一眼用量
+    Ok(r.get("outcome").and_then(Value::as_str).unwrap_or("unknown").to_string())
 }
 
 /// 页面上点「重新登录 Codex」：跑 codex login，它自己开浏览器；在浏览器里登录完它就退出。最多等 5 分钟

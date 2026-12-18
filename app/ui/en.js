@@ -620,6 +620,8 @@ const EN_RE = [
   [/^命令「(.+)」跑了 (\d+) 分钟还没完，可能卡住了$/, 'Command “$1” has run for $2 min without finishing — may be stuck'],
   [/^已经 (\d+) 分钟没动静了/, 'No progress for $1 min'], [/，屏幕停在「(.*)」$/, '; screen stuck at “$1”'],
   [/^上下文满了，自动压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was full and got compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
+  [/^按 \/compact 压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Compacted with /compact${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
+  [/^压缩了一次上下文(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^运行 /, 'Run '], [/^读取 /, 'Read '], [/^读 /, 'Read '], [/^修改 /, 'Edit '], [/^改 /, 'Edit '], [/^写入 /, 'Write '],
   [/^搜索网页 /, 'Web search '], [/^打开网页 /, 'Open page '], [/^搜索 /, 'Search '], [/^派了个帮手：/, 'Started a helper: '],
   [/^在网页里找 /, 'Find in page '], [/^问你：/, 'Asking you: '],
@@ -676,3 +678,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`还没送到：它的终
 Object.assign(EN, Object.fromEntries(Object.entries({ [`这一轮停了，有事等你处理`]: `Stopped; something needs you`, [`有事等你处理`]: `Something needs you` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`个任务要你处理`]: `tasks need you`, [`它的终端没开着：在输入框里接着跟它说就行`]: `Its terminal isn’t open; just reply in the input box` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`没交回的`]: `Not handed back` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`发出去了，但 Codex 没说结果；看一下用量变了没有`]: `Sent, but Codex didn’t report the result; check whether usage changed` }).filter(([k]) => !(k in EN))));

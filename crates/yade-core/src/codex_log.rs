@@ -270,7 +270,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
         let head = &line[..line.floor_char_boundary(200)];
         if head.contains("\"type\":\"compacted\"") {
             let at = head.split_once("\"timestamp\":\"").and_then(|(_, r)| r.split_once('"')).and_then(|(t, _)| parse_rfc3339_ms(t)).unwrap_or(0);
-            messages.push(crate::transcript::compact_note(at, None));
+            messages.push(crate::transcript::compact_note(at, None, None));
             continue;
         }
         // 只解析消息、工具调用、模型那几种行；几百 KB 的工具输出不解析

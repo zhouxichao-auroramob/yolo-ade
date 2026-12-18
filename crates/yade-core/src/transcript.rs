@@ -107,9 +107,15 @@ pub(crate) fn grow_read(cache: &Grown, path: &Path, limit: usize, read: fn(&Path
 }
 
 /// 上下文压缩那一处，页面上画成一条分隔线
-pub(crate) fn compact_note(at: i64, before: Option<u64>) -> Message {
+/// auto：CLI 自己压的（上下文满了）/ 你或 ADE 叫它压的（/compact）/ 不知道
+pub(crate) fn compact_note(at: i64, before: Option<u64>, auto: Option<bool>) -> Message {
     let n = before.map(|t| format!("（压缩前 {}k）", t / 1000)).unwrap_or_default();
-    Message { role: "compact".into(), text: format!("上下文满了，自动压缩了一次{n}：之前的细节它只记得摘要"), at }
+    let why = match auto {
+        Some(true) => "上下文满了，自动压缩了一次",
+        Some(false) => "按 /compact 压缩了一次",
+        None => "压缩了一次上下文",
+    };
+    Message { role: "compact".into(), text: format!("{why}{n}：之前的细节它只记得摘要"), at }
 }
 
 /// 当前会话占了多少上下文：最后一次调模型时送进去的 token 数、模型的上下文上限
@@ -213,7 +219,8 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
             }
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
                 let before = v.pointer("/compactMetadata/preTokens").and_then(Value::as_u64);
-                messages.push(compact_note(at, before));
+                let auto = v.pointer("/compactMetadata/trigger").and_then(Value::as_str).map(|t| t == "auto");
+                messages.push(compact_note(at, before, auto));
             }
             Some("assistant") => {
                 let msg = v.get("message");

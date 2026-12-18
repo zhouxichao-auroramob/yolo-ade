@@ -990,7 +990,7 @@ function item(c, child) {
   const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
   return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
     <div class="l1">${stIconOf(c, c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
-    <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${working(c) && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time>${when(c.last_at)}</time>`}</div>
+    <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${working(c) && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time data-at="${c.last_at}">${when(c.last_at)}</time>`}</div>
   </button>`;
 }
 
@@ -1609,8 +1609,9 @@ function hudButton() {
 }
 function resetText(t) {
   if (!t) return '';
-  const mins = Math.round((t - Date.now()) / 60000);
-  if (mins <= 0) return _t('已重置');
+  // 真过了重置时间才写「已重置」（还剩几十秒时别提前说）
+  if (t <= Date.now()) return _t('已重置');
+  const mins = Math.max(1, Math.round((t - Date.now()) / 60000));
   if (mins < 60) return `${mins} ${_t(`分钟后重置`)}`;
   if (mins < 24 * 60) return `${Math.round(mins / 60)} ${_t(`小时后重置`)}`;
   const d = new Date(t);
@@ -1719,7 +1720,8 @@ function resetsHtml() {
   if (S.codexLogin) return `<div class="sub">${_t('在浏览器里登录 Codex，登录完这里会自己刷新')}</div>`;
   // 读不到：不贴一大段原始报错（鼠标停上去看），说人话，给能直接点的按钮
   if (r?.error) {
-    const auth = /401|token|expired|unauthori[sz]ed|not logged in|login/i.test(r.error);
+    // 「Unexpected token in JSON」不是登录过期：只认明确的登录失效说法
+    const auth = /\b401\b|token (has )?expired|invalid[_ ]token|refresh[_ ]token|expired|unauthori[sz]ed|not logged in|log ?in again|login required/i.test(r.error) && !/unexpected token/i.test(r.error);
     return `<div class="ufail"><span data-tip="${esc(r.error.slice(0, 600))}">${auth ? _t('免费重置：读不到，Codex 的登录过期了') : _t('免费重置：这次没读到')}</span>`
       + `${auth ? `<button class="primary sm" data-codex-login>${_t('重新登录 Codex')}</button>` : ''}<button class="ghost sm" data-codex-reread>${_t('再读一次')}</button></div>`;
   }
@@ -1750,7 +1752,7 @@ async function useCodexReset(id) {
   try {
     const out = await invoke('codex_reset_use', {creditId: id});
     closeModal();
-    toast({reset: _t('Codex 周额度已重置'), nothingToReset: _t('现在没用掉额度，不用重置（次数没扣）'), noCredit: _t('这次重置已经没了'), alreadyRedeemed: _t('这次重置之前已经用过了')}[out] ?? `${_t(`结果：`)}${out}`);
+    toast({reset: _t('Codex 周额度已重置'), nothingToReset: _t('现在没用掉额度，不用重置（次数没扣）'), noCredit: _t('这次重置已经没了'), alreadyRedeemed: _t('这次重置之前已经用过了'), unknown: _t('发出去了，但 Codex 没说结果；看一下用量变了没有')}[out] ?? `${_t(`结果：`)}${out}`);
   } catch (e) { closeModal(); toast(_t('重置没成功：') + e); }
   S.codexResets = undefined; await refreshUsage(); loadCodexResets(true);
 }
@@ -3772,7 +3774,8 @@ setInterval(() => {
   tickN++;
   if (tickN % 2 === 0) refreshOverview();
   // 「刚刚」「3 分钟前」这类时间就地更新，不重画消息
-  if (tickN % 15 === 0) document.querySelectorAll('#msgs time[data-at]').forEach(t => { t.textContent = when(+t.dataset.at); });
+  // 「刚刚 / 3 分钟前」：消息区和任务列表都跟着走，不然列表一直停在「刚刚」
+  if (tickN % 15 === 0) document.querySelectorAll('#msgs time[data-at], #items time[data-at]').forEach(t => { t.textContent = when(+t.dataset.at); });
   // 任务有新内容后端会推（task-live），这里只是兜底
   if (S.sel && S.sel !== 'new' && tickN % 5 === 0) refreshDetail();
 }, 2000);
