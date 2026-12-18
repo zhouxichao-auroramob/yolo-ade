@@ -297,24 +297,61 @@ fn decisions_pending(app: &App, id: &str, last_at: i64) -> Option<usize> {
 
 /// 「**要你做的**」这类标题后面的编号条数（只有标题没编号算 1）
 fn decision_count(text: &str) -> Option<usize> {
+    // 和页面上「要你做的」卡片同一套规则（app.js todoOf / isNotice）：代码块里的不算；标题后面到下一个标题为止；
+    // 「不用你操作」这类只是告诉你一声的不算，但同一条里还在请你做事（请 / 确认 / 给我…）的照样算
     let heads = ["要你做的", "需要你的", "需要你做的", "需要你定的", "要你定的", "for you", "your turn", "what i need from you"];
     let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().rposition(|l| {
+    let mut code = false;
+    let mut at = None;
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim_start().starts_with("```") {
+            code = !code;
+            continue;
+        }
         let t = l.trim().trim_start_matches(['*', '#', ' ']).to_lowercase();
-        heads.iter().any(|h| t.strip_prefix(h).is_some_and(|r| { let r = r.trim_start_matches('*').trim(); r.is_empty() || r.starts_with([':', '：']) }))
-    })?;
-    let items: Vec<&&str> = lines[at + 1..].iter().filter(|l| {
+        if !code && heads.iter().any(|h| t.strip_prefix(h).is_some_and(|r| { let r = r.trim_start_matches('*').trim(); r.is_empty() || r.starts_with([':', '：']) })) {
+            at = Some(i);
+        }
+    }
+    let at = at?;
+    // 标题同一行冒号后面的话也算这一节的内容（「要你做的：看一下报告」）
+    let inline = lines[at].split_once(['：', ':']).map(|(_, r)| r.trim_matches(['*', ' ']).to_string()).filter(|r| !r.is_empty());
+    let is_head = |l: &str| { let t = l.trim(); t.starts_with('#') || (t.starts_with("**") && t.trim_end_matches([':', '：', ' ']).ends_with("**") && t.len() > 4) };
+    let mut body: Vec<&str> = vec![];
+    let mut code = false;
+    for l in &lines[at + 1..] {
+        if l.trim_start().starts_with("```") {
+            code = !code;
+        } else if !code && is_head(l) {
+            break;
+        }
+        body.push(l);
+    }
+    let items: Vec<&&str> = body.iter().filter(|l| {
         let t = l.trim_start();
         let d = t.chars().take_while(|c| c.is_ascii_digit()).count();
         d > 0 && t[d..].starts_with(['.', '、', ')', '）'])
     }).collect();
-    // 「期间无需操作」「只是提醒」这种告诉你一声的不算要你定的事；全是这种就不提醒
-    let notice = ["无需操作", "无需你", "无需处理", "无需回复", "不用操作", "不用你", "不用回", "不需要你", "只是提醒", "仅供参考", "FYI", "no action"];
-    let n = items.iter().filter(|l| !notice.iter().any(|k| l.contains(k))).count();
-    if !items.is_empty() && n == 0 {
-        return None;
+    let n = items.iter().filter(|l| !is_notice(l)).count();
+    if !items.is_empty() {
+        return (n > 0).then_some(n);
     }
-    Some(n.max(1))
+    // 没编号：整段就是「目前无需操作，等结果即可」这种，不算
+    let whole = inline.unwrap_or_default() + &body.join("\n");
+    if whole.trim().is_empty() && at + 1 >= lines.len() {
+        return Some(1);
+    }
+    (!(is_notice(&whole) && !whole.contains(['?', '？']))).then_some(1)
+}
+
+/// 只是告诉你一声、不用你做的一条（和页面的 isNotice 一样）
+fn is_notice(l: &str) -> bool {
+    let low = l.to_lowercase().replace("不用回滚", "").replace("不用回退", "");
+    let notice = ["无需操作", "无需你", "无需处理", "无需回复", "无需动手", "不用操作", "不用你", "不用处理", "不用管", "不用回", "不需要你", "只是提醒", "只是告知", "只是说一声", "仅供参考", "fyi", "no action"];
+    let Some(k) = notice.iter().find(|k| low.contains(*k)) else { return false };
+    let rest = low.replacen(k, "", 1);
+    let ask = ["请", "麻烦", "确认", "提供", "给我", "给出", "告诉我", "选", "决定", "填", "回「", "please", "confirm", "provide", "choose", "decide", "let me know"];
+    !ask.iter().any(|a| rest.contains(a))
 }
 
 /// 在 ADE 终端里开着的任务是什么状态。Claude 有自己的会话文件；Codex 看它的会话记录：这一轮做完了就是等你回复；
@@ -1359,6 +1396,10 @@ static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relau
 
 fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     let out = resume_task(handle, app, id, cwd.clone(), prompt.clone(), fresh)?;
+    // 带着你的话接上的：记到库里，ADE 中途重启了也接着送，不会悄悄丢掉
+    if let Some(p) = prompt.as_ref().filter(|p| !p.starts_with("（ADE")) {
+        let _ = app.store.set_setting(&format!("relaunch:{id}"), &serde_json::json!({"cwd": cwd, "prompt": p, "at": yade_core::now_ms()}).to_string());
+    }
     let mut m = RELAUNCH.lock().unwrap();
     let m = m.get_or_insert_with(Default::default);
     let tries = m.get(id).map_or(0, |r| r.tries);
@@ -1374,7 +1415,11 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         m.retain(|id, r| {
             let alive = app.terminals.activity(id).is_some_and(|(a, _)| a);
             // 撑过 2 分钟算起来了；没起来就一直隔着越来越长的时间再试（最多 30 分钟一次），不放弃
-            !(alive && now - r.started > 120_000)
+            let ok = alive && now - r.started > 120_000;
+            if ok {
+                let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
+            }
+            !ok
         });
         m.iter()
             .filter(|(id, r)| !app.terminals.activity(id).is_some_and(|(a, _)| a) && now - r.started >= probe_wait(r.tries, false, id).max(30_000).min(if r.tries == 0 { 30_000 } else { i64::MAX }))
@@ -1386,9 +1431,53 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
             r.tries = tries + 1;
             r.started = now;
         }
-        let res = resume_task(handle, app, &id, cwd, prompt, false);
-        log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}", res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
+        // 它关之前屏幕上最后说的（多半是报错，比如「Error: …」）：记下来，页面上告诉你为什么没发出去
+        let why = app.terminals.tail(&id, 8).and_then(|t| {
+            t.lines().rev().map(str::trim).find(|l| l.to_lowercase().contains("error") || l.contains("失败") || l.contains("错误")).map(|l| l.chars().take(200).collect::<String>())
+        });
+        // 话其实已经送到了（终端是之后才关的）：再接上就别再发一遍
+        let prompt = prompt.filter(|p| !prompt_landed(app, &id, p, now - 6 * 3_600_000));
+        let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
+        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt}));
+        log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}{}", why.map(|w| format!("（它报：{w}）")).unwrap_or_default(), res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
     }
+}
+
+/// 这句话已经进了它的对话记录（at 之后）
+fn prompt_landed(app: &App, id: &str, prompt: &str, at: i64) -> bool {
+    let key: String = prompt.split_whitespace().collect::<String>().chars().take(30).collect();
+    app.scanner.detail(&app.store, id).is_some_and(|d| d.messages.iter().any(|m| m.role == "user" && m.at >= at - 5000 && m.text.split_whitespace().collect::<String>().contains(&key)))
+}
+
+/// ADE 上次关的时候还有带着你的话、没接上的终端（半天内的）：这次启动接着送
+fn relaunch_saved(handle: &tauri::AppHandle, app: &App) -> Vec<String> {
+    let now = yade_core::now_ms();
+    let mut done = vec![];
+    for (id, v) in app.store.settings_with_prefix("relaunch:") {
+        let Ok(j) = serde_json::from_str::<serde_json::Value>(&v) else { continue };
+        let (Some(cwd), Some(prompt), Some(at)) = (j["cwd"].as_str(), j["prompt"].as_str(), j["at"].as_i64()) else { continue };
+        let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
+        if now - at > 12 * 3_600_000 || app.terminals.activity(&id).is_some_and(|(a, _)| a) {
+            continue;
+        }
+        // 话已经进了对话记录：是送到了、只是终端后来才关的，不再送
+        if prompt_landed(app, &id, prompt, at) {
+            continue;
+        }
+        let res = resume_tracked(handle, app, &id, cwd.to_string(), Some(prompt.to_string()), false);
+        log_retry(&id, 0, &format!("ADE 重启前这句话还没送到，接着送{}", res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
+        done.push(id);
+    }
+    done
+}
+
+/// 不送了：你在页面上点了「取回」，话放回输入框
+#[tauri::command]
+fn cancel_relaunch(state: tauri::State<'_, Shared>, id: String) {
+    if let Some(m) = RELAUNCH.lock().unwrap().as_mut() {
+        m.remove(&id);
+    }
+    let _ = state.store.set_setting(&format!("relaunch:{id}"), "");
 }
 
 fn log_retry(id: &str, n: u32, err: &str) {
@@ -2802,7 +2891,12 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
     let busy: Vec<String> = app.store.setting("restore-busy").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
     let _ = app.store.set_setting("restore-busy", "[]");
     let tasks = app.store.tasks();
+    // 先送上次没送到的话（带着它接上，就不用再另外接回了）
+    let sent = relaunch_saved(handle, app);
     for id in ids {
+        if sent.contains(&id) {
+            continue;
+        }
         let Some(t) = tasks.iter().find(|t| t.id == id) else { continue };
         // 已经交回、还没让它返工的子任务不用接回：做完了，开着白占内存；有新活时会接上
         if t.parent.is_some() && report(app, &id).is_some_and(|r| r.kind == "done") {
@@ -3711,7 +3805,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,
@@ -3764,6 +3858,16 @@ mod menu_tests {
         assert_eq!(decision_count("Done.\n\n**For you**\n1. Reply \"1A\""), Some(1));
         assert_eq!(decision_count("要你做的：看一下报告"), Some(1));
         assert_eq!(decision_count("都做完了，没有要你做的事。"), None);
+        // 代码块里的示例不算
+        assert_eq!(decision_count("以后按这个格式：\n```markdown\n**要你做的**\n1. 选择版本\n2. 确认日期\n```"), None);
+        // 到下一个标题为止
+        assert_eq!(decision_count("**要你做的**\n1. 确认版本\n\n## 我已经完成的\n1. 修改代码\n2. 跑完测试"), Some(1));
+        // 没编号的纯提醒
+        assert_eq!(decision_count("**要你做的**\n目前无需操作，等结果即可。"), None);
+        // 「不用回滚」不是「不用回」；「无需…，请…」还是要你做
+        assert_eq!(decision_count("**要你做的**\n1. 不用回滚，请确认上线时间。"), Some(1));
+        assert_eq!(decision_count("**要你做的**\n1. 不需要你改代码，只需要提供测试账号。"), Some(1));
+        assert_eq!(decision_count("**要你做的**\n1. 只是告知结果。"), None);
     }
 
     #[test]

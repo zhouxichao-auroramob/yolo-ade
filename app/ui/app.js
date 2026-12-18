@@ -72,13 +72,29 @@ const avaBadge = st => st === 'run' ? '<b class="badge run"><i class="pulse"></i
 // 最新一条回复最后的「要你做的」：钉在输入框上面，不用在长回复里找该干啥（回复照常全文显示）。
 // 只在它这一轮说完、你还没回、没在问选项时出现；点 × 收起这一条
 const todoHidden = new Set();
+// 「要你做的」那一节：标题单独一行（大小写不管、代码块里的不算），到下一个标题（## … 或单独一行的 **…**）为止。
+// 后端数「要你定 N 件」用同一套规则（decision_count），两边对得上
+const TODO_HEAD_RE = /^\s*(#{1,4}\s*)?(\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的|For you|Your turn|What I need from you)\s*[:：]?\s*(\*\*)?\s*[:：]?\s*$/i;
+const HEAD_RE = /^\s*(#{1,4}\s+\S|\*\*[^*]+\*\*\s*[:：]?\s*$)/;
 function todoOf(text) {
   const lines = text.split('\n'); let code = false, at = -1;
   lines.forEach((l, i) => {
     if (/^\s*```/.test(l)) code = !code;
-    else if (!code && /^\s*(#{1,4}\s*)?(\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的|For you|Your turn|What I need from you)\s*[:：]?\s*(\*\*)?\s*[:：]?\s*$/.test(l)) at = i;
+    else if (!code && TODO_HEAD_RE.test(l)) at = i;
   });
-  return at < 0 ? null : lines.slice(at + 1).join('\n').trim() || null;
+  // 标题和内容写在同一行（「要你做的：看一下报告」）：冒号后面的也算
+  let inline = '';
+  if (at < 0) {
+    code = false;
+    lines.forEach((l, i) => {
+      if (/^\s*```/.test(l)) code = !code;
+      else if (!code) { const m = l.match(/^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(要你做的|需要你的|需要你做的|需要你定的|要你定的|For you|Your turn|What I need from you)\s*(?:\*\*)?\s*[:：]\s*(.+)$/i); if (m) { at = i; inline = m[2].replace(/\*\*/g, '').trim(); } }
+    });
+  }
+  if (at < 0) return null;
+  let end = lines.length; code = false;
+  for (let i = at + 1; i < lines.length; i++) { if (/^\s*```/.test(lines[i])) code = !code; else if (!code && HEAD_RE.test(lines[i])) { end = i; break; } }
+  return [inline, ...lines.slice(at + 1, end)].join('\n').trim() || null;
 }
 // ---------- 各 CLI 的版本和升级：模型页顶上一节，能手动检查更新、开关自动更新 ----------
 S.cliUpd = null; S.cliAuto = true;
@@ -116,7 +132,7 @@ function choicesOf(text) {
     // 粗体部分是标题，后面是说明
     const b = rest.match(/^(.*?)\*\*\s*[:：]?\s*(.*)$/) ?? rest.match(/^(.{2,40}?)[：:]\s*(.+)$/);
     const title = (b ? b[1] : rest).replace(/\*\*/g, '').replace(/[:：]\s*$/, '').trim();
-    out.push({letter, title: title.replace(/[（(]推荐[)）]/, '').trim() || (b ? b[2] : rest).replace(/\*\*/g, '').trim(), desc: (b ? b[2] : '').replace(/\*\*/g, '').trim(), rec: /推荐/.test(rest)});
+    out.push({letter, title: title.replace(/[（(]推荐[)）]/, '').trim() || (b ? b[2] : rest).replace(/\*\*/g, '').trim(), desc: (b ? b[2] : '').replace(/\*\*/g, '').trim(), rec: /[（(]\s*推荐\s*[)）]|\(recommended\)|，?推荐$/i.test(rest.replace(/\*\*/g, '').trim()) && !/不推荐|不建议/.test(title)});
   }
   return out.length >= 2 ? out : null;
 }
@@ -144,8 +160,11 @@ function replyOpts(text) {
   const plain = text.replace(/`/g, '');
   // 「要抽查回「1A」，直接提测回「1B」」这种分开写的也都算：每一处「回「…」」都收进来
   const qs = [];
-  for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/gi))
+  for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/gi)) {
+    // 「不要回复「同意」」「别回『好』」：是叫你别这么回，不是按钮
+    if (/(不要|别|不用|无需|don'?t|do not)\s*$/i.test(plain.slice(Math.max(0, m.index - 6), m.index))) continue;
     for (const x of m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)) if (x[1].trim() && !qs.includes(x[1].trim())) qs.push(x[1].trim());
+  }
   // 「选「A」（…）还是「B」（…）」：选 + 两个短的引号选项，中间用「还是 / 或」连着
   if (!qs.length) {
     const m = plain.match(/(?:选|挑|choose|pick)\s*[「“"]([^」”"\n]{1,12})[」”"][^「“"\n]{0,40}?(?:还是|或者|或|or)\s*[「“"]([^」”"\n]{1,12})[」”"]/i);
@@ -154,14 +173,18 @@ function replyOpts(text) {
   return qs.length ? qs : null;
 }
 // 只是告诉你一声、不用你回的条目（「期间无需操作」「不用回」「只是提醒」）：不给输入框
-const isNotice = t => /无需(你)?(操作|处理|回复|动手)|不用(你)?(操作|处理|回|管)|不需要你(操作|处理|做|回)|只是(提醒|告知|说一声)|仅供参考|\bFYI\b|no action (needed|required)/i.test(t);
+// 后端数「要你定 N 件」用同一套（decision_count 里的 NOTICE）。说了「不用你做」但同一条里还有「请 / 确认 / 给我…」的，仍然是要你做的事
+const NOTICE_RE = /无需(你)?(操作|处理|回复|动手)(?![^，。；,;]{0,6}(数据库|代码|配置|文件))|不用(你)?(操作|处理|管|回复|回(?![滚退]))|不需要你(操作|处理|做|回)|只是(提醒|告知|说一声)|仅供参考|\bFYI\b|no action (is )?(needed|required)/i;
+const ASK_RE = /请|麻烦|确认|提供|给(我|出)|告诉我|选(一|个|择)?|决定|填|回「|please|confirm|provide|choose|decide|let me know/i;
+const isNotice = t => NOTICE_RE.test(t) && !ASK_RE.test(t.replace(NOTICE_RE, ''));
 // 要不要再给一个「其他…」：它说了「或说… / 或者写… / 直接写… / or tell me…」，或者本来就只有一个选项
 const wantsOther = t => /或(者)?(说|写|告诉|直接写)|直接写|\bor (tell|write|say)\b/i.test(t);
 function optsOf(it) {
   const text = typeof it === 'string' ? it : it.text, subs = typeof it === 'string' ? [] : it.subs, tag = tagOf(text);
   const other = [{l: OTHER, v: OTHER}];
   if (tag === '单选' || tag === 'choice') {
-    const os = subs.map(x => ({l: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim() + (/推荐|recommended/i.test(x) ? _t('（推荐）') : ''), v: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim()}));
+    const rec = x => /[（(]\s*推荐\s*[)）]|\(recommended\)/i.test(x) && !/不推荐|not recommended/i.test(x);
+    const os = subs.map(x => ({l: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim() + (rec(x) ? _t('（推荐）') : ''), v: x.replace(/[（(]推荐[)）]|\(recommended\)/i, '').trim()}));
     return os.length ? [...os, ...other] : null;
   }
   if (tag === '操作' || tag === 'action') return [{l: _t('做完了'), v: _t('做完了')}];
@@ -174,8 +197,10 @@ function optsOf(it) {
 }
 // 「全球本地化那 6 个问题」：往前找列了正好这么多条的那条回复，能把那几个问题展开在这里点
 function earlierQs(text) {
+  // 要明说是前面那几个（「第 1–6 条」「上面那 6 个问题」「之前的 3 个问题」），只是数量对上不算
   const r = text.match(/第\s*(\d+)\s*[–\-~～到至]\s*(\d+)\s*(条|个|题)/);
-  const n = r ? +r[2] - +r[1] + 1 : +(text.match(/(\d+)\s*个(问题|事|选择|决定|待定)/)?.[1] ?? 0);
+  const ref = text.match(/(上面|前面|之前|刚才|上一条|那)\s*(的)?\s*(\d+)\s*个(问题|事|选择|决定|待定)/);
+  const n = r ? +r[2] - +r[1] + 1 : +(ref?.[3] ?? 0);
   if (n < 2) return null;
   const ms = S.detail?.messages ?? [];
   for (let i = ms.length - 2; i >= 0; i--) {
@@ -258,19 +283,24 @@ function foldTodoSection() {
 }
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
-  const m = d.messages?.at(-1), key = m ? m.at + ':' + m.text.length : '';
+  const m = d.messages?.at(-1), key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
   const ok = !c.parent && m?.role === 'assistant' && c.status !== 'busy' && !pending[c.id] && !todoHidden.has(key);
   const body = ok ? todoOf(m.text) : null;
   // 有选项、又在问你（有「要你做的」或者最后一句是问句）：做成能点的选项
   // 「要你做的」列了好几条：A/B/C 是其中一条的选项，放在那一条里，不把整张卡变成选 A/B/C
   const many = body && todoItems(body).length >= 2;
-  const opts = ok && !many && (body || /[?？]\s*$/.test(m.text.trim())) ? choicesOf(m.text) : null;
+  // 没有「要你做的」时，只有最后那句问的是「选哪个」才把 A/B 做成按钮（「测试结果 A 通过 B 失败，要日志吗？」不算）
+  const lastQ = m?.text.trim().split('\n').filter(l => l.trim()).at(-1) ?? '';
+  const asksPick = /[?？]\s*$/.test(lastQ) && /选|哪(个|种|一|套|版|条)|还是|which|choose|prefer|pick/i.test(lastQ);
+  const opts = ok && !many && (body || asksPick) ? choicesOf(m.text) : null;
   box.hidden = !body && !opts;
   if (box.hidden) { foldTodoSection(); return setHtml(box, ''); }
   const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`${_t(`选`)} ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? _t('<em>推荐</em>') : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
   const items = !opts && body ? todoItems(body) : [];
   // 列的几条全是「告诉你一声、不用你做」的：不出卡片，话里本来就写着
   if (!opts && items.length && items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q)))) { box.hidden = true; foldTodoSection(); return setHtml(box, ''); }
+  // 没编号、整段就是「目前无需操作，等结果即可」：也不出卡片
+  if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) { box.hidden = true; foldTodoSection(); return setHtml(box, ''); }
   box._todo = {key, items, id: c.id};
   const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
   queueMicrotask(foldTodoSection);
@@ -407,14 +437,22 @@ function ctxMenu(el) {
 // 最后一条回复说要接着做（「我这边继续 / 剩下的我来 / 你不用管」），可这一轮已经停了、也没有在跑的人和命令、没在问你
 function saidWillGoOn(c) {
   if (c.status === 'busy' || c.status === 'bgrun' || c.status === 'wait' || c.jobs?.length) return false;
+  // 已经有要你处理的（要你定 / 在等你确认）：那才是现在该看的，不再说「它说要接着做」
+  if (c.attention || attnOf(c).length) return false;
   const m = S.detail?.conversation?.id === c.id ? S.detail.messages?.at(-1) : null;
   if (m?.role !== 'assistant' || todoOf(m.text)) return false;
-  const tail = m.text.slice(-400), end = m.text.trim().slice(-80);
+  const end = m.text.trim().slice(-80);
   if (/[?？]/.test(end) || /等你|你确认|你定/.test(end)) return false;
-  // 「先停在这里 / 暂停 / 评审定稿后随时叫我接着做」：是在等你叫它，不是说自己接着做
-  if (/暂停|先停|停在这|停下来等|(叫|让|找|喊|通知)我(再)?(接着|继续)|随时(叫|找)我|等[^。；\n]{0,20}(后|再)/.test(tail) || /\b(paused|on hold|let me know when|ping me when|waiting for)\b/i.test(tail)) return false;
-  return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail)
-    || /\b(I'?ll (continue|keep going|carry on|proceed|finish)|I will (continue|keep going|carry on|proceed)|leave the rest to me|nothing (else )?(needed|required) from you|no action (is )?needed from you)\b/i.test(tail);
+  // 只看最后几句里「我（接下来）继续做 / 剩下的我来」那一句：
+  // 有条件（如果 / 等你… / 你同意后）、已经做完（完成了 / 做完了）、在等你叫它（暂停 / 叫我接着）的都不算
+  const go = /(我(这边|这里)?(会|再|马上|接下来)?(继续|接着)(做|推进|完成|处理|改|跑)?|我(马上|这就)(开始|去)|剩下的(我来|由我)|\bI'?ll (continue|keep going|carry on|proceed|finish)\b|\bI will (continue|keep going|carry on|proceed)\b|\bleave the rest to me\b)/i;
+  const sents = m.text.slice(-400).split(/(?<=[。！!；;\n])|(?<=\.\s)/).map(x => x.trim()).filter(Boolean);
+  const hit = [...sents].reverse().find(x => go.test(x));
+  if (!hit) return false;
+  if (/如果|若|要是|假如|等你|你同意|你确认|确认后|\bif\b|\bonce you\b|\bwhen you\b/i.test(hit)) return false;
+  if (/完成了|已完成|做完了|已经(做|改|跑)完|也完成|\b(done|finished|completed)\b/i.test(hit)) return false;
+  if (/暂停|先停|停在这|(叫|让|找|喊|通知)我(再)?(接着|继续)|随时(叫|找)我|\b(paused|on hold|let me know when|ping me when|waiting for)\b/i.test(m.text.slice(-400))) return false;
+  return true;
 }
 // 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
 const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
@@ -2784,7 +2822,7 @@ function prunePending(id, msgs, busy) {
     // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
     if (isSlash(p.text)) return now - p.at < 10000;
     // 还在排队（它在干活）就一直挂着；闲下来 2 分钟还没到、或者挂了半小时，就不挂了
-    return now - p.at < 1800000 && (busy || now - p.at < 120000);
+    return now - p.at < 1800000 && (busy || p.stuck || now - p.at < 120000);
   });
   if (left.length) pending[id] = left; else delete pending[id];
   return left.length < list.length;
@@ -2792,8 +2830,32 @@ function prunePending(id, msgs, busy) {
 function pendHtml(id) {
   const list = pending[id]; if (!list?.length) return '';
   const busy = convOf(id)?.status === 'busy' || S.detail?.conversation?.status === 'busy';
-  return list.map(p => `<div class="msg user pending"><div class="who">${_t(`你`)}　<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time></div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`).join('');
+  return list.map((p, i) => {
+    // 终端起来又关了（多半是 CLI 报错退出）：写明没送到、为什么，ADE 还在隔一会儿重试；不想等就取回来
+    const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${_t('还没送到：它的终端起来又关了')}${p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : ''}${_t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
+      : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
+    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}</div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
+  }).join('');
 }
+T.event.listen('send-stuck', ({payload: p}) => {
+  const key = pendNorm(p.text ?? '').slice(0, 40);
+  let hit = (pending[p.id] ?? []).find(x => key && pendNorm(x.text).startsWith(key));
+  // 页面上没挂着（ADE 重启过）：补一条，让你知道这句还没送到
+  if (!hit && p.text && !p.text.startsWith('（ADE')) (pending[p.id] ??= []).push(hit = {text: p.text, at: Date.now()});
+  if (!hit) return;
+  hit.stuck = {why: p.why, tries: p.tries}; hit.at = Date.now();
+  if (S.sel === p.id) showPending(p.id);
+});
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-pend-back]'); if (!b) return;
+  const id = b.dataset.id, p = pending[id]?.[+b.dataset.pendBack]; if (!p) return;
+  await invoke('cancel_relaunch', {id}).catch(() => {});
+  pending[id] = pending[id].filter(x => x !== p); if (!pending[id].length) delete pending[id];
+  showPending(id);
+  const ta = $('#reply');
+  if (ta && S.sel === id) { ta.value = ta.value ? ta.value + '\n' + p.text : p.text; saveDraft(id, ta.value); autoGrow(ta); syncSendBtn(); syncQuick(); ta.focus(); }
+  else saveDraft(id, p.text);
+});
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
 // 常用的话：输入框空着才显示（发出去以后输入框是代码清空的，没有 input 事件，也要显示回来）
