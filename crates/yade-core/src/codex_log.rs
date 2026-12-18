@@ -162,10 +162,20 @@ pub fn session_id(f: &Path) -> Option<String> {
     v.pointer("/payload/id").and_then(Value::as_str).map(str::to_string)
 }
 
+/// Codex 自己塞进对话的那几种（AGENTS.md、环境、图片标签…），不是用户的话。
+/// 只认这些固定格式：用户自己发的「# 评审稿」「<template …>」照样是用户的话
+fn codex_injected(t: &str) -> bool {
+    if t.starts_with("# AGENTS.md instructions") || t.starts_with("<INSTRUCTIONS>") || t.starts_with("<no retained transcript delta") || t.starts_with("<image") || t.starts_with("</image>") {
+        return true;
+    }
+    // <environment_context>、<turn_aborted>、<guardian_context_omission>…：小写加下划线、紧跟「>」的标签
+    t.strip_prefix('<').and_then(|r| r.split_once('>')).is_some_and(|(tag, _)| !tag.is_empty() && tag.contains('_') && tag.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+}
+
 /// ADE 放在问题前面的说明不算用户的话：只留「用户的需求：」「要做的事：」后面那段
 fn user_words(t: &str) -> Option<String> {
     let t = t.trim();
-    if t.starts_with('#') || t.starts_with('<') {
+    if codex_injected(t) {
         return None;
     }
     let t = ["User request:\n", "Your task:\n", "用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
@@ -423,6 +433,17 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_user_words_that_look_like_markup() {
+        assert!(super::codex_injected("# AGENTS.md instructions for /x\n…"));
+        assert!(super::codex_injected("<environment_context>\n  <cwd>/x</cwd>"));
+        assert!(super::codex_injected("<turn_aborted>\nThe user interrupted"));
+        assert!(!super::codex_injected("# 需求变更\n把支付按钮移到首页"));
+        assert!(!super::codex_injected("<div class=\"header\">这个地方改成蓝色</div>"));
+        assert!(!super::codex_injected("<template v-if=\"simResult\">"));
+        assert!(!super::codex_injected("<pasted_content id=\"x\">日志</pasted_content>"));
+    }
+
     use super::*;
 
     #[test]

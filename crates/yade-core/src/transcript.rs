@@ -487,10 +487,16 @@ pub(crate) fn is_skill_load(t: &str) -> bool {
     t.starts_with("Base directory for this skill:")
 }
 
+/// Claude Code 自己塞进对话的标签（<system-reminder>、<task-notification>、<bash-input>、<command-name>…）都带连字符；
+/// 用户自己发的 <div …>、粘贴的 <pasted_content …> 不算
+fn claude_injected(t: &str) -> bool {
+    t.strip_prefix('<').map(|r| r.split(|c: char| c == '>' || c.is_whitespace()).next().unwrap_or("")).is_some_and(|tag| tag.contains('-') && tag.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+}
+
 fn is_real_prompt(t: &str) -> bool {
     !t.is_empty()
         && !is_skill_load(t)
-        && !t.starts_with('<')
+        && !claude_injected(t)
         && !t.starts_with("Caveat:")
         && !t.starts_with("[Request interrupted")
         && !t.starts_with("This session is being continued")
@@ -641,6 +647,10 @@ mod tests {
     #[test]
     fn filters_system_text() {
         assert!(!is_real_prompt("<system-reminder>x"));
+        assert!(!is_real_prompt("<task-notification>\n<task-id>1</task-id>"));
+        assert!(!is_real_prompt("<command-name>/clear</command-name>"));
+        assert!(is_real_prompt("<pasted_content id=\"a\">日志</pasted_content>\n看下"));
+        assert!(is_real_prompt("<div class=\"header\">这个地方改成蓝色</div>"));
         assert!(is_real_prompt("帮我看下这个报错"));
     }
 }
