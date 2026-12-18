@@ -232,7 +232,9 @@ fn update_one(handle: &tauri::AppHandle, app: &Shared, h: Option<&models::Host>,
 /// 本机有没有 Codex 任务在干活（终端一分钟内还在输出）
 fn codex_busy(app: &Shared) -> bool {
     let now = yade_core::now_ms();
-    app.store.tasks().iter().filter(|t| t.cli == "codex" && t.host.is_none()).any(|t| app.terminals.activity(&t.id).is_some_and(|(alive, last)| alive && now - last < 60_000))
+    let ov = crate::merged_overview(app);
+    let busy = |id: &str| ov.conversations.iter().any(|c| c.id == id && (c.status == "busy" || !c.jobs.is_empty()));
+    app.store.tasks().iter().filter(|t| t.cli == "codex" && t.host.is_none()).any(|t| busy(&t.id) || app.terminals.activity(&t.id).is_some_and(|(alive, last)| alive && now - last < 60_000))
 }
 
 fn restart_cli_tasks(handle: tauri::AppHandle, app: Shared, cli: String) {
@@ -252,7 +254,11 @@ fn restart_cli_tasks(handle: tauri::AppHandle, app: Shared, cli: String) {
                 if !alive {
                     return false;
                 }
-                let idle = now - last > IDLE_MS && app.terminals.last_input(id).is_none_or(|t| now - t > IDLE_MS) && !crate::in_menu(&app, id);
+                // 安静不等于闲着：还在想、在跑命令的不能重启
+                let idle = now - last > IDLE_MS
+                    && app.terminals.last_input(id).is_none_or(|t| now - t > IDLE_MS)
+                    && !crate::in_menu(&app, id)
+                    && crate::merged_overview(&app).conversations.iter().find(|c| &c.id == id).is_some_and(|c| c.status != "busy" && c.jobs.is_empty());
                 if !idle {
                     return true;
                 }

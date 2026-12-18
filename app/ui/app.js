@@ -890,7 +890,8 @@ function openPop(kind, anchor) {
 // 抽屉右上角多一个关闭按钮
 function fillPop() {
   const pop = $('#pop');
-  pop.innerHTML = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button>` : '');
+  const html = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button>` : '');
+  keepUi(pop, () => { pop.innerHTML = html; });
 }
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
@@ -1011,7 +1012,7 @@ async function reviewPop(id, anchor) {
 function reviewHtml() {
   const r = S.review, c = r && convOf(r.id); if (!c) return '';
   return `<div class="pop-title">${_t(`交叉评审`)}</div><div class="pop-body review">
-    <div class="sub">${_t(`换一个模型独立审「`)}${esc(c.parent ? subTitle(c) : c.title)}${_t(`」的产出（它用的是`)} ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}${_t(`），按「必须改 / 建议改」列问题，审完交回给主 agent。`)}</div>
+    <div class="sub">${_t(`换一个模型独立审「`)}${esc((c.parent ? subTitle(c) : niceTitle(c.title)).slice(0, 40))}${_t(`」的产出（它用的是`)} ${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort}))}${_t(`），按「必须改 / 建议改」列问题，审完交回给主 agent。`)}</div>
     ${reviewPreHtml(r.pre)}
     <textarea class="rvfocus" data-rv-focus rows="2" placeholder="${_t('想让它重点看什么（不写就对照你的要求全面看）')}">${esc(r.focus || '')}</textarea>
     <div class="rline"><span>${_t(`用哪个模型审`)}</span>${pill(r.spec, 'review')}</div>
@@ -1024,7 +1025,7 @@ function reviewPreHtml(p) {
   const files = p.files ?? [], commits = p.commits ?? [];
   const sec = (title, body, open) => `<details class="rvsec" ${open ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
   return `<div class="rvpre">
-    ${sec(`${_t('审的是')}：${esc(p.label)}`, `<pre>${esc(p.excerpt || _t('（没有内容）'))}</pre>`, true)}
+    ${sec(`${_t('审的是')}：${esc(p.label)}`, `<pre>${esc((p.excerpt || _t('（没有内容）')).replace(/\[([^\]]+)\]\((?:file:\/\/|https?:\/\/)[^)]+\)/g, '$1').replace(/`/g, ''))}</pre>`, true)}
     ${sec(`${_t('改动')}：${files.length ? `${files.length} ${_t('个文件')}` : _t('没看到改动')}${commits.length ? ` · ${commits.length} ${_t('个提交')}` : ''}<em>${esc(p.dir || '')}</em>`,
       `${commits.length ? `<div class="rvlist">${commits.map(x => `<code>${esc(x)}</code>`).join('')}</div>` : ''}<div class="rvlist">${files.map(f => `<code>${esc(f)}</code>`).join('')}</div>`, files.length && files.length <= 8)}
     ${sec(`${_t('对照你的要求')}${p.latest?.length ? `（${_t('最初的 + 后来说的')} ${p.latest.length} ${_t('条')}）` : ''}`,
@@ -2283,7 +2284,38 @@ function showNewBtn() {
 function setHtml(el, html) {
   if (!el) return;
   const key = html.replace(/(data-tick="\d+"[^>]*>)[^<]*/g, '$1');
-  if (el.dataset.html !== key) { el.dataset.html = key; el.innerHTML = html; }
+  if (el.dataset.html !== key) { el.dataset.html = key; keepUi(el, () => { el.innerHTML = html; }); }
+}
+// 一块要整个重画（数据到了、状态变了）：先记下你正在打字的框（和光标）、滚到哪、哪些折叠是打开的，画完放回去。
+// 不然你刚点进去的输入框、刚展开的一节，一刷新就没了
+function keepUi(el, redraw) {
+  const a = document.activeElement;
+  const inside = a && a !== el && el.contains(a);
+  const many = el.getElementsByTagName('*').length > 600;
+  const path = n => { const p = []; for (; n && n !== el; n = n.parentElement) p.unshift([...n.parentElement.children].indexOf(n)); return p; };
+  const sig = n => {
+    if (n.id) return '#' + CSS.escape(n.id);
+    const attrs = [...n.attributes].filter(x => x.name.startsWith('data-') && !['data-html', 'data-tip', 'data-tip-sub', 'data-tick'].includes(x.name));
+    return attrs.length ? n.tagName.toLowerCase() + attrs.map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('') : null;
+  };
+  const summary = d => d.querySelector(':scope > summary')?.textContent.trim() ?? '';
+  const focus = inside ? {sig: sig(a), path: path(a), tag: a.tagName, s: a.selectionStart, e: a.selectionEnd} : null;
+  const scrolls = many ? [] : [...el.querySelectorAll('*')].filter(n => n.scrollTop || n.scrollLeft).map(n => ({sig: sig(n), path: path(n), tag: n.tagName, t: n.scrollTop, l: n.scrollLeft}));
+  const opens = many ? [] : [...el.querySelectorAll('details')].map(d => [summary(d), d.open]);
+  const selfScroll = [el.scrollTop, el.scrollLeft];
+  redraw();
+  const find = x => { const bySig = x.sig && el.querySelector(x.sig); if (bySig) return bySig; const n = x.path.reduce((n, i) => n?.children[i], el); return n?.tagName === x.tag ? n : null; };
+  // 折叠：同一个标题的放回原来开 / 关
+  if (opens.length) { const m = new Map(opens); el.querySelectorAll('details').forEach(d => { const o = m.get(summary(d)); if (o != null) d.open = o; }); }
+  for (const x of scrolls) { const n = find(x); if (n) { n.scrollTop = x.t; n.scrollLeft = x.l; } }
+  [el.scrollTop, el.scrollLeft] = selfScroll;
+  if (focus) {
+    const n = find(focus);
+    if (n && n !== document.activeElement) {
+      n.focus({preventScroll: true});
+      if (focus.s != null && 'setSelectionRange' in n) try { n.setSelectionRange(focus.s, focus.e); } catch {}
+    }
+  }
 }
 // 换过厂商的任务：之前那几段对话折在最上面，点开能翻；中间一条线写清从哪换成了谁
 S.earlier = {}; S.earlierOpen = new Set();
@@ -2807,7 +2839,7 @@ async function sendReply(id, fixed) {
 }
 // 它在问你：Claude 用提问工具问的（从对话记录读，选项原样列出来），或者终端里的确认菜单（信任目录、允许执行…）。
 // 卡片出在输入框上面，点选项就答；想自己写，直接在输入框里写
-let menuSig = null, asking = null;
+let menuSig = null, asking = null, shownMenu = null;
 // 主任务页也看它派出去的角色：哪个角色在等你确认 / 在问你，卡片照样出在这里，点了直接回给那个角色；
 // 两边看的是同一个终端，在哪边回了，另一边的卡片都会消失
 const askOf = tid => Promise.all([invoke('pending_question', {id: tid}).catch(() => null), invoke('term_menu', {id: tid}).catch(() => null)]);
@@ -2825,6 +2857,7 @@ async function pollMenu(id) {
   const sig = tid + JSON.stringify(q ?? m ?? null);
   if (sig === menuSig) return; menuSig = sig;
   asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
+  shownMenu = m ? {id: tid, question: m.question} : null;
   card.hidden = !q && !m;
   $('#reply') && ($('#reply').placeholder = q && !from ? _t('选一个，或者直接写你的回答（回车发送）') : _t('接着跟它说…（回车发送，Shift+回车换行）'));
   if (q) { if (!from) setHtml($('#feedbox'), ''); return renderAsking(); }
@@ -2859,7 +2892,7 @@ async function answerAsking(text) {
 }
 async function chooseMenu(id, key) {
   lockCard();
-  try { await invoke('choose_menu', {id, key}); menuSig = null; setTimeout(() => S.sel && pollMenu(S.sel), 600); } catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
+  try { await invoke('choose_menu', {id, key, question: shownMenu?.id === id ? shownMenu.question : null}); menuSig = null; setTimeout(() => S.sel && pollMenu(S.sel), 600); } catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]

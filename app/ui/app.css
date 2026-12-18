@@ -1553,3 +1553,8 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .rvfocus:focus{border-color:var(--blue)}
 .ctxmenu .msub{flex:1;margin-left:6px;color:var(--weak);font-size:12px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #todocard .trow.flash{animation:menu-flash 1.2s ease-out 1;border-radius:6px}
+
+/* 交叉评审弹层：长链接折行、不出横向滚动条；开始评审那一栏贴在底下，不用滚到最下面去找 */
+.pop-body.review{overflow-x:hidden}
+.pop-body.review .sub,.rvsec summary,.rvsec pre{overflow-wrap:anywhere;word-break:break-word}
+.pop-body.review .foot{position:sticky;bottom:0;background:var(--pop-bg,var(--bg));padding:8px 0 2px;margin-top:4px;z-index:1}

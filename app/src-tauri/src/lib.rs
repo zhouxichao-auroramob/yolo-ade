@@ -822,7 +822,7 @@ fn start_compactor(app: Shared) {
             std::thread::sleep(std::time::Duration::from_secs(30));
             let Some(pct) = compact_at(&app) else { continue };
             let now = yade_core::now_ms();
-            let ov = app.scanner.overview(&app.store);
+            let ov = merged_overview(&app);
             let jobs = terminal_jobs(&app);
             for c in ov.conversations.iter().filter(|c| c.host.is_none() && matches!(c.cli.as_str(), "claude" | "codex" | "agy") && c.status == "idle") {
                 let quiet = app.terminals.activity(&c.id).is_some_and(|(alive, t)| alive && now - t > 10_000) && app.terminals.last_input(&c.id).is_none_or(|t| now - t > 30_000);
@@ -930,7 +930,8 @@ fn review_material(app: &App, tasks: &[Task], t: &Task, main: &str) -> ReviewMat
     let asked = app.store.setting(&format!("ask:{main}")).or_else(|| said.first().cloned()).or_else(|| tasks.iter().find(|x| x.id == main).map(|x| x.title.clone())).unwrap_or_default();
     let latest: Vec<String> = said.iter().skip(1).rev().take(4).rev().map(|q| cut(q, 400)).collect();
     // 这个任务开始以后的改动：还没提交的文件、提交过的
-    let dir = t.cwd.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| t.project.clone());
+    // 任务没单独的目录就用项目的目录（项目 id 不是路径）
+    let dir = t.cwd.clone().filter(|d| !d.is_empty()).or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let since = format!("@{}", t.created_at / 1000);
     let commits: Vec<String> = git(&["log", "--since", &since, "--pretty=%h %s", "-n", "12"]).lines().map(|l| cut(l, 80)).collect();
@@ -1075,6 +1076,13 @@ fn open_link(url: String) -> Result<(), String> {
         return Err("只能打开网页链接".into());
     }
     std::process::Command::new("open").arg(&url).spawn().map(|_| ()).map_err(err)
+}
+
+/// 合上终端、Codex / Gemini 记录之后的真实状态（只看 Claude 会话文件的那份，Codex / Gemini 在干活时也是 ended）
+pub(crate) fn merged_overview(app: &App) -> Overview {
+    let mut ov = app.scanner.overview(&app.store);
+    merge_terminals(app, &mut ov);
+    ov
 }
 
 #[tauri::command]
@@ -2231,8 +2239,9 @@ fn child_status(app: &App, t: &Task, live: &[yade_core::model::Conversation]) ->
     if in_menu(app, &t.id) {
         return "在等用户确认（用户在 ADE 里点，别替用户选）";
     }
-    if let Some(c) = live.iter().find(|c| c.id == t.id && t.cli == "claude" && c.live) {
-        return if c.status == "busy" { "在干活" } else { "停着（可能在等你回复）" };
+    // 合过终端和各家记录的状态（Codex / Gemini 也准），别按「5 秒没输出」猜
+    if let Some(c) = live.iter().find(|c| c.id == t.id && (c.live || c.terminal)) {
+        return if c.status == "busy" || !c.jobs.is_empty() { "在干活" } else { "停着（可能在等你回复）" };
     }
     match app.terminals.activity(&t.id) {
         Some((true, last)) if yade_core::now_ms() - last < 5000 => "在干活",
@@ -2420,7 +2429,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 if children.is_empty() {
                     return Ok("还没派过子任务".into());
                 }
-                let live = app.scanner.overview(&app.store).conversations;
+                let live = merged_overview(&app).conversations;
                 Ok(children
                     .iter()
                     .map(|t| {
@@ -3011,23 +3020,51 @@ fn parse_menu(tail: &str) -> Option<Menu> {
     let mut options = vec![];
     let mut first = None;
     let mut last_opt = None;
-    // 得有一项前面带着选中箭头，才是菜单（回复里的编号列表没有）
-    let mut marked = false;
-    for (i, l) in lines.iter().enumerate() {
+    // 「1. 文字」这种一行：(编号, 文字, 前面有没有选中箭头)
+    let numbered = |l: &str| -> Option<(u32, String, bool)> {
         let t = l.trim_start_matches(['❯', '›', '>', ' ']);
         let arrow = t.len() < l.len() && l.starts_with(['❯', '›', '>']);
         let num: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Some(label) = t[num.len()..].strip_prefix(". ").filter(|_| !num.is_empty() && num.len() <= 2) {
-            marked |= arrow;
-            if options.iter().all(|(k, _): &(String, String)| *k != num) {
-                options.push((num, label.trim().to_string()));
-                first.get_or_insert(i);
-                last_opt = Some(i);
+        let label = t[num.len()..].strip_prefix(". ").filter(|_| !num.is_empty() && num.len() <= 2)?;
+        Some((num.parse().ok()?, label.trim().to_string(), arrow))
+    };
+    // 得有一项前面带着选中箭头，才是菜单（回复里的编号列表没有）。只要箭头那一组：从箭头那项往上、往下按编号连着找，
+    // 中间可以隔一两行说明（选项下面的解释），碰到问句或者编号断了就停——上面回复里的「1. 2.」列表不混进来
+    let marked_at = lines.iter().rposition(|l| numbered(l).is_some_and(|x| x.2));
+    let marked = marked_at.is_some();
+    if let Some(m) = marked_at {
+        let (n0, l0, _) = numbered(lines[m]).unwrap();
+        let mut group = vec![(m, n0, l0)];
+        let (mut want, mut gap, mut i) = (n0.wrapping_sub(1), 0, m);
+        while want >= 1 && i > 0 && gap <= 2 {
+            i -= 1;
+            let l = lines[i];
+            if l.contains('?') || l.contains('？') {
+                break;
+            }
+            match numbered(l) {
+                Some((n, lab, _)) if n == want => { group.insert(0, (i, n, lab)); want -= 1; gap = 0; }
+                Some(_) => break,
+                None => gap += if l.is_empty() { 0 } else { 1 },
             }
         }
+        let (mut want, mut gap, mut i) = (n0 + 1, 0, m);
+        while i + 1 < lines.len() && gap <= 2 {
+            i += 1;
+            match numbered(lines[i]) {
+                Some((n, lab, _)) if n == want => { group.push((i, n, lab)); want += 1; gap = 0; }
+                Some(_) => break,
+                None => gap += if lines[i].is_empty() { 0 } else { 1 },
+            }
+        }
+        first = group.first().map(|g| g.0);
+        last_opt = group.last().map(|g| g.0);
+        options = group.into_iter().map(|(_, n, lab)| (n.to_string(), lab)).collect();
     }
     let low = tail.to_lowercase();
-    let known = ["do you trust", "do you want to proceed", "would you like to run", "trust this folder", "enter to confirm", "esc to cancel"].iter().any(|k| low.contains(k));
+    // 「esc to cancel」也出现在 Gemini 干活那行「⠋ Thinking… (esc to cancel, 5s)」里：那行不算菜单的提示
+    let low_hints: String = low.lines().filter(|l| !l.contains("(esc to cancel")).collect::<Vec<_>>().join("\n");
+    let known = ["do you trust", "do you want to proceed", "would you like to run", "trust this folder", "enter to confirm", "esc to cancel"].iter().any(|k| low_hints.contains(k));
     // 真菜单在屏幕最底下，下面最多是「Enter to confirm · Esc to cancel」这类提示、状态栏。
     // 下面还有它接着输出的话：那是屏幕上一段带编号的文字（比如用户发的「> 1. … 2. …」被 agy 原样显示），不是菜单
     if !marked || last_opt.is_some_and(|i| !lines[i + 1..].iter().all(|l| is_hint_line(l))) {
@@ -3114,6 +3151,10 @@ fn term_screen(app: State<'_, Shared>, id: String) -> Option<String> {
 
 #[tauri::command]
 fn term_key(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
+    // 确认框已经没了（被别处答掉、它自己往下走了）：不要再按，免得这下回车 / Esc 落到别的地方
+    if !app.terminals.tail(&id, 14).is_some_and(|t| menu_on_screen(&t)) {
+        return Err("这个确认框已经没了".into());
+    }
     let k = match key.as_str() {
         "enter" => "\r",
         "esc" => "\x1b",
@@ -3124,8 +3165,12 @@ fn term_key(app: State<'_, Shared>, id: String, key: String) -> Result<(), Strin
 
 /// 在页面上点了菜单的某一项：先再看一眼菜单还在不在，再按那个数字
 #[tauri::command]
-fn choose_menu(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
+fn choose_menu(app: State<'_, Shared>, id: String, key: String, question: Option<String>) -> Result<(), String> {
     let menu = app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).ok_or("菜单已经没了")?;
+    // 页面上看到的是上一个问题（终端已经换成下一条命令的确认了）：不按，免得答到新问题上
+    if question.is_some_and(|q| q != menu.question) {
+        return Err("问题已经变了，再看一眼".into());
+    }
     if !menu.options.iter().any(|(k, _)| *k == key) {
         return Err("选项变了，再看一眼".into());
     }
@@ -3326,7 +3371,7 @@ async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
         if old.cli == spec.cli {
             return Err("同一家的换型号不用交接，直接选就行".into());
         }
-        let ov = app.scanner.overview(&app.store);
+        let ov = merged_overview(&app);
         let st = |tid: &str| ov.conversations.iter().find(|c| c.id == tid).map(|c| c.status.clone()).unwrap_or_default();
         let kids: Vec<&Task> = tasks.iter().filter(|t| t.parent.as_deref() == Some(id.as_str())).collect();
         if st(&id) == "busy" || terminal_jobs(&app).get(&id).is_some_and(|j| !j.is_empty()) {
@@ -3438,7 +3483,7 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
                 }
                 let now = yade_core::now_ms();
                 let quiet = app.terminals.activity(&id).is_some_and(|(_, last)| now - last > 3000) && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000) && !in_menu(&app, &id);
-                let idle = quiet && app.scanner.overview(&app.store).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
+                let idle = quiet && merged_overview(&app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
                 if !idle || terminal_jobs(&app).get(&id).is_some_and(|j| !j.is_empty()) {
                     continue;
                 }
@@ -3470,7 +3515,8 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
             let now = yade_core::now_ms();
             let idle = app.terminals.activity(&id).is_some_and(|(alive, last)| alive && now - last > 3000)
                 && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000)
-                && !in_menu(&app, &id);
+                && !in_menu(&app, &id)
+                && merged_overview(&app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
             if idle {
                 for c in &cmds {
                     let _ = app.terminals.write(&id, c);
@@ -3697,6 +3743,12 @@ mod menu_tests {
         assert_eq!(parse_menu("两个仓库都已经是最新的\n- 后端 main\n❯ "), None);
         // 回复里出现的编号列表不算（没有选中箭头）
         assert_eq!(parse_menu("步骤：\n1. 拉代码\n2. 跑测试\n❯ "), None);
+        // Gemini 在想的那行不是菜单
+        assert_eq!(parse_menu("✦ 正在看代码\n⠋ Thinking… (esc to cancel, 5s)\nGemini 4 Neon (High) | Ctx剩余: 95%"), None);
+        assert!(!menu_on_screen("⠋ Thinking… (esc to cancel, 5s)\n"));
+        // 上面回复里的编号列表不混进菜单
+        let m = parse_menu("1. 检查配置\n2. 运行测试\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n  3. No, and tell Claude what to do differently\n\nEsc to cancel").unwrap();
+        assert_eq!(m.options.iter().map(|(k, l)| format!("{k}{l}")).collect::<Vec<_>>(), vec!["1Yes", "2No", "3No, and tell Claude what to do differently"]);
         let agy2 = "Accessing workspace:\n/tmp\nDo you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and execute files here.\n> Yes, I trust this folder\nNo, exit\n↑/↓ Navigate · enter Confirm";
         let m = parse_menu(agy2).unwrap();
         assert_eq!(m.options, vec![("@0".to_string(), "Yes, I trust this folder".to_string()), ("@1".to_string(), "No, exit".to_string())]);
