@@ -433,13 +433,22 @@ async function goAttention(id) {
 }
 // 一个任务连同它派出去的人里，要你处理的
 const attnOf = c => (S.overview?.conversations ?? []).filter(x => x.attention && (x.id === c.id || x.parent === c.id || convOf(x.parent)?.parent === c.id));
+// 「要你处理」横条：本机任务放在输入框上面（翻到哪都看得见），远程任务放在页面顶上
+function renderAttn(c) {
+  const near = !c.host && S.detail?.conversation?.id === c.id ? $('#attnnear') : null;
+  if ($('#attnbox')) setHtml($('#attnbox'), near ? '' : attnBanner(c));
+  if (near) setHtml(near, attnBanner(c));
+}
+// 列表里那个「!」：鼠标停上去写清是谁、为什么要你处理
+const attnTip = c => attnOf(c).map(x => (x.id === c.id ? '' : `「${x.role || _t('子任务')}」`) + x.attention).join('\n');
+const stIconOf = (c, st) => stIcon(st, st === 'attn' ? attnTip(c) : '');
 function attnBanner(c) {
   const list = attnOf(c); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
 // 在干活不用图标：一个实心点加一圈慢慢散开的光（「正在进行」），比 14px 的小图形干净
-const stIcon = st => `<span class="st ${st}" data-tip="${STATUS_ALL[st] ?? ''}">${st === 'busy' ? '<i class="pulse"></i>' : icon('st-' + st)}</span>`;
+const stIcon = (st, tip) => `<span class="st ${st}" data-tip="${tip ? esc(tip) : STATUS_ALL[st] ?? ''}">${st === 'busy' ? '<i class="pulse"></i>' : icon('st-' + st)}</span>`;
 
 // 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
@@ -562,7 +571,7 @@ async function refreshOverview() {
     S.overview = ov;
     noticeAttention(ov.conversations);
     // 「要你处理」横条跟着总览刷：处理完了马上消失，不等页面重画
-    const sc = S.sel && convOf(S.sel); if (sc && $('#attnbox')) setHtml($('#attnbox'), attnBanner(sc));
+    const sc = S.sel && convOf(S.sel); if (sc) renderAttn(sc);
     if (sc && $('#feedbox') && S.detail?.conversation?.id === sc.id) setHtml($('#feedbox'), feedHtml({...S.detail.conversation, jobs: sc.jobs, status: sc.status}));
     if (!projectOf(S.project)) S.project = ov.projects[0]?.id ?? null;
     // 刚打开 ADE：直接打开当前项目最近的任务
@@ -886,7 +895,7 @@ addEventListener('resize', () => S.pop && placePop());
 function kidItem(c) {
   const f = mateFacts(c), all = S.overview?.conversations ?? [];
   return `<button class="item child kid ${S.mate === c.id ? 'on' : ''}" data-mate="${c.id}">
-    <div class="l1">${stIcon(shownStatus(c, all))}<span class="t">${esc(c.title)}</span>${probBadge(c.id)}</div>
+    <div class="l1">${stIconOf(c, shownStatus(c, all))}<span class="t">${esc(c.title)}</span>${probBadge(c.id)}</div>
     <div class="l2"><span class="kst ${f.cls}">${f.state}</span><span>${_t(`第`)} ${f.rounds} ${_t(`轮`)}</span>${(() => { const n = (S.overview?.conversations ?? []).filter(x => x.parent === c.id).length; return n ? `<span>${_t(`带`)} ${n} ${_t(`个帮手`)}</span>` : ''; })()}${
       f.busy ? `<span>${_t(`共 <time data-tick="`)}${f.from}">${dur(f.to - f.from)}</time></span>` : `<span>${_t(`共`)} ${dur(f.to - f.from)}</span>`}<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span></div>
     <div class="l3">${esc(f.last || ' ')}</div>
@@ -905,7 +914,7 @@ function item(c, child) {
   const showName = c.name && !c.parent && !(sub && c.name.toLowerCase().startsWith(sub.split('/').pop().toLowerCase()));
   const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
   return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
-    <div class="l1">${stIcon(c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
+    <div class="l1">${stIconOf(c, c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
     <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${c.status === 'busy' && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time>${when(c.last_at)}</time>`}</div>
   </button>`;
 }
@@ -1071,14 +1080,14 @@ function renderBody() {
   renderEarlier(c);
   renderMsgs(d, c, firstOpen);
   setHtml($('#pendbox'), pendHtml(c.id));
-  setHtml($('#attnbox'), attnBanner(c));
+  renderAttn(c);
 
   resume.hidden = false;
   // 本机的任务底下一直有输入框：在跑就打进它的终端，停了就接上之前的对话再说；它在终端里问选项时，选项出在输入框上面
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
+      resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
         <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
@@ -1089,6 +1098,7 @@ function renderBody() {
     loadTaskOpts(c);
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
     setHtml($('#feedbox'), feedHtml(c));
+    renderAttn(c);
     setHtml($('#ctxhud'), ctxHtml(d.context));
     setTodo(d, c);
     if (c.terminal) pollMenu(c.id); else $('#menucard').hidden = true;
@@ -2421,7 +2431,7 @@ function roleLine(role, g) {
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   const hs = helpersOf(g), fold = hs.length && helpersFolded(g);
   const hbtn = hs.length ? `<span class="hfold" data-hfold="${g[0].id}" data-tip="${fold ? _t('展开帮手') : _t('收起帮手')}">${icon(fold ? 'right' : 'chevron')}${hs.length} ${_t('个帮手')}</span>` : '';
-  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${hbtn}${time}</button>`;
+  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIconOf(cur, shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${hbtn}${time}</button>`;
 }
 // 角色自己派的帮手（ade dispatch）：缩进挂在角色下面。在干活、在问、6 小时内做完的列出来，早做完的收成一行
 // 所有主任务下的角色分组（点帮手开关时按编号找回那一组）
@@ -2455,7 +2465,7 @@ function roleRow(main, role, g) {
   const L = S.live[cur.id];
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
-    <div class="l1">${stIcon(shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
+    <div class="l1">${stIconOf(cur, shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
     <div class="l2"><span class="t">${esc(subTitle(cur))}</span></div>
   </button>`;
 }

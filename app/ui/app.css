@@ -1534,3 +1534,6 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 /* 在干活又写了字：停和发送并排 */
 .composer .bar #stopbtn{margin-left:0}
 #stopbtn:not([hidden]) + #sendbtn{margin-left:6px}
+/* 「要你处理」放在输入框上面 */
+#attnnear:empty{display:none}
+#attnnear .attnbar{margin:0 0 8px}
