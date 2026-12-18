@@ -82,18 +82,36 @@ pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf
     let mut found = FOUND.lock().unwrap();
     let map = load(&mut found);
     if let Some(p) = map.get(task) {
-        if session_meta(p).is_some() || !p.exists() {
+        if session_meta(p).is_some() {
             return Some(p.clone());
         }
+        // 文件没了（被清理 / 挪走）或读不出来：忘掉，重新对（不然一直读旧路径，对话空白、状态卡住）
         map.remove(task);
+        save(map);
     }
     let taken: Vec<PathBuf> = map.values().cloned().collect();
     let cands: Vec<(i64, PathBuf)> = candidates(cwd, since_ms).into_iter().filter(|(_, f)| !taken.contains(f)).collect();
     let hint = hint_of(title);
-    let p = cands.iter().find(|(_, f)| hint.chars().count() >= 6 && mentions(f, &hint)).or(cands.first())?.1.clone();
-    map.insert(task.to_string(), p.clone());
-    save(map);
-    Some(p)
+    if let Some((_, p)) = cands.iter().find(|(_, f)| hint.chars().count() >= 6 && mentions(f, &hint)) {
+        map.insert(task.to_string(), p.clone());
+        save(map);
+        return Some(p.clone());
+    }
+    // 标题对不上：只有一份候选就用它（刚开 2 分钟内先不记下来，等 bind_new 按交给它的话认）；
+    // 好几份的：刚开的先不认（同目录同时开两个时，先出来的那份不一定是它的），开了一阵的先用最早那份，但不记下来，之后还能改
+    let young = crate::now_ms() - since_ms < 120_000;
+    match cands.as_slice() {
+        [] => None,
+        [(_, p)] => {
+            if !young {
+                map.insert(task.to_string(), p.clone());
+                save(map);
+            }
+            Some(p.clone())
+        }
+        _ if young => None,
+        [(_, p), ..] => Some(p.clone()),
+    }
 }
 
 /// 标题里能拿来对内容的一小段：去掉「评审：」和开头「你是…。」这类套话，取前 20 个字

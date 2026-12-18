@@ -52,6 +52,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
         let mut screens: HashMap<String, (String, i64)> = HashMap::new();
         // 屏幕去掉计时（「37s」「1m 2s」）后从什么时候起没变：断网时只有秒数在跳，不算有动静；token 数在涨算
         let mut calm: HashMap<String, (String, i64)> = HashMap::new();
+        // 上次核对 Codex 记录对应关系的时间（10 秒核对一次）
+        let mut rebind_at: HashMap<String, i64> = HashMap::new();
         loop {
             std::thread::sleep(Duration::from_millis(TICK_MS));
             // 后台命令一轮只查一次，而且只在有任务记录停了一分钟以上时才查（查要跑 ps）
@@ -77,10 +79,28 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 }
                 let mut grew = false;
                 let (mut steps, mut started, mut ended, mut count) = last.get(&t.id).map(|l| (l.steps.clone(), l.started, l.ended, l.count)).unwrap_or_default();
+                // 记录文件被挪走 / 删了：忘掉这个路径，下一轮重新找（不然一直读旧路径，对话空白、状态卡住）
+                if files.get(&t.id).is_some_and(|(p, _, _)| !p.exists()) {
+                    files.remove(&t.id);
+                }
+                // Codex 刚开时可能先认错（同目录同时开了两个），之后按交给它的话认准了：跟着换
+                let due = rebind_at.get(&t.id).is_none_or(|at| yade_core::now_ms() - at > 10_000);
+                if let Some((p, size, 1)) = files.get_mut(&t.id).filter(|_| due) {
+                    rebind_at.insert(t.id.clone(), yade_core::now_ms());
+                    if let Some(task) = app.store.tasks().into_iter().find(|x| x.id == t.id) {
+                        let cwd = task.cwd.clone().or_else(|| app.store.project(&task.project).map(|p| p.path)).unwrap_or_default();
+                        if let Some(np) = yade_core::codex_log::find(&t.id, &cwd, task.created_at, &task.title).filter(|np| np != p) {
+                            *p = np;
+                            *size = 0;
+                        }
+                    }
+                }
                 if let Some((p, size, kind)) = files.get_mut(&t.id) {
                     let now = if *kind == 2 { yade_core::agy_log::modified_ms(p) as u64 } else { std::fs::metadata(&*p).map(|m| m.len()).unwrap_or(0) };
-                    if now != *size {
-                        grew = *size > 0 || now > 0;
+                    // Gemini 写完最后一句的头几秒不算结束（它可能还要写），之后文件不再变也要再算一遍，不然一直像在干活
+                    let settle = *kind == 2 && ended.is_none() && (yade_core::now_ms() - now as i64) < 30_000;
+                    if now != *size || settle {
+                        grew = now != *size && (*size > 0 || now > 0);
                         *size = now;
                         let turn = match kind {
                             1 => yade_core::codex_log::steps_since_prompt(p),

@@ -277,6 +277,10 @@ pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
         })
         .collect();
     cands.sort();
+    // 标题对不上、又有好几份挨得近的（两个项目前后脚开 Gemini）：先不认，免得看到别的项目的对话；过一会儿它的第一句写进去了再认
+    if cands.first().is_some_and(|c| c.0) && cands.len() > 1 && crate::now_ms() - since_ms < 120_000 {
+        return None;
+    }
     let p = cands.into_iter().next()?.2;
     map.insert(task.to_string(), p.clone());
     if let Ok(t) = serde_json::to_string(map) {
