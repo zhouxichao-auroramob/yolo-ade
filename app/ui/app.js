@@ -54,15 +54,16 @@ function shownStatus(c, all) {
   if (c.attention) return 'attn';
   // 这一轮说完了，但它让跑的命令还在后台跑：不是停了
   if (!working(c) && c.jobs?.length) return 'bgrun';
-  if (!c.parent && all.some(k => k.attention && (k.parent === c.id || all.find(x => x.id === k.parent)?.parent === c.id))) return 'attn';
-  if (c.status === 'idle' && all.some(k => k.parent === c.id && !k.archived && working(k))) return 'wait';
+  if (!c.parent && all.some(k => k.attention && !k.archived && (k.parent === c.id || all.find(x => x.id === k.parent)?.parent === c.id))) return 'attn';
+  // 派出去的人还在干、或者它让跑的命令还在后台跑：主任务是在等它们，不是在等你
+  if (c.status === 'idle' && all.some(k => k.parent === c.id && !k.archived && (working(k) || k.jobs?.length))) return 'wait';
   if (c.parent && !working(c)) return c.report ? (c.report.kind === 'ask' ? 'asking' : 'handed') : c.status === 'idle' ? 'stopped' : c.status;
   return c.status;
 }
 // 项目头像上的点：有要你处理的 → 橙；有在干活的 → 蓝；有开着等你回复的 → 绿；都没在跑 → 灰
 function projectDot(p) {
   const cs = (S.overview?.conversations ?? []).filter(c => c.project === p.id && !c.archived);
-  if (cs.some(c => c.attention || c.status === 'attn')) return 'attn';
+  if (cs.some(c => (c.attention && !c.archived) || c.status === 'attn')) return 'attn';
   // 主任务在等你、但派出去的人还在干活或者后台在跑命令：这个项目也算在干活
   if (cs.some(c => working(c) || c.status === 'wait' || c.status === 'bgrun' || c.jobs?.length)) return 'run';
   if (cs.some(c => c.terminal || c.status === 'idle')) return 'idle';
@@ -466,25 +467,32 @@ function jobsHtml(c) {
 }
 // 要你处理的：新冒出来的弹一下（同一件事只弹一次）
 const attnSeen = new Map();
+// 同一件事只提醒一次：按「哪个任务 + 什么事」认，里面的数字（「屏幕 3 分钟没动」）变了不算新事
+const attnKind = a => String(a).replace(/\d+/g, '#');
 function noticeAttention(convs) {
-  for (const c of convs.filter(c => c.attention)) {
-    if (attnSeen.get(c.id) === c.attention) continue;
-    attnSeen.set(c.id, c.attention);
+  const fresh = [];
+  for (const c of convs.filter(c => c.attention && !c.archived)) {
+    if (attnSeen.get(c.id) === attnKind(c.attention)) continue;
+    attnSeen.set(c.id, attnKind(c.attention));
     const who = c.parent ? `「${c.role || _t('子任务')}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
-    toast(`${who} ${_t(`要你处理：`)}${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
+    fresh.push(`${who} ${_t(`要你处理：`)}${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
   }
-  for (const id of [...attnSeen.keys()]) if (!convs.some(c => c.id === id && c.attention)) attnSeen.delete(id);
+  // 一次冒出好几个：合成一条，不然只看得到最后一个
+  if (fresh.length) toast(fresh.length === 1 ? fresh[0] : `${fresh.length} ${_t('个任务要你处理')}：${fresh.join('；')}`);
+  for (const id of [...attnSeen.keys()]) if (!convs.some(c => c.id === id && c.attention && !c.archived)) attnSeen.delete(id);
 }
 // 「去处理」：到那个任务，页面上认得出的确认就在输入框上面闪一下；认不出的直接打开它的终端去点
 async function goAttention(id) {
   if (S.sel !== id) await open(id);
   menuSig = null; await pollMenu(id);
-  const card = $('#menucard');
-  if (card && !card.hidden) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
-  else await toggleDrawer(true);
+  // 先找能直接点的：确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
+  const card = [$('#menucard'), $('#todocard')].find(x => x && !x.hidden);
+  if (card) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
+  else if (convOf(id)?.terminal) await toggleDrawer(true);
+  else toast(_t('它的终端没开着：在输入框里接着跟它说就行'));
 }
 // 一个任务连同它派出去的人里，要你处理的
-const attnOf = c => (S.overview?.conversations ?? []).filter(x => x.attention && (x.id === c.id || x.parent === c.id || convOf(x.parent)?.parent === c.id));
+const attnOf = c => (S.overview?.conversations ?? []).filter(x => x.attention && !x.archived && (x.id === c.id || x.parent === c.id || convOf(x.parent)?.parent === c.id));
 // 「要你处理」横条：本机任务放在输入框上面（翻到哪都看得见），远程任务放在页面顶上
 function renderAttn(c) {
   const near = !c.host && S.detail?.conversation?.id === c.id ? $('#attnnear') : null;
@@ -626,6 +634,9 @@ async function refreshOverview() {
     noticeAttention(ov.conversations);
     // 「要你处理」横条跟着总览刷：处理完了马上消失，不等页面重画
     const sc = S.sel && convOf(S.sel); if (sc) renderAttn(sc);
+    // 它或者它派出去的人弹了确认 / 刚处理完：确认卡跟着总览刷，不等对话内容变了才刷（不然总览有提醒、输入框上面却没卡片）
+    const shownCard = !$('#menucard')?.hidden;
+    if (sc?.terminal && (attnOf(sc).length || shownCard)) pollMenu(sc.id);
     if (sc && $('#feedbox') && S.detail?.conversation?.id === sc.id) setHtml($('#feedbox'), feedHtml({...S.detail.conversation, jobs: sc.jobs, status: sc.status, run: sc.run, attention: sc.attention}));
     if (!projectOf(S.project)) S.project = ov.projects[0]?.id ?? null;
     // 刚打开 ADE：直接打开当前项目最近的任务
@@ -1227,13 +1238,16 @@ function personHead(c, parent, d) {
   const now = f.busy && L?.started ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
   const others = g.filter(k => k.id !== c.id);
   const busyOthers = others.filter(k => working(k) || k.report?.kind === 'ask');
-  const doneOthers = others.filter(k => !busyOthers.includes(k));
+  // 交回过：真交回了（done）的；其余（停在半路、要你处理…）跟在干的放一起，不混进「交回过」
+  const doneOthers = others.filter(k => !busyOthers.includes(k) && k.report?.kind === 'done' && !working(k));
+  const leftOthers = others.filter(k => !busyOthers.includes(k) && !doneOthers.includes(k));
   const chip = k => `<button class="jchip" data-open="${k.id}">${stIcon(shownStatus(k, all))}${esc(subTitle(k))}</button>`;
   const helpers = all.filter(x => x.parent === c.id);
   return `<div class="crumbs"><button class="crumb" data-open="${main.id}">${icon('left')}<span>${esc(main.title)}</span></button>${boss ? `<span class="crumbrole">›</span><button class="crumb" data-open="${boss.id}"><span>${esc(boss.role || '')}</span></button>` : ''}</div>
     <div class="phead"><b class="prole">${esc(boss ? role + _t(' 的帮手') : role)}</b><span class="kst ${f.cls}">${f.state}</span><span class="pm">${_t(`第`)} ${f.rounds} ${_t(`轮`)}　${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}${now}</span></div>
     <div class="pjob"><span class="pl">${_t(`手上这件`)}</span><b>${esc(subTitle(c))}</b></div>
     ${busyOthers.length ? `<div class="pjob"><span class="pl">${_t(`同时在做`)}</span><span class="jchips">${busyOthers.map(chip).join('')}</span></div>` : ''}
+    ${leftOthers.length ? `<div class="pjob"><span class="pl">${_t(`没交回的`)}</span><span class="jchips">${leftOthers.map(chip).join('')}</span></div>` : ''}
     ${doneOthers.length ? `<details class="pjob pdone"><summary><span class="pl">${_t(`交回过`)}</span>${doneOthers.length} ${_t(`件`)} ${icon('right')}</summary><span class="jchips">${doneOthers.map(chip).join('')}</span></details>` : ''}
     ${helpers.length ? `<div class="pjob"><span class="pl">${_t(`他的帮手`)}</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
 }
@@ -2528,7 +2542,9 @@ function renderMsgs(d, c, fresh) {
     }
     // 长的话也整段显示，不折成「查看全文」
     // 回复不折叠：长回复也整段摆出来，靠排版（小标题分段、列表、表格）读，不用一条条点「展开」
-    if (g.role === 'user' && c.parent) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
+    // 子任务的对话里，你直接发给它的话照常写「你」；主任务派的才写「主任务派的活」
+    const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
+    if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div>
       <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
   });
@@ -2642,7 +2658,8 @@ function openRoleGroup(main, role) {
 }
 // 和眼下的活没关系了：没在干活、没在问、6 小时没动静（交回、来往、对话都算动静）
 function staleKid(k) {
-  if (working(k) || k.report?.kind === 'ask') return false;
+  // 只有交回了的才可能算「早做完的」：在干、在问、要你处理、后台还在跑、停在半路没交回的都不算
+  if (working(k) || k.report?.kind !== 'done' || k.attention || k.status === 'attn' || k.jobs?.length) return false;
   const th = S.threads[k.parent]?.[k.id] ?? [];
   const last = Math.max(k.last_at || 0, k.report?.at || 0, th.at(-1)?.at || 0);
   return Date.now() - last > 6 * 3600_000;
@@ -2675,10 +2692,13 @@ function mateFacts(k) {
   const rounds = th.filter(x => x.who !== 'kid').length || 1;
   const from = th[0]?.at ?? k.created_at ?? k.last_at;
   const busy = working(k);
+  // 返工：它交回（done）过、之后又有人给它派了话；只是补一句、问进度不算
+  const lastDone = th.map(x => x.who === 'kid' && x.kind === 'done').lastIndexOf(true);
+  const rework = lastDone >= 0 && th.slice(lastDone + 1).some(x => x.who !== 'kid');
   const to = busy || !r ? Date.now() : r.at;
   // 交回后主 agent 验收没过、让它改：又开始干活，写「在返工」，别像是莫名其妙又动起来了
   // 在干活优先：交回后又接了新活（或交回的报告还没清），图标在转、文字也得是在干活
-  const [cls, state] = k.status === 'attn' ? ['attn', _t('要你处理')] : busy ? ['busy', rounds > 1 ? _t('在返工') : _t('在干活')] : r?.kind === 'done' ? ['done', _t('交回了')] : r?.kind === 'ask' ? ['ask', _t('在问')] : k.jobs?.length ? ['busy', `${_t(`后台在跑`)} ${k.jobs.length} ${_t(`条`)}`] : k.terminal ? ['idle', _t('停下了')] : ['ended', _t('没在跑')];
+  const [cls, state] = k.status === 'attn' ? ['attn', _t('要你处理')] : busy ? ['busy', rework ? _t('在返工') : _t('在干活')] : r?.kind === 'done' ? ['done', _t('交回了')] : r?.kind === 'ask' ? ['ask', _t('在问')] : k.jobs?.length ? ['busy', `${_t(`后台在跑`)} ${k.jobs.length} ${_t(`条`)}`] : k.terminal ? ['idle', _t('停下了')] : ['ended', _t('没在跑')];
   const lastIt = th.at(-1);
   // 最近一次来往；它在干活且最后一句是派给它的，就写它眼下在做什么
   const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : _tb(L?.steps?.at(-1)?.text) ?? _t('在想…')}`

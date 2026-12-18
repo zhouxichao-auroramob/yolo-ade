@@ -674,3 +674,5 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`你选的那个人已经
 Object.assign(EN, Object.fromEntries(Object.entries({ [`打断了，在等你说话`]: `Interrupted; waiting for you`, [`你处理了它的确认`]: `you handled its prompt` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`还没送到：它的终端起来又关了`]: `Not delivered yet: its terminal started and closed`, [`，ADE 在重试`]: `; ADE is retrying`, [`取回`]: `Take back` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`这一轮停了，有事等你处理`]: `Stopped; something needs you`, [`有事等你处理`]: `Something needs you` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`个任务要你处理`]: `tasks need you`, [`它的终端没开着：在输入框里接着跟它说就行`]: `Its terminal isn’t open; just reply in the input box` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`没交回的`]: `Not handed back` }).filter(([k]) => !(k in EN))));
