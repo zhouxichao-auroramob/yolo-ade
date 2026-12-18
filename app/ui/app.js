@@ -2177,6 +2177,8 @@ T.event.listen('models-progress', ({payload: p}) => {
 T.event.listen('pty-exit', ({payload: p}) => {
   if (p.id.startsWith('shell:')) { terms.get(p.id)?.term.write(_t('\r\n\x1b[90m—— shell 已退出，点右上角 ↻ 重开 ——\x1b[0m\r\n')); return; }
   terms.get(p.id)?.term.write(_t('\r\n\x1b[90m—— 已退出 ——\x1b[0m\r\n'));
+  // 终端关了：之前的「出错了 / 没动静」红标、「在想…」都不再算（后端只推开着的终端，不会来清它）
+  if (S.live[p.id]) { delete S.live[p.id]; renderItems(); }
   lastOverview = ''; refreshOverview(); refreshDetail();
 });
 
@@ -2443,7 +2445,7 @@ function renderMsgs(d, c, fresh) {
       const who = noteWho(text);
       if (!who.length) return `<div class="msg note gone" hidden></div>`;
       const st = w => w === '交回了' ? 'handed' : w === '在问' || w === '在等用户确认' ? 'asking' : w === '阶段进展' || w.startsWith('等的确认') ? 'busy' : 'ended';
-      const label = w => w.startsWith('等的确认') ? _t('你确认过了，接着干') : _t(w);
+      const label = w => w.startsWith('等的确认') ? _t('你处理了它的确认') : _t(w);
       const chips = who.slice(0, 5).map(w => `<button class="fromchip" data-report="${w.short}" data-tip="${esc(w.text)}">${stIcon(st(w.what))}<b>${esc(w.role)}</b>${esc(label(w.what))}</button>`).join('');
       return `<div class="msg from"><span class="fl">${_t('收到')}</span>${chips}${who.length > 5 ? `<span class="fl">${_t('等')} ${who.length} ${_t('条')}</span>` : ''}<time data-at="${g.at}">${when(g.at)}</time></div>`;
     }
@@ -2740,7 +2742,7 @@ function feedHtml(c) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
   } else if (L?.started && ended) {
     head = waitFor ? `<div class="dhead done">${stIcon('wait')}<span class="dt">${waitFor}</span><span class="dn">${_t(`这一轮用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`
-      : `<div class="dhead done">${stIcon('idle')}<span class="dt">${_t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
+      : `<div class="dhead done">${stIcon('idle')}<span class="dt">${L.interrupted ? _t('打断了，在等你说话') : _t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
   } else {
     head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : waitFor ? 'wait' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : waitFor || _t('在等你说话')}</span></div>`;
   }

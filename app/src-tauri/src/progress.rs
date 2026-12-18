@@ -88,7 +88,7 @@ fn watch(app: &Shared, seen: &mut HashMap<String, Seen>) {
         }
         // 用户回了（在主任务页、它自己的页面、还是终端里回的都一样）：告诉主 agent 它接着干了，主 agent 不用再等、也不用再让用户去点
         if s.asking && !asking && app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
-            tell(parent, None, format!("{name} 等的确认用户已经处理了，它接着干（不用回）"));
+            tell(parent, None, format!("{name} 等的确认用户已经处理了（不用回）"));
         }
         s.asking = asking;
         if !asking && last > s.told && now - last >= IDLE_MS {

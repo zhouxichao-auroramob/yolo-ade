@@ -1224,6 +1224,10 @@ pub(crate) fn interrupted_turn(id: &str, turn: &yade_core::model::Turn) -> Optio
     let last = turn.steps.last().map(|s| s.at).into_iter().chain(turn.started).max().unwrap_or(0);
     (last < at + 3000).then_some(at)
 }
+/// 用户点「打断」的时间（还没作废的）
+pub(crate) fn interrupted_at(id: &str) -> Option<i64> {
+    INTERRUPTED.lock().unwrap().as_ref()?.get(id).copied()
+}
 /// 又跟它说话了：之前的打断作废
 fn clear_interrupt(id: &str) {
     if let Some(m) = INTERRUPTED.lock().unwrap().as_mut() {
@@ -2526,6 +2530,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 let t = child(get("id"))?;
                 let text = get("text").ok_or("要写说什么")?;
                 thread_push(&app, &t.id, "main", "send", &text);
+                clear_interrupt(&t.id);
                 // 回了它 / 让它返工：它交回的那句作废，等它重新交回
                 let _ = app.store.set_setting(&format!("report:{}", t.id), "");
                 // 终端闲着被关掉了：接上它之前的对话，这句话作为第一句
@@ -3379,12 +3384,16 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
         // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
         "interrupt" => {
             app.terminals.write(&id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
-            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), yade_core::now_ms());
-            // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次
+            let at = yade_core::now_ms();
+            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), at);
+            // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次。
+            // 这期间你又发了话（打断记号被清掉了）、或者有人在终端里打字：那是新的一轮，别再按
             let app = app.inner().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
-                if app.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t)) {
+                let still = INTERRUPTED.lock().unwrap().as_ref().and_then(|m| m.get(&id).copied()) == Some(at);
+                let typed = app.terminals.last_input(&id).is_some_and(|t| t > at + 100);
+                if still && !typed && app.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t)) {
                     let _ = app.terminals.write(&id, "\x1b");
                 }
             });
@@ -3597,6 +3606,8 @@ async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Resul
         app.terminals.write(&id, &format!("\x1b[200~{sent}\x1b[201~")).map_err(err)?;
         if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
             thread_push(&app, &id, "user", "send", &clean);
+            // 你直接给它派了新话：它之前交回的那句作废（不然它这次停下没交回，页面还写着「交回了」）
+            let _ = app.store.set_setting(&format!("report:{id}"), "");
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
         app.terminals.write(&id, "\r").map_err(err)

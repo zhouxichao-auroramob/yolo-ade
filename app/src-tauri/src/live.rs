@@ -32,6 +32,8 @@ struct Live {
     /// 这一轮做完的时间：做完了就不再算「在转」「卡住」
     ended: Option<i64>,
     count: usize,
+    /// 这一轮是你点「打断」停的（页面写「打断了」，别写「做完了」）
+    interrupted: bool,
     /// 对话记录有新内容：页面去刷新消息
     grew: bool,
     /// 出问题了：终端里的报错原话，或者「多久没动静了、屏幕停在哪」
@@ -144,7 +146,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 } else if let Some(e) = error_line(&tail) {
                     // 跟 ADE 自动重试的规则一致：登录、额度类的不重试，要人处理
                     (Some(format!("{e}{}", retry_note(&e, false))), Some("error"))
-                } else if status.is_some() && (now - since) / 60_000 >= STALL_MIN {
+                // 记录里这一轮开始了、还没结束也算在干活（屏幕上认不出转圈那行时，以前就永远不提「没动静」）
+                } else if (status.is_some() || (!no_log && started.is_some() && ended.is_none())) && (now - since) / 60_000 >= STALL_MIN {
                     // 它让跑的命令还在跑（循环生成图片、跑长测试）：记录不动是正常的，下面那条「后台在跑」写着在跑什么。
                     // 一条命令跑过半小时才提一句
                     let js = jobs.get_or_insert_with(|| crate::terminal_jobs(&app));
@@ -165,8 +168,9 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 } else {
                     (None, None)
                 };
-                let live = Live { id: t.id.clone(), status, steps, started, ended, count, grew, problem, problem_kind };
-                let same = last.get(&t.id).is_some_and(|l| l.status == live.status && l.steps == live.steps && l.problem == live.problem && l.started == live.started && l.ended == live.ended);
+                let interrupted = ended.is_some() && crate::interrupted_at(&t.id).is_some_and(|at| started.is_none_or(|s| at >= s));
+                let live = Live { id: t.id.clone(), status, steps, started, ended, count, interrupted, grew, problem, problem_kind };
+                let same = last.get(&t.id).is_some_and(|l| l.status == live.status && l.steps == live.steps && l.problem == live.problem && l.started == live.started && l.ended == live.ended && l.interrupted == live.interrupted);
                 if grew || !same {
                     let _ = handle.emit("task-live", &live);
                     last.insert(t.id.clone(), live);
@@ -221,6 +225,21 @@ fn screen_line(tail: &str) -> Option<String> {
         .map(|l| yade_core::transcript::shorten(l, 80))
 }
 
+/// 这一行是不是 CLI 自己「在干活」的那行：要有计时（「12s」「1m 2s」）或者「esc to interrupt / (esc to cancel」，
+/// 回复里的项目符号「• Running migration… (optional)」不算；Codex 排队提示「Messages to be submitted…(press esc to interrupt…)」也不算
+pub(crate) fn is_working_line(l: &str) -> bool {
+    let low = l.to_lowercase();
+    if low.contains("to be submitted") || low.contains("press esc") {
+        return false;
+    }
+    let timed = low.split(|c: char| c == '(' || c == ' ' || c == '·' || c == '•' || c == ',').any(|w| {
+        let w = w.trim_matches(|c: char| "()（）,".contains(c));
+        let d = w.trim_end_matches(['s', 'm', 'h']);
+        d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())
+    });
+    low.contains("esc to interrupt") || low.contains("(esc to cancel") || (timed && l.contains('('))
+}
+
 /// 终端里 Claude「✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)」、Codex「• Working (12s • esc to interrupt)」这一行
 fn status_line(tail: &str) -> Option<String> {
     let spin = ['·', '✢', '✳', '✶', '✻', '✽', '*', '•', '◦'];
@@ -235,7 +254,7 @@ fn status_line(tail: &str) -> Option<String> {
         if low.contains("to be submitted") || low.contains("press esc") {
             return None;
         }
-        let looks = low.contains("esc to interrupt") || (rest.contains('…') && rest.contains('('));
+        let looks = is_working_line(rest) && (low.contains("esc to interrupt") || rest.contains('…') || low.contains("working"));
         if !looks || rest.is_empty() {
             return None;
         }
@@ -267,6 +286,9 @@ mod tests {
         assert_eq!(status_line("• Working (3s • esc to interrupt)").as_deref(), Some("Working (3s)"));
         assert_eq!(status_line("• Working (2m • esc to interrupt)\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)").as_deref(), Some("Working (2m)"));
         assert_eq!(status_line("✻ Thundering… (running SessionStart hooks… 3/4 · 2s)").as_deref(), Some("Thundering… (running SessionStart hooks… 3/4 · 2s)"));
+        // 回复里的项目符号不是状态行；Codex 排队提示也不是在干活
+        assert_eq!(status_line("• Running migration… (optional)\n* TODO… (see issue #18)"), None);
+        assert!(!super::working_on_screen("• Messages to be submitted after next tool call\n  (press esc to interrupt and send immediately)"));
         assert_eq!(status_line("* Churned for 26s · done 12:12 AM\n❯ "), None);
         assert_eq!(status_line("• 两个仓库都已经是最新的"), None);
         // 重画时挤成一长行的乱码不算状态
@@ -309,7 +331,7 @@ const THINK_MIN: i64 = 20;
 fn thinking_on_screen(tail: &str) -> bool {
     tail.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
         let l = l.to_lowercase();
-        l.contains("esc to interrupt") || l.contains("esc to cancel") || l.trim_start_matches(['•', '·', '◦', ' ']).starts_with("working (")
+        is_working_line(&l) || l.trim_start_matches(['•', '·', '◦', ' ']).starts_with("working (")
     })
 }
 
@@ -317,7 +339,7 @@ fn thinking_on_screen(tail: &str) -> bool {
 pub(crate) fn working_on_screen(tail: &str) -> bool {
     tail.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
         let l = l.to_lowercase();
-        l.contains("esc to interrupt") || l.contains("(esc to cancel") || l.trim_start_matches(['•', '·', '◦', ' ']).starts_with("working (")
+        is_working_line(&l) && !l.contains("esc to cancel ·")
     })
 }
 
