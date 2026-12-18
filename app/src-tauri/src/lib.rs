@@ -1243,14 +1243,20 @@ pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
             return format!("出错了：{}，这一轮停在这里了（ade send 它让它接着做）", e.trim_start_matches("出错："));
         }
     }
-    // 接回来以后没人往它的终端里打过字：是 ADE 重启把它那一轮打断了
-    if app.terminals.last_input(&t.id).is_none() {
+    // ADE 刚启动时接回来的、之后没人往它的终端里打过字：是 ADE 重启把它那一轮打断了。
+    // 新派的活是开终端时带着话进去的（也没「打过字」），不能算重启打断
+    let resumed_at_boot = app.terminals.started(&t.id).is_some_and(|s| s - boot_ms() < 120_000);
+    if app.terminals.last_input(&t.id).is_none() && resumed_at_boot {
         return "ADE 重启时它那一轮被打断了，接回来后还没收到新指令".into();
     }
-    let last = app.scanner.detail(&app.store, &t.id).and_then(|d| d.messages.into_iter().rev().find(|m| m.role == "assistant").map(|m| m.text));
+    // 只看这一轮（最后一条派给它的话之后）它说的，别拿上一轮的话当理由
+    let last = app.scanner.detail(&app.store, &t.id).and_then(|d| {
+        let from = d.messages.iter().rposition(|m| m.role == "user").map_or(0, |i| i + 1);
+        d.messages[from..].iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())
+    });
     match last {
         Some(s) => format!("这一轮说完「{}」就停了，没用 ade done 交回", yade_core::transcript::shorten(&s.replace('\n', " "), 60)),
-        None => "这一轮停了，没交回，也没说话".into(),
+        None => "这一轮停了，没交回，这一轮也没说话".into(),
     }
 }
 
@@ -1260,6 +1266,17 @@ fn is_lead(app: &App, id: &str) -> bool {
 
 /// 闲着关掉的子任务终端：它关了不算「终端关了」，不用告诉主 agent；再有活时接上对话
 static REAPED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+/// 终端又开起来了：之前「闲着被关」的记号作废，这次要是真关了得告诉主 agent
+pub(crate) fn unreap(id: &str) {
+    if let Some(s) = REAPED.lock().unwrap().as_mut() {
+        s.remove(id);
+    }
+}
+/// ADE 这次启动的时间
+pub(crate) fn boot_ms() -> i64 {
+    static BOOT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(yade_core::now_ms)
+}
 pub(crate) fn reaped(id: &str) -> bool {
     REAPED.lock().unwrap().as_ref().is_some_and(|s| s.contains(id))
 }
@@ -2022,6 +2039,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     };
     let started_at = yade_core::now_ms();
     app.terminals.start(handle.clone(), launch).map_err(err)?;
+    unreap(&id);
     // 本机 Codex：等它的会话记录出来，按这次交给它的话认准是哪一份，记下来（同一秒开好几个也不会认错）
     if cli == "codex" && host.is_none() && !prompt.is_empty() {
         let (id, cwd, prompt) = (id.clone(), project_dir.clone(), prompt.clone());
@@ -2628,6 +2646,7 @@ fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
 
 /// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
 fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    unreap(id);
     let users = |a: &App| a.scanner.detail(&a.store, id).map_or(0, |d| d.messages.iter().filter(|m| m.role == "user").count());
     let before = users(app);
     let r = resume_inner(handle, app, id, cwd, prompt.clone(), fresh)?;
@@ -2661,9 +2680,10 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
                 pty::Launch {
                     id: id.clone(),
                     project: cwd,
+                    // 不带 --add-dir：新版 Codex 接上会话时，它和 --approve-for-me 一起会直接报错退出
+                    // （「Cannot confirm --add-dir in the current workspace before resuming」），会话自己记着开的时候的目录
                     script: format!(
-                        r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; codex resume "$YADE_SESSION"{flags}{}{}"#,
-                        (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect::<String>(),
+                        r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; codex resume "$YADE_SESSION"{flags}{}"#,
                         if prompt.is_some() { r#" "$YADE_PROMPT""# } else { "" }
                     ),
                     env: [("YADE_SESSION".to_string(), sid), ("YADE_TASK".to_string(), id.clone()), ("YADE_PROMPT".to_string(), prompt.unwrap_or_default())]
@@ -3652,6 +3672,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("adefile", |_ctx, req| serve_local_file(&req))
         .setup(|app| {
+            boot_ms();
             // 给协调者的派活接口和 ade 命令
             if let Err(e) = api::serve(api_handler(app.handle().clone(), app.state::<Shared>().inner().clone())) {
                 eprintln!("派活接口没起来：{e}");
