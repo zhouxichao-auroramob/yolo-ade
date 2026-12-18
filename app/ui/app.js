@@ -284,9 +284,19 @@ document.addEventListener('input', e => {
   if (btn) btn.disabled = !n;
   const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
 });
+// 在某一条里写完按回车：还有没回的条目就跳到下一条，全回了才发（想只回一部分，点「发送」）
 document.addEventListener('keydown', e => {
   if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || composing(e) || e.shiftKey) return;
-  e.preventDefault(); $('#todocard [data-tsend]')?.click();
+  e.preventDefault();
+  const box = $('#todocard'), key = e.target.dataset.tnote;
+  const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {};
+  const done = k => picks[k] != null && !needNote(picks[k]) || !!notes[k]?.trim();
+  const ks = [...new Set([...box.querySelectorAll('[data-tk]')].map(x => x.dataset.tk))];
+  const next = ks.find(k => !done(k));
+  if (next == null) return box.querySelector('[data-tsend]')?.click();
+  const el = box.querySelector(`.tnote[data-tk="${next}"]`) || box.querySelector(`[data-tpick][data-tk="${next}"]`);
+  el?.focus(); el?.scrollIntoView({block: 'nearest'});
+  const row = el?.closest('.trow'); if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
 });
 // 点了会去做事的按钮：转个圈、点第二下不算，直到界面重画（新的按钮）或者 2.5 秒
 const BUSY_SEL = '[data-away],[data-send],[data-start],[data-tsend],[data-tpick],[data-todo-pick],[data-task-act],[data-ask-submit],[data-cli-upd],[data-key-press],[data-quick],[data-create],[data-texpand],[data-hfold],[data-codex-reset-ok]';
@@ -401,6 +411,8 @@ function saidWillGoOn(c) {
   if (m?.role !== 'assistant' || todoOf(m.text)) return false;
   const tail = m.text.slice(-400), end = m.text.trim().slice(-80);
   if (/[?？]/.test(end) || /等你|你确认|你定/.test(end)) return false;
+  // 「先停在这里 / 暂停 / 评审定稿后随时叫我接着做」：是在等你叫它，不是说自己接着做
+  if (/暂停|先停|停在这|停下来等|(叫|让|找|喊|通知)我(再)?(接着|继续)|随时(叫|找)我|等[^。；\n]{0,20}(后|再)/.test(tail) || /\b(paused|on hold|let me know when|ping me when|waiting for)\b/i.test(tail)) return false;
   return /(我(这边|这里)?(会|再)?(继续|接着)(做|推进|完成|处理|改|跑)?|剩下的(我来|由我)|(你|您)(暂时|先)?不用(做|管|操心)|不用你(管|操心))/.test(tail)
     || /\b(I'?ll (continue|keep going|carry on|proceed|finish)|I will (continue|keep going|carry on|proceed)|leave the rest to me|nothing (else )?(needed|required) from you|no action (is )?needed from you)\b/i.test(tail);
 }

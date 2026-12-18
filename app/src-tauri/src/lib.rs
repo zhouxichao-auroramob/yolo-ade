@@ -230,7 +230,9 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     // 停下来了、最后一句话里有「要你做的」：标成要你处理（列表、项目上都有提醒，用户回了话就消失）
     let now = yade_core::now_ms();
     for c in ov.conversations.iter_mut().filter(|c| c.parent.is_none() && c.status != "busy" && !c.archived && c.attention.is_none() && now - c.last_at < 3 * 86_400_000) {
-        if let Some(n) = decisions_pending(app, &c.id, c.last_at) {
+        // 缓存按「最后动静」认：Codex / Gemini 的 last_at 一直是开任务的时间，再加上终端最后输出的时间，它回了新话就重算
+        let seen = c.last_at.max(app.terminals.activity(&c.id).map_or(0, |(_, l)| l));
+        if let Some(n) = decisions_pending(app, &c.id, seen) {
             c.attention = Some(if english(app) { format!("{n} decision(s) for you") } else { format!("要你定 {n} 件") });
         }
     }
