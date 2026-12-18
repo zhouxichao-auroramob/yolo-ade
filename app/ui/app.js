@@ -1082,7 +1082,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
+        <div class="bar"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}<span style="flex:1"></span>${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -2911,7 +2911,9 @@ setInterval(() => { if (!document.hidden) document.querySelectorAll('[data-tick]
 
 function syncSendBtn() {
   const b = $('#sendbtn'), ta = $('#reply'); if (!b || !ta) return;
-  const c = S.detail?.conversation, stop = c?.terminal && c.status === 'busy' && !ta.value.trim();
+  // 它在干活：一直有停的按钮。输入框里写了字，发送和停并排（写了字也能停，按钮和上面「在想…」对得上）
+  const c = S.detail?.conversation, busy = c?.terminal && c.status === 'busy', stop = busy && !ta.value.trim();
+  const sb = $('#stopbtn'); if (sb) sb.hidden = !(busy && !stop);
   if (b.classList.contains('stop') === !!stop) return;
   b.classList.toggle('stop', !!stop);
   b.innerHTML = icon(stop ? 'stop' : 'up');

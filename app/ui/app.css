@@ -1531,3 +1531,6 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 /* Codex 免费重置读不到：一行人话 + 按钮 */
 .ufail{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:var(--muted)}
 .ufail > span{flex:1 1 100%;min-width:0}
+/* 在干活又写了字：停和发送并排 */
+.composer .bar #stopbtn{margin-left:0}
+#stopbtn:not([hidden]) + #sendbtn{margin-left:6px}
