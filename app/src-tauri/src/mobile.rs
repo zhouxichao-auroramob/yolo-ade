@@ -51,11 +51,23 @@ struct Service {
 
 // SSH 子进程通过管道感知桌面进程退出。电脑意外结束后不会留下长期占用转发端口的连接。
 fn relay(service: Arc<Service>, port: u16) {
+    let directory = yade_core::store::workspace_root().join("mobile");
+    let known_hosts = format!(
+        "UserKnownHostsFile={}",
+        directory.join("relay_known_hosts").display()
+    );
     while !service.stopped.load(Ordering::Acquire) {
         let forward = format!("127.0.0.1:47891:127.0.0.1:{port}");
         let child = Command::new("/usr/bin/ssh")
+            .arg("-i")
+            .arg(directory.join("relay_ed25519"))
             .args([
                 "-T",
+                "-J",
+                "bastion-115",
+                "-oIdentitiesOnly=yes",
+                "-o",
+                &known_hosts,
                 "-oBatchMode=yes",
                 "-oStrictHostKeyChecking=yes",
                 "-oExitOnForwardFailure=yes",
@@ -67,8 +79,7 @@ fn relay(service: Arc<Service>, port: u16) {
                 "-oForwardAgent=no",
                 "-R",
                 &forward,
-                "bastion-115",
-                "printf ready; exec cat >/dev/null",
+                "ade-relay@172.31.221.185",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
