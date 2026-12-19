@@ -679,3 +679,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`这一轮停了，有事
 Object.assign(EN, Object.fromEntries(Object.entries({ [`个任务要你处理`]: `tasks need you`, [`它的终端没开着：在输入框里接着跟它说就行`]: `Its terminal isn’t open; just reply in the input box` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`没交回的`]: `Not handed back` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`发出去了，但 Codex 没说结果；看一下用量变了没有`]: `Sent, but Codex didn’t report the result; check whether usage changed` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`已选，正在交给它…`]: `Picked, passing it on…`, [`选了：`]: `Picked: `, [`选了：确认`]: `Picked: confirm`, [`选了：取消`]: `Picked: cancel`, [`回给「`]: `To “` }).filter(([k]) => !(k in EN))));

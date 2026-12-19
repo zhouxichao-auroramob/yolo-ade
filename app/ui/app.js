@@ -196,6 +196,28 @@ function optsOf(it) {
   if (said) return [...said.map(q => ({l: q, v: q, raw: true})), ...(wantsOther(text) || said.length < 2 ? other : [])];
   const abc = choicesOf(text);
   if (abc) return [...abc.map(o => ({l: `${o.letter}${o.rec ? _t('（推荐）') : ''}`, v: `${_t('选')} ${o.letter}：${o.title}`, tip: o.title})), ...other];
+  // 它没写回法：能看出是「A 还是 B」「要不要…？」这种的，也给按钮（尽量点，不用打字）；猜得不对还有「其他…」
+  const g = guessOpts(text);
+  if (g) return [...g.map(x => ({l: x, v: x})), ...other];
+  return null;
+}
+function guessOpts(text) {
+  const t = untag(text).replace(/\*\*|`/g, '').split('\n')[0];
+  const i = t.indexOf('还是');
+  if (i > 0) {
+    const left = t.slice(0, i).split(/[，,：:；;。\s]|用|选|是|走|要|改成|换成|先/).filter(Boolean).at(-1)?.trim();
+    const right = t.slice(i + 2).split(/[，,。；;？?！!\s（(]/)[0]?.trim();
+    if (left && right && left.length <= 16 && right.length <= 16) return [left, right];
+  }
+  if (!/[？?]/.test(t)) return null;
+  if (/要不要/.test(t)) return [_t('要'), _t('不要')];
+  if (/是否|是不是/.test(t)) return [_t('是'), _t('否')];
+  if (/需不需要|需要.*吗[？?]/.test(t)) return [_t('需要'), _t('不需要')];
+  if (/能不能|可不可以|可以吗|行不行|行吗/.test(t)) return [_t('可以'), _t('不行')];
+  if (/同不同意|同意吗/.test(t)) return [_t('同意'), _t('不同意')];
+  if (/对不对|对吗/.test(t)) return [_t('对'), _t('不对')];
+  if (/要.*吗[？?]/.test(t)) return [_t('要'), _t('不要')];
+  if (/吗[？?]/.test(t)) return [_t('好'), _t('不用')];
   return null;
 }
 // 「全球本地化那 6 个问题」：往前找列了正好这么多条的那条回复，能把那几个问题展开在这里点
@@ -274,6 +296,8 @@ function todoReply(key, items) {
     }
     const [i, j] = k.split('-').map(Number), it = items[i];
     if (new RegExp(`^${it.n}(?!\\d)`).test(v)) return v;
+    // 只有一条要回：直接发回答，不用「第 1 条：」
+    if (items.length === 1 && j == null) return v;
     return j == null ? `${_t(`第`)} ${it.n} ${_t(`条：`)}${v}` : `${_t(`第`)} ${it.n} ${_t(`条「`)}${short(it.subs[j])}」：${v}`;
   }).filter(Boolean).join('；');
 }
@@ -2904,6 +2928,8 @@ function prunePending(id, msgs, busy) {
     });
   };
   const left = list.filter(p => {
+    // 点卡片选的：记录里有了新东西（它接着往下走了），或者 20 秒，就不挂了
+    if (p.pick) return now - p.at < 20000 && !msgs.some(m => m.at > p.at);
     if (landed(p)) return false;
     // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
     if (isSlash(p.text)) return now - p.at < 10000;
@@ -2919,6 +2945,7 @@ function pendHtml(id) {
   return list.map((p, i) => {
     // 终端起来又关了（多半是 CLI 报错退出）：写明没送到、为什么，ADE 还在隔一会儿重试；不想等就取回来
     const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${_t('还没送到：它的终端起来又关了')}${p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : ''}${_t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
+      : p.pick ? `<time>${_t('已选，正在交给它…')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
     return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}</div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
   }).join('');
@@ -2999,6 +3026,8 @@ async function sendReply(id, fixed, viaTarget) {
   // 回车后马上上屏、拉到底，不等终端和对话记录
   const mine = {text, at: Date.now()};
   (pending[id] ??= []).push(mine); clear(); showPending(id);
+  // 话发出去了，「要你做的」卡片马上收起（不等对话记录刷新）
+  { const tc = $('#todocard'); if (tc && S.sel === id && !tc.hidden) { tc.hidden = true; foldTodoSection(); } }
   try {
     if (c?.terminal) await invoke('send_to_task', {id, text});
     else {
@@ -3015,6 +3044,7 @@ async function sendReply(id, fixed, viaTarget) {
     showPending(id);
     restore();
     toast(String(e));
+    if (S.detail?.conversation?.id === id) setTodo(S.detail, S.detail.conversation);
     return false;
   }
 }
@@ -3036,6 +3066,8 @@ async function pollMenu(id) {
   const card = $('#menucard'); if (!card || S.sel !== id) return;
   const tid = from?.id ?? id, who = from ? `「${esc(from.role || _t('子任务'))}」` : '';
   const sig = tid + JSON.stringify(q ?? m ?? null);
+  // 刚点过的那张：CLI 还没来得及换屏，几秒内照样当它没了，别又冒出来闪一下；过了还在（没点上），再出来
+  if (cardMute && cardMute.sig === sig && Date.now() < cardMute.until) { card.hidden = true; return; }
   if (sig === menuSig) return; menuSig = sig;
   asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
   shownMenu = m ? {id: tid, question: m.question} : null;
@@ -3066,18 +3098,39 @@ function renderAsking() {
     + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
+// 点了确认卡 / 提问卡：卡片马上收起，你选的马上作为一句「你」上屏；没答上再把卡片放回来
+let cardMute = null;
+function cardAnswered(label) {
+  const id = S.sel, card = $('#menucard');
+  cardMute = {sig: menuSig, until: Date.now() + 4000};
+  menuSig = null;
+  if (card) card.hidden = true;
+  { const sc = convOf(id); if (sc) renderAttn(sc); }
+  const mine = label && id ? {text: label, at: Date.now(), pick: true} : null;
+  if (mine) { (pending[id] ??= []).push(mine); showPending(id); }
+  return () => {
+    // 没答上：去掉上屏的那句，卡片重新读一次
+    cardMute = null;
+    if (mine) { pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id]; showPending(id); }
+    S.sel && pollMenu(S.sel);
+  };
+}
 async function answerAsking(text) {
   const a = asking; if (!a) return;
   lockCard();
   // 自己写的话，算第一个还没选的问题的回答
   const free = text ? a.picks.findIndex(p => !answered(p)) : -1;
   const answers = a.questions.map((q, i) => i === free ? {pick: null, picks: [], text} : Array.isArray(a.picks[i]) ? {pick: null, picks: a.picks[i], text: null} : {pick: a.picks[i], picks: [], text: null});
-  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); asking = null; menuSig = null; $('#menucard').hidden = true; setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
-  catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
+  const said = a.questions.map((q, i) => i === free ? text : [].concat(a.picks[i] ?? []).map(j => q.options[j]?.label).filter(Boolean).join('、')).filter(Boolean).join('；');
+  asking = null;
+  const undo = cardAnswered((a.from ? `${_t('回给「')}${a.from.role || _t('子任务')}」：` : '') + said);
+  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
+  catch (e) { toast(String(e)); undo(); }
 }
-async function chooseMenu(id, key) {
-  lockCard();
-  try { await invoke('choose_menu', {id, key, question: shownMenu?.id === id ? shownMenu.question : null}); menuSig = null; setTimeout(() => S.sel && pollMenu(S.sel), 600); } catch (e) { toast(String(e)); menuSig = null; S.sel && pollMenu(S.sel); }
+async function chooseMenu(id, key, label) {
+  const question = shownMenu?.id === id ? shownMenu.question : null;
+  const undo = cardAnswered(label ? `${_t('选了：')}${label}` : '');
+  try { await invoke('choose_menu', {id, key, question}); setTimeout(() => S.sel && pollMenu(S.sel), 1500); } catch (e) { toast(String(e)); undo(); }
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]
@@ -3489,7 +3542,7 @@ document.addEventListener('click', async e => {
     return renderAtts();
   }
   const kp = e.target.closest('[data-key-press]');
-  if (kp) { lockCard(kp); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => toast(String(err))); }
+  if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
   const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
@@ -3616,20 +3669,15 @@ document.addEventListener('click', async e => {
     if (!needNote(p[d.tk]) && S.todoNotes[d.tpick]) delete S.todoNotes[d.tpick][d.tk];
     const box = $('#todocard'), td = box?._todo;
     // 只有一处要回（一组按钮）：点了就发，不用再点「发送」
+    // 点了马上发、卡片马上收起、你的回答马上上屏（以前要等 2 秒）；没发出去卡片和选的都回来
     if (td && box.querySelectorAll('.tbtns').length === 1 && !box.querySelector('.tnote') && p[d.tk] && !needNote(p[d.tk])) {
-      const msg = todoReply(td.key, td.items);
-      clearTimeout(S.todoTimer);
-      const foot = box.querySelector('.tfoot');
-      if (foot) { foot.classList.remove('one'); foot.innerHTML = `<span>${_t('已选')} ${esc(msg)} · ${_t('2 秒后发出')}</span><button class="link" data-tundo>${_t('撤销')}</button>`; }
-      const picked = p[d.tk];
-      S.todoTimer = setTimeout(() => {
-        S.todoTimer = null;
-        // 发之前再看一眼：卡片还在、没被收起、选的还是这个
-        const card = $('#todocard');
-        if (!card || card.hidden || card._todo?.key !== td.key || todoHidden.has(td.key) || S.todoPicks[td.key]?.[d.tk] !== picked) return;
-        delete S.todoPicks[td.key];
-        sendReply(td.id, msg);
-      }, 2000);
+      const msg = todoReply(td.key, td.items), keep = {...p};
+      delete S.todoPicks[td.key];
+      sendReply(td.id, msg).then(ok => {
+        if (ok !== false) return;
+        S.todoPicks[td.key] = keep;
+        if (S.detail?.conversation?.id === td.id) setTodo(S.detail, S.detail.conversation);
+      });
       return;
     }
     if (td) {
@@ -3679,7 +3727,7 @@ document.addEventListener('click', async e => {
     return sendReply(d.id, d.todoPick);
   }
   if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
-  if (d.menu) return chooseMenu(d.menu, d.key);
+  if (d.menu) return chooseMenu(d.menu, d.key, t.textContent.trim());
   if (d.ask != null && asking) {
     const qi = +d.ask, oi = +d.opt;
     if (asking.questions[qi]?.multi) {
