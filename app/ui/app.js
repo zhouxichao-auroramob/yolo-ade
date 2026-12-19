@@ -148,7 +148,12 @@ function todoItems(body) {
     else if (b && items.length) items.at(-1).subs.push(b[1].replace(/\*\*/g, '').trim());
     else if (l.trim() && items.length && !items.at(-1).subs.length) items.at(-1).text += '\n' + l.trim();
   }
-  return items;
+  if (items.length) return items;
+  // 没编号：顶格的「- …」一条算一件；连列表都没有、就一段话，整段算一件（都要给你能回的地方）
+  const top = body.split('\n').map(l => l.match(/^[-*•]\s*(.+)$/)?.[1]).filter(Boolean);
+  if (top.length) return top.map((t, i) => ({n: i + 1, text: t.replace(/\*\*/g, '').trim(), subs: []}));
+  const t = body.replace(/\*\*/g, '').trim();
+  return t ? [{n: 1, text: t, subs: []}] : [];
 }
 // 每条给什么按钮：只认 agent 自己写明的回法，不再按措辞猜（猜错了比没有按钮更糟）
 // - 「回「1A」或「1B」」/ Reply "1A" or "1B"：引号里的就是按钮，点了原样发
@@ -567,7 +572,9 @@ const stIconOf = (c, st) => stIcon(st, st === 'attn' ? attnTip(c) : '');
 function attnBanner(c) {
   // 输入框上面已经有这个确认 / 提问的卡片（能直接点）：横条里不再重复说这一条
   const card = $('#menucard'), carded = card && !card.hidden ? (shownMenu?.id ?? asking?.id) : null;
-  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention))); if (!list.length) return '';
+  // 「要你做的」卡片正摆在下面：横条里不再说「要你定 N 件」
+  const todo = $('#todocard'), todoed = todo && !todo.hidden ? todo._todo?.id : null;
+  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(x.id === todoed && /^要你定|^\d+ decisions? for you|^Decisions? for you/i.test(x.attention))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -3944,7 +3951,7 @@ document.addEventListener('click', async e => {
   if (d.todoPick) {
     return sendReply(d.id, d.todoPick);
   }
-  if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); return; }
+  if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); const cc = convOf(S.sel); if (cc) renderAttn(cc); return; }
   if (d.menu) return chooseMenu(d.menu, d.key, t.textContent.trim());
   if (d.ask != null && asking) {
     const qi = +d.ask, oi = +d.opt;

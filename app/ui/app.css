@@ -1564,7 +1564,7 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 
 /* 按钮、标签、小胶囊里的字不折行（「上下文 38%」被挤成两行那种）：放不下就整颗往下一行排或省略，不把字拆开。
    要整段显示的（提问卡的选项说明、长选项）单独放开 */
-button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space: nowrap; }
+.composer .bar button, .qprompts button, .mrow .ver, .cu-row .ver, .ctxhud, .sendbtn, .stopbtn, .mpill, .jchip, .fromchip, #todocard .tbtns:not(.wide) button, .tabs button, .dhead button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space: nowrap; }
 .aopt, .aopt *, #todocard .tbtns.wide button, .earlierhead, .rvpre, .rvpre *, .mcopy + *, .msg .bubble button { white-space: normal; }
 /* 输入框下面那一排：左边的设置胶囊放不下整颗换到下一行（不把字拆开）；右边「我先睡了 / 上下文 / 发送」始终一行、贴右边 */
 .composer .bar { flex-wrap: wrap; align-items: flex-end; row-gap: 6px; }
@@ -1622,3 +1622,5 @@ button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space
 /* 你发的话里带的图：缩略图跟在气泡下面、靠右；气泡里的路径只留「[图1]」 */
 .msg.user .uimgs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:8px}
 .msg.user .attref{color:var(--blue);font-weight:500;cursor:default}
+/* 角色窗口：右边那串「Opus 5.5 → GPT-6.3-Astra → …」放不下时折到下一行、靠右，不再被切掉 */
+.rrow .l1 .st.order{white-space:normal;text-align:right;min-width:0;flex:1 1 auto;line-height:1.5}
