@@ -50,6 +50,10 @@ fn attention_of(app: &App, id: &str) -> Option<String> {
             return Some(format!("屏幕 {m} 分钟没动了，可能在等你确认，去终端看看"));
         }
     }
+    // Codex 问了你、还没回（它不等，接着干活）：也是要你处理
+    if let Some(a) = codex_asking(id) {
+        return Some(format!("在问你：{}", yade_core::transcript::shorten(&a.questions[0].question, 40)));
+    }
     // 登录、授权这类重试没用的：要人处理。额度、限流 ADE 自己隔一阵再试，不算要你处理
     let e = current_error(app, id)?;
     needs_human(&e).then(|| format!("要你登录或授权：{e}"))
@@ -3470,11 +3474,26 @@ fn asking_now(app: &App, id: &str) -> Option<Asking> {
     if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
         return None;
     }
+    if let Some(a) = codex_asking(id) {
+        return Some(a);
+    }
     let screen = app.terminals.tail(id, 30)?.to_lowercase();
     if !(screen.contains("to navigate") || screen.contains("esc to cancel")) {
         return None;
     }
     parse_asking(&read_tail(&transcript_of(id)?, 512 * 1024)?)
+}
+
+/// Codex 用 request_user_input_async 问你、还没回的：做成和 Claude 提问一样能点的卡片（tool 记成「codex:调用编号」）
+fn codex_asking(id: &str) -> Option<Asking> {
+    let (call, qs) = yade_core::codex_log::pending_question(&yade_core::codex_log::known(id)?)?;
+    Some(Asking {
+        tool: format!("codex:{call}"),
+        questions: qs
+            .into_iter()
+            .map(|(q, opts)| Question { question: q, header: String::new(), multi: false, options: opts.into_iter().map(|label| QOption { label, description: String::new() }).collect() })
+            .collect(),
+    })
 }
 
 #[tauri::command]
@@ -3500,6 +3519,18 @@ async fn answer_question(app: State<'_, Shared>, id: String, tool: String, answe
         let asking = asking_now(&app, &id).ok_or("这个问题已经答过了")?;
         if asking.tool != tool || asking.questions.len() != answers.len() {
             return Err("问题变了，再看一眼".to_string());
+        }
+        // Codex 的这种问法不卡住它：回答就是发一句话（它在干活也行，排着队，手上这步做完就读到）
+        if tool.starts_with("codex:") {
+            let one = asking.questions.len() == 1;
+            let mut parts = vec![];
+            for (q, a) in asking.questions.iter().zip(&answers) {
+                let picked: Vec<String> = a.pick.into_iter().chain(a.picks.iter().copied()).filter_map(|i| q.options.get(i).map(|o| o.label.clone())).collect();
+                let said = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).or_else(|| (!picked.is_empty()).then(|| picked.join("、"))).ok_or("每个问题都要选一个或写一句")?;
+                parts.push(if one { format!("（回你问的「{}」）{said}", yade_core::transcript::shorten(&q.question, 40)) } else { format!("「{}」：{said}", yade_core::transcript::shorten(&q.question, 40)) });
+            }
+            clear_interrupt(&id);
+            return if submit(&app, &id, &parts.join("；")) { Ok(()) } else { Err("它的终端已经关了，没发出去".to_string()) };
         }
         let w = |s: &str| app.terminals.write(&id, s).map_err(err);
         let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));

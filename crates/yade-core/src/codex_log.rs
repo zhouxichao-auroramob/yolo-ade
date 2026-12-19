@@ -237,6 +237,44 @@ fn exec_step(input: &str) -> String {
     }
 }
 
+/// Codex 用 request_user_input_async 问了你、还没回的问题：(那次调用的编号, [(问题, 选项)])。
+/// 这种问法不卡住它（它问完接着干），你下一句话就是回答；问完之后你又说过话，就算回过了
+pub fn pending_question(path: &Path) -> Option<(String, Vec<(String, Vec<String>)>)> {
+    let mut found: Option<(String, Vec<(String, Vec<String>)>)> = None;
+    for line in tail_lines(path, TAIL_BYTES) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(p) = v.get("payload") else { continue };
+        match p.get("type").and_then(Value::as_str) {
+            Some("function_call") if p.get("name").and_then(Value::as_str) == Some("request_user_input_async") => {
+                let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+                let qs: Vec<(String, Vec<String>)> = args
+                    .get("questions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|q| {
+                        let t = q.get("title").and_then(Value::as_str)?.to_string();
+                        let o = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                        Some((t, o))
+                    })
+                    .collect();
+                let id = p.get("call_id").and_then(Value::as_str).unwrap_or("").to_string();
+                found = (!qs.is_empty()).then_some((id, qs));
+            }
+            // 你说了话就算回过了（新版记成 role=user 的 message，旧版是 user_message）；Codex 自己塞的说明、ADE 自动发的进展通知不算
+            Some("message") if p.get("role").and_then(Value::as_str) == Some("user") => {
+                let text: String = p.get("content").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+                if user_words(&text).is_some_and(|t| !t.trim_start().starts_with("[ADE")) {
+                    found = None;
+                }
+            }
+            Some("user_message") if !p.get("message").and_then(Value::as_str).is_some_and(|m| m.trim_start().starts_with("[ADE")) => found = None,
+            _ => {}
+        }
+    }
+    found
+}
+
 fn question_title(args: &Value) -> String {
     args.pointer("/questions/0/title").and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -249,7 +287,7 @@ fn question_text(args: &Value) -> Option<String> {
         .filter_map(|q| {
             let title = q.get("title").and_then(Value::as_str)?;
             let opts: Vec<String> = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).enumerate().map(|(i, o)| format!("{}. {o}", i + 1)).collect()).unwrap_or_default();
-            Some(format!("**它在问：**{title}\n{}", opts.join("\n")))
+            Some(format!("**Codex 问你：**{title}\n{}", opts.join("\n")))
         })
         .collect();
     Some(parts.join("\n\n")).filter(|s| !s.is_empty())
@@ -434,6 +472,24 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn async_question_until_user_replies() {
+        let dir = std::env::temp_dir().join(format!("yade-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let ask = r#"{"timestamp":"2026-12-19T13:35:34.983Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"c1","arguments":"{\"questions\":[{\"title\":\"用哪个渠道发？\",\"options\":[\"邮件 App\",\"SMTP\"]}]}"}}"#;
+        std::fs::write(&p, format!("{ask}\n")).unwrap();
+        let q = super::pending_question(&p).unwrap();
+        assert_eq!((q.0.as_str(), q.1[0].0.as_str(), q.1[0].1.len()), ("c1", "用哪个渠道发？", 2));
+        let note = r#"{"timestamp":"2026-12-19T13:36:00Z","type":"event_msg","payload":{"type":"user_message","message":"[ADE · 子任务进展] 研发交回了"}}"#;
+        std::fs::write(&p, format!("{ask}\n{note}\n")).unwrap();
+        assert!(super::pending_question(&p).is_some());
+        let reply = r#"{"timestamp":"2026-12-19T13:37:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"用 SMTP"}]}}"#;
+        std::fs::write(&p, format!("{ask}\n{note}\n{reply}\n")).unwrap();
+        assert!(super::pending_question(&p).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn keeps_user_words_that_look_like_markup() {
         assert!(super::codex_injected("# AGENTS.md instructions for /x\n…"));
         assert!(super::codex_injected("<environment_context>\n  <cwd>/x</cwd>"));
@@ -463,7 +519,7 @@ mod tests {
         std::fs::write(&f, lines.join("\n")).unwrap();
         let (m, a, model) = read(&f, 10);
         let texts: Vec<&str> = m.iter().map(|x| x.text.as_str()).collect();
-        assert_eq!(texts, vec!["做个吃豆人", "我先确认目标市场。", "**它在问：**首发市场？\n1. 美国\n2. 国内"]);
+        assert_eq!(texts, vec!["做个吃豆人", "我先确认目标市场。", "**Codex 问你：**首发市场？\n1. 美国\n2. 国内"]);
         assert_eq!(model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(a.doing.as_deref(), Some("运行 pwd && ade roles"));
         let turn = steps_since_prompt(&f);

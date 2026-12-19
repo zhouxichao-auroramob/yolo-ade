@@ -3077,7 +3077,7 @@ async function pollMenu(id) {
   if (q) { if (!from) setHtml($('#feedbox'), ''); return renderAsking(); }
   // 认识的问题和选项显示中文，鼠标停上去看原文；问的是哪条命令、哪些改动也列出来
   const goKid = from ? `<button class="link kidgo" data-report="${from.id.slice(0, 8)}">${_t('看它在做什么')}</button>` : '';
-  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}">${who ? who + _t('在问：') : _t('它在问：')}${esc(m.title || _t('要你选一下'))}</span>${goKid}</div>
+  if (m) card.innerHTML = `<div class="q">${icon('help')}<span title="${esc(m.question)}">${who ? who + _t('在问：') : esc(modelName(convOf(tid)?.cli ?? 'claude')) + _t(' 在问：')}${esc(m.title || _t('要你选一下'))}</span>${goKid}</div>
     ${m.detail.length ? `<pre class="mdetail">${esc(m.detail.join('\n'))}</pre>` : ''}
     <div class="opts">${m.options.length ? m.options.map(([k, l], i) => `<button class="ghost sm" data-menu="${tid}" data-key="${esc(k)}" title="${esc(l)}">${esc(m.shown[i] ?? l)}</button>`).join('')
       : `<button class="primary sm" data-key-press="enter" data-id="${tid}${_t(`">确认（回车）`)}</button><button class="ghost sm" data-key-press="esc" data-id="${tid}${_t(`">取消（Esc）`)}</button>`}</div>`;
@@ -3092,10 +3092,13 @@ function renderAsking() {
   // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
   const who = a.from ? `「${esc(a.from.role || _t('子任务'))}」` : '';
   const goKid = a.from ? `<button class="link kidgo" data-report="${a.from.id.slice(0, 8)}">${_t('看它在做什么')}</button>` : '';
-  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${who ? who + _t('在问你') : _t(`它在问你`)}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
+  // 写明是谁在问：「研发」/ Codex / Claude，不写「它」
+  const asker = who || esc(modelName(convOf(a.id)?.cli ?? 'claude'));
+  const async = a.tool.startsWith('codex:');
+  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${asker}${who ? _t('在问你') : _t(' 问你')}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
       <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
-    + `<div class="askfoot"><span>${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
+    + `<div class="askfoot"><span>${async ? _t('它没停下，接着在做；') : ''}${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
 // 点了确认卡 / 提问卡：卡片马上收起，你选的马上作为一句「你」上屏；没答上再把卡片放回来
