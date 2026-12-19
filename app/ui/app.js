@@ -870,6 +870,15 @@ document.addEventListener('mousedown', hideTip, true);
 let mobileBusy = false;
 let mobileMail = null;
 
+function mobileFeedback(message, error = false) {
+  const note = $('#mobile-feedback');
+  if (!note) return toast(message);
+  note.textContent = message;
+  note.hidden = !message;
+  note.classList.toggle('warn', error);
+  placePop();
+}
+
 function updateMailButton() {
   const button = $('#pop [data-mobile="mail"]');
   if (!button || mobileBusy) return;
@@ -880,7 +889,10 @@ function updateMailButton() {
 }
 
 document.addEventListener('input', e => {
-  if (e.target.id === 'mobile-email') updateMailButton();
+  if (e.target.id === 'mobile-email') {
+    mobileFeedback('');
+    updateMailButton();
+  }
 });
 setInterval(() => { if (S.pop?.kind === 'mobile' && mobileMail) updateMailButton(); }, 1000);
 
@@ -894,14 +906,18 @@ async function mobileAccess(action) {
   const input = name => $('#mobile-' + name)?.value || '';
   const email = input('email').trim().toLowerCase();
   const code = input('code').trim();
-  if (['mail','login','register','code'].includes(action) && !email) return toast('请输入邮箱地址。');
-  if (action === 'code' && !/^\d{6}$/.test(code)) return toast('请输入 6 位邮箱验证码。');
+  if (['mail','login','register','code'].includes(action) && !/^[a-z0-9_+.\-]+@[a-z0-9.\-]+\.[a-z]{2,63}$/.test(email)) {
+    $('#mobile-email')?.focus();
+    return mobileFeedback(/^\d+$/.test(email) ? '请填写完整的 QQ 邮箱地址，在号码后加上 @qq.com。' : '请输入完整的邮箱地址，例如 name@example.com。', true);
+  }
+  if (action === 'code' && !/^\d{6}$/.test(code)) return mobileFeedback('请输入 6 位邮箱验证码。', true);
   const button = $('#pop [data-mobile="' + action + '"]');
   if (button?.disabled) return;
   mobileBusy = true;
   if (button) button.disabled = true;
   if (action === 'mail') {
     button.textContent = '正在发送…';
+    mobileFeedback('正在发送验证码，请稍等。');
     $('#mobile-email').readOnly = true;
   }
   try {
@@ -910,7 +926,7 @@ async function mobileAccess(action) {
     if (action === 'mail') {
       mobileMail = {email, until:Date.now()+60000};
       $('#mobile-code')?.focus();
-      return toast('验证码已发送，请在 5 分钟内输入。');
+      return mobileFeedback('验证码已发送，请在 5 分钟内输入。');
     }
     if (action === 'qr') {
       if (S.pop?.kind !== 'mobile') return;
@@ -925,7 +941,9 @@ async function mobileAccess(action) {
     if (S.pop?.kind === 'mobile') renderPop();
   } catch (e) {
     const message = String(e);
-    toast(message === '邮箱或密码不正确' ? '邮箱或密码错误，请重试或用验证码登录。' : message);
+    const retry = message.match(/请在 (\d+) 秒后重新获取/);
+    if (action === 'mail' && retry) mobileMail = {email, until: Date.now() + Number(retry[1]) * 1000};
+    mobileFeedback(message === '邮箱或密码不正确' ? '邮箱或密码错误，请重试或用验证码登录。' : message, true);
   } finally {
     mobileBusy = false;
     if (button) button.disabled = false;
@@ -945,6 +963,7 @@ function mobilePanel() {
       <input id="mobile-email" placeholder="邮箱" aria-label="邮箱" autocomplete="username" value="${esc(S.mobileEmail)}">
       ${code ? '<div class="mobile-row"><input id="mobile-code" placeholder="6 位邮箱验证码" aria-label="6 位邮箱验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button data-mobile="mail">获取验证码</button></div><div class="pop-note">首次用验证码登录时，会自动创建 ADE 账号。</div>'
         : `<input id="mobile-password" type="password" aria-label="密码" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? '设置密码，至少 12 位' : '密码'}">`}
+      <div id="mobile-feedback" role="status" aria-live="polite" hidden></div>
       <button class="primary" data-mobile="${mode}">${signup ? '注册并登录' : '登录并开启手机联动'}</button>
       <div class="mobile-row">
         ${code ? '<button data-mobile="loginForm">密码登录</button>' : '<button data-mobile="codeForm">验证码登录</button>'}
