@@ -347,6 +347,19 @@ document.addEventListener('input', e => {
   if (btn) btn.disabled = !n;
   const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
 });
+// 提问卡里没选项的那题：写的字记下来（不重画卡片，光标不跳），底下「已选 N / M」和「提交」跟着变；回车 = 提交（都答了的话）
+document.addEventListener('input', e => {
+  const t = e.target; if (!t.matches?.('.ainput') || !asking) return;
+  asking.picks[+t.dataset.askText] = t.value.trim() ? {text: t.value} : null;
+  const done = asking.picks.filter(answered).length, sb = $('#menucard [data-ask-submit]');
+  if (sb) sb.disabled = done !== asking.questions.length;
+  const ft = $('#menucard .askfoot > span'); if (ft) ft.textContent = ft.textContent.replace(/\d+ \/ (\d+)/, `${done} / $1`);
+});
+document.addEventListener('keydown', e => {
+  if (!e.target.matches?.('.ainput') || e.key !== 'Enter' || composing(e) || !asking) return;
+  e.preventDefault();
+  if (asking.picks.every(answered)) answerAsking(null);
+});
 // 在某一条里写完按回车：还有没回的条目就跳到下一条，全回了才发（想只回一部分，点「发送」）
 document.addEventListener('keydown', e => {
   if (!e.target.matches?.('.tnote') || e.key !== 'Enter' || composing(e) || e.shiftKey) return;
@@ -554,7 +567,7 @@ const stIconOf = (c, st) => stIcon(st, st === 'attn' ? attnTip(c) : '');
 function attnBanner(c) {
   // 输入框上面已经有这个确认 / 提问的卡片（能直接点）：横条里不再重复说这一条
   const card = $('#menucard'), carded = card && !card.hidden ? (shownMenu?.id ?? asking?.id) : null;
-  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^Waiting for/.test(x.attention))); if (!list.length) return '';
+  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -2677,7 +2690,8 @@ function renderMsgs(d, c, fresh) {
     if (g && ((role === 'assistant' && g.role === 'assistant') || (role === 'image' && g.role === 'image') || (role === 'user-image' && g.role === 'user-image'))) { g.parts.push(m); g.key += '|' + keyOf(m); }
     else groups.push({role, at: m.at, parts: [m], key: keyOf(m)});
   }
-  const keys = groups.map(g => g.key);
+  // 你的话后面跟了 Claude 记下的图：这条要重画（气泡下面就不再摆同一张图）
+  const keys = groups.map((g, i) => g.key + (g.role === 'user' && groups[i + 1]?.role === 'user-image' ? '|ui' : ''));
   const old = fresh ? [] : (box._keys ?? []);
   if (!keys.length) {
     box._keys = [];
@@ -2758,7 +2772,7 @@ function renderMsgs(d, c, fresh) {
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div>
-      <div class="bubble">${g.role === 'user' ? esc(text) : md(text)}</div></div>`;
+      <div class="bubble">${g.role === 'user' ? userBubble(text) : md(text)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
   });
   if (inPlace) {
     const t = document.createElement('template'); t.innerHTML = parts.join('');
@@ -3223,9 +3237,10 @@ async function pollMenu(id) {
 }
 // 多选题（multiSelect）：这一题选的是一组，点一下勾上 / 去掉，选完点提交
 const picked = (a, qi, oi) => Array.isArray(a.picks[qi]) ? a.picks[qi].includes(oi) : a.picks[qi] === oi;
-const answered = p => Array.isArray(p) ? p.length > 0 : p != null;
+// 一题的回答：选第几项（数字）/ 多选的几项（数组）/ 自己写的（{text}，没选项的题、或者点了「不用」）
+const answered = p => Array.isArray(p) ? p.length > 0 : p && typeof p === 'object' ? !!p.text?.trim() : p != null;
 function renderAsking() {
-  const a = asking, multi = a.questions.length > 1 || a.questions.some(q => q.multi);
+  const a = asking, multi = a.questions.length > 1 || a.questions.some(q => q.multi || !q.options.length);
   const done = a.picks.filter(answered).length;
   // 一个问题一块：标题（几个问题时带序号），选项是带圆点的一行行，选中的描蓝边、圆点填上
   const who = a.from ? `「${esc(a.from.role || _t('子任务'))}」` : '';
@@ -3235,6 +3250,7 @@ function renderAsking() {
   const async = a.tool.startsWith('codex:');
   $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${asker}${who ? _t('在问你') : _t(' 问你')}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
+      ${q.options.length ? '' : `<div class="afree"><input class="ainput" data-ask-text="${qi}" value="${esc(a.picks[qi]?.text ?? '')}" placeholder="${_t('在这里写')}"><button class="ghost sm${a.picks[qi]?.text === _t('不用') ? ' on' : ''}" data-ask-skip="${qi}">${_t('不用')}</button></div>`}
       <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
     + `<div class="askfoot"><span>${async ? _t('它没停下，接着在做；') : ''}${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
@@ -3261,8 +3277,9 @@ async function answerAsking(text) {
   lockCard();
   // 自己写的话，算第一个还没选的问题的回答
   const free = text ? a.picks.findIndex(p => !answered(p)) : -1;
-  const answers = a.questions.map((q, i) => i === free ? {pick: null, picks: [], text} : Array.isArray(a.picks[i]) ? {pick: null, picks: a.picks[i], text: null} : {pick: a.picks[i], picks: [], text: null});
-  const said = a.questions.map((q, i) => i === free ? text : [].concat(a.picks[i] ?? []).map(j => q.options[j]?.label).filter(Boolean).join('、')).filter(Boolean).join('；');
+  const ans = (q, i) => { const p = a.picks[i]; return i === free ? {pick: null, picks: [], text} : Array.isArray(p) ? {pick: null, picks: p, text: null} : p && typeof p === 'object' ? {pick: null, picks: [], text: p.text.trim()} : {pick: p, picks: [], text: null}; };
+  const answers = a.questions.map(ans);
+  const said = answers.map((x, i) => x.text ?? [x.pick, ...x.picks].filter(j => j != null).map(j => a.questions[i].options[j]?.label).filter(Boolean).join('、')).filter(Boolean).join('；');
   asking = null;
   const undo = cardAnswered((a.from ? `${_t('回给「')}${a.from.role || _t('子任务')}」：` : '') + said);
   try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
@@ -3281,6 +3298,19 @@ function attsHtml(key) {
   return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}${a.tag ? `<b class="atag">${esc(a.tag.slice(1, -1))}</b>` : ''}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
 }
 function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
+// 你发的话里带的附件（ADE 发出去时写成「[图1：/路径]」）：气泡里只留「[图1]」，图在气泡下面摆缩略图（点开看大图）；
+// Claude 的记录里另有这张图（user-image）时不重复摆
+const ATT_RE = /\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
+const isImgPath = p => /\.(png|jpe?g|gif|webp|heic)$/i.test(p.trim());
+function userBubble(text) {
+  return esc(text).replace(/\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
+}
+function userImgs(text, next) {
+  const paths = [...String(text).matchAll(ATT_RE)].map(m => m[3].trim()).filter(isImgPath);
+  const shown = new Set(next?.role === 'user-image' ? next.parts.map(p => p.text) : []);
+  const list = paths.filter(p => !shown.has(p));
+  return list.length ? `<div class="uimgs">${list.map(p => `<a class="imgcard" href="#" data-file="${esc(p)}" data-tip="${esc(p)}"><img loading="lazy" src="adefile://localhost${encodeURI(p)}" alt=""></a>`).join('')}</div>` : '';
+}
 // 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
 function addAtt(path, name) {
   const list = (S.atts[attKey()] ??= []);
@@ -3691,7 +3721,7 @@ document.addEventListener('click', async e => {
   if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -3890,6 +3920,7 @@ document.addEventListener('click', async e => {
     return renderAsking();
   }
   if ('askSubmit' in d) return answerAsking(null);
+  if (d.askSkip != null && asking) { asking.picks[+d.askSkip] = {text: _t('不用')}; return renderAsking(); }
   if ('addProject' in d) return addProjectDialog();
   if ('create' in d) return createProject();
   if ('closeModal' in d) return closeModal();

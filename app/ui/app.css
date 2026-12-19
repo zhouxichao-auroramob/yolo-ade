@@ -1613,3 +1613,11 @@ button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space
 .mobile-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .mobile-row button{font-size:13px;color:var(--blue);white-space:nowrap;padding:6px 2px}
 .login-qr{background:white;align-self:center;width:206px;height:206px;flex:none}
+/* 提问卡里没选项、要你写的那题：一行输入框 + 「不用」 */
+#menucard .afree{display:flex;gap:8px;align-items:center;margin:6px 0 2px}
+#menucard .afree .ainput{flex:1;min-width:0;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:13px}
+#menucard .afree .ainput:focus{outline:none;border-color:var(--blue)}
+#menucard .afree .ghost.on{border-color:var(--blue);color:var(--blue)}
+/* 你发的话里带的图：缩略图跟在气泡下面、靠右；气泡里的路径只留「[图1]」 */
+.msg.user .uimgs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:8px}
+.msg.user .attref{color:var(--blue);font-weight:500;cursor:default}
