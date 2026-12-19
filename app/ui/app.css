@@ -1561,3 +1561,11 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .msg.user.pending .pfail { color: var(--amber); }
 .msg.user.pending .who .link { margin-left: 8px; font-size: 12px; }
 .aopt.multi em { border-radius: 3px; }
+
+.pop-mobile{gap:9px;padding:18px;overflow:auto}
+.pop-mobile .pop-title,.pop-mobile .pop-note{padding:0}
+.pop-mobile input{border:1px solid var(--line);background:var(--side);border-radius:8px;padding:9px 10px;min-width:0;width:100%}
+.pop-mobile .primary{justify-content:center;padding:9px 12px}
+.mobile-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mobile-row button{font-size:13px;color:var(--blue);white-space:nowrap;padding:6px 2px}
+.login-qr{background:white;align-self:center;width:206px;height:206px;flex:none}

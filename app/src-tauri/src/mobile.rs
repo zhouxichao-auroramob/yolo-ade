@@ -1,173 +1,184 @@
-//! Mac 主动连接杭州中转，公网只传输手机到 Mac 的 TLS 流量。
+//! 账号服务只匹配同一账号的在线设备。任务数据在第二层 TLS 内传输，密钥只在设备上。
 use super::*;
+use base64::Engine;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
-use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
+use security_framework::passwords::{
+    delete_generic_password, get_generic_password, set_generic_password,
+};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+const HOST: &str = "ade.apitonx.com";
+const KEYCHAIN: &str = "dev.yoloade.mobile";
 static SERVICE: Mutex<Option<Arc<Service>>> = Mutex::new(None);
+static CHANGES: AtomicUsize = AtomicUsize::new(0);
+type Cloud = StreamOwned<ClientConnection, TcpStream>;
 
-struct Access {
-    password: String,
-    token: String,
-    attempts: u8,
-    reset: Instant,
-}
-
-impl Access {
-    fn login(&mut self, password: &str) -> Result<Value, String> {
-        let now = Instant::now();
-        if now >= self.reset {
-            self.attempts = 0;
-            self.reset = now + Duration::from_secs(60);
-        }
-        if self.attempts >= 8 {
-            return Err("登录尝试过多，请稍后再试".into());
-        }
-        if password != self.password {
-            self.attempts += 1;
-            return Err("登录密码不正确".into());
-        }
-        self.attempts = 0;
-        Ok(json!({"token":self.token}))
-    }
-
-    fn authorized(&self, header: &str) -> bool {
-        header.strip_prefix("Bearer ") == Some(self.token.as_str())
-    }
+pub(super) fn changed() {
+    CHANGES.fetch_add(1, Ordering::Release);
 }
 
 struct Service {
-    access: Mutex<Access>,
     stopped: AtomicBool,
+    waiting: AtomicUsize,
     clients: AtomicUsize,
-    connected: AtomicBool,
+    token: String,
+    email: String,
 }
 
-// SSH 子进程通过管道感知桌面进程退出。电脑意外结束后不会留下长期占用转发端口的连接。
-fn relay(service: Arc<Service>, port: u16) {
-    let directory = yade_core::store::workspace_root().join("mobile");
-    let known_hosts = format!(
-        "UserKnownHostsFile={}",
-        directory.join("relay_known_hosts").display()
+fn cloud(body: Value) -> anyhow::Result<Cloud> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(
+        include_bytes!("mobile/cloud.der").to_vec(),
+    ))?;
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let address = (HOST, 443)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.find(|x| x.is_ipv4()))
+        .unwrap_or("121.43.132.225:443".parse()?);
+    let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(6))?;
+    socket.set_nodelay(true)?;
+    socket.set_read_timeout(Some(Duration::from_secs(12)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(8)))?;
+    socket.write_all(b"A")?;
+    let mut stream = StreamOwned::new(
+        ClientConnection::new(Arc::new(config), HOST.try_into()?)?,
+        socket,
     );
-    while !service.stopped.load(Ordering::Acquire) {
-        let forward = format!("127.0.0.1:47891:127.0.0.1:{port}");
-        let child = Command::new("/usr/bin/ssh")
-            .arg("-i")
-            .arg(directory.join("relay_ed25519"))
-            .args([
-                "-T",
-                "-J",
-                "bastion-115",
-                "-oIdentitiesOnly=yes",
-                "-o",
-                &known_hosts,
-                "-oBatchMode=yes",
-                "-oStrictHostKeyChecking=yes",
-                "-oExitOnForwardFailure=yes",
-                "-oConnectTimeout=8",
-                "-oServerAliveInterval=15",
-                "-oServerAliveCountMax=3",
-                "-oControlMaster=no",
-                "-oControlPath=none",
-                "-oForwardAgent=no",
-                "-R",
-                &forward,
-                "ade-relay@172.31.221.185",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        if let Ok(mut child) = child {
-            let mut ready = [0; 5];
-            if child.stdout.take().unwrap().read_exact(&mut ready).is_ok() && &ready == b"ready" {
-                service.connected.store(true, Ordering::Release);
-                while !service.stopped.load(Ordering::Acquire)
-                    && matches!(child.try_wait(), Ok(None))
-                {
-                    std::thread::sleep(Duration::from_millis(350));
-                }
-            }
-            service.connected.store(false, Ordering::Release);
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
+    stream.write_all(format!("{body}\n").as_bytes())?;
+    stream.flush()?;
+    Ok(stream)
 }
 
-fn tls_config() -> Result<Arc<ServerConfig>, String> {
-    let root = yade_core::store::workspace_root().join("mobile");
-    let cert = std::fs::read(root.join("host.der")).map_err(|_| "请先准备本机移动端证书")?;
-    let key = std::fs::read(root.join("host.key")).map_err(err)?;
-    let builder =
+fn receive(reader: &mut impl BufRead) -> anyhow::Result<Value> {
+    let mut line = String::new();
+    reader.take(32768).read_line(&mut line)?;
+    anyhow::ensure!(line.ends_with('\n'), "连接已断开或请求过长");
+    Ok(serde_json::from_str(&line)?)
+}
+
+fn call(req: Value) -> Result<Value, String> {
+    let value = cloud(req)
+        .and_then(|c| receive(&mut BufReader::new(c)))
+        .map_err(|_| "连接账号服务失败，请检查网络")?;
+    if let Some(error) = value["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    Ok(value)
+}
+
+fn start(
+    handle: tauri::AppHandle,
+    app: Shared,
+    email: String,
+    token: String,
+    device: String,
+) -> Result<Arc<Service>, String> {
+    let identity =
+        rcgen::generate_simple_self_signed(vec!["desktop.local".to_owned()]).map_err(err)?;
+    let cert = identity.cert.der().clone();
+    let name = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_else(|| "Mac".into());
+    let offer = json!({"action":"offer","device":device,"token":token,"name":name,
+        "cert":base64::engine::general_purpose::STANDARD.encode(&cert)});
+    let config = Arc::new(
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
-            .map_err(err)?;
-    let config = builder
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from(cert)],
-            PrivatePkcs8KeyDer::from(key).into(),
-        )
-        .map_err(err)?;
-    Ok(Arc::new(config))
-}
-
-fn start(handle: tauri::AppHandle, app: Shared) -> Result<Arc<Service>, String> {
-    let tls = tls_config()?;
-    let root = yade_core::store::workspace_root().join("mobile");
-    let read = |name: &str| -> Result<String, String> {
-        let text = std::fs::read_to_string(root.join(name)).map_err(err)?;
-        if text.trim().len() < 20 {
-            return Err("缺少有效的移动端登录配置".into());
-        }
-        Ok(text.trim().to_owned())
-    };
-    let access = Access {
-        password: read("login.txt")?,
-        token: read("session")?,
-        attempts: 0,
-        reset: Instant::now(),
-    };
+            .map_err(err)?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivatePkcs8KeyDer::from(identity.key_pair.serialize_der()).into(),
+            )
+            .map_err(err)?,
+    );
     let service = Arc::new(Service {
-        access: Mutex::new(access),
         stopped: AtomicBool::new(false),
+        waiting: AtomicUsize::new(0),
         clients: AtomicUsize::new(0),
-        connected: AtomicBool::new(false),
+        token,
+        email,
     });
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(err)?;
-    listener.set_nonblocking(true).map_err(err)?;
-    let port = listener.local_addr().map_err(err)?.port();
-    let link = service.clone();
-    std::thread::spawn(move || relay(link, port));
-    let svc = service.clone();
-    std::thread::spawn(move || {
-        while !svc.stopped.load(Ordering::Acquire) {
-            if let Ok((socket, _)) = listener.accept() {
-                if svc.clients.load(Ordering::Relaxed) >= 6 {
+    // 一个连接用于订阅，另一个可随时接收写请求。连接被取走后立即补位。
+    for _ in 0..2 {
+        let (svc, config, app, handle, offer) = (
+            service.clone(),
+            config.clone(),
+            app.clone(),
+            handle.clone(),
+            offer.clone(),
+        );
+        std::thread::spawn(move || {
+            while !svc.stopped.load(Ordering::Acquire) {
+                if svc.clients.load(Ordering::Relaxed) >= 12 {
+                    std::thread::sleep(Duration::from_millis(250));
                     continue;
                 }
-                svc.clients.fetch_add(1, Ordering::Relaxed);
-                let (svc, tls, app, handle) =
-                    (svc.clone(), tls.clone(), app.clone(), handle.clone());
-                std::thread::spawn(move || {
-                    let _ = respond(socket, tls, &svc, &handle, &app);
-                    svc.clients.fetch_sub(1, Ordering::Relaxed);
-                });
-            } else {
-                std::thread::sleep(Duration::from_millis(40));
+                let result = accept(&svc, &offer);
+                if let Ok(Some(link)) = result {
+                    let (svc, config, app, handle) =
+                        (svc.clone(), config.clone(), app.clone(), handle.clone());
+                    svc.clients.fetch_add(1, Ordering::Relaxed);
+                    std::thread::spawn(move || {
+                        let _ = respond(link, config, &svc, &handle, &app);
+                        svc.clients.fetch_sub(1, Ordering::Relaxed);
+                    });
+                } else if result.is_err() {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
-        }
-    });
+        });
+    }
     Ok(service)
+}
+
+fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud>>> {
+    let mut reader = BufReader::new(cloud(offer.clone())?);
+    let initial = receive(&mut reader)?;
+    if initial["error"] == "请重新登录" {
+        svc.stopped.store(true, Ordering::Release);
+        return Ok(None);
+    }
+    anyhow::ensure!(initial["waiting"] == true);
+    svc.waiting.fetch_add(1, Ordering::Relaxed);
+    while !svc.stopped.load(Ordering::Acquire) {
+        match receive(&mut reader) {
+            Ok(v) if v["waiting"] == true => continue,
+            Ok(v) if v["connected"] == true => {
+                svc.waiting.fetch_sub(1, Ordering::Relaxed);
+                return Ok(Some(reader));
+            }
+            _ => break,
+        }
+    }
+    svc.waiting.fetch_sub(1, Ordering::Relaxed);
+    Ok(None)
+}
+
+fn status(slot: &Option<Arc<Service>>) -> Value {
+    match slot.as_ref().filter(|s| !s.stopped.load(Ordering::Acquire)) {
+        Some(s) => {
+            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0})
+        }
+        None => json!({"enabled":false}),
+    }
 }
 
 #[tauri::command]
@@ -177,88 +188,182 @@ pub(super) fn mobile_access(
     action: String,
 ) -> Result<Value, String> {
     let mut slot = SERVICE.lock().map_err(err)?;
-    if action == "stop" {
-        app.store.set_setting("mobile-disabled", "1").map_err(err)?;
-        if let Some(old) = slot.take() {
-            old.stopped.store(true, Ordering::Release);
-        }
-    } else if action == "start"
-        || (action == "boot" && app.store.setting("mobile-disabled").as_deref() != Some("1"))
-    {
-        if slot.is_none() {
-            *slot = Some(start(handle, app.inner().clone())?);
-            if action == "start" {
-                app.store.set_setting("mobile-disabled", "0").map_err(err)?;
+    if action == "boot" {
+        if let Some(device) = app.store.setting("mobile-device") {
+            if let Ok(data) = get_generic_password(KEYCHAIN, &device) {
+                let (email, token): (String, String) =
+                    serde_json::from_slice(&data).map_err(err)?;
+                *slot = Some(start(handle, app.inner().clone(), email, token, device)?);
             }
         }
     }
-    Ok(
-        json!({"enabled":slot.is_some(),"online":slot.as_ref().is_some_and(|s|s.connected.load(Ordering::Acquire))}),
-    )
+    Ok(status(&slot))
+}
+
+#[tauri::command]
+pub(super) async fn mobile_login(
+    handle: tauri::AppHandle,
+    app: State<'_, Shared>,
+    action: String,
+    email: String,
+    password: String,
+    code: String,
+) -> Result<Value, String> {
+    let app = app.inner().clone();
+    blocking(move || -> Result<Value,String> {
+        let mut slot = SERVICE.lock().map_err(err)?;
+        let device = app.store.setting("mobile-device").unwrap_or_else(|| Uuid::new_v4().to_string());
+        if action == "logout" {
+            if let Some(s) = slot.as_ref() {
+                delete_generic_password(KEYCHAIN,&device).map_err(err)?;
+                s.stopped.store(true,Ordering::Release);
+                let token = s.token.clone();
+                std::thread::spawn(move || { let _ = call(json!({"action":"logout","token":token})); });
+            }
+            *slot = None;
+            return Ok(status(&slot))
+        }
+        if action == "qr" {
+            let svc = slot.as_ref().ok_or("请先登录")?;
+            let result = call(json!({"action":"qr","token":svc.token}))?;
+            let ticket = result["ticket"].as_str().ok_or("二维码生成失败")?;
+            let qr = qrcode::QrCode::new(format!("ade-login:v1:{ticket}")).map_err(err)?;
+            return Ok(json!({"width":qr.width(),"pixels":qr.to_colors().iter().map(|c| *c==qrcode::Color::Dark).collect::<Vec<_>>() }));
+        }
+        if !matches!(action.as_str(),"register"|"login"|"mail"|"code") || status(&slot)["enabled"] == true {
+            return Err("当前状态不可执行此操作".into());
+        }
+        let result = call(json!({"action":action,"kind":"mac","email":email,"password":password,"code":code}))?;
+        if action == "mail" { return Ok(result); }
+        let token = result["token"].as_str().ok_or("登录失败")?.to_owned();
+        let email = result["email"].as_str().ok_or("登录失败")?.to_owned();
+        app.store.set_setting("mobile-device",&device).map_err(err)?;
+        set_generic_password(KEYCHAIN,&device,&serde_json::to_vec(&(&email,&token)).map_err(err)?).map_err(err)?;
+        *slot = Some(start(handle,app,email,token,device)?);
+        Ok(status(&slot))
+    }).await?
 }
 
 fn respond(
-    socket: TcpStream,
-    tls: Arc<ServerConfig>,
+    link: BufReader<Cloud>,
+    config: Arc<ServerConfig>,
     svc: &Service,
     handle: &tauri::AppHandle,
     app: &App,
 ) -> anyhow::Result<()> {
-    // macOS 会把监听器的非阻塞标志传给已接受的连接。TLS 握手需要等待下一帧。
-    socket.set_nonblocking(false)?;
-    socket.set_read_timeout(Some(Duration::from_secs(6)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(6)))?;
-    let mut stream = StreamOwned::new(ServerConnection::new(tls)?, socket);
-    let mut buf = [0u8; 32 * 1024];
-    let mut used = 0;
-    let (offset, length, auth) = loop {
-        let n = stream.read(&mut buf[used..])?;
-        if n == 0 {
-            return Ok(());
+    // 保留云端握手后可能已被缓冲的首个内层 TLS 帧。
+    let mut stream = ServerConnection::new(config)?;
+    let mut link = link;
+    let mut transport = Relay(&mut link);
+    let mut secure = rustls::Stream::new(&mut stream, &mut transport);
+    let mut input = BufReader::new(&mut secure).take(32768);
+    let mut first = String::new();
+    input.read_line(&mut first)?;
+    anyhow::ensure!(first.ends_with('\n') && !svc.stopped.load(Ordering::Acquire));
+    if first == "GET /events HTTP/1.1\r\n" {
+        let mut id = String::new();
+        loop {
+            let mut header = String::new();
+            input.read_line(&mut header)?;
+            anyhow::ensure!(header.ends_with("\r\n"));
+            if header == "\r\n" {
+                break;
+            }
+            if let Some(value) = header.strip_prefix("X-ADE-Task: ") {
+                id = value.trim().to_owned();
+            }
         }
-        used += n;
-        let mut headers = [httparse::EMPTY_HEADER; 32];
-        let mut req = httparse::Request::new(&mut headers);
-        if let httparse::Status::Complete(offset) = req.parse(&buf[..used])? {
-            anyhow::ensure!(req.method == Some("POST") && req.path == Some("/mobile"));
-            let header = |name: &str| {
-                req.headers
-                    .iter()
-                    .find(|h| h.name.eq_ignore_ascii_case(name))
-                    .and_then(|h| std::str::from_utf8(h.value).ok())
-                    .unwrap_or("")
-            };
-            anyhow::ensure!(
-                header("Content-Type").starts_with("application/json")
-                    && header("Origin").is_empty()
-            );
-            let length = header("Content-Length").parse::<usize>()?;
-            anyhow::ensure!(length <= buf.len() - offset);
-            break (offset, length, header("Authorization").to_owned());
-        }
-    };
-    if used < offset + length {
-        stream.read_exact(&mut buf[used..offset + length])?;
+        write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+        return watch(&mut secure, svc, handle, app, &id);
     }
-    let req: Value = serde_json::from_slice(&buf[offset..offset + length])?;
-    anyhow::ensure!(!svc.stopped.load(Ordering::Acquire));
-    let result = {
-        let mut access = svc.access.lock().unwrap();
-        if req["action"] == "login" {
-            access.login(req["password"].as_str().unwrap_or(""))
-        } else if !access.authorized(&auth) {
-            Err("请重新登录".to_owned())
-        } else {
-            drop(access);
-            dispatch(handle, app, &req)
-        }
-    };
-    let body = result.unwrap_or_else(|e| json!({"error":e})).to_string();
-    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body)?;
-    stream.flush()?;
+    let req: Value = serde_json::from_str(&first)?;
+    let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
+    secure.write_all(format!("{value}\n").as_bytes())?;
+    secure.conn.send_close_notify();
+    secure.flush()?;
     Ok(())
 }
 
+struct Relay<'a>(&'a mut BufReader<Cloud>);
+impl Read for Relay<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+impl Write for Relay<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.get_mut().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.get_mut().flush()
+    }
+}
+
+// 重连发全量。之后只发改动的字段，连续输出只替换有变化的消息尾部。
+fn changes_since(last: &Value, next: &Value) -> Value {
+    if last.is_null() {
+        return next.clone();
+    }
+    let mut delta = json!({});
+    for key in ["projects", "tasks", "detail"] {
+        if next[key] != last[key] {
+            delta[key] = next[key].clone();
+        }
+    }
+    if let (Some(old), Some(new)) = (
+        last["detail"]["messages"].as_array(),
+        next["detail"]["messages"].as_array(),
+    ) {
+        if !delta["detail"].is_null() {
+            let keep = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+            delta["detail"]["keep"] = json!(keep);
+            delta["detail"]["messages"] = json!(&new[keep..]);
+        }
+    }
+    delta
+}
+
+fn watch(
+    stream: &mut impl Write,
+    svc: &Service,
+    handle: &tauri::AppHandle,
+    app: &App,
+    id: &str,
+) -> anyhow::Result<()> {
+    let mut revision = None;
+    let mut last = Value::Null;
+    let mut checked = Instant::now();
+    let mut sent = Instant::now();
+    while !svc.stopped.load(Ordering::Acquire) {
+        let next = CHANGES.load(Ordering::Acquire);
+        // 终端变化时立即刷新，还要覆盖其他程序直接修改会话记录的情况。
+        if revision != Some(next) || checked.elapsed() >= Duration::from_millis(1500) {
+            revision = Some(next);
+            let mut snapshot =
+                dispatch(handle, app, &json!({"action":"list"})).map_err(anyhow::Error::msg)?;
+            if !id.is_empty() {
+                snapshot["detail"] = dispatch(handle, app, &json!({"action":"detail","id":id}))
+                    .unwrap_or(Value::Null);
+            }
+            if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
+                let update = changes_since(&last, &snapshot);
+                // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
+                stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+                stream.flush()?;
+                last = snapshot;
+                sent = Instant::now();
+            }
+            checked = Instant::now();
+        }
+        if sent.elapsed() >= Duration::from_secs(2) {
+            writeln!(stream, ": ping\n")?;
+            stream.flush()?;
+            sent = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    Ok(())
+}
 fn decision_preview(text: &str) -> Option<String> {
     let lines: Vec<_> = text.lines().collect();
     let header = lines.iter().rposition(|line| {
@@ -430,6 +535,21 @@ fn mutate(
 mod tests {
     use super::*;
     #[test]
+    fn stream_replaces_the_partial_reply_and_resets_after_reconnect() {
+        let old = json!({"tasks":["a"],"detail":{"messages":["问题","短"]}});
+        let next = json!({"tasks":["a"],"detail":{"messages":["问题","短回复","下一条"]}});
+        assert_eq!(
+            changes_since(&old, &next),
+            json!({"detail":{"keep":1,"messages":["短回复","下一条"]}})
+        );
+        assert_eq!(changes_since(&Value::Null, &next), next);
+        assert_eq!(
+            changes_since(&next, &json!({"tasks":[]})),
+            json!({"tasks":[],"detail":null})
+        );
+    }
+
+    #[test]
     fn list_shows_the_actual_question_instead_of_a_count() {
         assert_eq!(
             decision_preview("已完成。\n**要你做的**\n\n1. 请确认发布范围。").as_deref(),
@@ -439,24 +559,5 @@ mod tests {
             decision_preview("**要你做的**：请核对截图").as_deref(),
             Some("请核对截图")
         );
-    }
-
-    #[test]
-    fn password_and_token_are_not_interchangeable() {
-        let mut a = Access {
-            password: Uuid::new_v4().to_string(),
-            token: Uuid::new_v4().to_string(),
-            attempts: 0,
-            reset: Instant::now(),
-        };
-        assert!(!a.authorized(&format!("Bearer {}", a.password)));
-        let token = a.login(&a.password.clone()).unwrap();
-        assert!(a.authorized(&format!("Bearer {}", token["token"].as_str().unwrap())));
-        for _ in 0..8 {
-            assert!(a.login("invalid").is_err());
-        }
-        assert!(a.login(&a.password.clone()).is_err());
-        a.reset = Instant::now();
-        assert!(a.login(&a.password.clone()).is_ok());
     }
 }
