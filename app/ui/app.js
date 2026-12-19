@@ -793,6 +793,7 @@ function settingsList() {
     ['roles', 'user', _t('角色'), c ? `${c.roles.length} ${_t(`个`)}` : ''],
     ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
+    ['mobile', 'system', '手机中转', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
@@ -832,8 +833,23 @@ document.addEventListener('mouseout', e => { const el = tipTarget(e.target); if 
 document.addEventListener('mousedown', hideTip, true);
 
 // ---------- 弹出面板：贴着点击的位置出现 ----------
+async function mobileAccess(action) {
+  try {
+    S.mobile = await invoke('mobile_access', {action});
+    renderSettings();
+    if (S.pop?.kind === 'mobile') renderPop();
+  } catch (e) { toast(String(e)); }
+}
+
 function popHtml(kind) {
   const c = S.catalog;
+  if (kind === 'mobile') {
+    const m = S.mobile;
+    return `<div class="pop-title">杭州中转 · ${m?.online ? '已连接' : m?.enabled ? '正在重连' : '已关闭'}</div>
+      <div class="pop-note">手机从任意网络登录。会话在电脑上执行，退出 ADE 后中转断开。</div>
+      <div class="pop-note">登录密码保存在本机 ~/.yolo/ade/mobile/login.txt，请勿转发。</div>
+      <button class="nav" data-mobile="${m?.enabled ? 'stop' : 'start'}">${m?.enabled ? '关闭手机中转' : '开启手机中转'}</button>`;
+  }
   if (kind === 'usage') return usagePop();
   if (kind === 'stats') return statsHtml();
   if (kind === 'review') return reviewHtml();
@@ -993,6 +1009,7 @@ function openPop(kind, anchor) {
   pop.className = 'pop pop-' + kind + (DRAWERS.includes(kind) ? ' drawer' : '');
   fillPop(); pop.hidden = false;
   placePop(anchor); renderSettings();
+  if (kind === 'mobile') mobileAccess('status');
   if (kind === 'usage') loadCodexResets();
 }
 // 抽屉右上角多一个关闭按钮
@@ -1010,6 +1027,9 @@ function closePop() {
   S.pop = null; $('#pop').hidden = true; renderSettings(); placeSide();
 }
 addEventListener('resize', () => S.pop && placePop());
+setInterval(() => {
+  if (S.pop?.kind === 'mobile') mobileAccess('status');
+}, 2500);
 
 // ---------- 中栏 ----------
 // 派出去的人：左边列表里一行，点了右边抽屉看他和主 agent 的来往（页面不换）；写清状态、第几轮、一共多久
@@ -3541,6 +3561,8 @@ document.addEventListener('click', async e => {
     if (gone?.tag && ta?.value.includes(gone.tag)) { ta.value = ta.value.split(gone.tag).join(''); ta.dispatchEvent(new Event('input', {bubbles: true})); }
     return renderAtts();
   }
+  const mobile = e.target.closest('[data-mobile]');
+  if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
   const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');

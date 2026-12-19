@@ -21,3 +21,5 @@ serde_json = "1"
 yade-core = { path = "../../crates/yade-core" }
 vt100 = "0.18.1"
 base64 = "0.23.1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+httparse = "1"
