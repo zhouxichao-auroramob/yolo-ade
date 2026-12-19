@@ -1202,10 +1202,10 @@ async fn earlier_parts(app: State<'_, Shared>, id: String) -> Result<Vec<Earlier
 }
 
 #[tauri::command]
-async fn conversation(app: State<'_, Shared>, id: String) -> Result<Option<ConversationDetail>, String> {
+async fn conversation(app: State<'_, Shared>, id: String, limit: Option<usize>) -> Result<Option<ConversationDetail>, String> {
     let app = app.inner().clone();
     blocking(move || {
-        let mut d = app.scanner.detail(&app.store, &id)?;
+        let mut d = app.scanner.detail_n(&app.store, &id, limit.unwrap_or(60))?;
         if let Some(t) = app.terminals.list().into_iter().find(|t| t.id == id) {
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
             let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));

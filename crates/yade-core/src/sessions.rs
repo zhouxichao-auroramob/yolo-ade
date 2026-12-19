@@ -224,21 +224,27 @@ impl Scanner {
     }
 
     pub fn detail(&self, store: &Store, id: &str) -> Option<ConversationDetail> {
+        self.detail_n(store, id, 60)
+    }
+
+    /// 末尾 limit 条消息（页面点「往前看」时要更多）
+    pub fn detail_n(&self, store: &Store, id: &str, limit: usize) -> Option<ConversationDetail> {
+        let limit = limit.clamp(1, 5000);
         let conversation = self.overview(store).conversations.into_iter().find(|c| c.id == id)?;
         let files = transcripts();
         let task = store.tasks().into_iter().find(|t| t.id == id);
         // Claude 读它的对话记录；Codex 读它自己的会话记录（按工作目录和开始时间对上）；Gemini（agy）读它自己的会话库
         let ((messages, activity, model), context) = match files.get(id) {
-            Some((p, _)) => (transcript::read_tail(p, 60), transcript::context_of(p, claude_default_model().as_deref(), task.as_ref().and_then(|t| t.model.as_deref()))),
+            Some((p, _)) => (transcript::read_tail(p, limit), transcript::context_of(p, claude_default_model().as_deref(), task.as_ref().and_then(|t| t.model.as_deref()))),
             None if conversation.cli == "codex" => task
                 .as_ref()
                 .and_then(|t| crate::codex_log::find(id, &conversation.cwd, t.created_at, &t.title))
-                .map(|p| (crate::codex_log::read(&p, 60), crate::codex_log::context_of(&p)))
+                .map(|p| (crate::codex_log::read(&p, limit), crate::codex_log::context_of(&p)))
                 .unwrap_or_default(),
             None if conversation.cli == "agy" => task
                 .as_ref()
                 .and_then(|t| crate::agy_log::find(id, t.created_at, &t.title))
-                .map(|p| (crate::agy_log::read(&p, 60), crate::agy_log::context_of(&p)))
+                .map(|p| (crate::agy_log::read(&p, limit), crate::agy_log::context_of(&p)))
                 .unwrap_or_default(),
             None => Default::default(),
         };
@@ -255,7 +261,8 @@ impl Scanner {
             .collect();
         background.sort_by(|a, b| b.at.cmp(&a.at));
         background.truncate(20);
-        Some(ConversationDetail { conversation, messages, activity, model, background, context })
+        let more = messages.len() >= limit;
+        Some(ConversationDetail { conversation, messages, activity, model, background, context, more })
     }
 }
 

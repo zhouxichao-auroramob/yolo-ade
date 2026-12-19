@@ -705,10 +705,24 @@ async function refreshOverview() {
 }
 
 let lastDetail = '';
+// 对话很长时只读末尾一段：上面给个「更早还有对话 · 往前看」，点一下多读 200 条（不点就不读，几十 MB 的记录不拖慢平时刷新）
+S.msgLimit = {};
+function renderMoreUp(d) {
+  const box = $('#moreup'); if (!box) return;
+  const id = d?.conversation?.id;
+  setHtml(box, d?.more ? `<button class="moreup" data-more-up="${esc(id)}">${icon('up')}${_t('更早还有对话 · 往前看')}</button>` : '');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-more-up]'); if (!b) return;
+  const id = b.dataset.moreUp;
+  S.msgLimit[id] = (S.msgLimit[id] ?? 60) + 200;
+  b.disabled = true; b.innerHTML = `<i class="spin"></i>${_t('在读更早的…')}`;
+  stick = false; lastDetail = ''; refreshDetail();
+});
 async function refreshDetail() {
   if (!S.sel || S.sel === 'new') { S.detail = null; lastDetail = ''; renderBody(); return; }
   try {
-    const d = await invoke('conversation', {id: S.sel});
+    const d = await invoke('conversation', {id: S.sel, limit: S.msgLimit[S.sel] ?? 60});
     const o = convOf(d.conversation.id);
     d.conversation.report = o?.report ?? null;
     d.conversation.run = d.conversation.status;
@@ -719,7 +733,7 @@ async function refreshDetail() {
     const key = JSON.stringify(d);
     // 内容没变：「发送中」去掉了的话，被它挡着的「要你做的」卡片也要放回来
     if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); else if (pruned) showPending(d.conversation.id); if (pruned && S.detail) setTodo(S.detail, S.detail.conversation); return; }
-    lastDetail = key; S.detail = d; renderBody();
+    lastDetail = key; S.detail = d; renderBody(); renderMoreUp(d);
     const main = d.conversation.parent ?? d.conversation.id;
     if (kidsOf(main).length) loadThreads(main);
     const pp = projectOf(d.conversation.project)?.path;
@@ -1215,7 +1229,7 @@ function renderBody() {
   b.dataset.key = key;
   const bg = d.background.length ? `<details class="bg"><summary>${_t(`飞书后台处理　最近`)} ${d.background.length} ${_t(`次（共`)} ${c.background_runs} ${_t(`次）`)}</summary>${
     d.background.map(r => `<div class="r"><time>${when(r.at)}</time><span>${esc((r.said || _t('没有回复内容')).replace(/\*\*|`/g, ''))}</span></div>`).join('')}</details>` : '';
-  if (firstOpen) b.innerHTML = `<div class="page"><div id="stickq" hidden></div><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div id="earlier"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
+  if (firstOpen) b.innerHTML = `<div class="page"><div id="stickq" hidden></div><div id="attnbox"></div><div id="head"></div><div id="bgbox"></div><div id="earlier"></div><div id="moreup"></div><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>`;
   setHtml($('#head'), headHtml(d));
   const tc = $('#tabs .tabctx'); if (tc && !tc.querySelector('.taginput')) setHtml(tc, tabCtx());
   setHtml($('#bgbox'), bg);

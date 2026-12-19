@@ -122,6 +122,8 @@ pub struct ConversationDetail {
     pub background: Vec<BackgroundRun>,
     /// 当前会话占了多少上下文（读不到就没有）
     pub context: Option<ContextUse>,
+    /// 只读了末尾一段（条数到了上限）：更早还有，页面上给个「往前看」
+    pub more: bool,
 }
 
 /// 上下文用量：最后一次调模型送进去的 token 数 / 模型上限
