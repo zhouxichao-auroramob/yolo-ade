@@ -1314,7 +1314,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="stashpick">${stashBtn(c.id)}</span><span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -1530,6 +1530,13 @@ function setStash(id, list) {
   if (list.length) all[id] = list.slice(0, 20); else delete all[id];
   localStorage.setItem('stash', JSON.stringify(all));
   setHtml($('#stashpick'), stashBtn(id));
+  syncStash();
+}
+// 「暂存」：框里没字、也没存过东西时不出现；写了字（或者有存着的可以取回）才出现，挨着发送按钮
+function syncStash() {
+  const sp = $('#stashpick'), ta = $('#reply'); if (!sp || !ta) return;
+  const id = $('#resume')?.dataset.key;
+  sp.hidden = !ta.value.trim() && !(id && stashList(id).length);
 }
 function stashBtn(id) {
   const n = stashList(id).length;
@@ -3424,6 +3431,7 @@ function syncSendBtn() {
   const c = S.detail?.conversation, busy = c?.terminal && working(c), text = !!ta.value.trim();
   const mode = busy ? (text ? 'queue' : 'stop') : 'send';
   const sb = $('#stopbtn'); if (sb) sb.hidden = true;
+  syncStash();
   if (b.dataset.mode === mode) return;
   b.dataset.mode = mode;
   b.classList.toggle('stop', mode === 'stop'); b.classList.toggle('wide', mode !== 'send');
