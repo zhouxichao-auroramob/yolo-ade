@@ -3101,7 +3101,7 @@ function feedHtml(c) {
   } else {
     head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : waitFor ? 'wait' : needYou ? 'attn' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : waitFor || (needYou ? _t('有事等你处理') : _t('在等你说话'))}</span></div>`;
   }
-  return `<div class="dock">${head}${earlier}${steps}${jobRow}</div>`;
+  return `<div class="dock${open ? ' open' : ''}">${head}${earlier}${steps}${jobRow}</div>`;
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-feed-more]'); if (!b) return;

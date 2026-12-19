@@ -1626,3 +1626,6 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .msg.user .attref{color:var(--blue);font-weight:500;cursor:default}
 /* 角色窗口：右边那串「Opus 5.5 → GPT-6.3-Astra → …」放不下时折到下一行、靠右，不再被切掉 */
 .rrow .l1 .st.order{white-space:normal;text-align:right;min-width:0;flex:1 1 auto;line-height:1.5}
+/* 点了「N 步 ↓」：面板长高把最近几步都摆出来（平时固定三行高，不跳） */
+.dock.open{height:auto;max-height:min(60vh,420px);overflow-y:auto}
+.dock .dstep.early{color:var(--weak);font-size:12px}
