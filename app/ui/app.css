@@ -1583,3 +1583,19 @@ button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space
 #todocard .trow > .tbtns:only-child, #todocard .trow .tt + .tbtns { max-width: 100%; flex-wrap: wrap; }
 /* 不能点的主按钮（「发送」「提交」）：灰底灰字，看得见（以前底色被去掉，白字落在浅底上几乎看不见） */
 .primary:disabled { opacity: 1; background: var(--hover); color: var(--weak); }
+/* 暂存：和「我先睡了」一样的胶囊；存了东西时带个数、颜色亮一点 */
+.bar .mpill.stashbtn{display:inline-flex;align-items:center;gap:4px}
+.bar .mpill.stashbtn svg{width:14px;height:14px}
+.bar .mpill.stashbtn.has{color:var(--blue)}
+.stashmenu{min-width:280px;max-width:420px}
+.stashmenu .srow{display:flex;align-items:center}
+.stashmenu .srow > button:first-child{flex:1;min-width:0;justify-content:space-between;gap:10px}
+.stashmenu .srow .stext{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.stashmenu .sdel{width:28px;flex:none;justify-content:center;color:var(--weak)}
+.stashmenu .sdel:hover{color:var(--red)}
+.stashmenu .sdel svg{width:12px;height:12px}
+.stashmenu button:disabled{color:var(--weak)}
+/* 输入框右下角那一个按钮：在干活时带上字（「打断」「排队发送」），不再是两个圆钮并排 */
+.sendbtn.wide{width:auto;padding:0 14px 0 11px;border-radius:16px;gap:5px;font-size:13px;font-weight:500}
+.sendbtn.wide svg{width:14px;height:14px}
+.sendbtn.wide.stop svg{width:10px;height:10px}

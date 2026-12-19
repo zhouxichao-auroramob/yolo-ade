@@ -1230,7 +1230,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="stashpick">${stashBtn(c.id)}</span><span id="ctxhud"></span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -1437,6 +1437,53 @@ function tgtPill(id) {
   const kids = liveKids(id); if (!kids.length) return '';
   const k = sendTarget(id);
   return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('send')}${_t('发给：')}${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</button>`;
+}
+// 暂存：写了一半的话先放一边（⌘S 或点「暂存」），输入框空出来说别的；之后点「暂存」挑一条取回。每个任务各存各的，存在本机，重开 ADE 也在
+const stashAll = () => { try { return JSON.parse(localStorage.getItem('stash') || '{}'); } catch { return {}; } };
+const stashList = id => stashAll()[id] ?? [];
+function setStash(id, list) {
+  const all = stashAll();
+  if (list.length) all[id] = list.slice(0, 20); else delete all[id];
+  localStorage.setItem('stash', JSON.stringify(all));
+  setHtml($('#stashpick'), stashBtn(id));
+}
+function stashBtn(id) {
+  const n = stashList(id).length;
+  return `<button class="mpill stashbtn${n ? ' has' : ''}" data-stash="${esc(id)}" data-tip="${n ? _t('暂存了的话：点开取回') : _t('把输入框里的话先存起来，空出来说别的')}" data-tip-sub="⌘S">${icon('archive')}<span>${_t('暂存')}${n ? ` ${n}` : ''}</span></button>`;
+}
+function stashNow(id) {
+  const ta = $('#reply'); if (!ta?.value.trim()) return false;
+  setStash(id, [{text: ta.value, at: Date.now()}, ...stashList(id)]);
+  ta.value = ''; ta.dispatchEvent(new Event('input', {bubbles: true})); ta.focus();
+  toast(_t('暂存了，点输入框下面的「暂存」取回'));
+  return true;
+}
+function stashMenu(el, id) {
+  document.querySelector('.menu')?.remove();
+  const r = el.getBoundingClientRect(), list = stashList(id), ta = $('#reply'), has = !!ta?.value.trim();
+  const m = Object.assign(document.createElement('div'), {className: 'menu ctxmenu stashmenu'});
+  m.innerHTML = `<button data-stash-now ${has ? '' : 'disabled'}>${icon('archive')}${_t('暂存输入框里的话')}<span class="msub">⌘S</span></button>`
+    + (list.length ? `<div class="msep"></div><div class="mhead">${_t('点一条放回输入框')}${has ? _t('（输入框里的会先存起来）') : ''}</div>` : `<div class="mhead">${_t('还没有暂存的话')}</div>`)
+    + list.map((x, i) => `<div class="srow"><button data-stash-take="${i}" data-tip="${esc(x.text.slice(0, 300))}"><span class="stext">${esc(x.text.replace(/\s+/g, ' ').slice(0, 40))}</span><span class="msub">${when(x.at)}</span></button><button class="sdel" data-stash-del="${i}" data-tip="${_t('删掉')}">${icon('x')}</button></div>`).join('');
+  document.body.append(m);
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
+  m.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    e.stopPropagation();
+    const cur = stashList(id);
+    if ('stashNow' in b.dataset) { m.remove(); return stashNow(id); }
+    if (b.dataset.stashDel != null) { cur.splice(+b.dataset.stashDel, 1); setStash(id, cur); m.remove(); if (cur.length) stashMenu($('#stashpick button') ?? el, id); return; }
+    if (b.dataset.stashTake != null) {
+      m.remove();
+      const [x] = cur.splice(+b.dataset.stashTake, 1); if (!x) return;
+      // 输入框里有字：先把它存起来，再放回选的那条（两条互换，谁都不丢）
+      if (ta?.value.trim()) cur.unshift({text: ta.value, at: Date.now()});
+      setStash(id, cur);
+      if (ta) { ta.value = x.text; ta.dispatchEvent(new Event('input', {bubbles: true})); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }
+  });
+  setTimeout(() => addEventListener('click', ev => { if (!m.contains(ev.target)) m.remove(); }, {once: true}), 0);
 }
 function tgtMenu(el, id) {
   document.querySelector('.menu')?.remove();
@@ -3286,15 +3333,19 @@ function dur(ms) {
 // 进展里的时长每秒走一下
 setInterval(() => { if (!document.hidden) document.querySelectorAll('[data-tick]').forEach(e => { e.textContent = dur(Date.now() - +e.dataset.tick); }); }, 1000);
 
+// 输入框右下角只有一个按钮，写明它是干啥的：
+// 闲着 → ↑（发送）；它在干活、框里空着 → ■ 打断；它在干活、框里写了字 → ↑ 排队发送（它手上这步做完就收到）
 function syncSendBtn() {
   const b = $('#sendbtn'), ta = $('#reply'); if (!b || !ta) return;
-  // 它在干活：一直有停的按钮。输入框里写了字，发送和停并排（写了字也能停，按钮和上面「在想…」对得上）
-  const c = S.detail?.conversation, busy = c?.terminal && working(c), stop = busy && !ta.value.trim();
-  const sb = $('#stopbtn'); if (sb) sb.hidden = !(busy && !stop);
-  if (b.classList.contains('stop') === !!stop) return;
-  b.classList.toggle('stop', !!stop);
-  b.innerHTML = icon(stop ? 'stop' : 'up');
-  b.dataset.tip = stop ? _t('打断它手上这一步') : _t('发送'); b.dataset.tipSub = stop ? '' : _t('回车');
+  const c = S.detail?.conversation, busy = c?.terminal && working(c), text = !!ta.value.trim();
+  const mode = busy ? (text ? 'queue' : 'stop') : 'send';
+  const sb = $('#stopbtn'); if (sb) sb.hidden = true;
+  if (b.dataset.mode === mode) return;
+  b.dataset.mode = mode;
+  b.classList.toggle('stop', mode === 'stop'); b.classList.toggle('wide', mode !== 'send');
+  b.innerHTML = mode === 'stop' ? `${icon('stop')}<span>${_t('打断')}</span>` : mode === 'queue' ? `${icon('up')}<span>${_t('排队发送')}</span>` : icon('up');
+  b.dataset.tip = mode === 'stop' ? _t('打断它手上这一步，对话还在') : mode === 'queue' ? _t('它在干活：这句先排着，手上这步做完就收到') : _t('发送');
+  b.dataset.tipSub = mode === 'stop' ? '' : _t('回车');
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
 document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); syncQuick(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
@@ -3546,7 +3597,7 @@ document.addEventListener('click', async e => {
   }
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -3631,6 +3682,7 @@ document.addEventListener('click', async e => {
   if (d.start) return start(d.start === 'blank' ? '' : $('#prompt').value);
   if (d.hint) { const p = $('#prompt'); p.value = d.hint; p.focus(); return; }
   if (d.send) return t.classList.contains('stop') ? taskAct('interrupt', d.send) : sendReply(d.send);
+  if (d.stash) return stashMenu(t, d.stash);
   if (d.lang) {
     if ((localStorage.getItem('lang') || 'auto') === d.lang) return;
     localStorage.setItem('lang', d.lang);
@@ -3878,6 +3930,7 @@ document.addEventListener('keydown', e => {
   if (e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); return toggleRail(); }
   if ((e.metaKey && e.key.toLowerCase() === 'j') || (e.ctrlKey && e.key === '`')) { e.preventDefault(); return toggleDrawer(); }
   if (e.metaKey && e.key.toLowerCase() === 'n' && S.project) { e.preventDefault(); return newTask(); }
+  if (e.metaKey && e.key.toLowerCase() === 's' && e.target.id === 'reply') { e.preventDefault(); const id = $('#resume')?.dataset.key; if (id && id === S.sel) stashNow(id); return; }
   // 回车发送，Shift+回车换行；输入法还在选字时的回车不算
   if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'prompt') { e.preventDefault(); return start(e.target.value); }
   if (e.key === 'Enter' && !e.shiftKey && !composing(e) && e.target.id === 'reply') {
