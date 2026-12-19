@@ -2689,7 +2689,7 @@ async function renderEarlier(c) {
   const rounds = p => p.messages.filter(m => m.role === 'user' && !m.text.startsWith('[ADE · ')).length;
   const who = p => modelName(p.cli);
   const body = p => p.messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => m.role === 'user'
-    ? `<div class="msg user"><div class="bubble">${esc(m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text)}</div></div>`
+    ? `<div class="msg user"><div class="bubble">${userBubble(m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text)}</div>${userImgs(m.text)}</div>`
     : `<div class="msg assistant"><div class="body">${md(m.text)}</div></div>`).join('');
   setHtml(box, parts.map((p, i) => `<div class="earlier">
     <button class="earlierhead" data-earlier="${c.id}">${icon(open ? 'chevron' : 'right')}${_t('之前用')} ${esc(who(p))} ${rounds(p) ? `${_t('聊了')} ${rounds(p)} ${_t('轮')}` : _t('做了一段')}<span>${open ? _t('收起') : _t('展开看')}</span></button>
@@ -3164,7 +3164,7 @@ function pendHtml(id) {
     const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${_t('还没送到：它的终端起来又关了')}${p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : ''}${_t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
       : p.pick ? `<time>${_t('已选，正在交给它…')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
-    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}</div><div class="bubble">${esc(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div></div>`;
+    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
 }
 T.event.listen('send-stuck', ({payload: p}) => {
