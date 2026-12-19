@@ -3833,9 +3833,43 @@ let compEnd = 0, compEl = null;
 document.addEventListener('compositionend', e => { compEnd = performance.now(); compEl = e.target; }, true);
 const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && e.target === compEl && performance.now() - compEnd < 100);
 
+// 输入框里按 ↑ / ↓：翻你在这个任务里发过的话（像终端那样），翻出来可以改了再发。
+// 只在输入框空着、或者正停在翻出来、还没改过的那句上时才翻，写了一半的话不会被盖掉
+let hist = null;   // {id, list, i}
+function sentList(id) {
+  const ms = S.detail?.conversation?.id === id ? S.detail.messages ?? [] : [];
+  const out = [];
+  for (const t of [...ms.filter(m => m.role === 'user' || m.role === 'command').map(m => m.text), ...(pending[id] ?? []).filter(p => !p.pick).map(p => p.text)]) {
+    const x = String(t).replace(/<\/?pasted_content[^>]*>/g, '').trim();
+    if (!x || x.startsWith('[ADE') || x.startsWith('（ADE')) continue;
+    if (out.at(-1) !== x) out.push(x);
+  }
+  return out;
+}
+function histKey(e) {
+  const ta = e.target;
+  if (ta.id !== 'reply' || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const id = S.sel, on = hist && hist.id === id && ta.value === hist.list[hist.i];
+  if (!on && ta.value.trim()) return false;
+  // 停在没改过的那句上：↑↓ 只管翻（多行的也是）；改过了就是普通的上下移光标
+  if (e.key === 'ArrowDown' && !on) return false;
+  if (!on) { const list = sentList(id); if (!list.length) return false; hist = {id, list, i: list.length}; }
+  const i = hist.i + (e.key === 'ArrowUp' ? -1 : 1);
+  if (i < 0) { e.preventDefault(); return true; }
+  e.preventDefault();
+  hist.i = i;
+  // 翻过最新那句：回到空的输入框
+  ta.value = i >= hist.list.length ? '' : hist.list[i];
+  if (i >= hist.list.length) hist = null;
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+  return true;
+}
+
 document.addEventListener('keydown', e => {
   if (composing(e)) return;
   if (slashKey(e)) return;
+  if (histKey(e)) return;
   const inTerm = e.target.closest?.('.xterm');
   if (e.metaKey && e.key === '\\') { e.preventDefault(); return toggleFocus(); }
   if (e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); return toggleRail(); }
