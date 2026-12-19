@@ -1,0 +1,563 @@
+//! 账号服务只匹配同一账号的在线设备。任务数据在第二层 TLS 内传输，密钥只在设备上。
+use super::*;
+use base64::Engine;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
+use security_framework::passwords::{
+    delete_generic_password, get_generic_password, set_generic_password,
+};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+const HOST: &str = "ade.apitonx.com";
+const KEYCHAIN: &str = "dev.yoloade.mobile";
+static SERVICE: Mutex<Option<Arc<Service>>> = Mutex::new(None);
+static CHANGES: AtomicUsize = AtomicUsize::new(0);
+type Cloud = StreamOwned<ClientConnection, TcpStream>;
+
+pub(super) fn changed() {
+    CHANGES.fetch_add(1, Ordering::Release);
+}
+
+struct Service {
+    stopped: AtomicBool,
+    waiting: AtomicUsize,
+    clients: AtomicUsize,
+    token: String,
+    email: String,
+}
+
+fn cloud(body: Value) -> anyhow::Result<Cloud> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(
+        include_bytes!("mobile/cloud.der").to_vec(),
+    ))?;
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let address = (HOST, 443)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.find(|x| x.is_ipv4()))
+        .unwrap_or("121.43.132.225:443".parse()?);
+    let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(6))?;
+    socket.set_nodelay(true)?;
+    socket.set_read_timeout(Some(Duration::from_secs(12)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(8)))?;
+    socket.write_all(b"A")?;
+    let mut stream = StreamOwned::new(
+        ClientConnection::new(Arc::new(config), HOST.try_into()?)?,
+        socket,
+    );
+    stream.write_all(format!("{body}\n").as_bytes())?;
+    stream.flush()?;
+    Ok(stream)
+}
+
+fn receive(reader: &mut impl BufRead) -> anyhow::Result<Value> {
+    let mut line = String::new();
+    reader.take(32768).read_line(&mut line)?;
+    anyhow::ensure!(line.ends_with('\n'), "连接已断开或请求过长");
+    Ok(serde_json::from_str(&line)?)
+}
+
+fn call(req: Value) -> Result<Value, String> {
+    let value = cloud(req)
+        .and_then(|c| receive(&mut BufReader::new(c)))
+        .map_err(|_| "连接账号服务失败，请检查网络")?;
+    if let Some(error) = value["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    Ok(value)
+}
+
+fn start(
+    handle: tauri::AppHandle,
+    app: Shared,
+    email: String,
+    token: String,
+    device: String,
+) -> Result<Arc<Service>, String> {
+    let identity =
+        rcgen::generate_simple_self_signed(vec!["desktop.local".to_owned()]).map_err(err)?;
+    let cert = identity.cert.der().clone();
+    let name = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_else(|| "Mac".into());
+    let offer = json!({"action":"offer","device":device,"token":token,"name":name,
+        "cert":base64::engine::general_purpose::STANDARD.encode(&cert)});
+    let config = Arc::new(
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(err)?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivatePkcs8KeyDer::from(identity.key_pair.serialize_der()).into(),
+            )
+            .map_err(err)?,
+    );
+    let service = Arc::new(Service {
+        stopped: AtomicBool::new(false),
+        waiting: AtomicUsize::new(0),
+        clients: AtomicUsize::new(0),
+        token,
+        email,
+    });
+    // 一个连接用于订阅，另一个可随时接收写请求。连接被取走后立即补位。
+    for _ in 0..2 {
+        let (svc, config, app, handle, offer) = (
+            service.clone(),
+            config.clone(),
+            app.clone(),
+            handle.clone(),
+            offer.clone(),
+        );
+        std::thread::spawn(move || {
+            while !svc.stopped.load(Ordering::Acquire) {
+                if svc.clients.load(Ordering::Relaxed) >= 12 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+                let result = accept(&svc, &offer);
+                if let Ok(Some(link)) = result {
+                    let (svc, config, app, handle) =
+                        (svc.clone(), config.clone(), app.clone(), handle.clone());
+                    svc.clients.fetch_add(1, Ordering::Relaxed);
+                    std::thread::spawn(move || {
+                        let _ = respond(link, config, &svc, &handle, &app);
+                        svc.clients.fetch_sub(1, Ordering::Relaxed);
+                    });
+                } else if result.is_err() {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        });
+    }
+    Ok(service)
+}
+
+fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud>>> {
+    let mut reader = BufReader::new(cloud(offer.clone())?);
+    let initial = receive(&mut reader)?;
+    if initial["error"] == "请重新登录" {
+        svc.stopped.store(true, Ordering::Release);
+        return Ok(None);
+    }
+    anyhow::ensure!(initial["waiting"] == true);
+    svc.waiting.fetch_add(1, Ordering::Relaxed);
+    while !svc.stopped.load(Ordering::Acquire) {
+        match receive(&mut reader) {
+            Ok(v) if v["waiting"] == true => continue,
+            Ok(v) if v["connected"] == true => {
+                svc.waiting.fetch_sub(1, Ordering::Relaxed);
+                return Ok(Some(reader));
+            }
+            _ => break,
+        }
+    }
+    svc.waiting.fetch_sub(1, Ordering::Relaxed);
+    Ok(None)
+}
+
+fn status(slot: &Option<Arc<Service>>) -> Value {
+    match slot.as_ref().filter(|s| !s.stopped.load(Ordering::Acquire)) {
+        Some(s) => {
+            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0})
+        }
+        None => json!({"enabled":false}),
+    }
+}
+
+#[tauri::command]
+pub(super) fn mobile_access(
+    handle: tauri::AppHandle,
+    app: State<'_, Shared>,
+    action: String,
+) -> Result<Value, String> {
+    let mut slot = SERVICE.lock().map_err(err)?;
+    if action == "boot" {
+        if let Some(device) = app.store.setting("mobile-device") {
+            if let Ok(data) = get_generic_password(KEYCHAIN, &device) {
+                let (email, token): (String, String) =
+                    serde_json::from_slice(&data).map_err(err)?;
+                *slot = Some(start(handle, app.inner().clone(), email, token, device)?);
+            }
+        }
+    }
+    Ok(status(&slot))
+}
+
+#[tauri::command]
+pub(super) async fn mobile_login(
+    handle: tauri::AppHandle,
+    app: State<'_, Shared>,
+    action: String,
+    email: String,
+    password: String,
+    code: String,
+) -> Result<Value, String> {
+    let app = app.inner().clone();
+    blocking(move || -> Result<Value,String> {
+        let mut slot = SERVICE.lock().map_err(err)?;
+        let device = app.store.setting("mobile-device").unwrap_or_else(|| Uuid::new_v4().to_string());
+        if action == "logout" {
+            if let Some(s) = slot.as_ref() {
+                delete_generic_password(KEYCHAIN,&device).map_err(err)?;
+                s.stopped.store(true,Ordering::Release);
+                let token = s.token.clone();
+                std::thread::spawn(move || { let _ = call(json!({"action":"logout","token":token})); });
+            }
+            *slot = None;
+            return Ok(status(&slot))
+        }
+        if action == "qr" {
+            let svc = slot.as_ref().ok_or("请先登录")?;
+            let result = call(json!({"action":"qr","token":svc.token}))?;
+            let ticket = result["ticket"].as_str().ok_or("二维码生成失败")?;
+            let qr = qrcode::QrCode::new(format!("ade-login:v1:{ticket}")).map_err(err)?;
+            return Ok(json!({"width":qr.width(),"pixels":qr.to_colors().iter().map(|c| *c==qrcode::Color::Dark).collect::<Vec<_>>() }));
+        }
+        if !matches!(action.as_str(),"register"|"login"|"mail"|"code") || status(&slot)["enabled"] == true {
+            return Err("当前状态不可执行此操作".into());
+        }
+        let result = call(json!({"action":action,"kind":"mac","email":email,"password":password,"code":code}))?;
+        if action == "mail" { return Ok(result); }
+        let token = result["token"].as_str().ok_or("登录失败")?.to_owned();
+        let email = result["email"].as_str().ok_or("登录失败")?.to_owned();
+        app.store.set_setting("mobile-device",&device).map_err(err)?;
+        set_generic_password(KEYCHAIN,&device,&serde_json::to_vec(&(&email,&token)).map_err(err)?).map_err(err)?;
+        *slot = Some(start(handle,app,email,token,device)?);
+        Ok(status(&slot))
+    }).await?
+}
+
+fn respond(
+    link: BufReader<Cloud>,
+    config: Arc<ServerConfig>,
+    svc: &Service,
+    handle: &tauri::AppHandle,
+    app: &App,
+) -> anyhow::Result<()> {
+    // 保留云端握手后可能已被缓冲的首个内层 TLS 帧。
+    let mut stream = ServerConnection::new(config)?;
+    let mut link = link;
+    let mut transport = Relay(&mut link);
+    let mut secure = rustls::Stream::new(&mut stream, &mut transport);
+    let mut input = BufReader::new(&mut secure).take(32768);
+    let mut first = String::new();
+    input.read_line(&mut first)?;
+    anyhow::ensure!(first.ends_with('\n') && !svc.stopped.load(Ordering::Acquire));
+    if first == "GET /events HTTP/1.1\r\n" {
+        let mut id = String::new();
+        loop {
+            let mut header = String::new();
+            input.read_line(&mut header)?;
+            anyhow::ensure!(header.ends_with("\r\n"));
+            if header == "\r\n" {
+                break;
+            }
+            if let Some(value) = header.strip_prefix("X-ADE-Task: ") {
+                id = value.trim().to_owned();
+            }
+        }
+        write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+        return watch(&mut secure, svc, handle, app, &id);
+    }
+    let req: Value = serde_json::from_str(&first)?;
+    let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
+    secure.write_all(format!("{value}\n").as_bytes())?;
+    secure.conn.send_close_notify();
+    secure.flush()?;
+    Ok(())
+}
+
+struct Relay<'a>(&'a mut BufReader<Cloud>);
+impl Read for Relay<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+impl Write for Relay<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.get_mut().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.get_mut().flush()
+    }
+}
+
+// 重连发全量。之后只发改动的字段，连续输出只替换有变化的消息尾部。
+fn changes_since(last: &Value, next: &Value) -> Value {
+    if last.is_null() {
+        return next.clone();
+    }
+    let mut delta = json!({});
+    for key in ["projects", "tasks", "detail"] {
+        if next[key] != last[key] {
+            delta[key] = next[key].clone();
+        }
+    }
+    if let (Some(old), Some(new)) = (
+        last["detail"]["messages"].as_array(),
+        next["detail"]["messages"].as_array(),
+    ) {
+        if !delta["detail"].is_null() {
+            let keep = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+            delta["detail"]["keep"] = json!(keep);
+            delta["detail"]["messages"] = json!(&new[keep..]);
+        }
+    }
+    delta
+}
+
+fn watch(
+    stream: &mut impl Write,
+    svc: &Service,
+    handle: &tauri::AppHandle,
+    app: &App,
+    id: &str,
+) -> anyhow::Result<()> {
+    let mut revision = None;
+    let mut last = Value::Null;
+    let mut checked = Instant::now();
+    let mut sent = Instant::now();
+    while !svc.stopped.load(Ordering::Acquire) {
+        let next = CHANGES.load(Ordering::Acquire);
+        // 终端变化时立即刷新，还要覆盖其他程序直接修改会话记录的情况。
+        if revision != Some(next) || checked.elapsed() >= Duration::from_millis(1500) {
+            revision = Some(next);
+            let mut snapshot =
+                dispatch(handle, app, &json!({"action":"list"})).map_err(anyhow::Error::msg)?;
+            if !id.is_empty() {
+                snapshot["detail"] = dispatch(handle, app, &json!({"action":"detail","id":id}))
+                    .unwrap_or(Value::Null);
+            }
+            if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
+                let update = changes_since(&last, &snapshot);
+                // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
+                stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+                stream.flush()?;
+                last = snapshot;
+                sent = Instant::now();
+            }
+            checked = Instant::now();
+        }
+        if sent.elapsed() >= Duration::from_secs(2) {
+            writeln!(stream, ": ping\n")?;
+            stream.flush()?;
+            sent = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    Ok(())
+}
+fn decision_preview(text: &str) -> Option<String> {
+    let lines: Vec<_> = text.lines().collect();
+    let header = lines.iter().rposition(|line| {
+        let line = line.trim_start_matches([' ', '*', '#']).to_lowercase();
+        [
+            "要你做的",
+            "需要你的",
+            "需要你做的",
+            "需要你定的",
+            "要你定的",
+            "for you",
+            "your turn",
+            "what i need from you",
+        ]
+        .iter()
+        .any(|heading| line.starts_with(heading))
+    })?;
+    let inline = lines[header]
+        .split_once(['：', ':'])
+        .map(|(_, v)| v)
+        .unwrap_or("");
+    let first = std::iter::once(inline)
+        .chain(lines[header + 1..].iter().copied())
+        .map(|line| line.trim_matches([' ', '*', '#', '-']))
+        .find(|line| !line.is_empty() && !is_notice(line))?;
+    Some(yade_core::transcript::shorten(first, 90))
+}
+
+fn dispatch(handle: &tauri::AppHandle, app: &App, req: &Value) -> Result<Value, String> {
+    let action = req["action"].as_str().unwrap_or("");
+    let id = req["id"].as_str().unwrap_or("");
+    if action == "list" {
+        let mut ov = merged_overview(app);
+        for c in &mut ov.conversations {
+            if c.attention
+                .as_deref()
+                .is_some_and(|a| a.starts_with("要你定 ") || a.contains("decision(s) for you"))
+            {
+                if let Some(line) = app.scanner.detail(&app.store, &c.id).and_then(|d| {
+                    d.messages
+                        .last()
+                        .filter(|m| m.role == "assistant")
+                        .and_then(|m| decision_preview(&m.text))
+                }) {
+                    c.attention = Some(line);
+                }
+            }
+        }
+        let moved = app.store.settings_with_prefix("moved-to:");
+        let tasks: Vec<_> = ov.conversations.iter().filter(|c| !c.archived && !moved.iter().any(|(k,_)| k == &c.id))
+            .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,"attention":c.attention,
+                "lastAt":c.last_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,"model":c.model,
+                "terminal":c.terminal,"jobs":c.jobs.len()})).collect();
+        let projects: Vec<_> = ov
+            .projects
+            .iter()
+            .map(|p| json!({"id":p.id,"name":p.name}))
+            .collect();
+        return Ok(json!({"projects":projects,"tasks":tasks}));
+    }
+    if action == "detail" {
+        let d = app.scanner.detail(&app.store, id).ok_or("没有找到任务")?;
+        return Ok(
+            json!({"messages":d.messages,"menu":in_menu(app,id) || asking_now(app,id).is_some()}),
+        );
+    }
+    if !matches!(action, "send" | "create" | "tags") {
+        return Err("不支持的操作".into());
+    }
+    let request =
+        Uuid::parse_str(req["requestId"].as_str().unwrap_or("")).map_err(|_| "缺少请求编号")?;
+    // 在写终端前落盘。若进程中断导致结果未知，重试只返回状态，不冒险再打一次。
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _guard = WRITE.lock().map_err(err)?;
+    let key = format!("mobile-receipt:{request}");
+    if let Some(reply) = app.store.setting(&key) {
+        return serde_json::from_str(&reply).map_err(err);
+    }
+    app.store
+        .set_setting(&key, r#"{"error":"提交结果未知，请先核对电脑会话"}"#)
+        .map_err(err)?;
+    let result = mutate(handle, app, action, id, req).unwrap_or_else(|e| json!({"error":e}));
+    app.store
+        .set_setting(&key, &result.to_string())
+        .map_err(err)?;
+    let _ = handle.emit("tasks-changed", ());
+    Ok(result)
+}
+
+fn mutate(
+    handle: &tauri::AppHandle,
+    app: &App,
+    action: &str,
+    id: &str,
+    req: &Value,
+) -> Result<Value, String> {
+    let text = req["text"].as_str().unwrap_or("").trim();
+    if action == "tags" {
+        if !app.store.tasks().iter().any(|t| t.id == id) {
+            return Err("任务不存在".into());
+        }
+        let tags: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        if tags.len() > 16 || tags.iter().any(|tag| tag.chars().count() > 32) {
+            return Err("最多 16 个标签，每个不超过 32 字".into());
+        }
+        app.store.set_tags(id, &tags).map_err(err)?;
+        return Ok(json!({"id":id}));
+    }
+    if text.is_empty()
+        || text.len() > 20000
+        || text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err("消息为空、过长或有控制字符".into());
+    }
+    if action == "create" {
+        let cli = req["cli"]
+            .as_str()
+            .filter(|v| matches!(*v, "claude" | "codex" | "agy"))
+            .map(str::to_owned);
+        let started = start_task(
+            handle,
+            app,
+            StartReq {
+                project: id.into(),
+                prompt: text.into(),
+                coordinate: true,
+                cli,
+                perm: Some("manual".into()),
+                ..Default::default()
+            },
+        )?;
+        return Ok(json!({"id":started.id}));
+    }
+    let task = app
+        .store
+        .tasks()
+        .into_iter()
+        .find(|t| t.id == id && !t.archived)
+        .ok_or("该任务已移除或归档")?;
+    if app.terminals.has_draft(id) {
+        return Err("电脑终端正在输入，请等电脑提交后再试".into());
+    }
+    if in_menu(app, id) || asking_now(app, id).is_some() {
+        return Err("请在电脑端处理当前终端确认，再发送消息".into());
+    }
+    let detail = app.scanner.detail(&app.store, id).ok_or("任务已关闭")?;
+    let last = detail.messages.last().map_or(0, |m| m.at);
+    if req["lastAt"].as_i64() != Some(last) {
+        return Err("电脑会话有更新，请核对后重新发送".into());
+    }
+    if app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
+        send_to_live_task(app, id.to_string(), text.to_owned())?;
+    } else {
+        resume_tracked(
+            handle,
+            app,
+            id,
+            detail.conversation.cwd,
+            Some(text.into()),
+            false,
+        )?;
+    }
+    Ok(json!({"id":task.id}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stream_replaces_the_partial_reply_and_resets_after_reconnect() {
+        let old = json!({"tasks":["a"],"detail":{"messages":["问题","短"]}});
+        let next = json!({"tasks":["a"],"detail":{"messages":["问题","短回复","下一条"]}});
+        assert_eq!(
+            changes_since(&old, &next),
+            json!({"detail":{"keep":1,"messages":["短回复","下一条"]}})
+        );
+        assert_eq!(changes_since(&Value::Null, &next), next);
+        assert_eq!(
+            changes_since(&next, &json!({"tasks":[]})),
+            json!({"tasks":[],"detail":null})
+        );
+    }
+
+    #[test]
+    fn list_shows_the_actual_question_instead_of_a_count() {
+        assert_eq!(
+            decision_preview("已完成。\n**要你做的**\n\n1. 请确认发布范围。").as_deref(),
+            Some("1. 请确认发布范围。")
+        );
+        assert_eq!(
+            decision_preview("**要你做的**：请核对截图").as_deref(),
+            Some("请核对截图")
+        );
+    }
+}

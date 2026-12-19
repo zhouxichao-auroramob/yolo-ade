@@ -807,6 +807,7 @@ function settingsList() {
     ['roles', 'user', _t('角色'), c ? `${c.roles.length} ${_t(`个`)}` : ''],
     ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
+    ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
@@ -846,8 +847,67 @@ document.addEventListener('mouseout', e => { const el = tipTarget(e.target); if 
 document.addEventListener('mousedown', hideTip, true);
 
 // ---------- 弹出面板：贴着点击的位置出现 ----------
+let mobileBusy = false;
+async function mobileAccess(action) {
+  if (mobileBusy) return;
+  if (['registerForm','loginForm','codeForm'].includes(action)) {
+    S.mobileMode = action.slice(0,-4);
+    S.mobileEmail = $('#mobile-email')?.value || '';
+    return renderPop();
+  }
+  mobileBusy = true;
+  const input = name => $('#mobile-' + name)?.value || '';
+  const button = $('#pop [data-mobile="' + action + '"]');
+  if (button) button.disabled = true;
+  try {
+    const info = action === 'status' ? await invoke('mobile_access', {action})
+      : await invoke('mobile_login', {action, email:input('email').trim(), password:input('password'), code:input('code').trim()});
+    if (action === 'mail') return toast('已申请验证码，请查收注册邮箱');
+    if (action === 'qr') {
+      if (S.pop?.kind !== 'mobile') return;
+      S.mobileQr = {...info, until:Date.now()+90000};
+    } else {
+      if (action === 'status' && JSON.stringify(info) === JSON.stringify(S.mobile)) return;
+      S.mobile = info;
+      if (!info.enabled) S.mobileQr = null;
+      if (action !== 'status') { S.mobileMode = 'login'; S.mobileEmail = ''; }
+      renderSettings();
+    }
+    if (S.pop?.kind === 'mobile') renderPop();
+  } catch (e) { toast(String(e)); }
+  finally { mobileBusy = false; if (button) button.disabled = false; }
+}
+
+function mobilePanel() {
+  const m = S.mobile;
+  if (!m) return '<div class="pop-note">正在读取登录状态…</div>';
+  if (!m.enabled) {
+    const mode = S.mobileMode || 'login';
+    const signup = mode === 'register', code = mode === 'code';
+    return `<div class="pop-title">${signup ? '注册 ADE 账号' : '登录 ADE 账号'}</div>
+      <div class="pop-note">仅手机联动需要账号。登录后，手机可以查看这台电脑的项目、会话并操作任务。</div>
+      <input id="mobile-email" placeholder="邮箱" aria-label="邮箱" autocomplete="username" value="${esc(S.mobileEmail)}">
+      ${code ? '<div class="mobile-row"><input id="mobile-code" placeholder="6 位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button data-mobile="mail">获取验证码</button></div>'
+        : `<input id="mobile-password" type="password" aria-label="密码" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? '设置密码，至少 12 位' : '密码'}">`}
+      <button class="primary" data-mobile="${mode}">${signup ? '注册并开启手机联动' : '登录并开启手机联动'}</button>
+      <div class="mobile-row"><button data-mobile="${signup || code ? 'loginForm' : 'registerForm'}">${signup || code ? '密码登录' : '注册账号'}</button>
+      ${!code ? '<button data-mobile="codeForm">邮箱验证码登录</button>' : ''}</div>`;
+  }
+  const qr = S.mobileQr;
+  let svg = '';
+  if (qr && qr.until > Date.now()) {
+    const dots = qr.pixels.map((v,i) => v ? 'M'+(i%qr.width+4)+' '+(Math.floor(i/qr.width)+4)+'h1v1h-1z' : '').join('');
+    svg = `<svg class="login-qr" viewBox="0 0 ${qr.width+8} ${qr.width+8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><div class="pop-note">手机打开「扫码登录」。90 秒内有效，仅限本人使用，请勿分享。</div>`;
+  }
+  return `<div class="pop-title">手机联动 · ${m.online ? '已连接' : '正在连接'}</div>
+    <b>${esc(m.email)}</b><div class="pop-note">手机可扫码或使用同一账号登录。会话保留在本机，退出后手机无法再访问这台电脑。</div>
+    ${svg}<button class="primary" data-mobile="qr">${svg ? '刷新登录二维码' : '生成登录二维码'}</button>
+    <button class="nav" data-mobile="logout">退出本机账号</button>`;
+}
+
 function popHtml(kind) {
   const c = S.catalog;
+  if (kind === 'mobile') return mobilePanel();
   if (kind === 'usage') return usagePop();
   if (kind === 'stats') return statsHtml();
   if (kind === 'review') return reviewHtml();
@@ -1007,11 +1067,14 @@ function openPop(kind, anchor) {
   pop.className = 'pop pop-' + kind + (DRAWERS.includes(kind) ? ' drawer' : '');
   fillPop(); pop.hidden = false;
   placePop(anchor); renderSettings();
+  if (kind === 'mobile') mobileAccess('status');
   if (kind === 'usage') loadCodexResets();
 }
 // 抽屉右上角多一个关闭按钮
 function fillPop() {
   const pop = $('#pop');
+  if (S.pop.kind === 'mobile' && $('#mobile-email') && !S.mobile?.enabled && document.activeElement?.closest('.pop-mobile') && !mobileBusy && $('#pop').dataset.mobileMode === (S.mobileMode || 'login')) return;
+  $('#pop').dataset.mobileMode = S.mobileMode || 'login';
   const html = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button>` : '');
   keepUi(pop, () => { pop.innerHTML = html; });
 }
@@ -1019,11 +1082,18 @@ function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`
 // 抽屉右上角的关闭按钮
 
 function closePop() {
+  S.mobileQr = null;
   if (!S.pop) return;
   if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }
   S.pop = null; $('#pop').hidden = true; renderSettings(); placeSide();
 }
 addEventListener('resize', () => S.pop && placePop());
+setInterval(() => {
+  if (S.pop?.kind === 'mobile') {
+    if (S.mobileQr && S.mobileQr.until <= Date.now()) { S.mobileQr = null; renderPop(); }
+    if (S.mobile?.enabled) mobileAccess('status');
+  }
+}, 2500);
 
 // ---------- 中栏 ----------
 // 派出去的人：左边列表里一行，点了右边抽屉看他和主 agent 的来往（页面不换）；写清状态、第几轮、一共多久
@@ -3609,6 +3679,8 @@ document.addEventListener('click', async e => {
     if (gone?.tag && ta?.value.includes(gone.tag)) { ta.value = ta.value.split(gone.tag).join(''); ta.dispatchEvent(new Event('input', {bubbles: true})); }
     return renderAtts();
   }
+  const mobile = e.target.closest('[data-mobile]');
+  if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
   const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');

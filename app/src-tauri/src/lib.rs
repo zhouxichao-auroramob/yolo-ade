@@ -2,6 +2,7 @@
 //! 读文件的命令放进阻塞线程池，不占界面线程。
 
 mod api;
+mod mobile;
 mod codex_account;
 mod progress;
 mod live;
@@ -3793,27 +3794,28 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
 #[tauri::command]
 async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
     let app = app.inner().clone();
-    blocking(move || {
-        if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
-            return Err("它的终端已经关了".to_string());
-        }
-        if app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).is_some() {
-            return Err("它在等你确认，先在上面选一下".to_string());
-        }
-        clear_interrupt(&id);
-        let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-        let sent = with_update(&app, &id, &clean);
-        if !submit(&app, &id, &sent) {
-            return Err("它的终端已经关了，没发出去".to_string());
-        }
-        if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
-            thread_push(&app, &id, "user", "send", &clean);
-            // 你直接给它派了新话：它之前交回的那句作废（不然它这次停下没交回，页面还写着「交回了」）
-            let _ = app.store.set_setting(&format!("report:{id}"), "");
-        }
-        Ok(())
-    })
-    .await?
+    blocking(move || send_to_live_task(&app, id, text)).await?
+}
+
+fn send_to_live_task(app: &App, id: String, text: String) -> Result<(), String> {
+    if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+        return Err("它的终端已经关了".to_string());
+    }
+    if app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).is_some() {
+        return Err("它在等你确认，先在上面选一下".to_string());
+    }
+    clear_interrupt(&id);
+    let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
+    let sent = with_update(app, &id, &clean);
+    if !submit(app, &id, &sent) {
+        return Err("它的终端已经关了，没发出去".to_string());
+    }
+    if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
+        thread_push(app, &id, "user", "send", &clean);
+        // 你直接给它派了新话：它之前交回的那句作废（不然它这次停下没交回，页面还写着「交回了」）
+        let _ = app.store.set_setting(&format!("report:{id}"), "");
+    }
+    Ok(())
 }
 
 /// 系统的选择文件夹窗口，按住 ⌘ 能一次选多个；取消时返回空。
@@ -3836,7 +3838,9 @@ async fn pick_folders(handle: tauri::AppHandle) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 fn set_tags(app: State<'_, Shared>, id: String, tags: Vec<String>) -> Result<(), String> {
-    app.store.set_tags(&id, &tags).map_err(err)
+    app.store.set_tags(&id, &tags).map_err(err)?;
+    mobile::changed();
+    Ok(())
 }
 
 fn window_theme(theme: &str) -> Option<Theme> {
@@ -3887,6 +3891,11 @@ pub fn run() {
         .register_uri_scheme_protocol("adefile", |_ctx, req| serve_local_file(&req))
         .setup(|app| {
             boot_ms();
+            tauri::Listener::listen(app, "tasks-changed", |_| mobile::changed());
+            tauri::Listener::listen(app, "task-live", |_| mobile::changed());
+            if let Err(e) = mobile::mobile_access(app.handle().clone(), app.state::<Shared>(), "boot".into()) {
+                eprintln!("手机中转未启动：{e}");
+            }
             // 给协调者的派活接口和 ade 命令
             if let Err(e) = api::serve(api_handler(app.handle().clone(), app.state::<Shared>().inner().clone())) {
                 eprintln!("派活接口没起来：{e}");
@@ -3927,7 +3936,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
-            pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
+            mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
         .expect("YOLO ADE 启动失败")

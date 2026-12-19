@@ -1605,3 +1605,11 @@ button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space
 #moreup .moreup{font-size:12.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 14px 4px 10px;gap:5px}
 #moreup .moreup:hover{color:var(--blue);border-color:var(--blue)}
 #moreup .moreup svg{width:13px;height:13px}
+
+.pop-mobile{gap:9px;padding:18px;overflow:auto}
+.pop-mobile .pop-title,.pop-mobile .pop-note{padding:0}
+.pop-mobile input{border:1px solid var(--line);background:var(--side);border-radius:8px;padding:9px 10px;min-width:0;width:100%}
+.pop-mobile .primary{justify-content:center;padding:9px 12px}
+.mobile-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mobile-row button{font-size:13px;color:var(--blue);white-space:nowrap;padding:6px 2px}
+.login-qr{background:white;align-self:center;width:206px;height:206px;flex:none}
