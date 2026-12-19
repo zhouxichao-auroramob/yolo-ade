@@ -1608,6 +1608,7 @@ button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space
 
 .pop-mobile{gap:9px;padding:18px;overflow:auto}
 .pop-mobile .pop-title,.pop-mobile .pop-note{padding:0}
+.pop-mobile .pop-note{color:var(--muted)}
 .pop-mobile input{border:1px solid var(--line);background:var(--side);border-radius:8px;padding:9px 10px;min-width:0;width:100%}
 .pop-mobile .primary{justify-content:center;padding:9px 12px}
 .mobile-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
