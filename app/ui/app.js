@@ -861,6 +861,22 @@ document.addEventListener('mousedown', hideTip, true);
 
 // ---------- 弹出面板：贴着点击的位置出现 ----------
 let mobileBusy = false;
+let mobileMail = null;
+
+function updateMailButton() {
+  const button = $('#pop [data-mobile="mail"]');
+  if (!button || mobileBusy) return;
+  const email = $('#mobile-email').value.trim().toLowerCase();
+  const seconds = mobileMail?.email === email ? Math.ceil((mobileMail.until - Date.now()) / 1000) : 0;
+  button.disabled = !email || seconds > 0;
+  button.textContent = seconds > 0 ? `${seconds} 秒后重发` : '获取验证码';
+}
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'mobile-email') updateMailButton();
+});
+setInterval(() => { if (S.pop?.kind === 'mobile' && mobileMail) updateMailButton(); }, 1000);
+
 async function mobileAccess(action) {
   if (mobileBusy) return;
   if (['registerForm','loginForm','codeForm'].includes(action)) {
@@ -868,14 +884,27 @@ async function mobileAccess(action) {
     S.mobileEmail = $('#mobile-email')?.value || '';
     return renderPop();
   }
-  mobileBusy = true;
   const input = name => $('#mobile-' + name)?.value || '';
+  const email = input('email').trim().toLowerCase();
+  const code = input('code').trim();
+  if (['mail','login','register','code'].includes(action) && !email) return toast('请输入邮箱地址。');
+  if (action === 'code' && !/^\d{6}$/.test(code)) return toast('请输入 6 位邮箱验证码。');
   const button = $('#pop [data-mobile="' + action + '"]');
+  if (button?.disabled) return;
+  mobileBusy = true;
   if (button) button.disabled = true;
+  if (action === 'mail') {
+    button.textContent = '正在发送…';
+    $('#mobile-email').readOnly = true;
+  }
   try {
     const info = action === 'status' ? await invoke('mobile_access', {action})
-      : await invoke('mobile_login', {action, email:input('email').trim(), password:input('password'), code:input('code').trim()});
-    if (action === 'mail') return toast('已申请验证码，请查收注册邮箱');
+      : await invoke('mobile_login', {action, email, password:input('password'), code});
+    if (action === 'mail') {
+      mobileMail = {email, until:Date.now()+60000};
+      $('#mobile-code')?.focus();
+      return toast('验证码已发送，请在 5 分钟内输入。');
+    }
     if (action === 'qr') {
       if (S.pop?.kind !== 'mobile') return;
       S.mobileQr = {...info, until:Date.now()+90000};
@@ -883,39 +912,48 @@ async function mobileAccess(action) {
       if (action === 'status' && JSON.stringify(info) === JSON.stringify(S.mobile)) return;
       S.mobile = info;
       if (!info.enabled) S.mobileQr = null;
-      if (action !== 'status') { S.mobileMode = 'login'; S.mobileEmail = ''; }
+      if (action !== 'status') { S.mobileMode = 'code'; S.mobileEmail = ''; mobileMail = null; }
       renderSettings();
     }
     if (S.pop?.kind === 'mobile') renderPop();
-  } catch (e) { toast(String(e)); }
-  finally { mobileBusy = false; if (button) button.disabled = false; }
+  } catch (e) {
+    const message = String(e);
+    toast(message === '邮箱或密码不正确' ? '邮箱或密码错误，请重试或用验证码登录。' : message);
+  } finally {
+    mobileBusy = false;
+    if (button) button.disabled = false;
+    if ($('#mobile-email')) $('#mobile-email').readOnly = false;
+    updateMailButton();
+  }
 }
 
 function mobilePanel() {
   const m = S.mobile;
   if (!m) return '<div class="pop-note">正在读取登录状态…</div>';
   if (!m.enabled) {
-    const mode = S.mobileMode || 'login';
+    const mode = S.mobileMode || 'code';
     const signup = mode === 'register', code = mode === 'code';
-    return `<div class="pop-title">${signup ? '注册 ADE 账号' : '登录 ADE 账号'}</div>
-      <div class="pop-note">仅手机联动需要账号。登录后，手机可以查看这台电脑的项目、会话并操作任务。</div>
+    return `<div class="pop-title">${signup ? '注册 ADE 账号' : '登录 ADE'}</div>
+      <div class="pop-note">登录后，你可以在手机上查看这台电脑的会话、回复消息和新建任务。</div>
       <input id="mobile-email" placeholder="邮箱" aria-label="邮箱" autocomplete="username" value="${esc(S.mobileEmail)}">
-      ${code ? '<div class="mobile-row"><input id="mobile-code" placeholder="6 位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button data-mobile="mail">获取验证码</button></div>'
+      ${code ? '<div class="mobile-row"><input id="mobile-code" placeholder="6 位邮箱验证码" aria-label="6 位邮箱验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button data-mobile="mail">获取验证码</button></div><div class="pop-note">首次用验证码登录时，会自动创建 ADE 账号。</div>'
         : `<input id="mobile-password" type="password" aria-label="密码" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? '设置密码，至少 12 位' : '密码'}">`}
-      <button class="primary" data-mobile="${mode}">${signup ? '注册并开启手机联动' : '登录并开启手机联动'}</button>
-      <div class="mobile-row"><button data-mobile="${signup || code ? 'loginForm' : 'registerForm'}">${signup || code ? '密码登录' : '注册账号'}</button>
-      ${!code ? '<button data-mobile="codeForm">邮箱验证码登录</button>' : ''}</div>`;
+      <button class="primary" data-mobile="${mode}">${signup ? '注册并登录' : '登录并开启手机联动'}</button>
+      <div class="mobile-row">
+        ${code ? '<button data-mobile="loginForm">密码登录</button>' : '<button data-mobile="codeForm">验证码登录</button>'}
+        ${signup ? '<button data-mobile="loginForm">密码登录</button>' : '<button data-mobile="registerForm">注册账号</button>'}
+      </div>`;
   }
   const qr = S.mobileQr;
   let svg = '';
   if (qr && qr.until > Date.now()) {
     const dots = qr.pixels.map((v,i) => v ? 'M'+(i%qr.width+4)+' '+(Math.floor(i/qr.width)+4)+'h1v1h-1z' : '').join('');
-    svg = `<svg class="login-qr" viewBox="0 0 ${qr.width+8} ${qr.width+8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><div class="pop-note">手机打开「扫码登录」。90 秒内有效，仅限本人使用，请勿分享。</div>`;
+    svg = `<svg class="login-qr" viewBox="0 0 ${qr.width+8} ${qr.width+8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><div class="pop-note">在手机上点击「扫码登录」。二维码 90 秒内有效，仅限本人使用，请勿转发。</div>`;
   }
   return `<div class="pop-title">手机联动 · ${m.online ? '已连接' : '正在连接'}</div>
-    <b>${esc(m.email)}</b><div class="pop-note">手机可扫码或使用同一账号登录。会话保留在本机，退出后手机无法再访问这台电脑。</div>
+    <b>${esc(m.email)}</b><div class="pop-note">在手机上扫码或用同一邮箱登录。退出登录后，手机将无法访问这台电脑上的会话。</div>
     ${svg}<button class="primary" data-mobile="qr">${svg ? '刷新登录二维码' : '生成登录二维码'}</button>
-    <button class="nav" data-mobile="logout">退出本机账号</button>`;
+    <button class="nav" data-mobile="logout">退出登录</button>`;
 }
 
 function popHtml(kind) {
@@ -1086,10 +1124,11 @@ function openPop(kind, anchor) {
 // 抽屉右上角多一个关闭按钮
 function fillPop() {
   const pop = $('#pop');
-  if (S.pop.kind === 'mobile' && $('#mobile-email') && !S.mobile?.enabled && document.activeElement?.closest('.pop-mobile') && !mobileBusy && $('#pop').dataset.mobileMode === (S.mobileMode || 'login')) return;
-  $('#pop').dataset.mobileMode = S.mobileMode || 'login';
+  if (S.pop.kind === 'mobile' && $('#mobile-email') && !S.mobile?.enabled && document.activeElement?.closest('.pop-mobile') && !mobileBusy && $('#pop').dataset.mobileMode === (S.mobileMode || 'code')) return;
+  $('#pop').dataset.mobileMode = S.mobileMode || 'code';
   const html = popHtml(S.pop.kind) + (pop.classList.contains('drawer') ? `<button class="icon-btn dclose" data-pop-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button>` : '');
   keepUi(pop, () => { pop.innerHTML = html; });
+  if (S.pop.kind === 'mobile') updateMailButton();
 }
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
