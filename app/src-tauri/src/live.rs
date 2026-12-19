@@ -149,7 +149,9 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     grown_at.insert(t.id.clone(), now);
                 }
                 // 这一轮做完了：终端里留着的最后那行转圈（「Transfiguring… (10m 1s)」）不算在干活，也不算卡住、报错
-                let status = if ended.is_some() { None } else { status_line(&tail) };
+                // 有记录的：ADE 自己写「已经跑了多久」，状态行里每秒变的计时、token 数去掉（不然那一行每秒变宽变窄、按钮跟着跳）；
+                // 没记录的（远程）只有 CLI 自己的计时，留着
+                let status = if ended.is_some() { None } else { status_line(&tail).map(|x| if no_log { x } else { drop_ticking(&x) }) };
                 // 读不到记录又没有转圈那行：把屏幕最后一句当成它在做什么，别一直「在想…」
                 let status = status.or_else(|| no_log.then(|| screen_line(&tail)).flatten());
                 // 报错优先；没报错但一直「在干活」、记录 5 分钟没动，也提醒
@@ -295,6 +297,25 @@ fn status_line(tail: &str) -> Option<String> {
     })
 }
 
+/// 去掉状态行括号里每秒都在变的计时和 token 数（「Elucidating… (15m 34s · ↓ 23.0k tokens)」→「Elucidating…」）：
+/// ADE 自己写了「已经跑了」，这些每秒变一次，页面上那一行跟着变宽变窄、按钮来回跳
+fn drop_ticking(s: &str) -> String {
+    let Some(open) = s.rfind(['(', '（']) else { return s.to_string() };
+    let (head, inner) = s.split_at(open);
+    let inner = inner.trim_start_matches(['(', '（']).trim_end_matches([')', '）']);
+    let ticking = |p: &str| {
+        let p = p.trim().to_lowercase();
+        let timer = !p.is_empty() && p.split_whitespace().all(|w| w.trim_end_matches(['h', 'm', 's']).chars().all(|c| c.is_ascii_digit()) && w.chars().any(|c| c.is_ascii_digit()));
+        timer || p.contains("token") || p.starts_with(['↓', '↑']) || p.starts_with("thought for") || p.starts_with("thinking")
+    };
+    let keep: Vec<&str> = inner.split(['·', '•']).map(str::trim).filter(|p| !p.is_empty() && !ticking(p)).collect();
+    if keep.is_empty() {
+        head.trim_end().to_string()
+    } else {
+        format!("{}({})", head, keep.join(" · "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -312,6 +333,9 @@ mod tests {
     fn reads_spinner_line() {
         assert_eq!(status_line("> 两个项目\n\n✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)\n\n❯ ").as_deref(), Some("Pondering… (12s · ↓ 340 tokens)"));
         assert_eq!(status_line("• Working (3s • esc to interrupt)").as_deref(), Some("Working (3s)"));
+        assert_eq!(super::drop_ticking("Elucidating… (15m 34s · ↓ 23.0k tokens · thought for 11s)"), "Elucidating…");
+        assert_eq!(super::drop_ticking("Working (3s)"), "Working");
+        assert_eq!(super::drop_ticking("Thundering… (running SessionStart hooks… 3/4 · 2s)"), "Thundering… (running SessionStart hooks… 3/4)");
         assert_eq!(status_line("• Working (2m • esc to interrupt)\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)").as_deref(), Some("Working (2m)"));
         assert_eq!(status_line("✻ Thundering… (running SessionStart hooks… 3/4 · 2s)").as_deref(), Some("Thundering… (running SessionStart hooks… 3/4 · 2s)"));
         // 回复里的项目符号不是状态行；Codex 排队提示也不是在干活

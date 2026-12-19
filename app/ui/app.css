@@ -1561,3 +1561,25 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .msg.user.pending .pfail { color: var(--amber); }
 .msg.user.pending .who .link { margin-left: 8px; font-size: 12px; }
 .aopt.multi em { border-radius: 3px; }
+
+/* 按钮、标签、小胶囊里的字不折行（「上下文 38%」被挤成两行那种）：放不下就整颗往下一行排或省略，不把字拆开。
+   要整段显示的（提问卡的选项说明、长选项）单独放开 */
+button, .chip, .pill, .tag, .kst, .hostb, .fs, time, .dn, .gm, .pm { white-space: nowrap; }
+.aopt, .aopt *, #todocard .tbtns.wide button, .earlierhead, .rvpre, .rvpre *, .mcopy + *, .msg .bubble button { white-space: normal; }
+/* 输入框下面那一排：左边的设置胶囊放不下整颗换到下一行（不把字拆开）；右边「我先睡了 / 上下文 / 发送」始终一行、贴右边 */
+.composer .bar { flex-wrap: wrap; align-items: flex-end; row-gap: 6px; }
+.composer .bar .lp { flex: 1 1 0; min-width: min-content; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 6px; }
+.composer .bar .lp > * { flex-shrink: 0; }
+.composer .bar .rp { flex: none; margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.ctxhud b { white-space: nowrap; }
+/* 「打断」钉在这一行最右边：前面的字变长变短它不跟着跳（#resume.replying button 把 margin-left 改成了 0） */
+#resume .dock .dhead .stopbtn { margin-left: auto; }
+#resume .dock .dhead .stopbtn + .stopbtn { margin-left: 6px; }
+.dock .dhead .dt, .dock .dhead .dn { font-variant-numeric: tabular-nums; }
+/* 「要你做的」一条：字至少留 16 个字宽，按钮放不下就整排挪到字下面（不把字挤成一列五个字） */
+#todocard .trow { flex-wrap: wrap; }
+#todocard .trow .tt { flex: 1 1 16em; }
+#todocard .trow > .tbtns { flex: none; margin-left: auto; }
+#todocard .trow > .tbtns:only-child, #todocard .trow .tt + .tbtns { max-width: 100%; flex-wrap: wrap; }
+/* 不能点的主按钮（「发送」「提交」）：灰底灰字，看得见（以前底色被去掉，白字落在浅底上几乎看不见） */
+.primary:disabled { opacity: 1; background: var(--hover); color: var(--weak); }
