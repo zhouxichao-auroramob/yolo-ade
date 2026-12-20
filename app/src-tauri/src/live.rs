@@ -247,6 +247,10 @@ pub(crate) fn error_line(tail: &str) -> Option<String> {
         let marked = l.starts_with(['⚠', '■', '✗', '×', '✕', '!', '⎿']);
         let body = l.trim_start_matches(['⚠', '■', '✗', '×', '✕', '!', '⎿', ' ', '[']);
         let low = body.to_lowercase();
+        // Claude Code 开机时的提示「⚠ 1 MCP server needs authentication · run /mcp」：只是告诉你某个 MCP 没登录，不挡活，不算要你处理
+        if low.contains("mcp server") && (low.contains("authentication") || low.contains("run /mcp")) {
+            return None;
+        }
         let head = low.starts_with("error") || low.starts_with("api error");
         ((marked || head) && MARKS.iter().any(|m| low.contains(m))).then(|| yade_core::transcript::shorten(body.trim_end_matches(']'), 200))
     })
@@ -435,5 +439,15 @@ mod think_tests {
         // 又发了话：打断作废
         crate::clear_interrupt("t-int");
         assert_eq!(crate::interrupted_turn("t-int", &before), None);
+    }
+}
+
+#[cfg(test)]
+mod mcp_notice_tests {
+    #[test]
+    fn mcp_auth_notice_is_not_an_error() {
+        assert_eq!(super::error_line("⚠ 1 MCP server needs authentication · run /mcp\n❯ "), None);
+        assert_eq!(super::error_line("⚠ 2 MCP servers need authentication · run /mcp"), None);
+        assert!(super::error_line("⎿ API Error: 401 authentication failed").is_some());
     }
 }
