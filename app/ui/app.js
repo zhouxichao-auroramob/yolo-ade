@@ -4482,3 +4482,49 @@ document.addEventListener('change', e => {
   }, true);
   $('#body')?.addEventListener('scroll', hide, {passive: true});
 }
+
+// ---------- 输入框里的「[图1]」：看着是一块（背后垫一层画出底色），删的时候整块删，附件跟着删 ----------
+{
+  const TOKEN = /\[(?:图|文件|Image|File)\s*\d+\]/g;
+  const hasToken = v => /\[(?:图|文件|Image|File)\s*\d+\]/.test(v);
+  const layerOf = ta => {
+    let l = ta.previousElementSibling;
+    if (!l?.classList.contains('tokhl')) { l = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }
+    return l;
+  };
+  window.syncTokens = ta => {
+    if (!ta) return;
+    if (!hasToken(ta.value)) { ta.classList.remove('tok-on'); ta.previousElementSibling?.classList.contains('tokhl') && (ta.previousElementSibling.innerHTML = ''); return; }
+    const l = layerOf(ta), cs = getComputedStyle(ta);
+    for (const k of ['font', 'letterSpacing', 'lineHeight', 'padding', 'borderWidth', 'boxSizing', 'whiteSpace', 'wordBreak', 'overflowWrap', 'tabSize']) l.style[k] = cs[k];
+    l.style.width = ta.offsetWidth + 'px'; l.style.height = ta.offsetHeight + 'px';
+    l.style.top = ta.offsetTop + 'px'; l.style.left = ta.offsetLeft + 'px';
+    l.innerHTML = esc(ta.value).replace(TOKEN, m => `<mark>${m}</mark>`) + '\n';
+    l.scrollTop = ta.scrollTop;
+    ta.classList.add('tok-on');
+  };
+  const ids = t => t?.id === 'reply' || t?.id === 'prompt';
+  document.addEventListener('input', e => { if (ids(e.target)) syncTokens(e.target); });
+  document.addEventListener('scroll', e => { if (ids(e.target)) { const l = e.target.previousElementSibling; if (l?.classList.contains('tokhl')) l.scrollTop = e.target.scrollTop; } }, true);
+  addEventListener('resize', () => { syncTokens($('#reply')); syncTokens($('#prompt')); });
+  // 发出去、换任务时代码直接改了输入框（不触发 input）：对不上就重画
+  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta.previousElementSibling; const shown = l?.classList.contains('tokhl') ? l.textContent.slice(0, -1) : ''; if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && shown !== ta.value) syncTokens(ta); } }, 400);
+  // 退格紧挨着一块、或 Delete 紧挨着一块：整块删掉，对应的附件也拿掉
+  document.addEventListener('keydown', e => {
+    const ta = e.target;
+    if (!ids(ta) || (e.key !== 'Backspace' && e.key !== 'Delete') || composing(e) || ta.selectionStart !== ta.selectionEnd) return;
+    const v = ta.value, at = ta.selectionStart;
+    let hit = null;
+    for (const m of v.matchAll(TOKEN)) {
+      const s = m.index, end = s + m[0].length;
+      if ((e.key === 'Backspace' && at > s && at <= end) || (e.key === 'Delete' && at >= s && at < end)) { hit = [s, end, m[0]]; break; }
+    }
+    if (!hit) return;
+    e.preventDefault();
+    ta.value = v.slice(0, hit[0]) + v.slice(hit[1]);
+    ta.setSelectionRange(hit[0], hit[0]);
+    const list = S.atts[attKey()], i = list?.findIndex(a => a.tag === hit[2]) ?? -1;
+    if (i >= 0) { list.splice(i, 1); renderAtts(); }
+    ta.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+}

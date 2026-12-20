@@ -1736,3 +1736,10 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 #qbox textarea{flex:1;resize:none;border:0;outline:none;background:transparent;color:var(--ink);font:inherit;font-size:13.5px;line-height:1.5;max-height:140px;padding:4px 0}
 #qbox .primary.sm{display:inline-flex;align-items:center;padding:6px 9px}
 #qbox .primary.sm svg{width:14px;height:14px}
+/* 附件块：「图 1」不换行 */
+.composer .att .atag{white-space:nowrap;flex:none}
+/* 输入框里的 [图1]：背后垫一层，同样的字号行距，只画出这一块的底色 */
+.has-tokhl{position:relative}
+.tokhl{position:absolute;z-index:0;pointer-events:none;color:transparent;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;border-color:transparent;border-style:solid}
+.tokhl mark{color:transparent;background:color-mix(in srgb,var(--blue) 22%,transparent);border-radius:4px;box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 45%,transparent)}
+textarea.tok-on{position:relative;z-index:1;background:transparent}
