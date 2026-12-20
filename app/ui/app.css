@@ -1723,3 +1723,9 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .toast.act{display:flex;align-items:center;gap:14px}
 .ghost.danger{color:var(--red)}
 .hpick{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:320px;overflow:auto}
+/* 两台电脑 */
+.sy-row{display:flex;align-items:center;gap:10px;padding:8px 2px;cursor:pointer}
+.sy-row input{margin:0}
+.sy-st{display:flex;align-items:center;gap:12px;padding:10px 2px;font-size:13px}
+.sy-st .ghost{margin-left:auto}
+.tag.elsewhere{color:var(--amber,#d4a72c);border-color:color-mix(in srgb,var(--amber,#d4a72c) 50%,transparent);background:color-mix(in srgb,var(--amber,#d4a72c) 12%,transparent)}

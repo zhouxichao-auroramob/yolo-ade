@@ -705,3 +705,12 @@ Object.assign(EN, Object.fromEntries(Object.entries({
   [`，点这里重新统计`]: ` — click to recount`, [`个用不上`]: `unused`, [`全部删掉`]: `Delete all`, [`挑着删`]: `Pick`,
   [`技能都在用`]: `All skills in use`, [`垃圾桶`]: `Trash`, [`删`]: `Delete`, [`删掉（进垃圾桶，能恢复）`]: `Delete (to trash, restorable)`,
 }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({
+  [`两台电脑`]: `Two Macs`, [`没开。选一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录。`]: `Off. Pick a machine: projects, tasks and conversations sync both ways; each Mac keeps its own AI logins.`,
+  [`正在同步…`]: `Syncing…`, [`上次同步`]: `Last sync`, [`：拿回`]: `: got`, [`条，推过去`]: `, sent`, [`条`]: ``, [`同步失败：`]: `Sync failed: `, [`还没同步过`]: `Not synced yet`,
+  [`个任务两边都接着聊了，对话没合（两边各留一份）：`]: `tasks continued on both sides; conversations not merged (each side keeps its own):`,
+  [`立即同步`]: `Sync now`, [`主：`]: `Primary: `, [`这台`]: `this Mac`, [`（两边都改了同一处时听主的）`]: ` (wins when both changed the same thing)`,
+  [`每 2 分钟、或任务有改动时同步一次。那边正在跑的任务不往它的对话里写；两边都接着聊了的不合并，各留一份。`]: `Syncs every 2 min or when tasks change. Never writes into a conversation running on the other side; ones continued on both sides aren't merged.`,
+  [`还没同步`]: `Not synced`, [`已同步`]: `Synced`, [`同步失败`]: `Sync failed`, [`在`]: `on`, [`跑`]: ``, [`正在`]: `Running on`, [`上跑`]: ``,
+  [`那台上开着它的终端；这边接着发话会两边分叉`]: `Its terminal is open on that Mac; replying here would fork it`,
+}).filter(([k]) => !(k in EN))));

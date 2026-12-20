@@ -836,6 +836,7 @@ function settingsList() {
     ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}${skillCandidates().length ? ` · ${skillCandidates().length} ${_t('个建议清理')}` : ''}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
+    ...(S.hosts.length ? [['twomac', 'send', _t('两台电脑'), syncSum()]] : []),
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), ''],
   ];
@@ -843,6 +844,15 @@ function settingsList() {
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
 }
 const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
+function syncSum() {
+  const sy = S.sync; if (!sy?.peer) return '';
+  const st = sy.status; return !st ? _t('还没同步') : st.ok ? `${_t('已同步')} · ${when(st.at)}` : _t('同步失败');
+}
+async function loadSync() { try { S.sync = await invoke('sync_status'); } catch { S.sync = null; } renderSettings(); if (S.pop?.kind === 'twomac') renderPop(); }
+T.event.listen('sync-status', () => loadSync());
+setTimeout(loadSync, 3000);
+// 这个任务正在另一台上跑
+const runsElsewhere = id => S.sync?.peer && S.sync.status?.remote_live?.includes(id) ? hostOf(S.sync.peer) : null;
 
 // ---------- 悬停提示：0.3 秒出现；收起的左栏里显示项目名和目录 ----------
 let tipTimer = null;
@@ -997,6 +1007,19 @@ function popHtml(kind) {
   if (kind === 'usage') return usagePop();
   if (kind === 'stats') return statsHtml();
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
+  if (kind === 'twomac') {
+    const sy = S.sync ?? {}, st = sy.status, peer = sy.peer ? hostOf(sy.peer) : null;
+    const line = !peer ? _t('没开。选一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录。')
+      : st?.running ? _t('正在同步…')
+      : st ? (st.ok ? `${_t('上次同步')} ${when(st.at)}${_t('：拿回')} ${st.pulled + st.files_down} ${_t('条，推过去')} ${st.pushed + st.files_up} ${_t('条')}` : `<span class="cu-bad">${_t('同步失败：')}${esc(st.err || '')}</span>`)
+      : _t('还没同步过');
+    const conf = st?.conflicts?.length ? `<div class="pop-note"><span class="cu-bad">${st.conflicts.length} ${_t('个任务两边都接着聊了，对话没合（两边各留一份）：')}</span>${st.conflicts.map(id => esc(convOf(id)?.title ?? id.slice(0, 8))).join('、')}</div>` : '';
+    return `<div class="pop-title">${_t('两台电脑')}</div>
+      <div class="pop-body">${S.hosts.map(h => `<label class="sy-row"><input type="checkbox" data-sync-peer="${esc(h.id)}" ${sy.peer === h.id ? 'checked' : ''}><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span></label>`).join('')}
+        <div class="sy-st">${line}${peer ? `<button class="ghost sm" data-sync-now ${st?.running ? 'disabled' : ''}>${_t('立即同步')}</button>` : ''}</div>
+        ${peer ? `<div class="sub">${_t('主：')}${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}${_t('（两边都改了同一处时听主的）')}</div>` : ''}</div>${conf}
+      <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。那边正在跑的任务不往它的对话里写；两边都接着聊了的不合并，各留一份。')}</div>`;
+  }
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
     return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
@@ -1207,7 +1230,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide'];
+const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
@@ -1281,7 +1304,7 @@ function item(c, child) {
   const showName = c.name && !c.parent && !(sub && c.name.toLowerCase().startsWith(sub.split('/').pop().toLowerCase()));
   const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
   return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
-    <div class="l1">${stIconOf(c, c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
+    <div class="l1">${stIconOf(c, c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${runsElsewhere(c.id) ? `<span class="tag elsewhere">${_t('在')} ${esc(runsElsewhere(c.id).name)} ${_t('跑')}</span>` : ''}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
     <div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${working(c) && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time data-at="${c.last_at}">${when(c.last_at)}</time>`}</div>
   </button>`;
 }
@@ -1402,7 +1425,8 @@ function tabCtx() {
   const c = S.detail?.conversation;
   if (!c || S.sel !== c.id) return '';
   const p = projectOf(c.project);
-  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
+  const away = runsElsewhere(c.id);
+  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${away ? `<span class="tag elsewhere" data-tip="${_t('那台上开着它的终端；这边接着发话会两边分叉')}">${_t('正在')} ${esc(away.name)} ${_t('上跑')}</span>` : ''}${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
 }
 function renderTabs() {
   // 正在标签栏里改标签：先不重画，免得打的字没了
@@ -3852,6 +3876,13 @@ document.addEventListener('click', async e => {
   if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
+  const syp = e.target.closest('[data-sync-peer]');
+  if (syp) { try { await invoke('sync_set_peer', {peer: syp.checked ? syp.dataset.syncPeer : null}); } catch (err) { toast(String(err)); } return loadSync(); }
+  if (e.target.closest('[data-sync-now]')) {
+    S.sync = {...S.sync, status: {...(S.sync?.status ?? {}), running: true}}; renderPop();
+    try { await invoke('sync_now'); } catch (err) { toast(String(err)); }
+    return loadSync();
+  }
   if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
