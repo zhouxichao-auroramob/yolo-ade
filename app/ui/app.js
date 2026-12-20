@@ -919,7 +919,7 @@ let mobileMail = null;
 
 function mobileFeedback(message, error = false) {
   const note = $('#mobile-feedback');
-  if (!note) return toast(message);
+  if (!note) return toast(message, error);
   note.textContent = message;
   note.hidden = !message;
   note.classList.toggle('warn', error);
@@ -979,6 +979,7 @@ async function mobileAccess(action) {
       if (S.pop?.kind !== 'mobile') return;
       S.mobileQr = {...info, until:Date.now()+90000};
     } else {
+      if (action === 'status') S.mobileErr = null;
       if (action === 'status' && JSON.stringify(info) === JSON.stringify(S.mobile)) return;
       S.mobile = info;
       if (!info.enabled) S.mobileQr = null;
@@ -988,6 +989,8 @@ async function mobileAccess(action) {
     if (S.pop?.kind === 'mobile') renderPop();
   } catch (e) {
     const message = String(e);
+    // 后台每几秒查一次状态：查不到就写在面板里（红字 + 重试），不一直弹提示
+    if (action === 'status') { S.mobileErr = message; if (S.pop?.kind === 'mobile') renderPop(); return; }
     const retry = message.match(/请在 (\d+) 秒后重新获取/);
     if (action === 'mail' && retry) mobileMail = {email, until: Date.now() + Number(retry[1]) * 1000};
     mobileFeedback(message === '邮箱或密码不正确' ? '邮箱或密码错误，请重试或用验证码登录。' : message, true);
@@ -1001,7 +1004,7 @@ async function mobileAccess(action) {
 
 function mobilePanel() {
   const m = S.mobile;
-  if (!m) return '<div class="pop-note">正在读取登录状态…</div>';
+  if (!m) return S.mobileErr ? `<div class="pop-title">${_t('手机联动')}</div><div class="pop-note bad">${_t('暂时读不到手机联动的状态：')}${esc(S.mobileErr)}</div><button class="ghost" data-mobile="status">${_t('重试')}</button>` : `<div class="pop-note">${_t('正在读取登录状态…')}</div>`;
   if (!m.enabled) {
     const mode = S.mobileMode || 'code';
     const signup = mode === 'register', code = mode === 'code';
@@ -2246,12 +2249,13 @@ function refreshPick() { const b = $('#mpick'); if (b) b.innerHTML = pill(coordN
 function composePage() {
   const p = projectOf(S.project);
   if (p && !p.host && !S.git[p.path]) loadGit(p.path);
-  return `<div class="compose-page"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
-    <div class="grow"></div>
-    <div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+  // 标题、输入框、几句建议是一块（640 宽），放在工作区偏上的位置，不再标题在顶、输入框沉底
+  const hints = `<div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>`;
+  return `<div class="compose-page"><div class="cp-block"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
       <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
+    ${hints}</div>
 </div>`;
 }
 
@@ -3957,10 +3961,11 @@ async function copy(text) {
 
 // 同一时间只留一条提示，新的顶掉旧的
 // 提示条：底部居中一张小卡片，前面一个图标（成功 / 出错 / 一般），淡入上浮，到点淡出
-const TOAST_BAD = /失败|出错|不行|错误|连不上|没找到|Error|error|failed|denied/;
-function toastEl(text, cls) {
+// 出错的标红：调用方明说是错（toast(文字, true)）、传进来的是 Error，或者文字像报错
+const TOAST_BAD = /失败|出错|不行|错误|连不上|没找到|读不到|打不开|无法|超时|Error|error|failed|denied|unknown|invalid|timeout|not found/i;
+function toastEl(text, cls, err) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
-  const bad = TOAST_BAD.test(String(text)), t = Object.assign(document.createElement('div'), {className: `toast ${cls ?? ''} ${bad ? 'bad' : ''}`});
+  const bad = err === true || text instanceof Error || TOAST_BAD.test(String(text)), t = Object.assign(document.createElement('div'), {className: `toast ${cls ?? ''} ${bad ? 'bad' : ''}`});
   t.innerHTML = `<span class="ti">${icon(bad ? 'alert' : 'check')}</span>`;
   t.append(Object.assign(document.createElement('span'), {className: 'tt', textContent: String(text)}));
   document.body.append(t); requestAnimationFrame(() => t.classList.add('in'));
@@ -3972,7 +3977,7 @@ function toastAct(text, label, fn) {
   t.append(Object.assign(document.createElement('button'), {className: 'link', textContent: label, onclick: () => { t.remove(); fn(); }}));
   toastOut(t, 6000);
 }
-function toast(text) { const t = toastEl(text); toastOut(t, TOAST_BAD.test(String(text)) ? 4500 : 2600); }
+function toast(text, err) { const t = toastEl(text, '', err); toastOut(t, t.classList.contains('bad') ? 4500 : 2600); }
 
 function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="dialog">${html}</div>`; m.hidden = false; }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }

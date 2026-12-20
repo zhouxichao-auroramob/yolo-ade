@@ -1947,3 +1947,51 @@ body.rail-min #app{--rail:52px}
 .newrow{border:0;background:none;justify-content:flex-start}
 .newrow:hover,.newrow.on{background:var(--hover);color:var(--ink)}
 #work *{--readw:clamp(600px,76cqw,760px)}
+
+/* ---------------- 改版 3：输入区、进展、新任务页 ---------------- */
+/* 输入框：一块 surface 底色，1px 细线，聚焦变蓝，没有阴影 */
+.composer{border:1px solid var(--line);border-radius:var(--r-input);padding:12px;background:var(--surface);box-shadow:none}
+.composer:focus-within{border-color:var(--blue)}
+.composer textarea{font-size:14px;line-height:22px;min-height:52px;max-height:200px;color:var(--ink)}
+.composer textarea::placeholder{color:var(--weak)}
+.composer .bar{height:32px;gap:8px;margin-top:6px}
+.composer .bar .lp,.composer .bar .rp{display:flex;align-items:center;gap:4px;min-width:0}
+/* 模型、权限、评审这些：普通文字按钮，悬停才有底色；开着的评审是淡蓝 */
+.composer .mpill{height:28px;padding:0 8px;border-radius:var(--r-btn);background:transparent;font-size:13px;color:var(--muted);gap:5px}
+.composer .mpill:hover{background:var(--hover);color:var(--ink)}
+.composer .mpill em{color:var(--weak)}
+.composer .mpill svg{width:14px;height:14px}
+.composer .mpill.on,.composer .mpill.rv-on{background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue)}
+/* 发送：32×32 圆角 8 的实心蓝；打断：同一个位置换成中性底 + 实心方块 */
+.sendbtn{width:32px;height:32px;border-radius:8px;background:var(--blue);color:var(--on-blue)}
+.sendbtn:hover{background:var(--blue-ink)}
+.sendbtn svg{width:16px;height:16px;stroke-width:2}
+.sendbtn.stop{background:var(--active);color:var(--ink)}
+.sendbtn.stop:hover{background:var(--hover);color:var(--red)}
+.sendbtn.stop svg{width:12px;height:12px}
+.sendbtn.wide{width:auto;padding:0 12px;border-radius:8px;gap:6px;font-size:13px;font-weight:500}
+/* 进展：一行 28px 贴在输入框上面（同一块），步数点开才看细节；输入框那里已经有「打断」就不再放第二个 */
+.dock{height:auto;min-height:0;padding:4px 12px;margin:0;border:1px solid var(--line);border-bottom:0;border-radius:var(--r-input) var(--r-input) 0 0;background:var(--surface);gap:2px}
+.dock .dhead{height:28px;font-size:13px}
+.dock .dstep{display:none}
+.dock.open .dstep{display:flex}
+.dock .dstep.job{display:flex}
+.dock .dhead .dt.shimmer{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--blue);animation:none}
+.dock .dhead .stopbtn{border:0;padding:2px 8px;border-radius:var(--r-btn);color:var(--muted)}
+.dock .dhead .stopbtn:hover{background:var(--hover);color:var(--red)}
+.rbox:has(#sendbtn[data-mode="stop"]) .dock .stopbtn[data-task-act="interrupt"]{display:none}
+#feedbox:not(:empty) + #menucard[hidden] + #todocard[hidden] + .composer{border-top-left-radius:0;border-top-right-radius:0;margin-top:0}
+#feedbox:not(:empty) + #menucard[hidden] + #todocard[hidden] + .composer:focus-within{border-top-color:var(--line)}
+/* 快捷短语：小一号的描边胶囊 */
+.qprompts button{height:24px;padding:0 10px;border-radius:12px;font-size:12px;color:var(--muted);background:var(--bg);border:1px solid var(--line)}
+.qprompts button:hover{color:var(--ink);background:var(--hover)}
+/* 新任务页：一块 640 宽，放在工作区高度 42% 左右 */
+.compose-page{justify-content:flex-start;align-items:center;padding:0 24px;max-width:none}
+.compose-page .cp-block{width:min(640px,100%);margin-top:max(48px,calc(42vh - 150px))}
+.compose-page h3{font-size:18px;line-height:26px;font-weight:600;margin:0 0 12px}
+.compose-page .composer textarea{min-height:76px}
+.compose-page .hints{margin:12px 0 0;display:flex;flex-wrap:wrap;gap:8px}
+.compose-page .hints button{height:28px;padding:0 12px;border-radius:14px;font-size:12px;color:var(--muted);border:1px solid var(--line);background:none}
+.compose-page .hints button:hover{background:var(--hover);color:var(--ink)}
+.pop-note.bad{color:var(--red)}
+.pop .ghost[data-mobile="status"]{align-self:flex-start;width:auto}
