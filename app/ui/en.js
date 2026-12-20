@@ -685,3 +685,5 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`打断`]: `Stop`, [`排�
 Object.assign(EN, Object.fromEntries(Object.entries({ [`更早还有对话 · 往前看`]: `Earlier messages · load more`, [`在读更早的…`]: `Loading earlier…` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`在这里写`]: `Write here`, [`不用`]: `Skip` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`使用说明`]: `Guide`, [`正在打开…`]: `Opening…` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了：`]: `Not usable: `, [`还没检测`]: `Not checked yet`, [`用不了`]: `Not usable`, [`个用不了`]: `not usable` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了的`]: `Not usable:`, [`家`]: `tools` }).filter(([k]) => !(k in EN))));

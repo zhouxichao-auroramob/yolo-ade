@@ -1695,3 +1695,7 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .gd .g-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .gd .g-keys div{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
 .gd .g-keys kbd{min-width:34px;text-align:center;padding:3px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.mrow > span.no.bad{color:var(--red)}
+/* 选模型：用不了的型号 / 厂商收起来，点开看原因，选不了 */
+.pk-row .pk-bad{margin-left:auto;font-size:11.5px;color:var(--red);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+.pk-row.off{opacity:.55;cursor:default;display:flex;align-items:center;gap:8px}

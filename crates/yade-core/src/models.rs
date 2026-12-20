@@ -129,6 +129,12 @@ pub struct Variant {
     /// 支持的推理档位（low / medium / high / xhigh / max…），空表示不分档
     #[serde(default)]
     pub efforts: Vec<String>,
+    /// 检测时用这个型号也发了一句：回得上来 true，回不上来 false（比如套餐里没有、已经下线）；没试过为空
+    #[serde(default)]
+    pub works: Option<bool>,
+    /// 用不了的原因
+    #[serde(default)]
+    pub fail: Option<String>,
 }
 
 const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -221,9 +227,9 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
             latest.sort_by_key(|(f, _, _)| order.iter().position(|o| o == f));
             let v: Vec<Variant> = if latest.is_empty() {
                 // 读不到型号表（远程机器上 grep 不了之类）：用别名，CLI 自己指到最新
-                order.iter().map(|a| Variant { id: a.to_string(), name: titled(a), efforts: efforts(CLAUDE_EFFORTS) }).collect()
+                order.iter().map(|a| Variant { id: a.to_string(), name: titled(a), efforts: efforts(CLAUDE_EFFORTS), ..Default::default() }).collect()
             } else {
-                latest.iter().map(|(_, _, id)| Variant { id: id.clone(), name: claude_name(id), efforts: efforts(CLAUDE_EFFORTS) }).collect()
+                latest.iter().map(|(_, _, id)| Variant { id: id.clone(), name: claude_name(id), efforts: efforts(CLAUDE_EFFORTS), ..Default::default() }).collect()
             };
             let settings: serde_json::Value = serde_json::from_str(settings.trim()).unwrap_or_default();
             // 设置里写的是别名（opus）或完整型号，都对到列表里的那一项
@@ -250,6 +256,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                             .and_then(|l| l.as_array())
                             .map(|l| l.iter().filter_map(|e| e.get("effort")?.as_str().map(str::to_string)).filter(|e| e != "persistent").collect())
                             .unwrap_or_default(),
+                        ..Default::default()
                     })
                 })
                 .collect();
@@ -262,7 +269,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                 .filter_map(|l| l.trim().strip_prefix("[models.").and_then(|r| r.strip_suffix(']')))
                 .map(|id| id.trim_matches('"').to_string())
                 .filter(|id| id.contains('/'))
-                .map(|id| Variant { name: id.rsplit('/').next().unwrap_or(&id).to_string(), id, efforts: vec![] })
+                .map(|id| Variant { name: id.rsplit('/').next().unwrap_or(&id).to_string(), id, efforts: vec![], ..Default::default() })
                 .collect();
             let default = out.lines().find_map(|l| l.trim().strip_prefix("default_model")).and_then(|r| r.split('=').nth(1)).map(|v| v.trim().trim_matches('"').to_string());
             (variants, default, None)
@@ -283,7 +290,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                 let name = name.split(" (").next().unwrap_or(name).to_string();
                 match variants.iter_mut().find(|v| v.id == base) {
                     Some(v) => v.efforts.extend(eff),
-                    None => variants.push(Variant { id: base, name, efforts: eff.into_iter().collect() }),
+                    None => variants.push(Variant { id: base, name, efforts: eff.into_iter().collect(), ..Default::default() }),
                 }
             }
             for v in &mut variants {
@@ -292,7 +299,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
             }
             // 列不出型号（要在图形界面里登录过）时，至少能选档位
             if variants.is_empty() {
-                variants.push(Variant { id: String::new(), name: "默认型号".into(), efforts: efforts(AGY_EFFORTS) });
+                variants.push(Variant { id: String::new(), name: "默认型号".into(), efforts: efforts(AGY_EFFORTS), ..Default::default() });
             }
             (variants, None, None)
         }
@@ -312,11 +319,11 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                         default = Some(id.to_string());
                     }
                     let name = name.split(" (").next().unwrap_or(name).to_string();
-                    Some(Variant { id: id.to_string(), name, efforts: if cli == "agy" { efforts(AGY_EFFORTS) } else { vec![] } })
+                    Some(Variant { id: id.to_string(), name, efforts: if cli == "agy" { efforts(AGY_EFFORTS) } else { vec![] }, ..Default::default() })
                 })
                 .collect::<Vec<_>>();
             // agy 列不出型号（要在图形界面里登录过）时，至少能选档位
-            let variants = if variants.is_empty() && cli == "agy" { vec![Variant { id: String::new(), name: "默认型号".into(), efforts: efforts(AGY_EFFORTS) }] } else { variants };
+            let variants = if variants.is_empty() && cli == "agy" { vec![Variant { id: String::new(), name: "默认型号".into(), efforts: efforts(AGY_EFFORTS), ..Default::default() }] } else { variants };
             (variants, default, None)
         }
     }
@@ -571,7 +578,12 @@ fn trial_command(cli: &str) -> Option<&'static str> {
 }
 
 fn trial_script(cli: &str) -> Option<String> {
-    Some(format!("cd /tmp 2>/dev/null || cd; {} < /dev/null 2>&1; print -r -- \"@@EXIT|$?\"", trial_command(cli)?))
+    trial_script_with(cli, "")
+}
+
+/// 指定型号再试一句（flags 是 spec_flags 拼出来的「 --model xxx」）
+fn trial_script_with(cli: &str, flags: &str) -> Option<String> {
+    Some(format!("cd /tmp 2>/dev/null || cd; {}{flags} < /dev/null 2>&1; print -r -- \"@@EXIT|$?\"", trial_command(cli)?))
 }
 
 /// 各 CLI 自己的升级命令（都不用交互；kimi 要 -y 跳过确认）
@@ -710,6 +722,26 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
                     cmd.current_dir(home());
                     let (ok, model, fail) = judge(m.cli(), run_with_timeout(cmd, TRIAL_SECS).as_deref());
                     (m.works, m.actual_model, m.fail) = (Some(ok), model, fail);
+                    // 这家能用：每个型号也各试一句（同时进行），选模型时把用不了的收起来
+                    if ok && m.variants.len() > 1 && matches!(m.cli(), "claude" | "codex" | "agy") {
+                        let cli = m.cli().to_string();
+                        std::thread::scope(|vs| {
+                            for v in m.variants.iter_mut().filter(|v| safe_arg(&v.id)) {
+                                let (cli, shell) = (&cli, shell);
+                                vs.spawn(move || {
+                                    let Some(script) = trial_script_with(cli, &spec_flags(cli, Some(&v.id), None)) else { return };
+                                    let mut cmd = Command::new(shell);
+                                    match host {
+                                        Some(h) => cmd.args(["-l", "-i", "-c", &format!("ssh {} '{}'", ssh_args(h, false).join(" "), remote_command(&script))]),
+                                        None => cmd.args(["-l", "-i", "-c", &script]),
+                                    };
+                                    cmd.current_dir(home());
+                                    let (vok, _, vfail) = judge(cli, run_with_timeout(cmd, TRIAL_SECS).as_deref());
+                                    (v.works, v.fail) = (Some(vok), vfail);
+                                });
+                            }
+                        });
+                    }
                 } else {
                     return;
                 }
@@ -1047,7 +1079,7 @@ mod agy_default_tests {
     use super::*;
     #[test]
     fn reads_agy_default_model_and_effort() {
-        let vs = vec![Variant { id: "gemini-4-neon".into(), name: "Gemini 4 Neon".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()] }];
+        let vs = vec![Variant { id: "gemini-4-neon".into(), name: "Gemini 4 Neon".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], ..Default::default() }];
         assert_eq!(agy_default_of("Gemini 4 Neon (High)", &vs), Some(("gemini-4-neon".into(), "high".into())));
         assert_eq!(agy_default_of("Gemini 4 Neon (XHigh)", &vs), Some(("gemini-4-neon".into(), "xhigh".into())));
         assert_eq!(agy_default_of("Orchestrator (Neon)", &vs), None);

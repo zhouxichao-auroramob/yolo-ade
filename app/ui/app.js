@@ -1051,17 +1051,22 @@ function popHtml(kind) {
       const cli = m.id.split('@')[0], u = list.find(x => x.id.split('@')[0] === cli) === m ? cliUpdOf(cli, id || null) : null;
       return `<div class="mline"><button class="mrow ${open ? 'open' : ''}" data-model-row="${esc(m.id)}"><span class="mname"><span><b>${esc(m.name)}</b><span class="ver">${esc(u?.version || m.version || '')}</span></span>${cliUpdLine(u)}</span>
         <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : _t('直连'))}</span>${state}</button>${cliUpdBtn(u, id || null)}</div>${detail}`;
-    }).join('') + (S.cliUpd ?? []).filter(u => (u.host ?? null) === (id || null) && !list.some(m => m.id.split('@')[0] === u.cli)).map(u =>
-      // 装了、在升级表里，但没导入 / 用不了的 CLI：也给一行，能看版本、检查更新
-      `<div class="mline"><div class="mrow"><span class="mname"><span><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span></span>${cliUpdLine(u)}</span><span class="px"></span><span class="no">—</span></div>${cliUpdBtn(u, id || null)}</div>`).join('');
+    }).join('') + (S.cliUpd ?? []).filter(u => (u.host ?? null) === (id || null) && !list.some(m => m.id.split('@')[0] === u.cli)).map(u => {
+      // 装了、在升级表里，但没检测通过 / 没导入的 CLI：也给一行，写明「用不了」和为什么，不能跟能用的看着一样
+      const bad = hidden.find(m => m.id.split('@')[0] === u.cli);
+      const why = bad ? (bad.fail || _t('没回复')) : _t('还没检测');
+      return `<div class="mline"><div class="mrow"><span class="mname"><span><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span></span><span class="mupd"><span class="cu-bad">${_t('用不了：')}${esc(why)}</span></span>${cliUpdLine(u)}</span><span class="px">${esc(bad?.proxy ? bad.proxy.replace('（带账号）', '') : '')}</span><span class="no bad" data-tip="${esc(why)}">${bad ? _t('用不了') : '—'}</span></div>${cliUpdBtn(u, id || null)}</div>`;
+    }).join('');
+    const shownBad = new Set((S.cliUpd ?? []).filter(u => (u.host ?? null) === (id || null)).map(u => u.cli));
+    const hiddenLeft = hidden.filter(m => !shownBad.has(m.id.split('@')[0]));
     const okCount = list.filter(m => m.works).length;
-    const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried ? `${okCount} ${_t(`个能用`)}` : `${list.length} ${_t(`个模型`)}`}</span>
+    const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried || hidden.length ? `${okCount} ${_t(`个能用`)}${hidden.length ? `${_t('，')}${hidden.length} ${_t('个用不了')}` : ''}` : `${list.length} ${_t(`个模型`)}`}</span>
       ${cliUpdHead(id || null)}
       <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? _t('检测中…') : all.length || h ? _t('重新检测') : _t('一键导入')}</button>
       ${h ? `<button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`;
     return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}
       <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
-      ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">${_t(`另有`)} ${hidden.length} ${_t(`个装了但用不了，没列出来：`)}${hidden.map(m => `${esc(m.name)}（${esc(m.fail || _t('没回复'))}）`).join('；')}</div>` : ''}
+      ${hiddenLeft.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">${_t(`另有`)} ${hiddenLeft.length} ${_t(`个装了但用不了，没列出来：`)}${hiddenLeft.map(m => `${esc(m.name)}（${esc(m.fail || _t('没回复'))}）`).join('；')}</div>` : ''}
  <div class="pop-note">${busy || tried || !list.length ? _t('每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。') : _t('这些是旧的检测结果，点「重新检测」真试一遍。')}${_t(`启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。`)}</div>`;
   }
   if (kind === 'roles') {
@@ -1770,16 +1775,26 @@ function pickModels(s) {
     const list = vs.length ? vs : [{id: '', name: _t('默认')}];
     // 自己填过、不在列表里的型号也列出来
     const custom = s.cli === cli && s.model && !findVariant(vs, s.model) ? [{id: s.model, name: prettyModel(s.model)}] : [];
-    return `<div class="pk-group">${esc(modelName(cli))}</div>` + [...list, ...custom].map(v => {
-      const on = s.cli === cli && ((s.model ?? '') === v.id || findVariant(vs, s.model)?.id === v.id || (!s.model && v.name === cur.name));
-      return `<button class="pk-row ${on ? 'on' : ''}" data-pk-model="${esc(cli)}|${esc(v.id)}">${esc(v.name || v.id)}${on ? icon('check') : ''}</button>`;
-    }).join('') + (pk.custom === cli
+    const isOn = v => s.cli === cli && ((s.model ?? '') === v.id || findVariant(vs, s.model)?.id === v.id || (!s.model && v.name === cur.name));
+    // 检测时这个型号回不上来（套餐里没有、下线了）：收进「用不了的」，点开才看见、也选不了；正在用的那个照样显示
+    const okList = [...list, ...custom].filter(v => v.works !== false || isOn(v)), badList = list.filter(v => v.works === false && !isOn(v));
+    const open = pk.showBad?.has(cli);
+    return `<div class="pk-group">${esc(modelName(cli))}</div>` + okList.map(v => {
+      const on = isOn(v);
+      return `<button class="pk-row ${on ? 'on' : ''}" data-pk-model="${esc(cli)}|${esc(v.id)}">${esc(v.name || v.id)}${v.works === false ? `<span class="pk-bad">${_t('用不了')}</span>` : ''}${on ? icon('check') : ''}</button>`;
+    }).join('') + (badList.length ? `<button class="pk-row more" data-pk-bad="${esc(cli)}">${_t('用不了的')} ${badList.length} ${_t('个')} ${icon(open ? 'up' : 'down')}</button>`
+      + (open ? badList.map(v => `<div class="pk-row off" data-tip="${esc(v.fail || '')}">${esc(v.name || v.id)}<span class="pk-bad">${esc((v.fail || _t('没回复')).slice(0, 24))}</span></div>`).join('') : '') : '') + (pk.custom === cli
       ? `<div class="pk-custom"><input id="pkcustom" data-cli="${esc(cli)}${_t(`" placeholder="填完整型号，比如 claude-fable-5-2" autocomplete="off" spellcheck="false">`)}</div>`
       : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其它型号…`)}</button>`);
   }).join('');
+  // 整家用不了的（检测没过）：收在最下面，点开看为什么，选不了
+  const badClis = inTask && !canSwitch ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)));
+  const badOpen = pk.showBad?.has('*');
+  const badRows = badClis.length ? `<button class="pk-row more" data-pk-bad="*">${_t('用不了的')} ${badClis.length} ${_t('家')} ${icon(badOpen ? 'up' : 'down')}</button>`
+    + (badOpen ? badClis.map(m => `<div class="pk-row off" data-tip="${esc(m.fail || '')}">${esc(m.name)}<span class="pk-bad">${esc((m.fail || _t('没回复')).slice(0, 24))}</span></div>`).join('') : '') : '';
   return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">${_t(`选模型`)}</b><span></span></div>
     ${inTask ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
-    <div class="pk-list">${rows || _t('<div class="pk-none">这台机器上没有能用的模型</div>')}</div>`;
+    <div class="pk-list">${rows || _t('<div class="pk-none">这台机器上没有能用的模型</div>')}${badRows}</div>`;
 }
 // 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
 function pickChanged() {
@@ -1841,7 +1856,7 @@ document.addEventListener('pointerdown', e => {
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 });
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-pick],[data-pk-view],[data-pk-reset],[data-pk-model],[data-pk-host],[data-pk-custom]');
+  const t = e.target.closest('[data-pick],[data-pk-view],[data-pk-reset],[data-pk-model],[data-pk-host],[data-pk-custom],[data-pk-bad]');
   if (!t) { if (pk && !e.target.closest('#pick')) closePick(); return; }
   const d = t.dataset;
   if (d.pick) { e.stopPropagation(); return openPick(d.pick, t); }
@@ -1849,6 +1864,7 @@ document.addEventListener('click', e => {
   const s = specTarget(pk.key);
   if (d.pkView) { pk.view = d.pkView; return renderPick(); }
   if (d.pkCustom) { pk.custom = d.pkCustom; renderPick(); return $('#pkcustom')?.focus(); }
+  if (d.pkBad) { pk.showBad ??= new Set(); pk.showBad.has(d.pkBad) ? pk.showBad.delete(d.pkBad) : pk.showBad.add(d.pkBad); return renderPick(); }
   if ('pkReset' in d) { s.effort = null; return pickChanged(); }
   if ('pkHost' in d) {
     s.host = d.pkHost || null;
