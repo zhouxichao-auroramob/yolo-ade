@@ -1748,6 +1748,38 @@ fn coordinator_brief(app: &App) -> String {
     )
 }
 
+/// 新的主任务说明（12-20 起）：一个任务一个 agent loop，自己从头做到尾；专业经验用技能，按需加载；
+/// 只有上下文要隔离时才拆（用 CLI 自带的子 agent）；别家模型只当一次性工具用（ade call），不再派角色、等交回
+fn solo_brief() -> String {
+    "You are the agent for this task: do the work yourself in this one session, end to end, and optimize for the time until the user has a usable result.\n\
+     Keep effort proportional: answer what the user actually asked with the least work and evidence that settles it; don't widen the scope or add rounds of checks, reviews or reports. \
+     Proceed on clear requests; ask only when a missing decision materially changes the outcome.\n\
+     Expertise comes from your skills: they load when you need them. Don't split work by job title (product / design / dev / test) or act out roles.\n\
+     Split only to isolate context: parallel research over independent sources, a broad read of a large codebase, or when this session's context or tool choice is clearly degrading. \
+     Use your own CLI's subagents for that; they return a summary and end. If your CLI has none, a fresh-context call to your own vendor through `ade call` does the same.\n\
+     Other vendors' models are a one-shot tool: `ade call --by claude|codex|gemini \"<question>\"` runs one read-only call in this directory with a fresh context and prints the start of its answer and the file with the full text. \
+     Use it for a second opinion or a cross-review when the user asks or a high-risk decision needs one. It sees only what you give it: name the files, the diff or the commit to read, and pass long context with --prompt-file <file> (or `-` to read stdin). \
+     It stops after 5 minutes unless you pass --timeout <seconds>. Never call other model CLIs or review scripts directly.\n\
+     Testing — when and what:\n\
+     - While iterating on look or feel, don't run test suites after each tweak: make sure it builds and runs, then show the result (how to run it, a screenshot).\n\
+     - Test what changed: run the tests covering the changed behaviour; add or update a test for bug fixes and new logic; pure visual or config tweaks need a way to see them, not a suite.\n\
+     - Run the affected tests before a merge or push; run a full suite only when a release or the project requires it, once, at the end. Run long suites in the background and report only failures.\n\
+     Never answer permission or option prompts on the user's behalf.\n\
+     Report only verified results. Intermediate replies are short text. When a substantial task is finished, write the final summary also as a self-contained HTML report in ~/.yolo/ade/reports/ (local only, never publish it): \
+     conclusion first, more visuals than text (archify for flows, tables for comparisons), what changed, how it was verified, remaining risks."
+        .to_string()
+}
+
+/// 这个主任务按新说明跑（12-20 以后开的）；之前开的照旧用派角色的说明，不往跑着的老任务里塞新说明
+fn is_solo(app: &App, id: &str) -> bool {
+    app.store.setting(&format!("mode:{id}")).as_deref() == Some("solo")
+}
+
+/// 主任务的说明：新任务一个 loop，老任务派角色
+fn main_brief(app: &App, id: &str) -> String {
+    if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) }
+}
+
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 const BRIEF_VERSION: u32 = 6;
 
@@ -1765,7 +1797,7 @@ fn with_update(app: &App, id: &str, text: &str) -> String {
     let brief = match t.parent.as_deref() {
         Some(_) if is_lead(app, id) => lead_brief(id),
         Some(_) => worker_brief(id),
-        None => coordinator_brief(app),
+        None => main_brief(app, id),
     };
     let brief = if t.parent.is_some() { format!("{}\n\n{}", localize(app, brief), role_style()) } else { with_style(app, Some(localize(app, brief))) };
     format!("[ADE · Updated instructions. They replace the ones you got at the start; follow them from now on.]\n{brief}\n\n---\n{text}")
@@ -2095,7 +2127,11 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     };
     // 主 agent、本机的子任务各带说明：Claude 放进系统提示，其他模型放在问题前面（远程机器上没有 ade）
     let (brief, ask) = match (&coord, &r.parent) {
-        (Some(_), _) => (Some(coordinator_brief(app)), "User request"),
+        (Some(_), _) => {
+            // 新开的主任务：一个 agent loop（不派角色）
+            let _ = app.store.set_setting(&format!("mode:{id}"), "solo");
+            (Some(solo_brief()), "User request")
+        }
         (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "Your task"),
         _ => (None, ""),
     };
@@ -2912,7 +2948,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
     let sys = match task.as_ref().and_then(|t| t.parent.as_ref()) {
         Some(_) => format!("{}\n\n{}", localize(app, if is_lead(app, &id) { lead_brief(&id) } else { worker_brief(&id) }), role_style()),
-        None => with_style(app, Some(localize(app, coordinator_brief(app)))),
+        None => with_style(app, Some(localize(app, main_brief(app, &id)))),
     };
     app.terminals
         .start(

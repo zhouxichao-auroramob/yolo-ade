@@ -34,12 +34,52 @@ case "$1" in
     call ask --data-urlencode "text=$2" ;;
   progress) [ -n "$2" ] || { echo '用法：ade progress "<这一阶段做成了什么>"'; exit 1; }
     call progress --data-urlencode "text=$2" ;;
+  call) shift; by=; model=; effort=; tmo=300; pf=; stdin=; pos=()
+    while [ $# -gt 0 ]; do case "$1" in --by) by=$2; shift 2 ;; --model) model=$2; shift 2 ;; --effort) effort=$2; shift 2 ;; --timeout) tmo=$2; shift 2 ;; --prompt-file) pf=$2; shift 2 ;; -) stdin=1; shift ;; *) pos+=("$1"); shift ;; esac; done
+    use='用法：ade call --by claude|codex|gemini "<问题>" [--prompt-file <文件>] [--model <型号>] [--effort <档位>] [--timeout <秒>] [-]（写 - 就再从标准输入读长内容）'
+    [ "${ADE_CALL_DEPTH:-0}" -ge 1 ] && { echo "ade call 里面不能再 ade call"; exit 1; }
+    case "$by" in claude|codex|gemini|agy) ;; *) echo "$use"; exit 1 ;; esac
+    [[ "$model$effort" =~ ^[A-Za-z0-9._:-]*$ ]] || { echo "型号 / 档位里有不认识的字符"; exit 1; }
+    [[ "$tmo" =~ ^[0-9]+$ ]] && [ "$tmo" -ge 10 ] || { echo "--timeout 要写秒数（至少 10）"; exit 1; }
+    q="${pos[*]}"
+    if [ -n "$pf" ]; then [ -r "$pf" ] || { echo "读不到 $pf"; exit 1; }; q="$q"$'\n\n'"$(cat "$pf")"; fi
+    # 只在写了 - 时读标准输入：从工具里调时标准输入可能一直开着，自己去读会卡住
+    [ -n "$stdin" ] && q="$q"$'\n\n'"$(cat)"
+    [ -n "${q//[[:space:]]/}" ] || { echo "$use"; exit 1; }
+    d="$HOME/.yolo/ade/calls"; mkdir -p "$d"; id="$(date +%Y%m%d-%H%M%S)-$$-$by"; out="$d/$id.md"
+    printf '%s\n\n%s\n' "This is a read-only consultation from another agent working in $PWD. Don't edit files or run commands that change anything. Put the conclusion first and keep the answer short; detail only where it matters." "$q" > "$d/$id.prompt"
+    case "$by" in
+      claude) cmd=(claude -p --no-session-persistence --permission-mode plan); [ -n "$model" ] && cmd+=(--model "$model"); [ -n "$effort" ] && cmd+=(--effort "$effort") ;;
+      codex) cmd=(codex exec --ephemeral -s read-only --skip-git-repo-check -o "$out"); [ -n "$model" ] && cmd+=(-m "$model"); [ -n "$effort" ] && cmd+=(-c "model_reasoning_effort=$effort") ;;
+      *) cmd=(agy --mode plan --print-timeout "${tmo}s"); [ -n "$model" ] && cmd+=(--model "$model"); [ -n "$effort" ] && cmd+=(--effort "$effort"); cmd+=(-p "$(cat "$d/$id.prompt")") ;;
+    esac
+    start=$SECONDS
+    # 单独一个进程组：超时、或者调它的命令被打断时整组关掉，不留下还在花钱的进程
+    set -m
+    if [ "$by" = codex ]; then ADE_CALL_DEPTH=1 "${cmd[@]}" < "$d/$id.prompt" > "$d/$id.log" 2>&1 &
+    else ADE_CALL_DEPTH=1 "${cmd[@]}" < "$d/$id.prompt" > "$out" 2> "$d/$id.log" & fi
+    pid=$!
+    set +m
+    trap 'kill -TERM -$pid 2>/dev/null; exit 130' INT TERM HUP
+    ( sleep "$tmo"; kill -TERM -"$pid" 2>/dev/null; sleep 5; kill -KILL -"$pid" 2>/dev/null ) >/dev/null 2>&1 & wd=$!
+    wait "$pid"; rc=$?
+    { kill "$wd"; wait "$wd"; } 2>/dev/null; trap - INT TERM HUP
+    secs=$((SECONDS - start))
+    if [ "$rc" -ne 0 ] && [ "$secs" -ge "$tmo" ]; then echo "【没跑完：${tmo} 秒到了，已经停掉。下面是已有的输出】"
+    elif [ "$rc" -ne 0 ]; then echo "【出错了（退出码 $rc），错误信息在 $d/$id.log】"; tail -5 "$d/$id.log"; fi
+    [ -s "$out" ] || { echo "（没有输出）"; exit 1; }
+    echo "ade call --by $by 用了 ${secs} 秒；全文：$out"
+    echo
+    # 只打印开头 6000 字（结论在前），全文在文件里，要细节再去读
+    python3 -I -c 'import sys; t=open(sys.argv[1], encoding="utf-8", errors="replace").read(); print(t[:6000] + ("\n\n……（后面还有 %d 字，看全文：%s）" % (len(t) - 6000, sys.argv[1]) if len(t) > 6000 else ""))' "$out" ;;
   *) cat <<'H'
 主 agent 用：
 ade roles                         有哪些角色、各用什么模型
 ade dispatch <角色> "<要做的事>" "<短标题>" [--model <型号>] [--effort <档位>]
                                   开一个子任务交给这个角色（短标题 15 字内；简单的活可以用低一档的型号）
 ade models                        子任务能用哪些型号、档位
+ade call --by claude|codex|gemini "<问题>" [--prompt-file <文件>] [--timeout <秒>] [-]
+                                  让另一家模型只读地看一次、给结论（新上下文；全文存在 ~/.yolo/ade/calls/）
 ade review [<编号>] ["<重点>"] [--by claude|codex|gemini] [--model <型号>] [--effort <档位>]
                                   让另一个模型交叉评审这个人（不写编号就是审主任务自己）的产出；
                                   用户点名让哪个模型审就加 --by，不写按用户在 ADE 里选的
@@ -155,5 +195,20 @@ mod tests {
         assert_eq!(f["role"], "研发");
         assert_eq!(f["prompt"], "a b&c=1");
         assert_eq!(f["x"], "%");
+    }
+
+    /// ade 脚本语法对，ade call 的护栏都在：不能套娃、只读、不存会话、整组关掉
+    #[test]
+    fn ade_script_is_valid_and_call_is_guarded() {
+        let dir = std::env::temp_dir().join(format!("yade-ade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("ade");
+        std::fs::write(&f, ADE).unwrap();
+        let ok = std::process::Command::new("bash").arg("-n").arg(&f).status().unwrap();
+        assert!(ok.success());
+        for want in ["ADE_CALL_DEPTH", "--permission-mode plan", "--no-session-persistence", "--ephemeral -s read-only", "--mode plan", "kill -TERM -\"$pid\"", "tmo=300"] {
+            assert!(ADE.contains(want), "{want}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

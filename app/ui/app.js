@@ -827,7 +827,7 @@ function settingsList() {
   const c = S.catalog;
   const rows = [
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
-    ['roles', 'user', _t('角色'), c ? `${c.roles.length} ${_t(`个`)}` : ''],
+    // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
@@ -1676,6 +1676,8 @@ function tgtMenu(el, id) {
   setTimeout(() => addEventListener('click', ev => { if (!m.contains(ev.target)) m.remove(); }, {once: true}), 0);
 }
 function kidPill(id) {
+  // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
+  if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
   const s = S.kidSpec[id];
   if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('users')}${_t(`子任务：跟主 agent`)}</button>`;
   const {eff, name} = specInfo(s);
