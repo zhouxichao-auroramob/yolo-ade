@@ -1193,8 +1193,24 @@ function skillCandidates() {
 }
 // 技能列表里那一行要删：同名的几份（Claude、Codex 各一份）一起
 function skillDirsOf(name) { return [...new Set((S.skillHealth?.items ?? []).filter(x => x.name === name).map(x => x.dir))]; }
+// 删技能先问一句：列出要删的；第一次删时多说一句删到哪、怎么找回来
+function confirmTrash(dirs) {
+  const names = [...new Set(dirs.map(d => (S.skillHealth?.items ?? []).find(x => x.dir === d)?.name ?? d.split('/').pop()))];
+  let first = false; try { first = !localStorage.getItem('skill-trash-seen'); } catch {}
+  return new Promise(done => {
+    modal(`<h3>${names.length > 1 ? `${_t('删掉这')} ${names.length} ${_t('个技能？')}` : `${_t('删掉技能「')}${esc(names[0])}」？`}</h3>
+      ${names.length > 1 ? `<div class="cf-list">${names.slice(0, 12).map(n => `<span>${esc(n)}</span>`).join('')}${names.length > 12 ? `<span class="sub">${_t('等')} ${names.length} ${_t('个')}</span>` : ''}</div>` : ''}
+      ${first ? `<div class="cf-tip">${icon('help')}<div>${_t('删掉的技能挪进 ADE 的垃圾桶（~/.yolo/ade/skill-trash），Claude Code、Codex、agy 以后都不再加载它。')}<br>${_t('想要回来：技能页右上角「垃圾桶」里点「恢复」。')}</div></div>` : `<div class="pop-note">${_t('进垃圾桶，随时能恢复')}</div>`}
+      <div class="foot"><span style="flex:1"></span><button class="ghost" data-cf-no>${_t('取消')}</button><button class="danger" data-cf-yes>${icon('trash')}${_t('删掉')}</button></div>`);
+    const end = v => { closeModal(); if (v) { try { localStorage.setItem('skill-trash-seen', '1'); } catch {} } done(v); };
+    $('[data-cf-yes]').onclick = () => end(true);
+    $('[data-cf-no]').onclick = () => end(false);
+    $('[data-cf-yes]').focus();
+  });
+}
 async function trashSkills(dirs) {
   if (!dirs.length) return;
+  if (!await confirmTrash(dirs)) return;
   try {
     const before = new Set((S.skillHealth?.trash ?? []).map(t => t.id));
     const n = await invoke('skill_trash', {dirs});
@@ -3830,17 +3846,23 @@ async function copy(text) {
 }
 
 // 同一时间只留一条提示，新的顶掉旧的
+// 提示条：底部居中一张小卡片，前面一个图标（成功 / 出错 / 一般），淡入上浮，到点淡出
+const TOAST_BAD = /失败|出错|不行|错误|连不上|没找到|Error|error|failed|denied/;
+function toastEl(text, cls) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const bad = TOAST_BAD.test(String(text)), t = Object.assign(document.createElement('div'), {className: `toast ${cls ?? ''} ${bad ? 'bad' : ''}`});
+  t.innerHTML = `<span class="ti">${icon(bad ? 'alert' : 'check')}</span>`;
+  t.append(Object.assign(document.createElement('span'), {className: 'tt', textContent: String(text)}));
+  document.body.append(t); requestAnimationFrame(() => t.classList.add('in'));
+  return t;
+}
+const toastOut = (t, ms) => setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 200); }, ms);
 function toastAct(text, label, fn) {
-  document.querySelectorAll('.toast').forEach(t => t.remove());
-  const t = Object.assign(document.createElement('div'), {className: 'toast act'});
-  t.append(text, Object.assign(document.createElement('button'), {className: 'link', textContent: label, onclick: () => { t.remove(); fn(); }}));
-  document.body.append(t); setTimeout(() => t.remove(), 6000);
+  const t = toastEl(text, 'act');
+  t.append(Object.assign(document.createElement('button'), {className: 'link', textContent: label, onclick: () => { t.remove(); fn(); }}));
+  toastOut(t, 6000);
 }
-function toast(text) {
-  document.querySelectorAll('.toast').forEach(t => t.remove());
-  const t = Object.assign(document.createElement('div'), {className: 'toast', textContent: text});
-  document.body.append(t); setTimeout(() => t.remove(), 2600);
-}
+function toast(text) { const t = toastEl(text); toastOut(t, TOAST_BAD.test(String(text)) ? 4500 : 2600); }
 
 function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="dialog">${html}</div>`; m.hidden = false; }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
@@ -3954,7 +3976,7 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
   const fv = $('#fileview');
   if (fv && !fv.hidden && !e.target.closest('#fileview,[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
-  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
+  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !e.target.closest('#modal') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
   const syp = e.target.closest('[data-sync-peer]');

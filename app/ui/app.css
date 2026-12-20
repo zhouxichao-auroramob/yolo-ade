@@ -1794,3 +1794,37 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 /* CLI 自己开的子代理：跟角色同一种行，前面一个「子代理」小标，跟 ADE 派的角色区分开 */
 .rline.subag{cursor:default}
 .rline.subag .sa-tag{flex:none;font-size:10.5px;font-weight:500;padding:0 5px;border-radius:4px;line-height:16px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+/* 提示条（12-20 重做）：卡片 + 图标，淡入上浮 */
+.toast{position:fixed;bottom:26px;left:50%;transform:translate(-50%,8px);opacity:0;transition:opacity .18s ease,transform .18s ease;z-index:80;
+  display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 48px));padding:10px 16px 10px 12px;border-radius:12px;
+  background:color-mix(in srgb,var(--side) 88%,var(--ink) 6%);color:var(--ink);border:1px solid var(--line);
+  box-shadow:0 12px 32px rgba(0,0,0,.28),0 2px 6px rgba(0,0,0,.12);font-size:13px;line-height:1.5;backdrop-filter:blur(10px)}
+.toast.in{opacity:1;transform:translate(-50%,0)}
+.toast .ti{flex:none;display:inline-flex;width:20px;height:20px;border-radius:50%;align-items:center;justify-content:center;background:color-mix(in srgb,var(--green,#34c27a) 18%,transparent);color:var(--green,#34c27a)}
+.toast .ti svg{width:12px;height:12px;stroke-width:3}
+.toast.bad .ti{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}
+.toast .tt{min-width:0;overflow-wrap:anywhere}
+.toast.act{gap:10px}
+.toast.act .link{flex:none;margin-left:6px;padding:3px 10px;border-radius:7px;font-weight:500;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
+.toast.act .link:hover{background:color-mix(in srgb,var(--blue) 22%,transparent)}
+
+/* 删技能的确认框 */
+.dialog button.danger{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;border:0;border-radius:7px;padding:7px 14px;font-weight:500}
+.dialog button.danger svg{width:14px;height:14px}
+.cf-list{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;max-height:150px;overflow:auto}
+.cf-list span{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--hover);color:var(--muted)}
+.cf-tip{display:flex;gap:10px;margin:12px 0;padding:10px 12px;border-radius:9px;font-size:13px;line-height:1.6;color:var(--muted);background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
+.cf-tip svg{flex:none;width:16px;height:16px;margin-top:2px;color:var(--blue)}
+
+/* 技能列表（12-20 精修）：名字一列、说明一列，标签收成浅色描边，行高一点、悬停才出删除 */
+.skrow{align-items:center;gap:14px;padding:8px 12px;border-radius:8px}
+.skrow b{flex:0 0 230px;font-size:13px;font-weight:500;color:var(--ink)}
+.skrow .skg{font-size:12.5px;color:var(--weak)}
+.skrow:hover .skg{color:var(--muted)}
+.skrow .skh-chip{font-weight:400;font-size:11px;padding:0 7px;line-height:19px;border-radius:10px;color:var(--orange,#f59e0b);background:transparent;border:1px solid color-mix(in srgb,var(--orange,#f59e0b) 45%,transparent)}
+.sklist{padding:2px 0}
+.skh{margin:2px 0 12px;border-radius:12px;background:color-mix(in srgb,var(--side) 70%,transparent);border:1px solid var(--line)}
+.skh-bar{padding:10px 12px;gap:10px}
+.skh-bar .skh-n{font-size:20px;color:var(--orange,#f59e0b)}
+.skh-bar .primary.sm{background:var(--red);border-color:var(--red)}
+#modal{z-index:70}
