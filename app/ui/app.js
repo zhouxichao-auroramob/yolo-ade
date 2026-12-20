@@ -2148,7 +2148,7 @@ function composePage() {
   return `<div class="compose-page"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="grow"></div>
     <div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
-    <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}"></textarea>
+    <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
       <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
 </div>`;
@@ -2704,6 +2704,7 @@ async function start(prompt) {
     if (h && !remote) { putBack(); return; }
     const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
+    saveDraft('new:' + (req.project ?? ''), '');
     closePop();
     const t = ensureTerm(id);
     S.tabs = S.tabs.filter(x => x !== 'new');
@@ -3677,7 +3678,9 @@ function syncSendBtn() {
   b.dataset.tipSub = mode === 'stop' ? '' : _t('回车');
 }
 function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px'; }
-document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); syncQuick(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); } });
+document.addEventListener('input', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') { autoGrow(e.target); slashUpdate(e.target); } if (e.target.id === 'reply') { syncSendBtn(); syncQuick(); const id = S.detail?.conversation?.id; if (id) saveDraft(id, e.target.value); }
+  // 新任务写了一半切走再回来还在（每个项目一份）
+  if (e.target.id === 'prompt') saveDraft('new:' + (S.project ?? ''), e.target.value); });
 document.addEventListener('focusout', e => { if (e.target.id === 'reply' || e.target.id === 'prompt') setTimeout(() => { if (!document.activeElement?.matches?.('#reply,#prompt')) slashClose(); }, 150); });
 
 
