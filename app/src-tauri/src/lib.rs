@@ -439,7 +439,7 @@ struct Span {
 }
 
 #[derive(serde::Serialize, Default)]
-struct AdeStats {
+pub(crate) struct AdeStats {
     total: Span,
     /// 最近 30 天每天的：[(这天零点的毫秒数, 用量)]
     days: Vec<(i64, yade_core::tokens::Tokens)>,
@@ -462,9 +462,14 @@ struct AdeStats {
 /// 在 ADE 里开的任务一共用了多少 token（本机的 Claude、Codex 任务），给用量面板；tz_ms 是本地时区比 UTC 快多少毫秒
 #[tauri::command]
 async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, String> {
-    use yade_core::tokens::{day_of, hour_of, Usage};
     let app = app.inner().clone();
-    blocking(move || {
+    blocking(move || stats_of(&app, tz_ms)).await
+}
+
+/// 用量统计（电脑上的面板和手机都用这一份）
+pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
+    use yade_core::tokens::{day_of, hour_of, Usage};
+    {
         let today = day_of(yade_core::now_ms(), tz_ms);
         let span = |u: &Usage| Span { today: u.since(today), week: u.since(today - 6), all: u.all };
         let mut out = AdeStats::default();
@@ -519,8 +524,7 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
         out.projects = projects.iter().map(|(k, u)| (names.get(k).cloned().unwrap_or_default(), span(u))).collect();
         out.projects.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
         out
-    })
-    .await
+    }
 }
 
 /// 输入框里粘贴的图片、文件：存到 ~/.yolo/ade/uploads/<日期>/，返回路径，发出去时把路径带上让模型自己打开

@@ -687,6 +687,11 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "hosts": hosts,
         }));
     }
+    // 用量统计：跟电脑上「用量」面板同一份；tz 是手机时区比 UTC 快多少毫秒
+    if action == "stats" {
+        let tz = req["tz"].as_i64().unwrap_or(8 * 3_600_000);
+        return serde_json::to_value(crate::stats_of(app, tz)).map_err(err);
+    }
     if action == "detail" {
         let limit = req["limit"].as_u64().map(|n| (n as usize).clamp(60, 600)).unwrap_or(60);
         let d = app.scanner.detail_n(&app.store, id, limit).ok_or("没有找到任务")?;
