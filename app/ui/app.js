@@ -574,7 +574,10 @@ function attnBanner(c) {
   const card = $('#menucard'), carded = card && !card.hidden ? (shownMenu?.id ?? asking?.id) : null;
   // 「要你做的」卡片正摆在下面：横条里不再说「要你定 N 件」
   const todo = $('#todocard'), todoed = todo && !todo.hidden ? todo._todo?.id : null;
-  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(x.id === todoed && /^要你定|^\d+ decisions? for you|^Decisions? for you/i.test(x.attention))); if (!list.length) return '';
+  // 「要你定 N 件」说的是它上一条话：你已经回了（在发 / 它又在干活了）就不再提，不等后台重算
+  const answered = x => working(convOf(x.id) ?? x) || !!pending[x.id] || (x.id === S.detail?.conversation?.id && S.detail?.messages?.at(-1)?.role === 'user');
+  const DECIDE = /^要你定|^\d+ decisions? for you|^Decisions? for you/i;
+  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -2003,6 +2006,8 @@ async function loadCodexResets(force) {
   if (!(S.usage ?? []).some(u => u.cli === 'codex')) return;
   try { S.codexResets = await invoke('codex_resets', {force: !!force}); } catch (e) { S.codexResets = {error: String(e)}; }
   if (S.pop?.kind === 'usage') renderPop();
+  // 刚从服务端读到了额度：用量条马上换成服务端的（不等下一分钟的刷新，不然还挂着本地记录里昨天的数）
+  if (!S.codexResets?.error) refreshUsage();
 }
 function askCodexReset(id) {
   // 说的是周额度：挑「每周」那个窗口（没写就挑重置得最晚的），不是 5 小时那个
