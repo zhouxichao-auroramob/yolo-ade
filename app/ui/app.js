@@ -1783,7 +1783,7 @@ function taskSpec(c) {
   return S.taskSpec[c.id] ??= {cli: c.cli || 'claude', model: c.model ?? null, effort: c.effort ?? null, host: c.host ?? null};
 }
 function specTarget(key) {
-  if (key === 'coord') return S.coord;
+  if (key === 'coord') { if (S.coord && coordNow() !== S.coord) S.coord = {...coordNow()}; return S.coord; }
   // 子任务一律用的模型：第一次点开从主 agent 的模型起步
   if (key.startsWith('rev:')) { const id = key.slice(4), c = convOf(id); return S.revSpec[id] ??= {...reviewDefault(c?.cli ?? 'claude')}; }
   if (key.startsWith('kid:')) { const id = key.slice(4), c = convOf(id); return S.kidSpec[id] ??= c ? {cli: c.cli, model: c.model ?? null, effort: c.effort ?? null, host: null} : {cli: 'claude', model: null, effort: null, host: null}; }
@@ -2130,7 +2130,16 @@ async function refreshUsage() {
 }
 
 // ---------- 新任务：输入框 + 左下角选模型（记住上次选的，存在 S.coord） ----------
-function refreshPick() { const b = $('#mpick'); if (b) b.innerHTML = pill(S.coord ?? {cli: 'claude'}, 'coord'); }
+// 记住的模型在这台机器上用不了（没登录、检测没过）：新任务先用第一个能用的；记住的不改，能用了又换回来
+function coordNow() {
+  const c = S.coord ?? {cli: 'claude'};
+  if (!S.models?.length) return c;
+  const m = modelOf(c.cli, c.host);
+  if (m && usable(m)) return c;
+  const ok = S.models.find(x => !x.host && usable(x));
+  return ok ? {cli: cliOf(ok), model: ok.default_variant ?? null, effort: ok.default_effort ?? null, host: null} : c;
+}
+function refreshPick() { const b = $('#mpick'); if (b) b.innerHTML = pill(coordNow(), 'coord'); }
 
 
 function composePage() {
@@ -2140,7 +2149,7 @@ function composePage() {
     <div class="grow"></div>
     <div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}"></textarea>
-      <div class="bar"><span id="mpick">${pill(S.coord ?? {cli: 'claude'}, 'coord')}</span><span id="ppick">${permPill('new', (S.coord ?? {cli: 'claude'}).cli)}</span><span style="flex:1"></span>
+      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
 </div>`;
 }
@@ -2689,11 +2698,11 @@ async function start(prompt) {
   const putBack = () => { if (attSnap.length && !(S.atts[ak]?.length)) { S.atts[ak] = attSnap; renderAtts(); } };
   prompt = withAtts(prompt);
   try {
-    const p = projectOf(S.project), d = S.coord, h = d && !p?.host && hostOf(d.host);
+    const p = projectOf(S.project), d = coordNow(), h = d && !p?.host && hostOf(d.host);
     let remote = null;
     if (h) remote = await prepareRemote(p, h);
     if (h && !remote) { putBack(); return; }
-    const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? ((d?.cli ?? S.coord?.cli) === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
+    const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
     closePop();
     const t = ensureTerm(id);
