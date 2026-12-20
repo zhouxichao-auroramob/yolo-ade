@@ -553,7 +553,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             .store
             .hosts()
             .into_iter()
-            .map(|h| json!({"id": h.id, "name": h.name}))
+            .map(|h| json!({"id": h.id, "name": h.name, "target": h.target}))
             .collect();
         return Ok(json!({
             "projects": projects,
@@ -601,6 +601,42 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "stuck": crate::stuck_of(id),
         }));
     }
+    // 只读的几样：交接状态 / 日志、git 情况、Codex 免费重置还有几次、CLI 版本、使用说明
+    if action == "handoff" {
+        let act = req["text"].as_str().unwrap_or("status");
+        if !matches!(act, "status" | "log") {
+            return Err("不支持这个操作".into());
+        }
+        let project = task_dir(app, id).ok_or("找不到这个任务的目录")?;
+        let host = req["host"].as_str().unwrap_or("");
+        return crate::handoff_of(app, &project, host, act).map(|t| json!({"text": t}));
+    }
+    if action == "git" {
+        let dir = task_dir(app, id).ok_or("找不到这个任务的目录")?;
+        let g = |args: &[&str]| {
+            std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().ok()
+                .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let Some(branch) = g(&["rev-parse", "--abbrev-ref", "HEAD"]) else { return Ok(json!({"repo": false})) };
+        let changed = g(&["status", "--porcelain"]).map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count());
+        let ahead = g(&["rev-list", "--count", "@{u}..HEAD"]).and_then(|t| t.parse::<u64>().ok());
+        let last = g(&["log", "-1", "--format=%h %s"]).unwrap_or_default();
+        return Ok(json!({"repo": true, "branch": branch, "changed": changed, "ahead": ahead, "last": last}));
+    }
+    if action == "codex_resets" {
+        return tauri::async_runtime::block_on(crate::codex_account::codex_resets(false));
+    }
+    if action == "cli_updates" {
+        let list: Vec<_> = crate::updater::list(app).into_iter().filter(|u| u.host.is_none()).collect();
+        return Ok(json!({"list": list, "auto": crate::updater::auto_on(app)}));
+    }
+    if action == "guide" {
+        // 电脑上「使用说明」那一页，配上 ADE 的样式（深色）给手机的 WebView 看
+        const GUIDE: &str = include_str!("../../ui/guide.html");
+        const CSS: &str = include_str!("../../ui/app.css");
+        return Ok(json!({"kind": "html", "name": "使用说明",
+            "text": format!("<!doctype html><html data-theme=\"dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{CSS}</style></head><body style=\"background:var(--bg);margin:0;padding:14px\"><div class=\"pop-body guide\">{GUIDE}</div></body></html>")}));
+    }
     if action == "file" {
         return file_for(app, id, req["path"].as_str().unwrap_or(""));
     }
@@ -629,6 +665,11 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "archive"
             | "remove"
             | "switch_vendor"
+            | "handoff_stop"
+            | "add_project"
+            | "rename_project"
+            | "codex_reset"
+            | "update_cli"
     ) {
         return Err("不支持的操作".into());
     }
@@ -650,6 +691,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         .map_err(err)?;
     let _ = handle.emit("tasks-changed", ());
     Ok(result)
+}
+
+/// 任务在电脑上的目录（主任务看项目目录，子任务看它自己的 cwd）
+fn task_dir(app: &Shared, id: &str) -> Option<String> {
+    let t = app.store.tasks().into_iter().find(|t| t.id == id)?;
+    t.cwd.clone().filter(|c| !c.is_empty()).or_else(|| app.store.projects().into_iter().find(|p| p.id == t.project).map(|p| p.path))
 }
 
 /// 手机打开回复里提到的文件（HTML 汇报、.md、日志……）：只给文本文件、4MB 以内，
@@ -763,6 +810,54 @@ fn mutate(
             app.terminals.kill(&t.id);
         }
         app.store.remove_task(id).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    // 远程交接：暂停那边（交出去 / 收回来是让任务里的 agent 去做，手机直接发话就行）
+    if action == "handoff_stop" {
+        let project = task_dir(app, id).ok_or("找不到这个任务的目录")?;
+        let host = req["host"].as_str().unwrap_or("");
+        let out = crate::handoff_of(app, &project, host, "stop")?;
+        return Ok(json!({"id": id, "text": out}));
+    }
+    // 加项目：只给名字就在 ADE 的工作区里建一个；给了电脑上的目录，要是已经有的目录（手机上打错了不会凭空建出文件夹）
+    if action == "add_project" {
+        let name = req["name"].as_str().unwrap_or("").trim().to_string();
+        let dir = req["text"].as_str().map(str::trim).filter(|d| !d.is_empty()).map(|d| match d.strip_prefix("~/") {
+            Some(rest) => yade_core::home().join(rest).to_string_lossy().to_string(),
+            None => d.to_string(),
+        });
+        if let Some(d) = &dir {
+            if !std::path::Path::new(d).is_dir() {
+                return Err(format!("电脑上没有这个目录：{d}"));
+            }
+        }
+        if name.is_empty() && dir.is_none() {
+            return Err("写个项目名，或者电脑上的目录".into());
+        }
+        let name = if name.is_empty() { dir.as_deref().and_then(|d| d.rsplit('/').next()).unwrap_or("未命名").to_string() } else { name };
+        let pid = app.store.create_project(&name, dir.as_deref()).map_err(err)?;
+        return Ok(json!({"id": pid}));
+    }
+    if action == "rename_project" {
+        let name = req["text"].as_str().unwrap_or("").trim().to_string();
+        if name.is_empty() {
+            return Err("名字不能空着".into());
+        }
+        app.store.rename_project(id, &name).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    // Codex 免费重置：手机上点了、再确认一次才发（跟电脑上一样只有一次机会）
+    if action == "codex_reset" {
+        let credit = req["text"].as_str().unwrap_or("").to_string();
+        if credit.is_empty() {
+            return Err("没有可用的免费重置".into());
+        }
+        let out = tauri::async_runtime::block_on(crate::codex_account::codex_reset_use(credit))?;
+        return Ok(json!({"id": id, "text": out}));
+    }
+    if action == "update_cli" {
+        let cli = req["text"].as_str().map(str::to_string).filter(|c| !c.is_empty());
+        crate::updater::update_now(handle.clone(), app.clone(), None, cli);
         return Ok(json!({"id": id}));
     }
     // 中途换一家接着做（比如 Codex 额度用完了换 Claude）：跟电脑上的「换成 … 接着做」一样，返回新任务

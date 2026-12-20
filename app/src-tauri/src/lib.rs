@@ -2815,9 +2815,14 @@ async fn git_info(project: String) -> Result<GitInfo, String> {
 #[tauri::command]
 async fn handoff(app: State<'_, Shared>, project: String, host: String, action: String) -> Result<String, String> {
     let app = app.inner().clone();
-    blocking(move || {
-        let h = app.store.host(&host).ok_or("没有这台机器")?;
-        let args = match action.as_str() {
+    blocking(move || handoff_of(&app, &project, &host, &action)).await?
+}
+
+/// 交接脚本（看状态 / 暂停 / 看日志）：电脑和手机都走这里
+pub(crate) fn handoff_of(app: &Shared, project: &str, host: &str, action: &str) -> Result<String, String> {
+    {
+        let h = app.store.host(host).ok_or("没有这台机器")?;
+        let args = match action {
             "status" => "status",
             "stop" => "stop",
             "stop-wait" => "stop -w",
@@ -2831,7 +2836,7 @@ async fn handoff(app: State<'_, Shared>, project: String, host: String, action: 
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         let out = std::process::Command::new(shell)
             .args(["-l", "-c", &format!("HANDOFF_MINI={} '{}' {args}", h.target, script.display())])
-            .current_dir(&project)
+            .current_dir(project)
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(err)?;
@@ -2841,8 +2846,7 @@ async fn handoff(app: State<'_, Shared>, project: String, host: String, action: 
             return Err(format!("没停下来：{}", text.trim().lines().last().unwrap_or("脚本出错了")));
         }
         Ok(text)
-    })
-    .await?
+    }
 }
 
 /// 在系统终端里跑修复命令（配免密、确认指纹），用户在那里输一次密码或 yes
