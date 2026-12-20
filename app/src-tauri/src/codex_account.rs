@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 const TIMEOUT: Duration = Duration::from_secs(150);
-const FRESH_MS: i64 = 15 * 60_000;
+/// 服务端额度多久重读一次（打开用量窗口、开着时每 2 分钟）
+const FRESH_MS: i64 = 2 * 60_000;
 
 static CACHE: Mutex<Option<(i64, Value)>> = Mutex::new(None);
 /// 服务端此刻的额度（读的时间、各窗口）：比本地记录新就用它

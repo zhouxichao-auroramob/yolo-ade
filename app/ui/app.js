@@ -4173,6 +4173,8 @@ invoke('hosts').then(h => { S.hosts = h; renderRail(); refreshProjectForm(); }).
 // 模型和机器都读到了再看有没有从没试过的
 Promise.all([invoke('local_models'), invoke('hosts')]).then(([m, h]) => { S.models = m; S.hosts = h; checkUntested(); }).catch(() => {});
 refreshUsage(); setInterval(refreshUsage, 60000);
+// 用量窗口开着：Codex 服务端的额度 2 分钟重读一次（后台 2 分钟内读过就直接用）
+setInterval(() => { if (S.pop?.kind === 'usage' && !document.hidden) loadCodexResets(); }, 120000);
 invoke('get_coordinator').then(c => { S.coord = c; refreshPick(); }).catch(() => {});
 T.event.listen('tasks-changed', () => {
   lastOverview = ''; refreshOverview();

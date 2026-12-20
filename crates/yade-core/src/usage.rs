@@ -240,7 +240,8 @@ pub fn parse_agy(text: &str) -> Option<(Vec<Window>, Option<i64>)> {
 fn refresh_agy(f: &Path) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
-    let fresh = modified_ms(f).is_some_and(|t| crate::now_ms() - t < 10 * 60_000);
+    // 起一次 agy 要十几秒，不能太勤：5 分钟读一次（agy 的会话开着时它自己也会写，那时更新）
+    let fresh = modified_ms(f).is_some_and(|t| crate::now_ms() - t < 5 * 60_000);
     if fresh || RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
