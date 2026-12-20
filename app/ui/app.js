@@ -4427,3 +4427,58 @@ document.addEventListener('change', e => {
   const t = e.target.closest?.('[data-cli-auto]');
   if (t) invoke('set_cli_autoupdate', {on: t.checked}).then(() => { S.cliAuto = t.checked; toast(t.checked ? _t('自动更新开了：每 6 小时检查一次') : _t('自动更新关了，要升级就点「检查更新」')); });
 });
+
+// ---------- 选中一段话 → 就地引用着问（不用复制粘贴到下面的输入框） ----------
+{
+  const hide = () => $('#qbox')?.remove();
+  const quoted = (t, ask) => `『${t.replace(/\s+\n/g, '\n').trim()}』 ${ask}`.trim();
+  document.addEventListener('mouseup', e => {
+    if (e.target.closest('#qbox')) return;
+    setTimeout(() => {
+      const sel = window.getSelection(), text = sel?.toString().trim() ?? '';
+      const id = S.detail?.conversation?.id;
+      if (!id || !text || text.length < 2 || text.length > 4000 || !sel.rangeCount) return hide();
+      const r = sel.getRangeAt(0), host = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+      if (!host?.closest?.('#msgs .msg')) return hide();
+      const rects = [...r.getClientRects()], last = rects[rects.length - 1] ?? r.getBoundingClientRect();
+      hide();
+      const box = Object.assign(document.createElement('div'), {id: 'qbox'});
+      box.innerHTML = `<div class="q-cite">${esc(text.length > 80 ? text.slice(0, 80) + '…' : text)}</div>
+        <div class="q-row"><textarea rows="1" placeholder="${_t('对这段说点什么，回车发送（Esc 取消）')}"></textarea>
+        <button class="primary sm" data-q-send>${icon('send')}</button><button class="ghost sm" data-q-put data-tip="${_t('放到下面的输入框里接着写')}">${_t('放到输入框')}</button></div>`;
+      document.body.append(box);
+      const w = Math.min(520, innerWidth - 24);
+      box.style.width = w + 'px';
+      box.style.left = Math.max(12, Math.min(last.left, innerWidth - w - 12)) + 'px';
+      const below = last.bottom + 8, h = box.offsetHeight;
+      box.style.top = (below + h > innerHeight - 12 ? Math.max(12, r.getBoundingClientRect().top - h - 8) : below) + 'px';
+      const ta = box.querySelector('textarea');
+      const send = async () => {
+        const ask = ta.value.trim(); if (!ask) return ta.focus();
+        hide(); window.getSelection()?.removeAllRanges();
+        await sendReply(id, quoted(text, ask));
+      };
+      const put = () => {
+        const rb = $('#reply'); hide(); if (!rb) return;
+        const q = quoted(text, '') + ' ';
+        rb.value = rb.value ? `${q}${rb.value}` : q; saveDraft(id, rb.value); autoGrow(rb); syncSendBtn(); syncQuick();
+        rb.focus(); rb.setSelectionRange(rb.value.length, rb.value.length);
+      };
+      ta.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+        if (ev.key === 'Escape') { hide(); }
+      });
+      ta.addEventListener('input', () => autoGrow(ta));
+      box.querySelector('[data-q-send]').onclick = send;
+      box.querySelector('[data-q-put]').onclick = put;
+      // 选完就能直接打字（中文输入法也直接进这个框）；框里还空着时 ⌘C 复制的是选中的那段
+      ta.focus({preventScroll: true});
+      ta.addEventListener('copy', ev => { if (!ta.value) { ev.preventDefault(); ev.clipboardData.setData('text/plain', text); toast(_t('复制了')); } });
+    }, 0);
+  });
+  document.addEventListener('mousedown', e => { if (!e.target.closest('#qbox')) hide(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') hide();
+  }, true);
+  $('#body')?.addEventListener('scroll', hide, {passive: true});
+}

@@ -714,3 +714,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({
   [`还没同步`]: `Not synced`, [`已同步`]: `Synced`, [`同步失败`]: `Sync failed`, [`在`]: `on`, [`跑`]: ``, [`正在`]: `Running on`, [`上跑`]: ``,
   [`那台上开着它的终端；这边接着发话会两边分叉`]: `Its terminal is open on that Mac; replying here would fork it`,
 }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`对这段说点什么，回车发送（Esc 取消）`]: `Say something about this, Enter to send (Esc to cancel)`, [`放到下面的输入框里接着写`]: `Put it in the reply box below`, [`放到输入框`]: `To reply box` }).filter(([k]) => !(k in EN))));
