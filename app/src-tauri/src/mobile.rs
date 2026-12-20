@@ -24,7 +24,7 @@ static SLASH_CACHE: Mutex<Option<std::collections::HashMap<(String, String), (In
 static USAGE_CACHE: Mutex<Option<(Instant, Vec<yade_core::usage::Usage>)>> = Mutex::new(None);
 type Cloud = StreamOwned<ClientConnection, TcpStream>;
 
-fn cached_usage(app: &App) -> Vec<yade_core::usage::Usage> {
+pub(crate) fn cached_usage(app: &App) -> Vec<yade_core::usage::Usage> {
     if let Ok(mut guard) = USAGE_CACHE.lock() {
         if let Some((at, list)) = guard.as_ref() {
             if at.elapsed() < Duration::from_secs(60) {

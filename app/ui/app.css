@@ -1836,3 +1836,8 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 #atpop .ap-row b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 #atpop .ap-row .sub{flex:1;min-width:0;font-size:12px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #atpop .ap-row time{flex:none;font-size:11.5px;color:var(--weak)}
+/* 猜你下一句：快捷短语最前面，浅蓝底，跟固定的短语区分开 */
+.qprompts button.sugchip{display:inline-flex;align-items:center;gap:5px;color:var(--blue);border-color:color-mix(in srgb,var(--blue) 40%,transparent);background:color-mix(in srgb,var(--blue) 9%,var(--bg))}
+.qprompts button.sugchip svg{width:12px;height:12px}
+.qprompts button.sugchip kbd{font:10px/1 ui-monospace,monospace;padding:2px 4px;border-radius:4px;border:1px solid color-mix(in srgb,var(--blue) 35%,transparent);color:var(--blue);opacity:.8}
+#habitstext{width:100%;margin:8px 0;resize:vertical;font:inherit;font-size:13px;line-height:1.6;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}

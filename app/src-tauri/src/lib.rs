@@ -4,6 +4,7 @@
 mod api;
 mod mobile;
 mod twomac;
+mod suggest;
 mod codex_account;
 mod progress;
 mod live;
@@ -1333,6 +1334,23 @@ async fn earlier_parts(app: State<'_, Shared>, id: String) -> Result<Vec<Earlier
         out
     })
     .await
+}
+
+/// 下一句的提示（一轮做完、输入框空着时界面来要；同一轮只算一次）
+#[tauri::command]
+async fn suggest_next(app: State<'_, Shared>, id: String) -> Result<Option<String>, String> {
+    let app = app.inner().clone();
+    blocking(move || suggest::next_for(&app, &id)).await
+}
+
+/// 个人习惯（run/habits.md）：看、改
+#[tauri::command]
+fn habits_get() -> String {
+    suggest::habits()
+}
+#[tauri::command]
+fn habits_set(text: String) -> Result<(), String> {
+    suggest::set_habits(&text)
 }
 
 #[tauri::command]
@@ -4138,6 +4156,17 @@ pub fn run() {
             boot_ms();
             tauri::Listener::listen(app, "tasks-changed", |_| { mobile::changed(); twomac::kick(); });
             // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
+            // 个人习惯：开机 5 分钟后看一次，之后每小时看一次（一天才真算一次）
+            {
+                let app = app.state::<Shared>().inner().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(300));
+                    loop {
+                        suggest::habits_tick(&app);
+                        std::thread::sleep(std::time::Duration::from_secs(3600));
+                    }
+                });
+            }
             twomac::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             tauri::Listener::listen(app, "task-live", |_| mobile::changed());
             // 手机联动要读钥匙串：换了签名的第一次会弹框等人点，放到后台，别让整个 ADE 卡在启动这一步
@@ -4189,7 +4218,10 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now,
+            suggest_next,
+            habits_get,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

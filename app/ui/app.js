@@ -859,6 +859,7 @@ function settingsList() {
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'system', S.hosts.length ? _t('多设备') : _t('手机联动'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
+    ['habits', 'spark', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), ''],
   ];
@@ -1045,6 +1046,15 @@ function popHtml(kind) {
   if (kind === 'stats') return statsHtml();
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
   if (kind === 'twomac') return twomacHtml();
+  // 我的习惯：ADE 每天用这周剩得最多的模型从你说过的话里总结一次，猜你下一句时用；改过就以你写的为准、不再自动覆盖
+  if (kind === 'habits') {
+    if (S.habits == null) { S.habits = ''; invoke('habits_get').then(t => { S.habits = t; if (S.pop?.kind === 'habits') renderPop(); }).catch(() => {}); }
+    const manual = S.habits.startsWith('手动'), body = S.habits.replace(/^手动\n?/, '');
+    return `<div class="pop-title">${_t('我的习惯')}</div>
+      <div class="pop-note">${manual ? _t('你改过，以你写的为准。清空保存就交回给 ADE 每天自动总结。') : _t('ADE 每天从你最近 7 天说过的话里总结一次（用这周剩得最多的模型），猜你下一句时用。可以直接改。')}</div>
+      <textarea id="habitstext" rows="9" placeholder="${_t('还没总结出来（说过的话太少时不总结）')}">${esc(body)}</textarea>
+      <div class="foot"><span style="flex:1"></span><button class="primary" data-habits-save>${_t('保存')}</button></div>`;
+  }
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
     return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
@@ -1535,6 +1545,7 @@ function renderBody() {
   setHtml($('#bgbox'), bg);
   renderEarlier(c);
   renderMsgs(d, c, firstOpen);
+  maybeSuggest(c);
   setHtml($('#pendbox'), pendHtml(c.id));
   renderAttn(c);
 
@@ -3455,17 +3466,32 @@ document.addEventListener('click', async e => {
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
 // 常用的话：输入框空着才显示（发出去以后输入框是代码清空的，没有 input 事件，也要显示回来）
-function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta) qp.hidden = !!ta.value.trim() || !S.quick?.length; }
+function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta) qp.hidden = !!ta.value.trim() || !(S.quick?.length || sugOf(S.sel)); }
+// ---------- 下一句的提示：一轮做完、输入框空着，用这一家最便宜的模型猜你下一句（结合你的习惯），放在快捷短语最前面 ----------
+// 点了 / 输入框空着按 Tab：填进输入框（不直接发）；同一轮只要一次
+S.sug = {};   // 任务 id → {key, text}
+const sugOf = id => { const x = S.sug[id]; return x && x.key === sugKey() ? x.text : null; };
+function sugKey() { const m = (S.detail?.messages ?? []).filter(m => m.role === 'assistant').at(-1); return m ? m.at + ':' + m.text.length : ''; }
+function maybeSuggest(c) {
+  const id = c?.id, key = sugKey();
+  if (!id || !key || c.status === 'busy' || c.host || $('#reply')?.value.trim()) return;
+  if (S.sug[id]?.key === key) return;
+  S.sug[id] = {key, text: null};
+  invoke('suggest_next', {id}).then(t => { if (S.sug[id]?.key === key) { S.sug[id].text = t || null; if (S.sel === id) renderQuick(); } }).catch(() => {});
+}
 function renderQuick() {
   const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
   // 一小时换一次（ADE 一直开着，常说的话也会变）
   if (!S.quick || Date.now() - (S.quickAt ?? 0) > 3600_000) {
     S.quickAt = Date.now();
     invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {});
-    if (!S.quick) return;
+    if (!S.quick && !sugOf(S.sel)) return;
   }
-  box.hidden = !!ta?.value.trim() || !S.quick.length;
-  box.innerHTML = S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
+  S.quick ??= [];
+  const sg = sugOf(S.sel);
+  box.hidden = !!ta?.value.trim() || !(S.quick.length || sg);
+  box.innerHTML = (sg ? `<button class="sugchip" data-sug="${esc(sg)}" data-tip="${_t('猜你下一句想说的；点一下或按 Tab 填进输入框')}">${icon('spark')}${esc(sg)}<kbd>Tab</kbd></button>` : '')
+    + S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
 function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
@@ -3659,6 +3685,11 @@ function addAtt(path, name) {
     ta.dispatchEvent(new Event('input', {bubbles: true}));
   }
   renderAtts();
+}
+{
+  const fill = t => { const ta = $('#reply'); if (!ta || !t) return; ta.value = t; ta.focus(); ta.setSelectionRange(t.length, t.length); saveDraft(S.sel, t); autoGrow(ta); syncSendBtn(); syncQuick(); };
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-sug]'); if (b) { e.stopPropagation(); fill(b.dataset.sug); } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && e.target?.id === 'reply' && !e.target.value && sugOf(S.sel) && !$('#atpop') && !$('#slashpop:not([hidden])')) { e.preventDefault(); fill(sugOf(S.sel)); } });
 }
 // ---------- @ 别的任务：输入框里打 @，选一个任务，插进「@「标题」」；发出去时在话后面补上那个任务的背景 ----------
 // 只是引用（告诉当前任务有这么个任务、它最近的结论、怎么看全文），不替你给那个任务发话
@@ -4050,6 +4081,7 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
+  if (e.target.closest('[data-habits-save]')) { const t = $('#habitstext').value; invoke('habits_set', {text: t}).then(() => { S.habits = t.trim() ? '手动\n' + t.trim() : ''; toast(_t('存好了')); renderPop(); }).catch(err => toast(String(err))); return; }
   if (e.target.closest('[data-skh-all]')) return trashSkills(skillCandidates().map(x => x.dir));
   const skd = e.target.closest('[data-skh-del]');
   if (skd) { e.stopPropagation(); return trashSkills([skd.dataset.skhDel]); }
