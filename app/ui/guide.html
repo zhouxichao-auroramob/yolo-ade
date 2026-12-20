@@ -1,60 +1,64 @@
-<!-- 设置 →「使用说明」：设计思路和使用建议。ADE 把这一段直接放进抽屉（颜色跟着 ADE 的主题走），不单独打开 -->
+<!-- 设置 →「使用说明」：图为主，字只当图注。ADE 把这一段直接放进抽屉（颜色跟着主题走） -->
 <div class="gd">
-  <p class="gd-lead">YOLO ADE 是开 agent 干活的桌面工具：Claude Code、Codex、Gemini 这些命令行 agent 还是在终端里跑，ADE 读它们的终端和记录，把状态、问题和要你做的事整理出来，能点的都做成按钮。</p>
 
-  <h2>设计思路</h2>
-  <div class="gd-cards">
-    <div class="gd-card"><b>工具，不是同事</b><span>先给结果，少说话。一件事能一步做完就不分两步；看状态、点按钮比打字快。</span></div>
-    <div class="gd-card"><b>速度优先</b><span>编排不能比直接用一个 agent 慢。默认 agent 自己从头做到尾，不层层转交、不默认多轮评审。</span></div>
-    <div class="gd-card"><b>项目 + 对话 + 标签</b><span>项目不等于目录，同一个目录可以建好几个项目；任务按项目放，标签用来筛。</span></div>
-    <div class="gd-card"><b>权限归 CLI</b><span>确认框、权限提示由各家 CLI 问你，ADE 只把它变成能点的卡片，从不替你点。加进 ADE 的目录默认是信任的。</span></div>
+  <h2>① 一个任务怎么跑</h2>
+  <div class="g-fl">
+    <div class="g-nd g-you">你说一句</div><i class="g-ar"></i>
+    <div class="g-nd g-main">任务<small>一个 agent，从头做到尾</small></div><i class="g-ar"></i>
+    <div class="g-nd g-ok">结果给你</div>
+  </div>
+  <div class="g-br">
+    <div class="g-nd g-sm">技能<small>用到才加载</small></div>
+    <div class="g-nd g-sm">子 agent<small>并行调研、读大代码库</small></div>
+    <div class="g-nd g-sm g-warn">交叉评审<small>另一家模型、单独终端</small></div>
+    <div class="g-nd g-sm">ade call<small>问别家一句</small></div>
+  </div>
+  <p class="g-cap">不按岗位派人；只有要隔离上下文的活才拆出去。</p>
+
+  <h2>② 它要你做事时</h2>
+  <div class="g-fl">
+    <div class="g-nd">它停下来</div><i class="g-ar"></i>
+    <div class="g-nd g-warn">卡片<small>问你 / 确认 / 要你做的</small></div><i class="g-ar"></i>
+    <div class="g-nd g-you">你点一下</div><i class="g-ar"></i>
+    <div class="g-nd g-main">马上发出，它接着做</div>
+  </div>
+  <p class="g-cap">能点就不用打字；要写的在卡片里写，回车到下一条。</p>
+
+  <h2>③ 你发的话不会丢</h2>
+  <div class="g-fl">
+    <div class="g-nd g-you">你发话</div><i class="g-ar"></i>
+    <div class="g-dec">它在干活？</div>
+  </div>
+  <div class="g-two">
+    <div class="g-lane"><b>是</b><div class="g-nd g-sm">排队，这一步做完就收到</div><div class="g-nd g-sm">要它停：■ 打断</div></div>
+    <div class="g-lane"><b>终端关了</b><div class="g-nd g-sm">自动重发</div><div class="g-nd g-sm g-warn">还没送到 · 取回</div></div>
   </div>
 
-  <h3>一个任务就是一个 agent loop（12-20 起的新任务）</h3>
-  <div class="gd-flow">
-    <div class="gd-box main">你的话</div><div class="gd-arrow">→</div>
-    <div class="gd-box main">一个任务（一个 CLI 会话，自己从头做到尾）</div>
+  <h2>④ 看状态</h2>
+  <div class="g-st">
+    <span><i class="g-dot g-busy"></i>在干活</span>
+    <span><i class="g-dot g-attn"></i>要你处理</span>
+    <span><i class="g-dot g-idle"></i>在等你说话</span>
+    <span><i class="g-dot g-done"></i>做完了</span>
+    <span><i class="g-dot g-bad"></i>出错了</span>
   </div>
-  <div class="gd-flow sub">
-    <div class="gd-box">技能：方案、开发规范、测试、出图……用到才加载</div>
-    <div class="gd-box">要隔离上下文时：CLI 自带的子 agent（并行调研、大范围读代码）</div>
-    <div class="gd-box">交叉评审：另开一个评审（另一家模型、自己的终端、全新上下文），主任务接着干，结论原样给你看</div>
-    <div class="gd-box">快速问别家一句：<code>ade call --by codex|claude|gemini</code> 只读问一次，结论回到这个任务</div>
+
+  <h2>⑤ 手机联动</h2>
+  <div class="g-fl">
+    <div class="g-nd">手机<small>看、回、发话、发图</small></div><i class="g-ar g-both"></i>
+    <div class="g-nd g-sm">杭州中转<small>只转密文</small></div><i class="g-ar g-both"></i>
+    <div class="g-nd g-main">电脑<small>代码、任务、对话都在这</small></div>
   </div>
-  <p>以前是「主 agent 派角色（产品 / 研发 / 测试…）、等交回、再自动评审」。交接时背景会丢，也慢，所以新任务不再派角色。之前开的任务照旧，不受影响。</p>
-  <p>一个 loop 是默认，不是死规定：要拆的是「上下文需要隔离」的活，不按岗位拆。交叉评审就是这种——审的人不该看过主任务是怎么想的，要换一家模型，审得久也不该卡住主任务，你还要能直接看它的原话、追问它，所以它单独开一个评审，而不是问一句就完。重大改动（数据迁移、安全、钱、线上配置、大重构）做完前，主任务会主动请它审一次；最多两轮，还有分歧就交给你定。</p>
+  <p class="g-cap">离开 App 后有事会推通知；设置里能关。</p>
 
-  <h3>消息不丢、状态读真的</h3>
-  <ul>
-    <li>状态看 CLI 自己的记录和屏幕：在干活、在问你、做完了、出错了，都是读出来的，不靠猜。</li>
-    <li>你的话没送到（终端起来又关了）：ADE 隔一会儿自动重发，页面上写「还没送到」，随时能「取回」。</li>
-    <li>ADE 重启或安装新版：开着的任务会接上，被打断的会告诉它接着做。</li>
-  </ul>
+  <h2>⑥ 顺手的</h2>
+  <div class="g-keys">
+    <div><kbd>⌘S</kbd>暂存输入框</div>
+    <div><kbd>↑ ↓</kbd>找回说过的话</div>
+    <div><kbd>☾</kbd>我先睡了</div>
+    <div><kbd>■</kbd>打断</div>
+    <div><kbd>⤒</kbd>往前看更早的对话</div>
+    <div><kbd>%</kbd>上下文 / 用量</div>
+  </div>
 
-  <h3>手机联动</h3>
-  <p>代码、任务、对话都在电脑上，手机只是遥控：看进展、回问题、发话、发图。连接经杭州中转、两层加密，中转看不到内容。不登录手机，电脑照常单独用。</p>
-
-  <h2>使用建议</h2>
-  <table class="gd-table">
-    <tr><th>想做的事</th><th>怎么做</th></tr>
-    <tr><td>开一个任务</td><td>在项目里写清楚要什么、做到什么算完。一件事一个任务，别把几件不相干的事塞进一个。</td></tr>
-    <tr><td>它在问你</td><td>输入框上面出卡片，点选项就发出去；要写字的题直接在卡片里写，可选的点「不用」。</td></tr>
-    <tr><td>「要你做的」</td><td>每一条都有按钮或输入框，回车跳到下一条，全部填完一起发。</td></tr>
-    <tr><td>它在干活时想补充</td><td>照常写，按钮会变成「排队发送」，它手上这一步做完就收到；要它停就点「■ 打断」。</td></tr>
-    <tr><td>话写了一半要先说别的</td><td>⌘S 暂存，输入框空出来；点「暂存」把那句放回来。</td></tr>
-    <tr><td>找回刚才说过的话</td><td>输入框里按 ↑ / ↓。</td></tr>
-    <tr><td>要离开一阵</td><td>点「我先睡了」：发一句「我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置」，它就自己往下做；右键能改这句话。</td></tr>
-    <tr><td>重要改动想要第二意见</td><td>点右上角「交叉评审」，或者跟它说「交叉评审一下」：另开一个评审，换一家模型审，结论在评审那里能看原话；小改动不用审。</td></tr>
-    <tr><td>对话很长、前面的看不到</td><td>滚到顶，点「更早还有对话 · 往前看」。</td></tr>
-    <tr><td>额度快用完</td><td>左下「用量」看各家 5 小时 / 每周额度；Codex 的免费重置要你确认才用。</td></tr>
-    <tr><td>CLI 版本、能不能用</td><td>「模型」页一行一个：版本、代理、能不能用、检查更新；默认每 6 小时自动更新。</td></tr>
-    <tr><td>在手机上看</td><td>「手机联动」里生成二维码，手机扫码登录。离开 App 后「后台提醒」会在任务要你处理或做完时发通知。</td></tr>
-  </table>
-
-  <h3>遇到问题</h3>
-  <ul>
-    <li><b>状态不对、一直显示在干活：</b>点进任务看终端（右上 <code>&gt;_</code>），以终端为准。</li>
-    <li><b>消息显示「还没送到」：</b>多半是网络或代理一时不通，ADE 会自己重试；不想等就「取回」再发。</li>
-    <li><b>界面改了没生效：</b>要装新版并重启 ADE；重启会打断正在干活的任务，挑它们闲下来的时候装。</li>
-  </ul>
 </div>
