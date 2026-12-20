@@ -286,9 +286,16 @@ fn sync_files(h: &Host, merged: &Snap, me: &Export, them: &Export, base: &mut Ba
                     }
                 }
                 (Some(a), Some(b)) => match base.files.get(id).copied() {
-                    // 第一次：两边都有（之前拷过一次），先记下长度，以后按长了多少补
+                    // 第一次：两边都有（之前拷过一次）。这边比那边新（拷过去以后这边又聊了）就整份传过去；
+                    // 否则当成一样，记下长度，以后按长了多少补
                     None => {
-                        base.files.insert(id.into(), (a.size, b.size));
+                        if a.mtime > b.mtime + 5_000 && !live_b {
+                            let size = push_whole(h, a, &b.path, ha, hb)?;
+                            base.files.insert(id.into(), (a.size, size));
+                            r.up += 1;
+                        } else {
+                            base.files.insert(id.into(), (a.size, b.size));
+                        }
                     }
                     Some((ba, bb)) => {
                         let (ga, gb) = (a.size != ba, b.size != bb);
