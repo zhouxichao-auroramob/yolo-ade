@@ -70,7 +70,9 @@ function projectDot(p) {
   return 'done';
 }
 // 项目头像右下角只标两种：在干活 = 蓝色胶囊里三个点在跳；要你处理 = 橙色「!」（优先）；其余不显示
-const avaBadge = st => st === 'run' ? '<b class="badge run"><i class="pulse"></i></b>' : st === 'attn' ? '<b class="badge attn">!</b>' : '';
+// 要你处理：画一个带三个点的小气泡（字符「!」在小尺寸下像坏掉的竖线，也像报错）
+const ATTN_SVG = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="0" y="0" width="18" height="14" rx="5" fill="currentColor"/><path d="M3 12v6l6-5z" fill="currentColor"/><circle cx="5" cy="7" r="1.3" class="d"/><circle cx="9" cy="7" r="1.3" class="d"/><circle cx="13" cy="7" r="1.3" class="d"/></svg>';
+const avaBadge = st => st === 'run' ? '<b class="badge run"><i class="pulse"></i></b>' : st === 'attn' ? `<b class="badge attn" data-tip="${_t('有事等你处理')}">${ATTN_SVG}</b>` : '';
 // 它在后台跑着的命令：跑的是什么、跑了多久（页面上看得到，不用去终端找）
 // 最新一条回复最后的「要你做的」：钉在输入框上面，不用在长回复里找该干啥（回复照常全文显示）。
 // 只在它这一轮说完、你还没回、没在问选项时出现；点 × 收起这一条
@@ -695,6 +697,8 @@ function applyTheme(t) {
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   for (const x of terms.values()) x.term.options.theme = termTheme(x.shell);
+  // 左下角「外观」那一行跟着改（不然换了浅色还写着「深色」）
+  try { renderSettings(); } catch {}
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(S.theme));
 
@@ -1371,7 +1375,9 @@ function renderItems() {
     return;
   }
   let convs = ov.conversations.filter(c => c.project === p.id);
-  $('#colhead').innerHTML = `<div class="tt"><h2>${esc(p.name)}</h2><small ${p.dirs?.length ? `data-tip="${esc([_t('项目目录 ') + p.path_display, ...p.dirs].join('　'))}"` : ''}>${p.host ? esc(hostOf(p.host)?.name ?? _t('远程')) + '：' : ''}${esc(p.path_display)}${p.dirs?.length ? `　+${p.dirs.length} ${_t(`个关联目录`)}` : ''}</small></div>
+  // 栏标题只写项目名；目录放到鼠标停上去的提示里
+  const ptip = [(p.host ? (hostOf(p.host)?.name ?? _t('远程')) + '：' : '') + p.path_display, ...(p.dirs ?? [])].join('　');
+  $('#colhead').innerHTML = `<div class="tt" data-tip="${esc(ptip)}"${p.dirs?.length ? ` data-tip-sub="${p.dirs.length} ${_t('个关联目录')}"` : ''}><h2>${esc(p.name)}</h2></div>
     <button class="icon-btn newbtn" data-new data-tip="${_t(`新任务`)}" data-tip-sub="⌘N">${icon('plus')}</button>`;
   const tags = [...new Set(convs.flatMap(c => c.tags))].sort();
   $('#chips').innerHTML = tags.map(t => `<button class="chip ${S.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
@@ -1406,7 +1412,8 @@ function renderItems() {
   const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}${_t(`已归档`)}<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
   // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
   const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>${_t(`新任务`)}</span><kbd>⌘N</kbd></button>`;
-  setHtml($('#list'), (pinHtml + html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>`) + newRow);
+  // 新建在栏标题右边的 ＋（⌘N）；列表下面不再重复一个大按钮，只有还没有任务时摆一个
+  setHtml($('#list'), pinHtml + html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>${newRow}`);
 }
 
 // ---------- 右栏 ----------

@@ -1894,3 +1894,56 @@ button:disabled{opacity:.4}
 .msg .who{font-size:12px;line-height:18px;color:var(--weak)}
 /* 卡片、输入框不要阴影；只有浮层（弹窗、菜单、提示条）有 */
 .composer,.rbox,#live,.card,.kpi,.skh,.mcard,.feed{box-shadow:none!important}
+
+/* ---------------- 改版 2：三栏 ---------------- */
+#app{--rail:200px;--items:260px}
+body.rail-min #app{--rail:52px}
+.brand,.colhead,.tabs{height:48px}
+.brand{font-size:14px;padding:0 10px 0 13px}
+.colhead{padding:0 8px 0 16px}
+.colhead h2{font-size:15px;line-height:22px;font-weight:600}
+.colhead .tt{cursor:default}
+/* 左栏：项目行 36，头像 22（中心仍在 28px，收起时不动） */
+.rail-scroll{padding:2px 8px}
+.row{height:36px;padding:0 9px;gap:8px;border-radius:var(--r-btn);font-size:13px;color:var(--ink)}
+.row .ava{width:22px;height:22px;border-radius:6px;font-size:10px;letter-spacing:0}
+.row .ic{width:22px;height:22px;color:var(--muted)}
+.row .ic svg{width:16px;height:16px}
+.row.set{height:32px}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--active);color:var(--ink);font-weight:500}
+.row.on:before{display:none}
+.row.on .ava .badge{border-color:var(--active)}
+.row.set.on .ic{color:var(--ink)}
+.group{font-size:12px;font-weight:500;color:var(--weak);padding:12px 9px 4px}
+/* 头像角标：没有光晕 */
+.ava .dot,.ava .dot.attn{box-shadow:none}
+.ava .badge{right:-3px;bottom:-3px;border-width:2px}
+.ava .badge.run,.ava .badge.run .pulse{width:6px;height:6px}
+.ava .badge.attn{width:12px;height:11px;border-radius:3px;background:transparent;color:var(--amber);padding:0;border:0;right:-5px;bottom:-4px}
+.ava .badge.attn svg{width:12px;height:11px;display:block}
+.ava .badge.attn svg .d{fill:var(--side)}
+/* 中栏：任务行 56，两行 */
+#list{padding:4px 8px 12px}
+.item{min-height:56px;padding:8px 12px;border-radius:var(--r-btn);margin:1px 0}
+.item:hover{background:var(--hover)}
+.item.on{background:var(--wash)}
+.item.on:before{display:none}
+.item .l1{font-size:13px;line-height:20px;font-weight:500;color:var(--ink)}
+.item .l2{font-size:12px;line-height:18px;color:var(--muted);margin-top:2px}
+.item .l2 time{color:var(--weak)}
+.item.child{border-left:0;border-radius:var(--r-btn)}
+.gtitle{font-size:12px;font-weight:500;color:var(--weak);padding:14px 12px 4px}
+/* 顶部标签：选中只留 2px 下划线 */
+.tabs{padding:0 12px 0 16px;gap:4px}
+.tabs button{padding:6px 10px 12px;font-size:13px;color:var(--muted);border-radius:0;border-bottom:2px solid transparent}
+.tabs button:hover{background:none;color:var(--ink)}
+.tabs button.on{color:var(--ink);border-color:var(--blue);font-weight:500;background:none}
+.tabs .tool{padding:6px;border-radius:var(--r-btn)}
+.tabs .tool:hover{background:var(--hover)}
+/* 栏与栏：左、中用底色分开（左栏 sidebar 底色），中、右之间一条线 */
+#rail{border-right:0}
+#items{border-right:1px solid var(--line);background:var(--bg)}
+.newrow{border:0;background:none;justify-content:flex-start}
+.newrow:hover,.newrow.on{background:var(--hover);color:var(--ink)}
+#work *{--readw:clamp(600px,76cqw,760px)}
