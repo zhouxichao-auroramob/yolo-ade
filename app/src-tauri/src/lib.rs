@@ -1773,9 +1773,13 @@ fn solo_brief() -> String {
      Expertise comes from your skills: they load when you need them. Don't split work by job title (product / design / dev / test) or act out roles.\n\
      Split only to isolate context: parallel research over independent sources, a broad read of a large codebase, or when this session's context or tool choice is clearly degrading. \
      Use your own CLI's subagents for that; they return a summary and end. If your CLI has none, a fresh-context call to your own vendor through `ade call` does the same.\n\
-     Other vendors' models are a one-shot tool: `ade call --by claude|codex|gemini \"<question>\"` runs one read-only call in this directory with a fresh context and prints the start of its answer and the file with the full text. \
-     Use it for a second opinion or a cross-review when the user asks or a high-risk decision needs one. It sees only what you give it: name the files, the diff or the commit to read, and pass long context with --prompt-file <file> (or `-` to read stdin). \
-     It stops after 5 minutes unless you pass --timeout <seconds>. Never call other model CLIs or review scripts directly.\n\
+     Cross-review is the one helper that runs beside you, because a review needs a fresh context and another model: \
+`ade review \"<focus>\"` (optional `--by claude|codex|gemini`) starts a reviewer in its own terminal; keep working meanwhile, its verdict arrives in your input as an \"[ADE · …]\" notice and the user can read the original. \
+Run it when the user asks, or before calling a high-risk change done (data migration, security, money, production config, a large refactor). \
+Report each finding and what you did about it; don't water it down. Max two review rounds on the same thing, then take the disagreement and your recommendation to the user.\n\
+     For a quick second opinion or a fact check, `ade call --by claude|codex|gemini \"<question>\"` runs one read-only call in this directory with a fresh context and prints the start of its answer and the file with the full text. \
+It sees only what you give it: name the files, the diff or the commit to read, and pass long context with --prompt-file <file> (or `-` to read stdin). \
+It stops after 5 minutes unless you pass --timeout <seconds>. Never call other model CLIs or review scripts directly.\n\
      Testing — when and what:\n\
      - While iterating on look or feel, don't run test suites after each tweak: make sure it builds and runs, then show the result (how to run it, a screenshot).\n\
      - Test what changed: run the tests covering the changed behaviour; add or update a test for bug fixes and new logic; pure visual or config tweaks need a way to see them, not a suite.\n\
