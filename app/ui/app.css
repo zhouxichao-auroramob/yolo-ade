@@ -1642,3 +1642,25 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .mrow .mupd .cu-at{font-size:11px}
 .mrow > span.no, .mrow > span.ok, .mrow > span.trying{width:58px;text-align:right;font-size:12px;white-space:nowrap;flex:none}
 .mline .mupdbtn.ph{visibility:hidden;display:inline-flex;align-items:center;padding:0 10px;border:1px solid transparent}
+/* 设置 →「使用说明」 */
+.pop-body.guide{font-size:13.5px;line-height:1.75;color:var(--ink);padding-bottom:24px}
+.gd .gd-lead{font-size:14px;color:var(--ink);margin:4px 0 14px}
+.gd h2{font-size:15px;margin:20px 0 10px;font-weight:600}
+.gd h3{font-size:13.5px;margin:16px 0 6px;font-weight:600}
+.gd p,.gd li{color:var(--muted)}
+.gd ul{padding-left:18px;margin:4px 0}
+.gd code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--hover);padding:1px 5px;border-radius:4px;color:var(--ink)}
+.gd-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.gd-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.gd-card b{font-weight:600}
+.gd-card span{color:var(--muted);font-size:12.5px;line-height:1.6}
+.gd-flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.gd-flow.sub{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-left:24px}
+.gd-box{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12.5px;color:var(--muted)}
+.gd-box.main{border-color:var(--blue);color:var(--ink)}
+.gd-arrow{color:var(--weak)}
+.gd-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.gd-table th,.gd-table td{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+.gd-table th{color:var(--weak);font-weight:500}
+.gd-table td:first-child{white-space:nowrap;color:var(--ink);font-weight:500}
+.gd-table td:last-child{color:var(--muted)}

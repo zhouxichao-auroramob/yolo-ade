@@ -837,6 +837,7 @@ function settingsList() {
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
+    ['guide', 'help', _t('使用说明'), ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
@@ -995,6 +996,11 @@ function popHtml(kind) {
   if (kind === 'mobile') return mobilePanel();
   if (kind === 'usage') return usagePop();
   if (kind === 'stats') return statsHtml();
+  // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
+  if (kind === 'guide') {
+    if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
+    return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+  }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
     const c = S.detail?.conversation;
@@ -1136,7 +1142,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme'];
+const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
