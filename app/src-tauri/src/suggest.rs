@@ -144,50 +144,171 @@ fn roomiest(app: &Shared) -> Option<String> {
         .or_else(|| usable.first().cloned())
 }
 
-/// 一天一次：总结最近 7 天的说话习惯（手动改过的不动）
+/// 只是在回答选项（1A、2B、A、是、好、选 2…），不算习惯
+fn is_option_answer(t: &str) -> bool {
+    let t = t.trim().trim_matches(|c: char| c.is_ascii_punctuation() || "，。！？、".contains(c)).trim();
+    if t.is_empty() {
+        return true;
+    }
+    let n = t.chars().count();
+    let words: Vec<String> = t
+        .split(|c: char| c.is_whitespace() || ",，、;；".contains(c))
+        .map(|w| w.trim_start_matches("选").trim_start_matches("回").trim_matches(|c| c == '「' || c == '」').to_string())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let all_opt = !words.is_empty() && words.iter().all(|w| w.chars().count() <= 3 && w.chars().all(|c| c.is_ascii_alphanumeric()));
+    all_opt || (n <= 2 && ["是", "否", "对", "不", "好", "行", "嗯", "ok", "OK"].iter().any(|x| t == *x))
+}
+
+pub fn habits_html_path() -> std::path::PathBuf {
+    yade_core::store::workspace_root().join("reports/my-habits.html")
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// 把模型给的几段 + 自己算的数字，排成一页本地 HTML（深浅色跟着系统）
+fn render_html(v: &serde_json::Value, stats: &[(String, String)], hours: &[usize; 24], phrases: &[(String, usize)], n: usize, cli: &str) -> String {
+    let list = |k: &str| -> String {
+        v[k].as_array().map(|a| a.iter().filter_map(|x| {
+            let (t, d) = match x { serde_json::Value::String(s) => (s.clone(), String::new()), _ => (x["text"].as_str().unwrap_or("").to_string(), x["why"].as_str().or(x["note"].as_str()).unwrap_or("").to_string()) };
+            (!t.is_empty()).then(|| format!("<li><b>{}</b>{}</li>", esc(&t), if d.is_empty() { String::new() } else { format!("<span>{}</span>", esc(&d)) }))
+        }).collect::<String>()).unwrap_or_default()
+    };
+    let max = (*hours.iter().max().unwrap_or(&1)).max(1);
+    let bars: String = hours.iter().enumerate().map(|(h, c)| format!("<i style=\"height:{}%\" title=\"{h} 点：{c} 句\"></i>", (*c as f64 / max as f64 * 100.0).round())).collect();
+    let chips: String = phrases.iter().take(14).map(|(p, c)| format!("<span class=\"chip\">{}<em>{c}</em></span>", esc(p))).collect();
+    let kpis: String = stats.iter().map(|(k, v)| format!("<div class=\"kpi\"><b>{}</b><span>{}</span></div>", esc(v), esc(k))).collect();
+    let sec = |title: &str, k: &str| { let l = list(k); if l.is_empty() { String::new() } else { format!("<section><h2>{title}</h2><ul>{l}</ul></section>") } };
+    format!(r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>我的习惯</title><style>
+:root{{--bg:#fff;--card:#f6f7f9;--ink:#1b1d22;--muted:#5e6879;--line:#e7e9ed;--accent:#2255c8;--warn:#b82938}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#15171b;--card:#1f2228;--ink:#f0f1f3;--muted:#a3acbd;--line:#2b2e35;--accent:#91b5ff;--warn:#ff9090}}}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 -apple-system,"PingFang SC",sans-serif}}
+main{{max-width:860px;margin:0 auto;padding:32px 28px 48px}}
+h1{{font-size:20px;margin:0 0 4px}} .sub{{color:var(--muted);font-size:12.5px;margin-bottom:22px}}
+.lead{{font-size:15px;line-height:1.8;padding:14px 16px;border-radius:10px;background:var(--card);margin-bottom:22px}}
+.kpis{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px}} .kpi{{background:var(--card);border-radius:10px;padding:12px 14px}}
+.kpi b{{display:block;font-size:20px;font-variant-numeric:tabular-nums}} .kpi span{{color:var(--muted);font-size:12px}}
+h2{{font-size:15px;margin:26px 0 10px}} ul{{margin:0;padding:0;list-style:none}} li{{padding:9px 0;border-bottom:1px solid var(--line)}}
+li b{{font-weight:500}} li span{{display:block;color:var(--muted);font-size:12.5px}}
+.hours{{display:flex;align-items:flex-end;gap:3px;height:80px;padding:8px 0;border-bottom:1px solid var(--line)}} .hours i{{flex:1;background:var(--accent);opacity:.75;border-radius:2px 2px 0 0;min-height:1px}}
+.hx{{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:4px}}
+.chip{{display:inline-flex;gap:6px;align-items:center;margin:0 6px 8px 0;padding:3px 10px;border-radius:12px;background:var(--card);font-size:13px}} .chip em{{font-style:normal;color:var(--muted);font-size:11.5px}}
+.red li b{{color:var(--warn)}}
+</style></head><body><main>
+<h1>我的习惯</h1><div class="sub">最近 7 天你在 ADE 里说的 {n} 句话（不算回答选项的 1A、2B 这类）· {cli} 总结</div>
+{lead}<div class="kpis">{kpis}</div>
+<section><h2>什么时候说话最多</h2><div class="hours">{bars}</div><div class="hx"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div></section>
+{phr}{a}{b}{c}<div class="red">{d}</div>{e}
+</main></body></html>"#,
+        lead = v["summary"].as_str().map(|t| format!("<div class=\"lead\">{}</div>", esc(t))).unwrap_or_default(),
+        phr = if chips.is_empty() { String::new() } else { format!("<section><h2>常说的话</h2>{chips}</section>") },
+        a = sec("怎么交代活", "workflow"),
+        b = sec("要的结果长什么样", "output"),
+        c = sec("偏好", "prefs"),
+        d = sec("红线：明确不让做的", "redlines"),
+        e = sec("猜下一句时用的提示", "next_hints"),
+    )
+}
+
+/// 一天一次：总结最近 7 天的说话习惯（手动改过的不动）：一页 HTML（reports/my-habits.html）+ 一小段给猜下一句用的（run/habits.md）
 pub fn habits_tick(app: &Shared) {
+    habits_run(app, false);
+}
+
+pub fn habits_run(app: &Shared, force: bool) -> bool {
     let p = habits_path();
     let cur = habits();
-    if cur.starts_with("手动") {
-        return;
+    if cur.starts_with("手动") && !force {
+        return false;
     }
-    let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 86_400);
-    if fresh && !cur.trim().is_empty() {
-        return;
+    let fresh = std::fs::metadata(habits_html_path()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 86_400);
+    if fresh && !force {
+        return false;
     }
     let since = yade_core::now_ms() - 7 * 86_400_000;
     let ov = app.scanner.overview(&app.store);
     let mut said: Vec<(i64, String)> = vec![];
     for c in ov.conversations.iter().filter(|c| c.last_at > since && c.host.is_none() && c.parent.is_none()) {
-        if let Some(d) = app.scanner.detail_n(&app.store, &c.id, 40) {
-            said.extend(d.messages.iter().filter(|m| m.role == "user" && m.at > since).map(|m| (m.at, own(&m.text))).filter(|(_, t)| t.chars().count() >= 2).map(|(a, t)| (a, t.chars().take(200).collect())));
+        if let Some(d) = app.scanner.detail_n(&app.store, &c.id, 60) {
+            said.extend(d.messages.iter().filter(|m| m.role == "user" && m.at > since).map(|m| (m.at, own(&m.text))).filter(|(_, t)| !is_option_answer(t)).map(|(a, t)| (a, t.chars().take(240).collect())));
         }
     }
     if said.len() < 10 {
-        return;
+        return false;
     }
     said.sort_by_key(|x| x.0);
-    let lines: Vec<String> = said.iter().rev().take(200).map(|x| x.1.replace('\n', " ")).collect();
-    let mut body = lines.join("\n- ");
-    if body.chars().count() > 12_000 {
-        body = body.chars().take(12_000).collect();
+    // 自己算的：多少句、哪几个钟点、常说的短句（≤12 字、出现 ≥2 次）、平均多长
+    let tz = 8 * 3_600_000i64;
+    let mut hours = [0usize; 24];
+    let mut short: HashMap<String, usize> = HashMap::new();
+    for (at, t) in &said {
+        hours[(((at + tz) / 3_600_000) % 24) as usize] += 1;
+        let k = t.trim().trim_end_matches(['。', '！', '？', '?', '!', '.']).to_string();
+        if k.chars().count() <= 12 {
+            *short.entry(k).or_default() += 1;
+        }
     }
-    let Some(cli) = roomiest(app) else { return };
+    let mut phrases: Vec<(String, usize)> = short.into_iter().filter(|x| x.1 >= 2).collect();
+    phrases.sort_by(|a, b| b.1.cmp(&a.1));
+    let days = said.iter().map(|x| (x.0 + tz) / 86_400_000).collect::<std::collections::HashSet<_>>().len().max(1);
+    let avg = said.iter().map(|x| x.1.chars().count()).sum::<usize>() / said.len();
+    let peak = hours.iter().enumerate().max_by_key(|x| x.1).map(|x| x.0).unwrap_or(0);
+    let stats = vec![("句（7 天）".into(), said.len().to_string()), ("每天平均".into(), format!("{} 句", said.len() / days)), ("每句平均".into(), format!("{avg} 字")), ("最常在".into(), format!("{peak} 点"))];
+    let lines: Vec<String> = said.iter().rev().take(220).map(|x| x.1.replace('\n', " ")).collect();
+    let mut body = lines.join("\n- ");
+    if body.chars().count() > 14_000 {
+        body = body.chars().take(14_000).collect();
+    }
+    let Some(cli) = roomiest(app) else { return false };
     let cmd = match cli.as_str() {
         "claude" => r#"claude -p "$YADE_Q" --no-session-persistence --tools """#,
         "codex" => r#"codex exec --skip-git-repo-check --ephemeral -s read-only "$YADE_Q""#,
-        "agy" => r#"agy -p "$YADE_Q" --disable-slash-commands --print-timeout 120s"#,
-        _ => return,
+        "agy" => r#"agy -p "$YADE_Q" --disable-slash-commands --print-timeout 180s"#,
+        _ => return false,
     };
     let prompt = format!(
-        "下面是一个用户最近 7 天对 AI 编程助手说过的话（新→旧）。总结他的交互习惯，给以后猜他下一句话用。\n\
-         写 5–10 条，每条一行、以「- 」开头，总共不超过 300 字：常用的短句和口头禅（原样写出）、做事偏好、明确不让做的事、一般什么时候说「继续」「推」这类话。\n\
-         只输出这几条，不要标题、不要别的。\n\n- {body}"
+        "下面是一个用户最近 7 天对 AI 编程助手说过的话（新→旧，已经去掉了回答选项的 1A、2B 这类）。\n\
+         请总结他「怎么跟 AI 干活」的习惯——不是罗列他说过的话，而是归纳出规律，以后用来猜他下一句、也给他自己看。\n\
+         只输出一个 JSON 对象（不要 markdown 代码块），字段：\n\
+         summary：两三句话画像（他是谁、怎么用 AI、最在意什么）；\n\
+         workflow：数组，他交代活、推进、验收的方式，每项 {{\"text\":\"一句结论\",\"why\":\"依据，引一两句他的原话\"}}，4–6 项；\n\
+         output：数组，他要的产出长什么样（格式、详略、语言风格），同上格式，2–4 项；\n\
+         prefs：数组，偏好（工具、模型、速度、提醒方式等），同上格式，2–5 项；\n\
+         redlines：数组，他明确不让做的事，同上格式，2–6 项；\n\
+         next_hints：数组，3–6 条「什么情况下他下一句通常会说什么」，每项 {{\"text\":\"情况 → 他常说的话\"}}。\n\
+         不要把回答选项（1A、2B、是/否）当习惯；用他的原话做依据，不要编。\n\n- {body}"
     );
-    if let Some(out) = run(cmd, &prompt, std::time::Duration::from_secs(240)) {
-        let keep: Vec<&str> = out.lines().map(str::trim).filter(|l| l.starts_with("- ")).collect();
-        if keep.len() >= 3 {
-            let _ = std::fs::write(&p, keep.join("\n") + "\n");
+    let Some(out) = run(cmd, &prompt, std::time::Duration::from_secs(300)) else { return false };
+    let j = out.find('{').and_then(|a| out.rfind('}').map(|b| &out[a..=b])).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+    let Some(v) = j else { return false };
+    let html = render_html(&v, &stats, &hours, &phrases, said.len(), &cli);
+    let hp = habits_html_path();
+    let _ = std::fs::create_dir_all(hp.parent().unwrap_or(std::path::Path::new(".")));
+    let _ = std::fs::write(&hp, html);
+    // 给猜下一句用的短版本（手动改过的不覆盖）
+    if !cur.starts_with("手动") {
+        let pick = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x["text"].as_str().or(x.as_str())).map(|t| format!("- {t}")).collect::<Vec<_>>()).unwrap_or_default();
+        let mut short = vec![];
+        if let Some(sm) = v["summary"].as_str() { short.push(sm.to_string()); }
+        short.extend(pick("next_hints"));
+        short.extend(pick("redlines").into_iter().map(|t| t.replacen("- ", "- 不要：", 1)));
+        short.extend(pick("output"));
+        let _ = std::fs::write(&p, short.join("\n") + "\n");
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn option_answers_are_not_habits() {
+        for t in ["1A", "1B", "2", "A", "选 2", "回「1C」", "1A 2B", "是", "好", "ok", "1A，2B"] {
+            assert!(super::is_option_answer(t), "{t}");
+        }
+        for t in ["继续", "推", "弄完给我说下哈", "先给我方案，写成完整的html", "B 方案不行"] {
+            assert!(!super::is_option_answer(t), "{t}");
         }
     }
 }

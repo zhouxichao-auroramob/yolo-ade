@@ -1374,6 +1374,21 @@ fn habits_get() -> String {
 fn habits_set(text: String) -> Result<(), String> {
     suggest::set_habits(&text)
 }
+/// 习惯那一页（本地 HTML）在哪；没生成过是 None
+#[tauri::command]
+fn habits_page() -> Option<String> {
+    let p = suggest::habits_html_path();
+    p.exists().then(|| p.to_string_lossy().into_owned())
+}
+/// 现在就重新总结一次（几分钟；完了推 habits-updated）
+#[tauri::command]
+fn habits_refresh(handle: tauri::AppHandle, app: State<'_, Shared>) {
+    let app = app.inner().clone();
+    std::thread::spawn(move || {
+        let ok = suggest::habits_run(&app, true);
+        let _ = handle.emit("habits-updated", ok);
+    });
+}
 
 #[tauri::command]
 async fn conversation(app: State<'_, Shared>, id: String, limit: Option<usize>) -> Result<Option<ConversationDetail>, String> {
