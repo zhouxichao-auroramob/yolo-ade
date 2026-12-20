@@ -15,6 +15,9 @@ const ADE: &str = r#"#!/bin/bash
 call() { local p=$1; shift; curl -s --max-time 180 -H "X-Token: $TOKEN" --data-urlencode "task=${YADE_TASK:-}" "$@" "http://127.0.0.1:$PORT/$p" || echo "连不上 ADE"; echo; }
 case "$1" in
   roles) call roles ;;
+  # 两台 Mac 同步（另一台 ADE 通过 SSH 调）：导出这台的快照 / 应用一批改动（文件放在 run/sync 下）
+  sync-export) p=$(call sync-export); [ -f "$p" ] && cat "$p" || { echo "$p" >&2; exit 1; } ;;
+  sync-apply) [ -f "$2" ] || { echo "用法：ade sync-apply <文件>"; exit 1; }; call sync-apply --data-urlencode "file=$2" ;;
   dispatch) shift; pos=(); model=; effort=
     while [ $# -gt 0 ]; do case "$1" in --model) model=$2; shift 2 ;; --effort) effort=$2; shift 2 ;; *) pos+=("$1"); shift ;; esac; done
     [ ${#pos[@]} -ge 2 ] || { echo '用法：ade dispatch <角色> "<要做的事>" "<短标题>" [--model <型号>] [--effort <档位>]'; exit 1; }

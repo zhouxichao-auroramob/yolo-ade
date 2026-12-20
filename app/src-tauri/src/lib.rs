@@ -3,6 +3,7 @@
 
 mod api;
 mod mobile;
+mod twomac;
 mod codex_account;
 mod progress;
 mod live;
@@ -1131,6 +1132,36 @@ async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: 
 #[tauri::command]
 fn unify_skills() -> Result<usize, String> {
     yade_core::catalog::unify_skills().map_err(err)
+}
+
+/// 两台 Mac 同步：现在跟哪台同步、上次的结果
+#[tauri::command]
+fn sync_status(app: State<'_, Shared>) -> serde_json::Value {
+    let app = app.inner();
+    serde_json::json!({
+        "peer": app.store.setting("sync-peer").filter(|s| !s.is_empty()),
+        "primary": if app.store.setting("sync-primary").as_deref() == Some("remote") { "remote" } else { "here" },
+        "status": twomac::status(app),
+    })
+}
+
+/// 打开 / 关掉跟某台远程机器的同步（peer 为空就关）
+#[tauri::command]
+fn sync_set_peer(app: State<'_, Shared>, peer: Option<String>) -> Result<(), String> {
+    let app = app.inner();
+    if let Some(p) = &peer {
+        app.store.host(p).ok_or("没有这台机器")?;
+    }
+    app.store.set_setting("sync-peer", peer.as_deref().unwrap_or("")).map_err(err)?;
+    twomac::kick();
+    Ok(())
+}
+
+/// 马上同步一次，等结果
+#[tauri::command]
+async fn sync_now(handle: tauri::AppHandle, app: State<'_, Shared>) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || serde_json::to_value(twomac::run_once(&handle, &app)).unwrap_or_default()).await
 }
 
 /// 技能体检：每个技能用了几次、该不该清理。用量缓存超过一天就后台重扫（扫完推 skill-health 事件）
@@ -2547,6 +2578,12 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         let get = |k: &str| p.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         if path == "roles" {
             return Ok(role_lines(&app));
+        }
+        if path == "sync-export" {
+            return twomac::export_file(&app);
+        }
+        if path == "sync-apply" {
+            return twomac::apply_file(&handle, &app, &get("file").ok_or("要给文件")?);
         }
         let parent = get("task").ok_or("ade 只能在 ADE 开的任务里用")?;
         let tasks = app.store.tasks();
@@ -4025,7 +4062,9 @@ pub fn run() {
         .register_uri_scheme_protocol("adefile", |_ctx, req| serve_local_file(&req))
         .setup(|app| {
             boot_ms();
-            tauri::Listener::listen(app, "tasks-changed", |_| mobile::changed());
+            tauri::Listener::listen(app, "tasks-changed", |_| { mobile::changed(); twomac::kick(); });
+            // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
+            twomac::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             tauri::Listener::listen(app, "task-live", |_| mobile::changed());
             if let Err(e) = mobile::mobile_access(app.handle().clone(), app.state::<Shared>(), "boot".into()) {
                 eprintln!("手机中转未启动：{e}");
@@ -4069,7 +4108,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
