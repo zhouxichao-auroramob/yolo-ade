@@ -3698,7 +3698,14 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
 #[tauri::command]
 async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, spec: ModelSpec) -> Result<String, String> {
     let app = app.inner().clone();
-    blocking(move || {
+    blocking(move || switch_vendor_of(&handle, &app, id, spec)).await?
+}
+
+/// 换厂商的实际工作（电脑和手机都走这里）
+pub(crate) fn switch_vendor_of(handle: &tauri::AppHandle, app: &Shared, id: String, spec: ModelSpec) -> Result<String, String> {
+    let handle = handle.clone();
+    let app = app.clone();
+    {
         if !valid_spec(&spec) {
             return Err("模型写得不对".to_string());
         }
@@ -3794,8 +3801,7 @@ async fn switch_vendor(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
         let _ = app.store.set_setting(&format!("moved-from:{}", started.id), &id);
         let _ = handle.emit("tasks-changed", ());
         Ok(started.id)
-    })
-    .await?
+    }
 }
 
 fn set_task_model_of(handle: tauri::AppHandle, app: Shared, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {

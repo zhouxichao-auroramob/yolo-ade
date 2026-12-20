@@ -601,6 +601,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "stuck": crate::stuck_of(id),
         }));
     }
+    if action == "file" {
+        return file_for(app, id, req["path"].as_str().unwrap_or(""));
+    }
     if action == "image" {
         return image_for(app, id, req["path"].as_str().unwrap_or(""), req["size"].as_u64().unwrap_or(480));
     }
@@ -622,6 +625,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "set_compact_at"
             | "take_back"
             | "upload"
+            | "rename"
+            | "archive"
+            | "remove"
+            | "switch_vendor"
     ) {
         return Err("不支持的操作".into());
     }
@@ -643,6 +650,34 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         .map_err(err)?;
     let _ = handle.emit("tasks-changed", ());
     Ok(result)
+}
+
+/// 手机打开回复里提到的文件（HTML 汇报、.md、日志……）：只给文本文件、4MB 以内，
+/// 而且只给这个任务对话里出现过的、或者 ADE 汇报目录里的（不能拿它读电脑上随便哪个文件）
+fn file_for(app: &Shared, id: &str, path: &str) -> Result<Value, String> {
+    const TEXT: [&str; 22] = ["html", "htm", "md", "markdown", "txt", "log", "json", "jsonl", "csv", "tsv", "yaml", "yml", "toml", "xml", "rs", "kt", "js", "ts", "py", "sh", "sql", "diff"];
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => yade_core::home().join(rest),
+        None => std::path::PathBuf::from(path),
+    };
+    let ext = full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if !full.is_absolute() || !TEXT.contains(&ext.as_str()) {
+        return Err("这种文件手机上打不开".into());
+    }
+    let real = full.canonicalize().map_err(|_| "文件已经不在电脑上了")?;
+    let reports = yade_core::store::workspace_root().join("reports").canonicalize().ok();
+    let in_reports = reports.as_ref().is_some_and(|r| real.starts_with(r));
+    let in_chat = || app.scanner.detail_n(&app.store, id, 600).is_some_and(|d| d.messages.iter().any(|m| m.text.contains(path)));
+    if !in_reports && !in_chat() {
+        return Err("这个文件不在这个任务的对话里".into());
+    }
+    let meta = std::fs::metadata(&real).map_err(err)?;
+    if meta.len() > 4 << 20 {
+        return Err("文件太大（超过 4MB），在电脑上看".into());
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(&real).map_err(err)?).to_string();
+    let kind = match ext.as_str() { "html" | "htm" => "html", "md" | "markdown" => "md", _ => "text" };
+    Ok(json!({"kind": kind, "name": real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), "text": text}))
 }
 
 /// 手机看图：只给图片文件，而且只给这个任务对话里出现过的、或者 ADE 收的上传（不能拿它读电脑上随便哪个文件）。
@@ -708,6 +743,33 @@ fn mutate(
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
+    }
+    // 改名 / 归档 / 删掉：跟电脑上任务菜单里的一样
+    if action == "rename" {
+        let t = req["text"].as_str().unwrap_or("").trim().to_string();
+        if t.is_empty() {
+            return Err("名字不能空着".into());
+        }
+        let _ = app.store.set_setting(&format!("named:{id}"), "1");
+        app.store.rename_task(id, &t).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "archive" {
+        app.store.set_task_archived(id, true).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "remove" {
+        for t in app.store.tasks().into_iter().filter(|t| t.id == id || t.parent.as_deref() == Some(id)) {
+            app.terminals.kill(&t.id);
+        }
+        app.store.remove_task(id).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    // 中途换一家接着做（比如 Codex 额度用完了换 Claude）：跟电脑上的「换成 … 接着做」一样，返回新任务
+    if action == "switch_vendor" {
+        let spec: ModelSpec = serde_json::from_value(req["spec"].clone()).map_err(|_| "模型写得不对")?;
+        let new_id = crate::switch_vendor_of(handle, app, id.to_string(), spec)?;
+        return Ok(json!({"id": new_id}));
     }
     // 手机传的图：存进 ADE 的上传目录（跟电脑上粘贴的一样），返回路径，手机发话时写成「[图1：路径]」
     if action == "upload" {
