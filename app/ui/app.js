@@ -264,7 +264,9 @@ function todoForm(key, items) {
   // 选项是一句话（「X 还是 Y」）的，按钮放到这一条下面一行，放得下
   const btns = (k, opts, text = '') => {
     if (!opts) return note(k, text, null);
-    const os = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o), wide = os.some(o => o.l.length > 6);
+    // 都不想选：每组选项后面都有个「其他」，点了在下面写自己的
+    const os0 = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o);
+    const os = os0.some(o => o.v === OTHER) ? os0 : [...os0, {l: _t('其他'), v: OTHER, tip: _t('都不选，自己写')}], wide = os0.some(o => o.l.length > 6);
     return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(o.tip ?? o.v)}">${esc(o.l)}</button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
