@@ -1145,6 +1145,38 @@ fn unify_skills() -> Result<usize, String> {
     yade_core::catalog::unify_skills().map_err(err)
 }
 
+/// 置顶的任务、项目（值是置顶的时间，新置顶的排前面）
+#[tauri::command]
+fn pins(app: State<'_, Shared>) -> serde_json::Value {
+    pins_of(app.inner())
+}
+
+pub(crate) fn pins_of(app: &App) -> serde_json::Value {
+    let grab = |p: &str| app.store.settings_with_prefix(p).into_iter().filter_map(|(k, v)| Some((k.strip_prefix(p)?.to_string(), v.parse::<i64>().ok()?))).collect::<std::collections::BTreeMap<_, _>>();
+    serde_json::json!({"tasks": grab("pin:"), "projects": grab("pinp:")})
+}
+
+/// 置顶 / 取消置顶（kind: task / project）
+#[tauri::command]
+fn set_pin(handle: tauri::AppHandle, app: State<'_, Shared>, kind: String, id: String, on: bool) -> Result<(), String> {
+    set_pin_of(app.inner(), &kind, &id, on)?;
+    let _ = handle.emit("tasks-changed", ());
+    Ok(())
+}
+
+pub(crate) fn set_pin_of(app: &App, kind: &str, id: &str, on: bool) -> Result<(), String> {
+    let key = match kind {
+        "task" => format!("pin:{id}"),
+        "project" => format!("pinp:{id}"),
+        _ => return Err("只能置顶任务或项目".into()),
+    };
+    if on {
+        app.store.set_setting(&key, &yade_core::now_ms().to_string()).map_err(err)
+    } else {
+        app.store.remove_setting(&key).map_err(err)
+    }
+}
+
 /// 两台 Mac 同步：现在跟哪台同步、上次的结果
 #[tauri::command]
 fn sync_status(app: State<'_, Shared>) -> serde_json::Value {
@@ -4136,7 +4168,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

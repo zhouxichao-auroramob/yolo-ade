@@ -361,6 +361,11 @@ impl Store {
             .unwrap_or_default()
     }
 
+    pub fn remove_setting(&self, key: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM setting WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

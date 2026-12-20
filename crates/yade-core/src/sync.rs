@@ -18,7 +18,7 @@ pub const VERSION: u32 = 1;
 /// 跟着任务走的设置（`前缀:任务id`）。重开列表、默认模型这类每台机器自己的不同步
 const TASK_SETTINGS: &[&str] = &[
     "perm", "thread", "report", "lead", "reviewed", "brief-ver", "review-rounds", "ask", "reviewer",
-    "review-spec", "review-off", "retitled", "moved-to", "moved-from", "mode",
+    "review-spec", "review-off", "retitled", "moved-to", "moved-from", "mode", "pin", "pinp", "named",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

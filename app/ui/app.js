@@ -800,8 +800,20 @@ function railItems() {
   const known = new Set(S.rail.filter(x => x.p).map(x => x.p));
   // 后端按加进来的先后给，倒过来就是新的在上面
   const fresh = ps.filter(p => !known.has(p.id)).reverse().map(p => ({p: p.id}));
-  return [...fresh, ...S.rail.filter(x => x.d || ps.some(p => p.id === x.p))];
+  const all = [...fresh, ...S.rail.filter(x => x.d || ps.some(p => p.id === x.p))];
+  // 置顶的项目放最上面（新置顶的在前），其余按你排的顺序
+  const pin = S.pins?.projects ?? {};
+  const top = all.filter(x => x.p && pin[x.p]).sort((a, b) => pin[b.p] - pin[a.p]);
+  return top.length ? [...top, ...all.filter(x => !(x.p && pin[x.p]))] : all;
 }
+const pinnedTask = id => !!S.pins?.tasks?.[id];
+const pinnedProject = id => !!S.pins?.projects?.[id];
+async function loadPins() { try { S.pins = await invoke('pins'); } catch { S.pins = {tasks: {}, projects: {}}; } }
+async function togglePin(kind, id) {
+  const on = !(kind === 'task' ? pinnedTask(id) : pinnedProject(id));
+  try { await invoke('set_pin', {kind, id, on}); await loadPins(); renderRail(); renderItems(); toast(on ? _t('置顶了') : _t('取消置顶了')); } catch (e) { toast(String(e)); }
+}
+loadPins().then(() => { renderRail?.(); renderItems?.(); }).catch(() => {});
 function saveRail(items) { S.rail = items; renderRail(); invoke('set_rail', {items}).catch(e => toast(String(e))); }
 function renderRail() {
   const ov = S.overview; if (!ov) return;
@@ -812,7 +824,7 @@ function renderRail() {
     <button class="row ${S.project === p.id ? 'on' : ''}" data-rail-key="p:${esc(p.id)}" data-project="${esc(p.id)}" data-tip-min="${esc(p.name)}" data-tip-sub="${esc((p.host ? (hostOf(p.host)?.name ?? _t('远程')) + '：' : '') + p.path_display)}">
       <span class="ava" style="--h:${hue(p.name)}">${esc(initials(p.name))}${avaBadge(projectDot(p))}</span>
       <span class="name">${esc(p.name)}</span>${p.host ? `<span class="hostb">${esc(hostOf(p.host)?.name ?? _t('远程'))}</span>` : ''}${p.feishu ? _t('<span class="fs">飞书</span>') : ''}<span class="count">${busyIn(p.id) || ''}</span>
-      <span class="more" data-project-menu="${esc(p.id)}${_t(`" data-tip="更多">`)}${icon('more')}</span>
+      ${pinnedProject(p.id) ? `<span class="pinmark" data-tip="${_t('置顶了')}">${icon('pin')}</span>` : ''}<span class="more" data-project-menu="${esc(p.id)}${_t(`" data-tip="更多">`)}${icon('more')}</span>
     </button>`;
   }).join('');
   $('#rail').innerHTML = `<div class="rail-inner">
@@ -850,6 +862,7 @@ function syncSum() {
 }
 async function loadSync() { try { S.sync = await invoke('sync_status'); } catch { S.sync = null; } renderSettings(); if (S.pop?.kind === 'twomac') renderPop(); }
 T.event.listen('sync-status', () => loadSync());
+T.event.listen('tasks-changed', () => loadPins().then(() => { renderRail(); renderItems(); }));
 setTimeout(loadSync, 3000);
 // 这个任务正在另一台上跑
 const runsElsewhere = id => S.sync?.peer && S.sync.status?.remote_live?.includes(id) ? hostOf(S.sync.peer) : null;
@@ -1340,9 +1353,12 @@ function renderItems() {
 
   // 任务不多（≤3 个）时不分组：每行前面的图标已经说了状态，分组标题只是多占地方
   const few = top.filter(c => !c.archived).length <= 3;
+  const pinT = S.pins?.tasks ?? {};
+  const pinned = top.filter(c => pinT[c.id] && !c.archived).sort((a, b) => pinT[b.id] - pinT[a.id]);
+  const pinHtml = pinned.length ? `<div class="gtitle pin">${icon('pin')}${_t('置顶')}<span>${pinned.length}</span></div>` + pinned.map(c => tgroup(c)).join('') : '';
   // 按标签筛完、主任务不在了的子任务也排在顶层：它们的「交回了 / 在问主任务 / 停下了」也要有一组，不然整行不见
   const html = Object.entries(STATUS_ALL).map(([st, label]) => {
-    const list = top.filter(c => c.status === st && !c.archived);
+    const list = top.filter(c => c.status === st && !c.archived && !pinT[c.id]);
     if (few) return list.map(c => tgroup(c)).join('');
     return list.length ? `<div class="gtitle">${stIcon(st)}${label}<span>${list.length}</span></div>` + list.map(c => tgroup(c)).join('') : '';
   }).join('');
@@ -1351,7 +1367,7 @@ function renderItems() {
   const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}${_t(`已归档`)}<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
   // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
   const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>${_t(`新任务`)}</span><kbd>⌘N</kbd></button>`;
-  setHtml($('#list'), (html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>`) + newRow);
+  setHtml($('#list'), (pinHtml + html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>`) + newRow);
 }
 
 // ---------- 右栏 ----------
@@ -3773,7 +3789,7 @@ function addProjectDialog() {
 function projectMenu(path, x, y) {
   document.querySelector('.menu')?.remove();
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = `<button data-dirs="${esc(path)}${_t(`">关联目录…`)}</button><button data-rename="${esc(path)}${_t(`">重命名`)}</button><button data-div-add="${esc(path)}${_t(`">在下面加分割线`)}</button><button class="danger" data-remove="${esc(path)}${_t(`">从 ADE 移出`)}</button>`;
+  m.innerHTML = `<button data-pin-project="${esc(path)}">${pinnedProject(path) ? _t('取消置顶') : _t('置顶')}</button><button data-dirs="${esc(path)}${_t(`">关联目录…`)}</button><button data-rename="${esc(path)}${_t(`">重命名`)}</button><button data-div-add="${esc(path)}${_t(`">在下面加分割线`)}</button><button class="danger" data-remove="${esc(path)}${_t(`">从 ADE 移出`)}</button>`;
   m.style.left = x + 'px'; m.style.top = y + 'px';
   document.body.append(m);
 }
@@ -3982,7 +3998,7 @@ document.addEventListener('click', async e => {
   if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],button[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-hand-pick],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],button[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-hand-pick],[data-pin-project],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -4193,6 +4209,8 @@ document.addEventListener('click', async e => {
   if ('create' in d) return createProject();
   if ('closeModal' in d) return closeModal();
   if (d.rename) { document.querySelector('.menu')?.remove(); return renameDialog(d.rename); }
+  if (d.taskAct === 'pin') { document.querySelector('.menu')?.remove(); return togglePin('task', d.id); }
+  if (d.pinProject) { document.querySelector('.menu')?.remove(); return togglePin('project', d.pinProject); }
   if (d.taskAct) return taskAct(d.taskAct, d.id, 'ok' in d ? (d.taskAct === 'rename' ? $('#trename').value : '') : null);
   if ('showArch' in d) { S.showArch = !S.showArch; return renderItems(); }
   if (d.renameOk) { await invoke('rename_project', {id: d.renameOk, name: $('#rename').value}); closeModal(); lastOverview = ''; return refreshOverview(); }
@@ -4243,7 +4261,7 @@ function taskMenu(id, x, y) {
   document.querySelector('.menu')?.remove();
   const c = convOf(id); if (!c) return;
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
-  m.innerHTML = `<button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
+  m.innerHTML = `<button data-task-act="pin" data-id="${id}">${pinnedTask(id) ? _t('取消置顶') : _t('置顶')}</button><button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
     + (c.terminal && working(c) ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
     + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
     + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;

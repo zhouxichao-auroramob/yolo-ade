@@ -1743,3 +1743,7 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .tokhl{position:absolute;z-index:0;pointer-events:none;color:transparent;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;border-color:transparent;border-style:solid}
 .tokhl mark{color:transparent;background:color-mix(in srgb,var(--blue) 22%,transparent);border-radius:4px;box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 45%,transparent)}
 textarea.tok-on{position:relative;z-index:1;background:transparent}
+/* 置顶 */
+.pinmark{display:inline-flex;color:var(--blue);margin-left:auto}
+.pinmark svg{width:12px;height:12px}
+.gtitle.pin svg{width:13px;height:13px;color:var(--blue)}
