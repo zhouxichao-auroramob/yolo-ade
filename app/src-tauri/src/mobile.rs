@@ -596,6 +596,8 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "reviewOff": review_off(app, id),
             "compactAt": compact_at(app),
             "terminalScreen": terminal_screen,
+            // 终端起来又关了、你的话还没送到：手机上写「还没送到」，能取回
+            "stuck": crate::stuck_of(id),
         }));
     }
     if action == "image" {
@@ -617,6 +619,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "set_review_off"
             | "cross_review"
             | "set_compact_at"
+            | "take_back"
     ) {
         return Err("不支持的操作".into());
     }
@@ -703,6 +706,12 @@ fn mutate(
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
+    }
+    // 「还没送到 · 取回」：不再重试，把那句话还给手机放回输入框
+    if action == "take_back" {
+        let text = crate::take_relaunch(app, id).unwrap_or_default();
+        let _ = handle.emit("tasks-changed", ());
+        return Ok(json!({"id": id, "text": text}));
     }
     if action == "perm" {
         let perm = req["text"].as_str().unwrap_or("").trim();

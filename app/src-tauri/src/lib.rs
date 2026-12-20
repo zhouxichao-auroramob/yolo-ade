@@ -1430,6 +1430,8 @@ struct Relaunch {
     /// 第一次带着这句话开的时间（看这句话进没进对话记录用）
     first: i64,
     tries: u32,
+    /// 上次没起来时屏幕上最后说的（多半是报错）
+    why: Option<String>,
 }
 static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relaunch>>> = std::sync::Mutex::new(None);
 
@@ -1444,7 +1446,7 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     let tries = m.get(id).map_or(0, |r| r.tries);
     let now = yade_core::now_ms();
     let first = m.get(id).filter(|r| r.prompt == prompt).map_or(now, |r| r.first);
-    m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries });
+    m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries, why: None });
     Ok(out)
 }
 
@@ -1481,6 +1483,9 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         let why = app.terminals.tail(&id, 8).and_then(|t| {
             t.lines().rev().map(str::trim).find(|l| l.to_lowercase().contains("error") || l.contains("失败") || l.contains("错误")).map(|l| l.chars().take(200).collect::<String>())
         });
+        if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
+            r.why = why.clone();
+        }
         let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
         let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt}));
         log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}{}", why.map(|w| format!("（它报：{w}）")).unwrap_or_default(), res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
@@ -1518,10 +1523,21 @@ fn relaunch_saved(handle: &tauri::AppHandle, app: &App) -> Vec<String> {
 /// 不送了：你在页面上点了「取回」，话放回输入框
 #[tauri::command]
 fn cancel_relaunch(state: tauri::State<'_, Shared>, id: String) {
-    if let Some(m) = RELAUNCH.lock().unwrap().as_mut() {
-        m.remove(&id);
-    }
-    let _ = state.store.set_setting(&format!("relaunch:{id}"), "");
+    take_relaunch(&state, &id);
+}
+
+/// 不再重试这句话（你取回了）：返回那句话，好放回输入框
+pub(crate) fn take_relaunch(app: &App, id: &str) -> Option<String> {
+    let r = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.remove(id));
+    let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
+    r.and_then(|r| r.prompt)
+}
+
+/// 还没送到的那句话（重试过至少一次才算）：给手机看「还没送到 · 取回」
+pub(crate) fn stuck_of(id: &str) -> Option<serde_json::Value> {
+    let m = RELAUNCH.lock().unwrap();
+    let r = m.as_ref()?.get(id).filter(|r| r.tries > 0)?;
+    Some(serde_json::json!({"text": r.prompt, "tries": r.tries, "why": r.why}))
 }
 
 fn log_retry(id: &str, n: u32, err: &str) {
