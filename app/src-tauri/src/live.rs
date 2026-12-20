@@ -20,8 +20,14 @@ pub(crate) fn still_mins(id: &str) -> Option<i64> {
     Some((yade_core::now_ms() - at) / 60_000)
 }
 
+static LATEST: std::sync::Mutex<Option<HashMap<String, Live>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn snapshot(id: &str) -> Option<Live> {
+    LATEST.lock().ok()?.as_ref()?.get(id).cloned()
+}
+
 #[derive(serde::Serialize, Clone, PartialEq, Default)]
-struct Live {
+pub(crate) struct Live {
     id: String,
     /// 终端里正在转的那一行，去掉「esc to interrupt」
     status: Option<String>,
@@ -203,6 +209,10 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 let same = last.get(&t.id).is_some_and(|l| l.status == live.status && l.steps == live.steps && l.problem == live.problem && l.started == live.started && l.ended == live.ended && l.interrupted == live.interrupted);
                 if grew || !same {
                     let _ = handle.emit("task-live", &live);
+                    if let Ok(mut map) = LATEST.lock() {
+                        map.get_or_insert_with(Default::default).insert(t.id.clone(), live.clone());
+                    }
+                    crate::mobile::changed();
                     last.insert(t.id.clone(), live);
                 }
             }

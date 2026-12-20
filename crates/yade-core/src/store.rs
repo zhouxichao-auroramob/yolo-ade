@@ -83,6 +83,7 @@ pub struct ProjectRow {
     pub path: String,
     pub name: String,
     pub host: Option<String>,
+    pub added_at: i64,
 }
 
 pub fn default_path() -> PathBuf {
@@ -128,10 +129,16 @@ impl Store {
     /// 用户建的项目，按创建先后排。
     pub fn projects(&self) -> Vec<ProjectRow> {
         let conn = self.conn.lock().unwrap();
-        let Ok(mut st) = conn.prepare_cached("SELECT id, path, name, host FROM proj ORDER BY added_at") else { return vec![] };
+        let Ok(mut st) = conn.prepare_cached("SELECT id, path, name, host, added_at FROM proj ORDER BY added_at") else { return vec![] };
         st.query_map([], |r| {
             let host: String = r.get(3)?;
-            Ok(ProjectRow { id: r.get(0)?, path: r.get(1)?, name: r.get(2)?, host: Some(host).filter(|h| !h.is_empty()) })
+            Ok(ProjectRow {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                name: r.get(2)?,
+                host: Some(host).filter(|h| !h.is_empty()),
+                added_at: r.get(4)?,
+            })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
@@ -386,7 +393,9 @@ mod tests {
         let b = s.add_project("/a", "同目录的另一个", None).unwrap();
         assert_ne!(a, b);
         s.rename_project(&a, "风控").unwrap();
-        assert_eq!(s.project(&a).unwrap(), ProjectRow { id: a.clone(), path: "/a".into(), name: "风控".into(), host: None });
+        let p = s.project(&a).unwrap();
+        assert_eq!((p.id, p.path, p.name, p.host), (a.clone(), "/a".into(), "风控".into(), None));
+        assert!(p.added_at > 0);
         assert_eq!(s.project(&b).unwrap().path, "/a");
         let r = s.add_project("/Users/r/.yolo/ade/x", "远程", Some("mini")).unwrap();
         assert_eq!(s.project(&r).unwrap().host.as_deref(), Some("mini"));
@@ -411,7 +420,7 @@ mod tests {
         migrate(&conn).unwrap();
         migrate(&conn).unwrap();
         let s = Store { conn: Mutex::new(conn) };
-        assert_eq!(s.projects(), vec![ProjectRow { id: "/old".into(), path: "/old".into(), name: "老项目".into(), host: None }]);
+        assert_eq!(s.projects(), vec![ProjectRow { id: "/old".into(), path: "/old".into(), name: "老项目".into(), host: None, added_at: 1 }]);
     }
 
     #[test]

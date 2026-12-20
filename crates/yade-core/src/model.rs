@@ -15,6 +15,8 @@ pub struct Project {
     pub live: usize,
     pub conversations: usize,
     pub feishu: usize,
+    #[serde(default)]
+    pub added_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

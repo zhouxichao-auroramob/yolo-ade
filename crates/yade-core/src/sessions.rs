@@ -201,6 +201,7 @@ impl Scanner {
                     live,
                     conversations: cs.len(),
                     feishu: cs.iter().filter(|c| c.feishu.is_some()).count(),
+                    added_at: row.added_at,
                     path,
                     id: pid,
                 }

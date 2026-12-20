@@ -19,7 +19,55 @@ const HOST: &str = "ade.apitonx.com";
 const KEYCHAIN: &str = "dev.yoloade.mobile";
 static SERVICE: Mutex<Option<Arc<Service>>> = Mutex::new(None);
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
+static QUICK_CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+static SLASH_CACHE: Mutex<Option<std::collections::HashMap<(String, String), (Instant, Vec<SlashCmd>)>>> = Mutex::new(None);
+static USAGE_CACHE: Mutex<Option<(Instant, Vec<yade_core::usage::Usage>)>> = Mutex::new(None);
 type Cloud = StreamOwned<ClientConnection, TcpStream>;
+
+fn cached_usage(app: &App) -> Vec<yade_core::usage::Usage> {
+    if let Ok(mut guard) = USAGE_CACHE.lock() {
+        if let Some((at, list)) = guard.as_ref() {
+            if at.elapsed() < Duration::from_secs(60) {
+                return list.clone();
+            }
+        }
+        let list = usage_of(app);
+        *guard = Some((Instant::now(), list.clone()));
+        return list;
+    }
+    vec![]
+}
+
+fn cached_quick_prompts() -> Vec<String> {
+    if let Ok(mut guard) = QUICK_CACHE.lock() {
+        if let Some((at, list)) = guard.as_ref() {
+            if at.elapsed() < Duration::from_secs(300) {
+                return list.clone();
+            }
+        }
+        let list = yade_core::prompts::top(5);
+        *guard = Some((Instant::now(), list.clone()));
+        return list;
+    }
+    vec![]
+}
+
+fn cached_slash_commands(cli: &str, cwd: &str) -> Vec<SlashCmd> {
+    let key = (cli.to_owned(), cwd.to_owned());
+    if let Ok(mut guard) = SLASH_CACHE.lock() {
+        let map = guard.get_or_insert_with(Default::default);
+        if let Some((at, list)) = map.get(&key) {
+            if at.elapsed() < Duration::from_secs(120) {
+                return list.clone();
+            }
+        }
+        let mut list = slash_commands(cli.to_owned(), (!cwd.is_empty()).then(|| cwd.to_owned()));
+        list.truncate(30);
+        map.insert(key, (Instant::now(), list.clone()));
+        return list;
+    }
+    vec![]
+}
 
 pub(super) fn changed() {
     CHANGES.fetch_add(1, Ordering::Release);
@@ -249,7 +297,7 @@ fn respond(
     config: Arc<ServerConfig>,
     svc: &Service,
     handle: &tauri::AppHandle,
-    app: &App,
+    app: &Shared,
 ) -> anyhow::Result<()> {
     // 保留云端握手后可能已被缓冲的首个内层 TLS 帧。
     let mut stream = ServerConnection::new(config)?;
@@ -262,6 +310,7 @@ fn respond(
     anyhow::ensure!(first.ends_with('\n') && !svc.stopped.load(Ordering::Acquire));
     if first == "GET /events HTTP/1.1\r\n" {
         let mut id = String::new();
+        let mut limit = 60usize;
         loop {
             let mut header = String::new();
             input.read_line(&mut header)?;
@@ -271,10 +320,14 @@ fn respond(
             }
             if let Some(value) = header.strip_prefix("X-ADE-Task: ") {
                 id = value.trim().to_owned();
+            } else if let Some(value) = header.strip_prefix("X-ADE-Limit: ") {
+                if let Ok(n) = value.trim().parse::<usize>() {
+                    limit = n.clamp(60, 600);
+                }
             }
         }
         write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
-        return watch(&mut secure, svc, handle, app, &id);
+        return watch(&mut secure, svc, handle, app, &id, limit);
     }
     let req: Value = serde_json::from_str(&first)?;
     let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
@@ -305,7 +358,7 @@ fn changes_since(last: &Value, next: &Value) -> Value {
         return next.clone();
     }
     let mut delta = json!({});
-    for key in ["projects", "tasks", "detail"] {
+    for key in ["projects", "tasks", "quickPrompts", "models", "usage", "hosts", "detail"] {
         if next[key] != last[key] {
             delta[key] = next[key].clone();
         }
@@ -327,8 +380,9 @@ fn watch(
     stream: &mut impl Write,
     svc: &Service,
     handle: &tauri::AppHandle,
-    app: &App,
+    app: &Shared,
     id: &str,
+    limit: usize,
 ) -> anyhow::Result<()> {
     let mut revision = None;
     let mut last = Value::Null;
@@ -342,8 +396,9 @@ fn watch(
             let mut snapshot =
                 dispatch(handle, app, &json!({"action":"list"})).map_err(anyhow::Error::msg)?;
             if !id.is_empty() {
-                snapshot["detail"] = dispatch(handle, app, &json!({"action":"detail","id":id}))
-                    .unwrap_or(Value::Null);
+                snapshot["detail"] =
+                    dispatch(handle, app, &json!({"action":"detail","id":id,"limit":limit}))
+                        .unwrap_or(Value::Null);
             }
             if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
                 let update = changes_since(&last, &snapshot);
@@ -392,7 +447,62 @@ fn decision_preview(text: &str) -> Option<String> {
     Some(yade_core::transcript::shorten(first, 90))
 }
 
-fn dispatch(handle: &tauri::AppHandle, app: &App, req: &Value) -> Result<Value, String> {
+fn active_prompt_for(app: &App, id: &str, is_root: bool) -> (Option<Value>, Option<Value>) {
+    let inspect = |tid: &str, from_role: Option<String>| -> (Option<Value>, Option<Value>) {
+        let asking = asking_now(app, tid).map(|a| {
+            json!({
+                "targetId": tid,
+                "fromRole": from_role,
+                "tool": a.tool,
+                "questions": a.questions,
+            })
+        });
+        let menu = if asking.is_none() {
+            term_menu_of(app, tid).map(|m| {
+                let screen = if m.options.is_empty() {
+                    app.terminals.tail(tid, 16)
+                } else {
+                    None
+                };
+                json!({
+                    "targetId": tid,
+                    "fromRole": from_role,
+                    "question": m.question,
+                    "title": m.title,
+                    "detail": m.detail,
+                    "options": m.options,
+                    "shown": m.shown,
+                    "screen": screen,
+                })
+            })
+        } else {
+            None
+        };
+        (asking, menu)
+    };
+    let (a, m) = inspect(id, None);
+    if a.is_some() || m.is_some() || !is_root {
+        return (a, m);
+    }
+    for kid in app
+        .store
+        .tasks()
+        .into_iter()
+        .filter(|t| !t.archived && t.parent.as_deref() == Some(id))
+    {
+        if !app.terminals.activity(&kid.id).is_some_and(|(alive, _)| alive) {
+            continue;
+        }
+        let role = kid.role.clone().unwrap_or_else(|| "子任务".to_owned());
+        let (ka, km) = inspect(&kid.id, Some(role));
+        if ka.is_some() || km.is_some() {
+            return (ka, km);
+        }
+    }
+    (None, None)
+}
+
+fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Value, String> {
     let action = req["action"].as_str().unwrap_or("");
     let id = req["id"].as_str().unwrap_or("");
     if action == "list" {
@@ -415,22 +525,96 @@ fn dispatch(handle: &tauri::AppHandle, app: &App, req: &Value) -> Result<Value, 
         let moved = app.store.settings_with_prefix("moved-to:");
         let tasks: Vec<_> = ov.conversations.iter().filter(|c| !c.archived && !moved.iter().any(|(k,_)| k == &c.id))
             .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,"attention":c.attention,
-                "lastAt":c.last_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,"model":c.model,
-                "terminal":c.terminal,"jobs":c.jobs.len()})).collect();
+                "lastAt":c.last_at,"createdAt":c.created_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,
+                "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
+                "report":c.report})).collect();
         let projects: Vec<_> = ov
             .projects
             .iter()
-            .map(|p| json!({"id":p.id,"name":p.name}))
+            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status}))
             .collect();
-        return Ok(json!({"projects":projects,"tasks":tasks}));
+        let models: Vec<_> = app
+            .store
+            .models()
+            .into_iter()
+            .filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false))
+            .map(|m| {
+                json!({
+                    "cli": m.cli(),
+                    "name": m.name,
+                    "defaultVariant": m.default_variant,
+                    "defaultEffort": m.default_effort,
+                    "variants": m.variants,
+                })
+            })
+            .collect();
+        let hosts: Vec<_> = app
+            .store
+            .hosts()
+            .into_iter()
+            .map(|h| json!({"id": h.id, "name": h.name}))
+            .collect();
+        return Ok(json!({
+            "projects": projects,
+            "tasks": tasks,
+            "quickPrompts": cached_quick_prompts(),
+            "models": models,
+            "usage": cached_usage(app),
+            "hosts": hosts,
+        }));
     }
     if action == "detail" {
-        let d = app.scanner.detail(&app.store, id).ok_or("没有找到任务")?;
-        return Ok(
-            json!({"messages":d.messages,"menu":in_menu(app,id) || asking_now(app,id).is_some()}),
-        );
+        let limit = req["limit"].as_u64().map(|n| (n as usize).clamp(60, 600)).unwrap_or(60);
+        let d = app.scanner.detail_n(&app.store, id, limit).ok_or("没有找到任务")?;
+        let (asking, term_menu) = active_prompt_for(app, id, d.conversation.parent.is_none());
+        let menu = in_menu(app, id) || asking_now(app, id).is_some();
+        let slash = cached_slash_commands(&d.conversation.cli, &d.conversation.cwd);
+        let live = live::snapshot(id);
+        let review_spec = app
+            .store
+            .setting(&format!("review-spec:{id}"))
+            .and_then(|v| serde_json::from_str::<ModelSpec>(&v).ok())
+            .filter(valid_spec);
+        let terminal_screen = app
+            .terminals
+            .activity(id)
+            .filter(|(alive, _)| *alive)
+            .and_then(|_| app.terminals.tail(id, 28));
+        return Ok(json!({
+            "messages": d.messages,
+            "menu": menu,
+            "context": d.context,
+            "activity": d.activity,
+            "perm": perm_of(app, id),
+            "more": d.more,
+            "asking": asking,
+            "termMenu": term_menu,
+            "slash": slash,
+            "live": live,
+            "kidSpec": kid_spec(app, id),
+            "reviewSpec": review_spec,
+            "reviewOff": review_off(app, id),
+            "compactAt": compact_at(app),
+            "terminalScreen": terminal_screen,
+        }));
     }
-    if !matches!(action, "send" | "create" | "tags") {
+    if !matches!(
+        action,
+        "send"
+            | "create"
+            | "tags"
+            | "interrupt"
+            | "perm"
+            | "choose_menu"
+            | "term_key"
+            | "answer_question"
+            | "set_task_model"
+            | "set_kid_spec"
+            | "set_review_spec"
+            | "set_review_off"
+            | "cross_review"
+            | "set_compact_at"
+    ) {
         return Err("不支持的操作".into());
     }
     let request =
@@ -455,11 +639,90 @@ fn dispatch(handle: &tauri::AppHandle, app: &App, req: &Value) -> Result<Value, 
 
 fn mutate(
     handle: &tauri::AppHandle,
-    app: &App,
+    app: &Shared,
     action: &str,
     id: &str,
     req: &Value,
 ) -> Result<Value, String> {
+    if action == "interrupt" {
+        interrupt_of(app, id)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "perm" {
+        let perm = req["text"].as_str().unwrap_or("").trim();
+        set_perm_of(app, id, perm)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "choose_menu" {
+        let key = req["key"].as_str().unwrap_or("");
+        let question = req["question"].as_str();
+        choose_menu_of(app, id, key, question)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "term_key" {
+        let key = req["key"].as_str().unwrap_or("");
+        term_key_of(app, id, key)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "answer_question" {
+        let tool = req["tool"].as_str().ok_or("缺少问题编号")?;
+        let answers: Vec<Answer> =
+            serde_json::from_value(req["answers"].clone()).map_err(|_| "回答格式无效")?;
+        answer_question_of(app, id, tool, answers)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "set_task_model" {
+        let model = req["model"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        let effort = req["effort"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        let note = set_task_model_of(handle.clone(), app.clone(), id.to_owned(), model, effort)?;
+        return Ok(json!({"id": id, "note": note}));
+    }
+    if action == "set_kid_spec" {
+        let spec: Option<ModelSpec> = if req["spec"].is_null() {
+            None
+        } else {
+            Some(serde_json::from_value(req["spec"].clone()).map_err(|_| "模型写得不对")?)
+        };
+        match spec {
+            Some(s) if !valid_spec(&s) => return Err("模型写得不对".into()),
+            Some(s) => app.store.set_setting(&format!("kid-spec:{id}"), &serde_json::to_string(&s).map_err(err)?).map_err(err)?,
+            None => app.store.set_setting(&format!("kid-spec:{id}"), "").map_err(err)?,
+        }
+        return Ok(json!({"id": id}));
+    }
+    if action == "set_review_spec" {
+        let spec: Option<ModelSpec> = if req["spec"].is_null() {
+            None
+        } else {
+            Some(serde_json::from_value(req["spec"].clone()).map_err(|_| "模型写得不对")?)
+        };
+        match spec {
+            Some(s) if !valid_spec(&s) => return Err("模型写得不对".into()),
+            Some(s) => app.store.set_setting(&format!("review-spec:{id}"), &serde_json::to_string(&s).map_err(err)?).map_err(err)?,
+            None => app.store.set_setting(&format!("review-spec:{id}"), "").map_err(err)?,
+        }
+        return Ok(json!({"id": id}));
+    }
+    if action == "set_review_off" {
+        let off = req["off"].as_bool().unwrap_or(false);
+        app.store.set_setting(&format!("review-off:{id}"), if off { "1" } else { "0" }).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "cross_review" {
+        let spec: Option<ModelSpec> = if req["spec"].is_null() {
+            None
+        } else {
+            Some(serde_json::from_value(req["spec"].clone()).map_err(|_| "模型写得不对")?)
+        };
+        let focus = req["focus"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let kid = start_review(handle, app, id, spec, focus, true)?;
+        return Ok(json!({"id": kid}));
+    }
+    if action == "set_compact_at" {
+        let pct = req["pct"].as_u64().map(|n| n as u8);
+        set_compact_at_of(app, pct)?;
+        return Ok(json!({"id": id}));
+    }
     let text = req["text"].as_str().unwrap_or("").trim();
     if action == "tags" {
         if !app.store.tasks().iter().any(|t| t.id == id) {
@@ -510,6 +773,13 @@ fn mutate(
     }
     if in_menu(app, id) || asking_now(app, id).is_some() {
         return Err("请在电脑端处理当前终端确认，再发送消息".into());
+    }
+    if req["direct"].as_bool() == Some(true) && task.parent.is_some() {
+        if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
+            return Err("它的终端已经关了，没发出去".into());
+        }
+        send_to_live_task(app, id.to_string(), text.to_owned())?;
+        return Ok(json!({"id":task.id}));
     }
     let detail = app.scanner.detail(&app.store, id).ok_or("任务已关闭")?;
     let last = detail.messages.last().map_or(0, |m| m.at);
