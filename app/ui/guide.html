@@ -49,7 +49,7 @@
     <div class="g-nd g-sm">杭州中转<small>只转密文</small></div><i class="g-ar g-both"></i>
     <div class="g-nd g-main">电脑<small>代码、任务、对话都在这</small></div>
   </div>
-  <p class="g-cap">离开 App 后有事会推通知；设置里能关。</p>
+  <p class="g-cap">端到端加密：中转只转密文。手机「设置」和电脑「多设备」里各有一个安全码，一样才是你的电脑；扫码登录会自动核对。离开 App 后有事会推通知；设置里能关。</p>
 
   <h2>⑥ 两台电脑</h2>
   <div class="g-fl">
@@ -60,7 +60,7 @@
   </div>
   <div class="g-two">
     <div class="g-lane"><b>各用各的</b><div class="g-nd g-sm">AI 登录、key、额度</div><div class="g-nd g-sm">每台自己的 CLI 干活</div></div>
-    <div class="g-lane"><b>两边一样</b><div class="g-nd g-sm">ADE 账号、项目、技能<small>现在是同步过一次，自动同步在做</small></div><div class="g-nd g-sm">代码走 git</div></div>
+    <div class="g-lane"><b>两边一样</b><div class="g-nd g-sm">项目、任务、对话记录<small>每 2 分钟自动同步；两边改了同一处听主的（主 = 这台）</small></div><div class="g-nd g-sm">代码走 git</div></div>
   </div>
   <div class="g-fl" style="margin-top:16px">
     <div class="g-nd g-you">要走了</div><i class="g-ar"></i>
@@ -70,7 +70,25 @@
   </div>
   <p class="g-cap">在家里那台上开新任务：手机切到它，再新建。它重启后 ADE 和代理会自己起来。</p>
 
-  <h2>⑦ 顺手的</h2>
+  <h2>⑦ 任务之间</h2>
+  <div class="g-fl">
+    <div class="g-nd g-you">输入框打 <b>@</b><small>行首或空格后</small></div><i class="g-ar"></i>
+    <div class="g-nd">选一个任务<small>同项目的在前，也能搜别的项目</small></div><i class="g-ar"></i>
+    <div class="g-nd g-main">发出去<small>它拿到那个任务的 id 和最近结论</small></div>
+  </div>
+  <p class="g-cap">@ 只是引用：不替你给那个任务发话。要看全文它会自己 <code>ade read</code>，真要对方帮忙才 <code>ade send</code>。另一台电脑上的任务只能看。</p>
+  <div class="g-two">
+    <div class="g-lane"><b>子代理</b><div class="g-nd g-sm">Claude、Codex、Gemini 自己开的帮手<small>挂在任务下面，标「子代理」</small></div><div class="g-nd g-sm">在跑的列出来，做完 5 分钟后收掉</div></div>
+    <div class="g-lane"><b>交叉评审</b><div class="g-nd g-sm">换一家模型审这一轮的改动</div><div class="g-nd g-sm">顶上「交叉评审」或输入框下面开关</div></div>
+  </div>
+  <div class="g-fl" style="margin-top:16px">
+    <div class="g-nd">一轮做完</div><i class="g-ar"></i>
+    <div class="g-nd g-sm">最便宜的模型猜你下一句<small>结合你的习惯</small></div><i class="g-ar"></i>
+    <div class="g-nd g-you">快捷短语最前面 ✦<small>点一下或按 Tab 填进去，不直接发</small></div>
+  </div>
+  <p class="g-cap">「我的习惯」在设置里：每天用这周剩得最多的模型从你说过的话里总结一次；你改过就以你写的为准。</p>
+
+  <h2>⑧ 顺手的</h2>
   <div class="g-keys">
     <div><kbd>⌘S</kbd>暂存输入框</div>
     <div><kbd>↑ ↓</kbd>找回说过的话</div>
@@ -78,6 +96,8 @@
     <div><kbd>■</kbd>打断</div>
     <div><kbd>⤒</kbd>往前看更早的对话</div>
     <div><kbd>%</kbd>上下文 / 用量</div>
+    <div><kbd>@</kbd>提到别的任务</div>
+    <div><kbd>Tab</kbd>填入猜的下一句</div>
   </div>
 
 </div>
