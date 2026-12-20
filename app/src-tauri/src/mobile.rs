@@ -598,6 +598,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "terminalScreen": terminal_screen,
         }));
     }
+    if action == "image" {
+        return image_for(app, id, req["path"].as_str().unwrap_or(""), req["size"].as_u64().unwrap_or(480));
+    }
     if !matches!(
         action,
         "send"
@@ -635,6 +638,59 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         .map_err(err)?;
     let _ = handle.emit("tasks-changed", ());
     Ok(result)
+}
+
+/// 手机看图：只给图片文件，而且只给这个任务对话里出现过的、或者 ADE 收的上传（不能拿它读电脑上随便哪个文件）。
+/// 用系统自带的 sips 缩成 JPEG（缩略图 480、点开看 1600），按路径 + 修改时间缓存，返回 base64
+fn image_for(app: &Shared, id: &str, path: &str, size: u64) -> Result<Value, String> {
+    const EXT: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "heic"];
+    let p = std::path::Path::new(path);
+    let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if !p.is_absolute() || !EXT.contains(&ext.as_str()) {
+        return Err("只能看图片".into());
+    }
+    let real = p.canonicalize().map_err(|_| "图片已经不在电脑上了")?;
+    let uploads = yade_core::store::workspace_root().join("uploads").canonicalize().ok();
+    let uploaded = uploads.as_ref().is_some_and(|u| real.starts_with(u));
+    let in_chat = || {
+        app.scanner.detail_n(&app.store, id, 600).is_some_and(|d| d.messages.iter().any(|m| m.text.contains(path)))
+    };
+    if !uploaded && !in_chat() {
+        return Err("这张图不在这个任务的对话里".into());
+    }
+    let size = if size > 480 { 1600 } else { 480 };
+    let meta = std::fs::metadata(&real).map_err(err)?;
+    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (real.to_string_lossy().as_ref(), stamp, meta.len(), size).hash(&mut h);
+        h.finish()
+    };
+    let dir = yade_core::store::workspace_root().join("thumbs");
+    let out = dir.join(format!("{key:016x}.jpg"));
+    if !out.is_file() {
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let tmp = dir.join(format!("{key:016x}.{}.tmp.jpg", std::process::id()));
+        let ok = std::process::Command::new("/usr/bin/sips")
+            .args(["-Z", &size.to_string(), "-s", "format", "jpeg", "-s", "formatOptions", "72"])
+            .arg(&real)
+            .arg("--out")
+            .arg(&tmp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok || std::fs::rename(&tmp, &out).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("这张图转不了".into());
+        }
+    }
+    let bytes = std::fs::read(&out).map_err(err)?;
+    if bytes.len() > 3 << 20 {
+        return Err("图太大了".into());
+    }
+    Ok(json!({"mime": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(&bytes)}))
 }
 
 fn mutate(
