@@ -699,3 +699,9 @@ Object.assign(EN, Object.fromEntries(Object.entries({
   [`技能垃圾`]: `Skill trash`, [`恢复`]: `Restore`, [`移到技能垃圾了`]: `Moved to skill trash:`, [`个，点「技能垃圾」能恢复`]: `— restore from Skill trash`,
   [`恢复了`]: `Restored`, [`个建议清理`]: `to clean up`,
 }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({
+  [`已废弃`]: `deprecated`, [`备份`]: `backup`, [`坏了`]: `broken`, [`90 天没用`]: `unused 90 days`,
+  [`删了`]: `Deleted`, [`撤销`]: `Undo`, [`正在统计…`]: `Counting…`, [`按最近 90 天的使用记录`]: `Based on the last 90 days`,
+  [`，点这里重新统计`]: ` — click to recount`, [`个用不上`]: `unused`, [`全部删掉`]: `Delete all`, [`挑着删`]: `Pick`,
+  [`技能都在用`]: `All skills in use`, [`垃圾桶`]: `Trash`, [`删`]: `Delete`, [`删掉（进垃圾桶，能恢复）`]: `Delete (to trash, restorable)`,
+}).filter(([k]) => !(k in EN))));

@@ -1104,7 +1104,9 @@ function skillRows(list) {
   return list.map(k => {
     const on = S.skillOpen === k.name;
     const one = !k.dirs.claude ? _t('只装在 Codex') : !k.dirs.codex ? _t('只装在 Claude Code') : '';
-    return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${one ? `<span class="tag">${one}</span>` : ''}</div>`;
+    const bad = (S.skillHealth?.items ?? []).find(x => x.name === k.name && x.flags.some(f => SK_CLEAN.includes(f)));
+    const chip = bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '';
+    return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${chip}${one ? `<span class="tag">${one}</span>` : ''}${S.skillHealth ? `<button class="skdel" data-skh-delname="${esc(k.name)}" data-tip="${_t('删掉（进垃圾桶，能恢复）')}">${icon('trash')}</button>` : ''}</div>`;
   }).join('');
 }
 function skillsShown(c) {
@@ -1115,16 +1117,20 @@ function skillsHtml(c) {
   const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
   const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
   if (!S.skillHealth) loadSkillHealth();
-  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}${skillRows(skillsShown(c))}</div>`;
+  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
 }
 // ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
-const SK_WHY = {deprecated: '说明里写着已废弃', backup: '是备份', broken: '没有说明，CLI 读不出来', unused: '90 天没用过', long_desc: '说明太长', big: '占地方'};
+const SK_WHY = {deprecated: '已废弃', backup: '备份', broken: '坏了', unused: '90 天没用'};
 const SK_CLEAN = ['deprecated', 'backup', 'broken', 'unused'];
 async function loadSkillHealth(rescan) {
-  if (S.skillHealthLoading) return; S.skillHealthLoading = true;
-  try { S.skillHealth = await invoke('skill_health', {rescan: !!rescan}); }
-  catch (e) { S.skillHealth = {items: [], trash: [], error: String(e)}; }
-  S.skillHealthLoading = false;
+  // 正在读：读完再读一遍（删完、撤销完要拿到最新的）
+  if (S.skillHealthLoading) { S.skillHealthAgain = true; return S.skillHealthLoading; }
+  S.skillHealthLoading = (async () => {
+    try { S.skillHealth = await invoke('skill_health', {rescan: !!rescan}); }
+    catch (e) { S.skillHealth = {items: [], trash: [], error: String(e)}; }
+  })();
+  await S.skillHealthLoading; S.skillHealthLoading = null;
+  if (S.skillHealthAgain) { S.skillHealthAgain = false; return loadSkillHealth(); }
   renderSettings?.();
   if (S.pop?.kind === 'skills') renderPop();
 }
@@ -1134,34 +1140,43 @@ setTimeout(() => loadSkillHealth(), 90_000); setInterval(() => loadSkillHealth()
 function skillCandidates() {
   return (S.skillHealth?.items ?? []).filter(x => x.flags.some(f => SK_CLEAN.includes(f)));
 }
-const skHome = p => (p || '').replace(/^\/Users\/[^/]+/, '~');
+// 技能列表里那一行要删：同名的几份（Claude、Codex 各一份）一起
+function skillDirsOf(name) { return [...new Set((S.skillHealth?.items ?? []).filter(x => x.name === name).map(x => x.dir))]; }
+async function trashSkills(dirs) {
+  if (!dirs.length) return;
+  try {
+    const before = new Set((S.skillHealth?.trash ?? []).map(t => t.id));
+    const n = await invoke('skill_trash', {dirs});
+    S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); await loadSkillHealth();
+    const ids = (S.skillHealth?.trash ?? []).map(t => t.id).filter(id => !before.has(id));
+    toastAct(`${_t('删了')} ${n} ${_t('个')}`, _t('撤销'), async () => {
+      for (const id of ids) await invoke('skill_restore', {id}).catch(() => {});
+      S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth();
+    });
+  } catch (err) { toast(String(err)); }
+}
 function fmtSize(n) { return n > 1 << 20 ? `${(n / (1 << 20)).toFixed(0)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
 function skillHealthHtml() {
   const h = S.skillHealth;
-  if (!h) return `<div class="skh"><span class="sub">${_t('正在检查技能…')}</span></div>`;
+  if (!h) return '';
   const cand = skillCandidates(), trash = h.trash ?? [];
-  const words = (h.items ?? []).reduce((n, x) => n + x.desc_len, 0);
-  const long = (h.items ?? []).filter(x => x.flags.includes('long_desc'));
-  S.skPick ??= new Set(cand.map(x => x.dir));
-  const picked = cand.filter(x => S.skPick.has(x.dir));
-  const whenTxt = h.scanning ? _t('正在统计最近 90 天用了几次…') : h.scannedAt ? `${_t('按最近 90 天的对话统计')} · ${when(h.scannedAt)}` : '';
-  const head = `<div class="skh-head"><b>${cand.length ? `${_t('建议清理')} ${cand.length} ${_t('个')}` : _t('没有要清理的')}</b>
-    <span class="sub">${_t('技能说明一共约')} ${words} ${_t('字，每次对话都要带上')}</span>
-    <span class="sub skh-when">${whenTxt}</span><button class="link" data-skh-rescan ${h.scanning ? 'disabled' : ''}>${_t('重新统计')}</button>
-    ${cand.length ? `<button class="link" data-skh-open>${S.skhOpen ? _t('收起') : _t('看看')}</button>` : ''}</div>`;
-  const rows = S.skhOpen ? cand.map(x => {
-    const why = x.flags.map(f => _t(SK_WHY[f])).join('、') + (x.size > 50 << 20 ? ` · ${fmtSize(x.size)}` : '');
-    return `<label class="skh-row"><input type="checkbox" data-skh-pick="${esc(x.dir)}" ${S.skPick.has(x.dir) ? 'checked' : ''}><b>${esc(x.name)}</b><span class="skh-why">${esc(why)}</span><span class="sub mono">${esc(skHome(x.dir))}</span></label>`;
-  }).join('') + `<div class="skh-act"><button class="ghost sm danger" data-skh-trash ${picked.length ? '' : 'disabled'}>${_t('移到技能垃圾')}（${picked.length}）</button><span class="sub">${_t('能恢复；各家 CLI 都不再加载')}</span></div>` : '';
-  const longNote = S.skhOpen && long.length ? `<div class="skh-note sub">${_t('说明太长的')} ${long.length} ${_t('个（超过 400 字，用得上就留着，可以让 agent 精简说明）')}：${long.map(x => esc(x.name)).join('、')}</div>` : '';
-  const tr = trash.length ? `<div class="skh-trash"><button class="link" data-skh-trashopen>${_t('技能垃圾')} ${trash.length} ${_t('个')} ${icon(S.skhTrashOpen ? 'up' : 'down')}</button>
-    ${S.skhTrashOpen ? trash.map(t => `<div class="skh-row"><b>${esc(t.name)}</b><span class="sub">${when(t.at)}</span><span class="sub mono">${esc(skHome(t.from))}</span><button class="link" data-skh-restore="${esc(t.id)}">${_t('恢复')}</button></div>`).join('') : ''}</div>` : '';
-  return `<div class="skh">${head}${rows}${longNote}${tr}</div>`;
+  const tip = h.scanning ? _t('正在统计…') : `${_t('按最近 90 天的使用记录')}${h.scannedAt ? ' · ' + when(h.scannedAt) : ''}${_t('，点这里重新统计')}`;
+  const bar = `<div class="skh-bar">
+    ${cand.length ? `<b class="skh-n">${cand.length}</b><span>${_t('个用不上')}</span>
+      <button class="primary sm" data-skh-all>${icon('trash')}${_t('全部删掉')}</button>
+      <button class="ghost sm" data-skh-open>${S.skhOpen ? _t('收起') : _t('挑着删')}</button>`
+      : `<span class="sub">${h.scanning ? _t('正在统计…') : _t('技能都在用')}</span>`}
+    <span class="skh-sp"></span>
+    ${trash.length ? `<button class="ghost sm" data-skh-trashopen>${_t('垃圾桶')} ${trash.length}</button>` : ''}
+    <button class="icon-btn" data-skh-rescan data-tip="${esc(tip)}" ${h.scanning ? 'disabled' : ''}>${icon('reset')}</button></div>`;
+  const rows = S.skhOpen && cand.length ? `<div class="skh-list">${cand.map(x => `<div class="skh-row"><b>${esc(x.name)}</b>${x.flags.filter(f => SK_WHY[f]).map(f => `<span class="skh-chip">${_t(SK_WHY[f])}</span>`).join('')}${x.size > 50 << 20 ? `<span class="skh-chip">${fmtSize(x.size)}</span>` : ''}<span class="skh-sp"></span><button class="ghost sm danger" data-skh-del="${esc(x.dir)}">${icon('trash')}${_t('删')}</button></div>`).join('')}</div>` : '';
+  const tr = S.skhTrashOpen && trash.length ? `<div class="skh-list">${trash.map(t => `<div class="skh-row"><b>${esc(t.name)}</b><span class="sub">${when(t.at)}</span><span class="skh-sp"></span><button class="ghost sm" data-skh-restore="${esc(t.id)}">${_t('恢复')}</button></div>`).join('')}</div>` : '';
+  return `<div class="skh">${bar}${rows}${tr}</div>`;
 }
 document.addEventListener('input', e => {
   if (!e.target.matches?.('[data-skq]')) return;
   S.skillQ = e.target.value;
-  const b = $('#pop .skbody'); if (b) b.innerHTML = skillRows(skillsShown(S.catalog));
+  const b = $('#pop .sklist'); if (b) b.innerHTML = skillRows(skillsShown(S.catalog));
 });
 async function toggleSkill(name) {
   if (S.skillOpen === name && !$('#fileview')?.hidden) { S.skillOpen = null; closeFile(); return renderPop(); }
@@ -3661,6 +3676,12 @@ async function copy(text) {
 }
 
 // 同一时间只留一条提示，新的顶掉旧的
+function toastAct(text, label, fn) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = Object.assign(document.createElement('div'), {className: 'toast act'});
+  t.append(text, Object.assign(document.createElement('button'), {className: 'link', textContent: label, onclick: () => { t.remove(); fn(); }}));
+  document.body.append(t); setTimeout(() => t.remove(), 6000);
+}
 function toast(text) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const t = Object.assign(document.createElement('div'), {className: 'toast', textContent: text});
@@ -3779,26 +3800,20 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
   const fv = $('#fileview');
   if (fv && !fv.hidden && !e.target.closest('#fileview,[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
-  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
+  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
-  if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; return renderPop(); }
-  if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; return renderPop(); }
+  if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
+  if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
-  const skp = e.target.closest('[data-skh-pick]');
-  if (skp) { S.skPick ??= new Set(); skp.checked ? S.skPick.add(skp.dataset.skhPick) : S.skPick.delete(skp.dataset.skhPick); return renderPop(); }
-  if (e.target.closest('[data-skh-trash]')) {
-    const dirs = skillCandidates().filter(x => S.skPick?.has(x.dir)).map(x => x.dir);
-    try {
-      const n = await invoke('skill_trash', {dirs});
-      toast(`${_t('移到技能垃圾了')} ${n} ${_t('个，点「技能垃圾」能恢复')}`);
-      S.skPick = null; S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth();
-    } catch (err) { toast(String(err)); }
-    return;
-  }
+  if (e.target.closest('[data-skh-all]')) return trashSkills(skillCandidates().map(x => x.dir));
+  const skd = e.target.closest('[data-skh-del]');
+  if (skd) { e.stopPropagation(); return trashSkills([skd.dataset.skhDel]); }
+  const skn = e.target.closest('[data-skh-delname]');
+  if (skn) { e.stopPropagation(); return trashSkills(skillDirsOf(skn.dataset.skhDelname)); }
   const skr = e.target.closest('[data-skh-restore]');
   if (skr) {
-    try { await invoke('skill_restore', {id: skr.dataset.skhRestore}); toast(_t('恢复了')); S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth(); }
+    try { await invoke('skill_restore', {id: skr.dataset.skhRestore}); S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth(); }
     catch (err) { toast(String(err)); }
     return;
   }

@@ -1699,17 +1699,24 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 /* 选模型：用不了的型号 / 厂商收起来，点开看原因，选不了 */
 .pk-row .pk-bad{margin-left:auto;font-size:11.5px;color:var(--red);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
 .pk-row.off{opacity:.55;cursor:default;display:flex;align-items:center;gap:8px}
-/* 技能体检 */
-.skh{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,transparent)}
-.skh-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
-.skh-head .skh-when{margin-left:auto}
-.skh-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:1px solid var(--line);min-width:0}
-.skh-row b{flex:none}
-.skh-row .skh-why{color:var(--red);font-size:12px;flex:none}
-.skh-row .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;font-size:11.5px}
-.skh-row input{flex:none;margin:0;align-self:center}
-.skh-act{display:flex;align-items:center;gap:10px;padding-top:8px}
-.skh-note{padding-top:8px;line-height:1.6}
-.skh-trash{padding-top:8px}
-.skh-trash .skh-row button{flex:none}
+/* 技能体检：一行按钮，点了就删（进垃圾桶，能撤销、能恢复） */
+.skh{margin:4px 2px 10px;border:1px solid var(--line);border-radius:8px}
+.skh-bar{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.skh-bar .skh-n{font-size:18px;font-weight:600;color:var(--red)}
+.skh-bar .primary.sm{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:5px 10px;margin-left:6px}
+.skh-bar .primary.sm svg,.skh-row .ghost.sm svg{width:13px;height:13px}
+.skh-bar .ghost.sm{display:inline-flex;align-items:center;gap:5px}
+.skh-sp{flex:1}
+.skh-list{border-top:1px solid var(--line);max-height:300px;overflow:auto;padding:2px 0}
+.skh-row{display:flex;align-items:center;gap:8px;padding:5px 10px;min-width:0}
+.skh-row:hover{background:var(--hover)}
+.skh-row b{font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.skh-row .ghost.sm{display:inline-flex;align-items:center;gap:4px}
+.skh-chip{flex:none;font-size:11px;padding:1px 6px;border-radius:4px;color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
+.skrow{position:relative}
+.skrow .skdel{flex:none;display:none;align-items:center;justify-content:center;width:24px;height:22px;margin:-3px -4px -3px 0;border-radius:5px;color:var(--muted)}
+.skrow .skdel svg{width:14px;height:14px}
+.skrow:hover .skdel{display:inline-flex}
+.skrow .skdel:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
+.toast.act{display:flex;align-items:center;gap:14px}
 .ghost.danger{color:var(--red)}
