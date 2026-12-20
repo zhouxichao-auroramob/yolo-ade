@@ -854,10 +854,11 @@ function settingsList() {
   const rows = [
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
-    ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}${skillCandidates().length ? ` · ${skillCandidates().length} ${_t('个建议清理')}` : ''}` : ''],
+    // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
+    ['skills', 'book', _t('技能'), c ? (skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
-    ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
-    ...(S.hosts.length ? [['twomac', 'send', _t('两台电脑'), syncSum()]] : []),
+    // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
+    ['mobile', 'system', S.hosts.length ? _t('多设备') : _t('手机联动'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), ''],
   ];
@@ -867,9 +868,9 @@ function settingsList() {
 const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
 function syncSum() {
   const sy = S.sync; if (!sy?.peer) return '';
-  const st = sy.status; return !st ? _t('还没同步') : st.ok ? `${_t('已同步')} · ${when(st.at)}` : _t('同步失败');
+  const st = sy.status; return !st ? _t('还没同步') : st.ok ? _t('已同步') : _t('同步失败');
 }
-async function loadSync() { try { S.sync = await invoke('sync_status'); } catch { S.sync = null; } renderSettings(); if (S.pop?.kind === 'twomac') renderPop(); }
+async function loadSync() { try { S.sync = await invoke('sync_status'); } catch { S.sync = null; } renderSettings(); if (S.pop?.kind === 'twomac' || S.pop?.kind === 'mobile') renderPop(); }
 T.event.listen('sync-status', () => loadSync());
 T.event.listen('tasks-changed', () => loadPins().then(() => { renderRail(); renderItems(); }));
 setTimeout(loadSync, 3000);
@@ -1023,13 +1024,7 @@ function mobilePanel() {
     <button class="nav" data-mobile="logout">退出登录</button>`;
 }
 
-function popHtml(kind) {
-  const c = S.catalog;
-  if (kind === 'mobile') return mobilePanel();
-  if (kind === 'usage') return usagePop();
-  if (kind === 'stats') return statsHtml();
-  // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
-  if (kind === 'twomac') {
+function twomacHtml() {
     const sy = S.sync ?? {}, st = sy.status, peer = sy.peer ? hostOf(sy.peer) : null;
     const line = !peer ? _t('没开。选一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录。')
       : st?.running ? _t('正在同步…')
@@ -1041,7 +1036,15 @@ function popHtml(kind) {
         <div class="sy-st">${line}${peer ? `<button class="ghost sm" data-sync-now ${st?.running ? 'disabled' : ''}>${_t('立即同步')}</button>` : ''}</div>
         ${peer ? `<div class="sub">${_t('主：')}${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}${_t('（两边都改了同一处时听主的）')}</div>` : ''}</div>${conf}
       <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。那边正在跑的任务不往它的对话里写；两边都接着聊了的不合并，各留一份。')}</div>`;
-  }
+}
+
+function popHtml(kind) {
+  const c = S.catalog;
+  if (kind === 'mobile') return mobilePanel() + (S.hosts.length ? `<div class="pop-sep"></div>${twomacHtml()}` : '');
+  if (kind === 'usage') return usagePop();
+  if (kind === 'stats') return statsHtml();
+  // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
+  if (kind === 'twomac') return twomacHtml();
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
     return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;

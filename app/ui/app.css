@@ -1769,3 +1769,11 @@ textarea.tok-on{position:relative;z-index:1;background:transparent}
 .dvgrip:hover::after{opacity:1;background:var(--blue)}
 body.dock-r #drawer .dvgrip{width:auto;height:9px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px}
+.pop-sep{height:1px;background:var(--line);margin:14px -4px}
+/* 多设备弹窗里：另一台电脑那一行别被弹窗的通用样式撑开 */
+.pop .sy-row{display:flex;justify-content:flex-start;align-items:center;gap:8px;width:auto;padding:6px 2px}
+.pop .sy-row input{width:auto;flex:none;margin:0}
+.pop .sy-row b{flex:none;white-space:nowrap}
+.pop .sy-row .sub{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.pop .sy-st{display:flex;align-items:center;gap:8px}
+.pop .sy-st .ghost{flex:none}
