@@ -2108,3 +2108,18 @@ body.rail-min #app{--rail:52px}
 /* 设置行：名字不让右边的小字挤没，小字放不下就省略 */
 .row.set .name{flex:1 0 auto;min-width:max-content}
 .row.set .sum{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 技能 AI 体检 */
+.skai-bar { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; gap: 6px; flex-wrap: wrap; }
+.skai-bar > b { font-weight: 600; font-size: 12.5px; margin-right: 2px; }
+.skh-chip.ai { cursor: default; }
+button.skh-chip.ai { cursor: pointer; border: 1px solid transparent; }
+.skh-chip.ai.remove { color: var(--red, #e5484d); background: color-mix(in srgb, var(--red, #e5484d) 14%, transparent); }
+.skh-chip.ai.merge { color: var(--amber, #d9a23b); background: color-mix(in srgb, var(--amber, #d9a23b) 14%, transparent); }
+.skh-chip.ai.improve { color: var(--accent, #6e9bff); background: color-mix(in srgb, var(--accent, #6e9bff) 14%, transparent); }
+button.skh-chip.ai.on { border-color: currentColor; }
+.skai-row { align-items: flex-start; }
+.skai-row .skai-why { color: var(--dim); font-size: 12px; line-height: 1.45; margin-left: 8px; flex: 1 1 auto; min-width: 0; }
+.skrow .skh-chip.ai.remove { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.skrow .skh-chip.ai.merge { color: var(--orange, #f59e0b); }
+.skrow .skh-chip.ai.improve { color: var(--accent, #6e9bff); border-color: color-mix(in srgb, var(--accent, #6e9bff) 45%, transparent); }

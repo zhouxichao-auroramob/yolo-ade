@@ -1244,7 +1244,9 @@ function skillRows(list) {
     const on = S.skillOpen === k.name;
     const one = !k.dirs.claude ? (nCx > half ? '' : _t('只装在 Codex')) : !k.dirs.codex ? (nCl > half ? '' : _t('只装在 Claude Code')) : '';
     const bad = (S.skillHealth?.items ?? []).find(x => x.name === k.name && x.flags.some(f => SK_CLEAN.includes(f)));
-    const chip = bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '';
+    const ai = S.skillReview?.items?.[k.name];
+    const chip = (bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '')
+      + (ai && ai.verdict !== 'keep' ? `<span class="skh-chip ai ${ai.verdict}" data-tip="${esc(ai.reason + (ai.overlap ? ' · ' + _t('跟') + ' ' + ai.overlap + ' ' + _t('重了') : ''))}">${_t(SK_AI[ai.verdict])}</span>` : '');
     return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${chip}${one ? `<span class="tag">${one}</span>` : ''}${S.skillHealth ? `<button class="skdel" data-skh-delname="${esc(k.name)}" data-tip="${_t('删掉（进垃圾桶，能恢复）')}">${icon('trash')}</button>` : ''}</div>`;
   }).join('');
 }
@@ -1256,11 +1258,16 @@ function skillsHtml(c) {
   const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
   const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
   if (!S.skillHealth) loadSkillHealth();
+  if (!S.skillReview) { S.skillReview = {items: {}}; loadSkillReview(); }
   return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
 }
 // ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
 const SK_WHY = {deprecated: '已废弃', backup: '备份', broken: '坏了', unused: '90 天没用'};
 const SK_CLEAN = ['deprecated', 'backup', 'broken', 'unused'];
+// AI 体检：读每个技能的说明和正文，判断是不是真有用（只给建议，删不删你点）
+const SK_AI = {remove: 'AI：建议删', merge: 'AI：可合并', improve: 'AI：要改', keep: 'AI：有用'};
+async function loadSkillReview() { try { S.skillReview = await invoke('skill_review'); } catch { S.skillReview = {items: {}}; } if ($('#pop .skbody')) renderPop(); }
+T.event.listen('skill-review', () => loadSkillReview());
 async function loadSkillHealth(rescan) {
   // 正在读：读完再读一遍（删完、撤销完要拿到最新的）
   if (S.skillHealthLoading) { S.skillHealthAgain = true; return S.skillHealthLoading; }
@@ -1326,7 +1333,24 @@ function skillHealthHtml() {
     <button class="icon-btn" data-skh-rescan data-tip="${esc(tip)}" ${h.scanning ? 'disabled' : ''}>${icon('reset')}</button></div>`;
   const rows = S.skhOpen && cand.length ? `<div class="skh-list">${cand.map(x => `<div class="skh-row"><b>${esc(x.name)}</b>${x.flags.filter(f => SK_WHY[f]).map(f => `<span class="skh-chip">${_t(SK_WHY[f])}</span>`).join('')}${x.size > 50 << 20 ? `<span class="skh-chip">${fmtSize(x.size)}</span>` : ''}<span class="skh-sp"></span><button class="ghost sm danger" data-skh-del="${esc(x.dir)}">${icon('trash')}${_t('删')}</button></div>`).join('')}</div>` : '';
   const tr = S.skhTrashOpen && trash.length ? `<div class="skh-list">${trash.map(t => `<div class="skh-row"><b>${esc(t.name)}</b><span class="sub">${when(t.at)}</span><span class="skh-sp"></span><button class="ghost sm" data-skh-restore="${esc(t.id)}">${_t('恢复')}</button></div>`).join('')}</div>` : '';
-  return `<div class="skh">${bar}${rows}${tr}</div>`;
+  return `<div class="skh">${bar}${rows}${tr}${skillAiHtml()}</div>`;
+}
+function skillAiHtml() {
+  const r = S.skillReview ?? {items: {}}, items = r.items ?? {};
+  const names = new Set(mergedSkills(S.catalog ?? {}).map(k => k.name));
+  const got = Object.entries(items).filter(([n]) => names.has(n));
+  const by = v => got.filter(([, x]) => x.verdict === v);
+  const run = r.running ? `<span class="sub">${_t('AI 在看')} ${r.done ?? 0}/${r.total || '…'} ${_t('批')}</span>`
+    : `<button class="ghost sm" data-skai-run>${icon('spark')}${got.length ? _t('重新体检') : _t('AI 体检')}</button>`;
+  const chips = got.length ? ['remove', 'merge', 'improve'].map(v => by(v).length ? `<button class="skh-chip ai ${v}${S.skaiOpen === v ? ' on' : ''}" data-skai-open="${v}">${_t(SK_AI[v].replace('AI：', ''))} ${by(v).length}</button>` : '').join('') + `<span class="sub">${_t('有用')} ${by('keep').length}</span>`
+    : `<span class="sub">${_t('让 AI 读一遍每个技能，看写得清不清楚、能不能照着做、跟别的重没重、过没过时')}</span>`;
+  const bar = `<div class="skh-bar skai-bar"><b>${_t('有没有用')}</b>${chips}<span class="skh-sp"></span>${r.at && !r.running ? `<span class="sub">${when(r.at)}</span>` : ''}${run}</div>`;
+  const open = S.skaiOpen ? by(S.skaiOpen) : [];
+  const list = open.length ? `<div class="skh-list">${open.map(([n, x]) => {
+    const dirs = skillDirsOf(n);
+    return `<div class="skh-row skai-row"><b>${esc(n)}</b><span class="skai-why">${esc(x.reason)}${x.overlap ? ` · ${_t('跟')} <b>${esc(x.overlap)}</b> ${_t('重了')}` : ''}</span><span class="skh-sp"></span>${dirs.length ? `<button class="ghost sm danger" data-skh-delname="${esc(n)}">${icon('trash')}${_t('删')}</button>` : ''}</div>`;
+  }).join('')}</div>` : '';
+  return bar + list;
 }
 document.addEventListener('input', e => {
   if (!e.target.matches?.('[data-skq]')) return;
@@ -4211,6 +4235,14 @@ document.addEventListener('click', async e => {
   }
   if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
+  if (e.target.closest('[data-skai-run]')) {
+    const force = Object.keys(S.skillReview?.items ?? {}).length > 0;
+    S.skillReview = {...S.skillReview, running: true}; renderPop();
+    invoke('skill_review_run', {force}).then(ok => { if (!ok) toast(_t('AI 已经在看了')); }).catch(err => toast(String(err)));
+    return;
+  }
+  const sko = e.target.closest('[data-skai-open]');
+  if (sko) { S.skaiOpen = S.skaiOpen === sko.dataset.skaiOpen ? null : sko.dataset.skaiOpen; return renderPop(); }
   if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
   if (e.target.closest('[data-habits-edit]')) { S.habitsEdit = !S.habitsEdit; return renderPop(); }
   if (e.target.closest('[data-habits-refresh]')) { S.habitsBusy = true; renderPop(); invoke('habits_refresh').catch(err => { S.habitsBusy = false; toast(String(err), true); renderPop(); }); return; }

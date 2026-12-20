@@ -24,7 +24,7 @@ pub fn set_habits(text: &str) -> Result<(), String> {
 }
 
 /// 跑一条一次性的命令（$YADE_Q 是问题），超时就杀掉；取最后一段非空输出
-fn run(cmd: &str, prompt: &str, timeout: std::time::Duration) -> Option<String> {
+pub(crate) fn run(cmd: &str, prompt: &str, timeout: std::time::Duration) -> Option<String> {
     use std::io::Read;
     let dir = yade_core::store::workspace_root().join("run/quick");
     std::fs::create_dir_all(&dir).ok()?;
@@ -133,7 +133,7 @@ pub fn peek_or_start(app: &Shared, id: &str, busy: bool, last_key: &str) -> Opti
 }
 
 /// 这周剩余用量最多的那家（看不到用量的不算）
-fn roomiest(app: &Shared) -> Option<String> {
+pub(crate) fn roomiest(app: &Shared) -> Option<String> {
     let usable: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false)).map(|m| m.cli().to_string()).collect();
     crate::mobile::cached_usage(app)
         .into_iter()

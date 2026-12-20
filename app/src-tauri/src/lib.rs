@@ -5,6 +5,7 @@ mod api;
 mod mobile;
 mod twomac;
 mod suggest;
+mod skill_review;
 mod codex_account;
 mod progress;
 mod live;
@@ -1246,6 +1247,20 @@ async fn skill_health(handle: tauri::AppHandle, rescan: Option<bool>) -> Result<
         })
     })
     .await
+}
+
+/// 技能的 AI 体检结果（{items: {名字: {verdict, reason, overlap}}, running, done, total}）
+#[tauri::command]
+fn skill_review() -> serde_json::Value {
+    skill_review::status()
+}
+/// 开始 AI 体检（后台；每做完一批推 skill-review）
+#[tauri::command]
+fn skill_review_run(handle: tauri::AppHandle, app: State<'_, Shared>, force: Option<bool>) -> bool {
+    let h = handle.clone();
+    skill_review::start(app.inner().clone(), force.unwrap_or(false), move || {
+        let _ = h.emit("skill-review", ());
+    })
 }
 
 /// 把技能移到技能垃圾（~/.yolo/ade/skill-trash，能恢复）；各家目录里指向它的链接一起拿掉
