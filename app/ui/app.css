@@ -1842,3 +1842,55 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .qprompts button.sugchip kbd{font:10px/1 ui-monospace,monospace;padding:2px 4px;border-radius:4px;border:1px solid color-mix(in srgb,var(--blue) 35%,transparent);color:var(--blue);opacity:.8}
 #habitstext{width:100%;margin:8px 0;resize:vertical;font:inherit;font-size:13px;line-height:1.6;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 .safety{display:flex;align-items:center;gap:10px;margin:8px 0 2px;font-size:12px;color:var(--muted)}.safety code{font:600 13px/1.4 ui-monospace,monospace;letter-spacing:.5px;color:var(--ink);padding:3px 8px;border-radius:6px;background:var(--hover)}
+
+/* ================================================================
+   2026-12-20 改版（照 GPT 的规范）：设计令牌 + 字体层级
+   深色中性石墨灰、浅色冷白灰；蓝色只用于选中、焦点、链接、主操作
+   放在文件最后，同名变量覆盖前面的，旧规则自动用上新颜色
+   ================================================================ */
+:root{
+  --bg:#FFFFFF;--side:#F5F6F8;--surface:#F9FAFB;--hover:#ECEEF2;--active:#E2E5EB;--wash:#E5EEFF;
+  --ink:#1B1D22;--muted:#474E59;--weak:#5E6879;--line:#E7E9ED;--line-strong:#858D99;
+  --blue:#2255C8;--blue-ink:#1D4AB0;--on-blue:#FFFFFF;--green:#0F704A;--green-wash:#E3F4EC;--amber:#8C5200;--orange:#8C5200;--red:#B82938;
+  --code:#F3F4F6;--card:#F9FAFB;--shadow:0 8px 32px #1820331A;
+  --r-tag:4px;--r-btn:6px;--r-card:8px;--r-input:12px;--r-pop:12px;
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#15171B;--side:#101216;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
+    --ink:#F0F1F3;--muted:#C3C8D1;--weak:#A3ACBD;--line:#2B2E35;--line-strong:#6E7787;
+    --blue:#91B5FF;--blue-ink:#A6C3FF;--on-blue:#14161A;--green:#66D6A1;--green-wash:#17302A;--amber:#F0BD68;--orange:#F0BD68;--red:#FF9090;
+    --code:#1F2228;--card:#1F2228;--shadow:0 8px 32px #00000052;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#15171B;--side:#101216;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
+  --ink:#F0F1F3;--muted:#C3C8D1;--weak:#A3ACBD;--line:#2B2E35;--line-strong:#6E7787;
+  --blue:#91B5FF;--blue-ink:#A6C3FF;--on-blue:#14161A;--green:#66D6A1;--green-wash:#17302A;--amber:#F0BD68;--orange:#F0BD68;--red:#FF9090;
+  --code:#1F2228;--card:#1F2228;--shadow:0 8px 32px #00000052;
+}
+:root[data-theme="light"]{
+  --bg:#FFFFFF;--side:#F5F6F8;--surface:#F9FAFB;--hover:#ECEEF2;--active:#E2E5EB;--wash:#E5EEFF;
+  --ink:#1B1D22;--muted:#474E59;--weak:#5E6879;--line:#E7E9ED;--line-strong:#858D99;
+  --blue:#2255C8;--blue-ink:#1D4AB0;--on-blue:#FFFFFF;--green:#0F704A;--green-wash:#E3F4EC;--amber:#8C5200;--orange:#8C5200;--red:#B82938;
+  --code:#F3F4F6;--card:#F9FAFB;--shadow:0 8px 32px #1820331A;
+}
+/* 字体：全局不用 700；数字等宽 */
+b,strong,th{font-weight:600}
+time,.sum,.kpi b,.lchart .lx,.rline time,.item .l2{font-variant-numeric:tabular-nums}
+code,pre,kbd,.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button,a,.item,.row,.rline{transition:background-color .12s,color .12s,border-color .12s}
+button:disabled{opacity:.4}
+/* 对话正文 14/24；Markdown 标题 16/24；代码 13/20 */
+.msg.assistant .bubble{font-size:14px;line-height:24px;color:var(--ink)}
+.msg.user .bubble{font-size:14px;line-height:22px}
+.bubble p{margin:0 0 12px}
+.bubble h2,.bubble h3{font-size:16px;line-height:24px;font-weight:600;margin:24px 0 8px}
+.bubble h4{font-size:14px;line-height:22px;font-weight:600;margin:20px 0 6px}
+.bubble code{font-size:12.5px;padding:1px 5px;border-radius:var(--r-tag);background:var(--surface);color:var(--ink)}
+.bubble pre{font-size:13px;line-height:20px;border-radius:var(--r-card);background:var(--surface)}
+.msg .who{font-size:12px;line-height:18px;color:var(--weak)}
+/* 卡片、输入框不要阴影；只有浮层（弹窗、菜单、提示条）有 */
+.composer,.rbox,#live,.card,.kpi,.skh,.mcard,.feed{box-shadow:none!important}

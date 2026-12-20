@@ -4079,7 +4079,7 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
   const fv = $('#fileview');
   if (fv && !fv.hidden && !e.target.closest('#fileview,[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
-  if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !e.target.closest('#modal') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
+  if (S.pop && e.target.isConnected && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !e.target.closest('#modal') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
   const syp = e.target.closest('[data-sync-peer]');
