@@ -694,7 +694,7 @@ function applyTheme(t) {
   S.theme = t;
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
-  for (const x of terms.values()) x.term.options.theme = termTheme();
+  for (const x of terms.values()) x.term.options.theme = termTheme(x.shell);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(S.theme));
 
@@ -2646,11 +2646,12 @@ function welcome() {
 // ---------- 内置终端 ----------
 const terms = new Map(); // 任务 id → {term, fit, el, queue, opened}
 
-function termTheme() {
+// 下面的 shell 用侧栏的底色，跟上面 agent 自己的窗口一眼分得开
+function termTheme(shell) {
   const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   return {
-    background: v('--bg'), foreground: v('--ink'), cursor: v('--blue'), cursorAccent: v('--bg'), selectionBackground: dark ? '#2a3a6a' : '#c9d6ff',
+    background: v(shell ? '--side' : '--bg'), foreground: v('--ink'), cursor: v('--blue'), cursorAccent: v(shell ? '--side' : '--bg'), selectionBackground: dark ? '#2a3a6a' : '#c9d6ff',
     ...(dark ? {} : {black: '#1f2329', brightBlack: '#8f959e', white: '#8f959e', brightWhite: '#646a73', yellow: '#b26a00', brightYellow: '#9a6700'}),
   };
 }
@@ -2685,6 +2686,8 @@ function ensureTerm(id) {
 // 不支持带着问题启动的模型：等它的界面安静 1.5 秒（最多 20 秒），再把问题输进去
 function mountTerm(id, host, noFocus) {
   const t = ensureTerm(id);
+  const shell = host.id === 'dhs';
+  if (t.shell !== shell) { t.shell = shell; t.term.options.theme = termTheme(shell); }
   if (t.el.parentNode !== host) host.append(t.el);
   if (!t.opened) { t.term.open(t.el); t.opened = true; }
   requestAnimationFrame(() => { try { t.fit.fit(); } catch {} if (!noFocus) t.term.focus(); });

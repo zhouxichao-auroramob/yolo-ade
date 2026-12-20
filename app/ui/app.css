@@ -1759,3 +1759,13 @@ textarea.tok-on{position:relative;z-index:1;background:transparent}
 .bubble ul,.bubble ol{margin:4px 0 14px}
 .bubble li{margin:5px 0}
 .bubble code{font-size:12.5px;padding:1px 6px;border-radius:5px}
+/* 终端抽屉：上面是 agent 自己的窗口，下面（或右边）是 shell，换底色 + 一条有抓手的分隔条，经纬分明 */
+#dps,#dps .dhost,#dps .termbox{background:var(--side)}
+#dps .dbar{background:color-mix(in srgb,var(--side) 70%,var(--hover))}
+#dpa .dbar{background:color-mix(in srgb,var(--bg) 60%,var(--hover))}
+.dvgrip{position:relative;flex:none;width:9px;border-left:1px solid var(--line);border-right:1px solid var(--line);background:color-mix(in srgb,var(--side) 60%,var(--hover))}
+.dvgrip::after{content:'';position:absolute;left:50%;top:50%;width:3px;height:28px;margin:-14px 0 0 -1.5px;border-radius:2px;background:var(--weak);opacity:.55}
+.dvgrip:hover{background:var(--wash)}
+.dvgrip:hover::after{opacity:1;background:var(--blue)}
+body.dock-r #drawer .dvgrip{width:auto;height:9px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px}
