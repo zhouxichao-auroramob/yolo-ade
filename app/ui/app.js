@@ -859,11 +859,11 @@ function settingsList() {
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
-    ['skills', 'book', _t('技能'), c ? (skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
+    ['skills', 'blocks', _t('技能'), c ? (skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
-    ['mobile', 'system', S.hosts.length ? _t('多设备') : _t('手机联动'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
-    ['habits', 'spark', _t('我的习惯'), ''],
+    ['mobile', 'devices', S.hosts.length ? _t('多设备') : _t('手机联动'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
+    ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), ''],
   ];
@@ -1163,6 +1163,8 @@ function mergedSkills(c) {
 // 技能说明一般很长（还带「触发场景：…」）：列表里只放第一句，全文点开看
 function skillGist(d) {
   let t = (d || '').replace(/\s+/g, ' ').trim();
+  // YAML 多行写法（description: > 或 |）读出来只剩一个符号：不显示符号，提示点开看
+  if (/^[>|][-+]?$/.test(t)) return _t('点开看说明');
   const cut = (re, min) => { const m = t.slice(min).search(re); if (m >= 0) t = t.slice(0, min + m); };
   cut(/(触发场景|触发[:：]|用户说|Use when|Use this|Triggers? on|Trigger[:：])/i, 8);
   cut(/[。；;]|\. /, 8);
@@ -1170,9 +1172,12 @@ function skillGist(d) {
 }
 function skillRows(list) {
   if (!list.length) return `<div class="skempty">${_t('没找到')}</div>`;
+  // 「只装在 Codex」这种：大多数都是的就不每行写一遍（标题栏已经写了总数），只标少数几个不一样的
+  const all = mergedSkills(S.catalog ?? {}), half = all.length / 2;
+  const nCx = all.filter(k => !k.dirs.claude).length, nCl = all.filter(k => !k.dirs.codex).length;
   return list.map(k => {
     const on = S.skillOpen === k.name;
-    const one = !k.dirs.claude ? _t('只装在 Codex') : !k.dirs.codex ? _t('只装在 Claude Code') : '';
+    const one = !k.dirs.claude ? (nCx > half ? '' : _t('只装在 Codex')) : !k.dirs.codex ? (nCl > half ? '' : _t('只装在 Claude Code')) : '';
     const bad = (S.skillHealth?.items ?? []).find(x => x.name === k.name && x.flags.some(f => SK_CLEAN.includes(f)));
     const chip = bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '';
     return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${chip}${one ? `<span class="tag">${one}</span>` : ''}${S.skillHealth ? `<button class="skdel" data-skh-delname="${esc(k.name)}" data-tip="${_t('删掉（进垃圾桶，能恢复）')}">${icon('trash')}</button>` : ''}</div>`;
@@ -2114,7 +2119,9 @@ function statsHtml() {
   const hits = series.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('新算的')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
   const chart = `<div class="lchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
       <path d="${totalPath}L${W} ${H}L0 ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
-      <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div></div>`;
+      <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div>
+      <div class="ly l">${[1, 0.75, 0.5, 0.25, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(max * f) : '0'}</span>`).join('')}</div>
+      <div class="ly r">${[1, 0.5, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(fmax * f) : ''}</span>`).join('')}</div></div>`;
   const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天（每小时）') : _t('最近 30 天')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('新算的（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('新算的最高')} ${tok(fmax)}</span></div>${chart}</div>`;
   // 按工具、按项目：份额条
   const share = (title, rows, name) => {
@@ -3176,9 +3183,37 @@ function subLines(c) {
   if (!subs.length) return '';
   const run = subs.filter(x => x.running), done = subs.filter(x => !x.running);
   const show = [...run.slice(0, 3), ...done.slice(-2)], more = run.length - Math.min(run.length, 3);
-  const line = x => `<div class="rline subag quiet" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('它自己开的子代理，只能看')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
+  const line = x => `<div class="rline subag quiet${S.subOpen?.id === x.id ? ' on' : ''}" data-subag="${esc(x.id)}" data-subag-name="${esc(x.name)}" data-subag-kind="${esc(x.kind)}" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('它自己开的子代理，只能看')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
   return show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
 }
+// 点子代理：右边只读看它的来往（在跑的每 4 秒刷一次）
+S.subOpen = null;   // {id, name, kind}
+async function showSub(x) {
+  S.subOpen = x; renderItems();
+  const sub = s => `${x.kind ? x.kind + ' · ' : ''}${s?.running ? _t('在干活') : _t('做完了')}`;
+  const draw = (msgs, s) => {
+    if (S.subOpen?.id !== x.id) return;
+    const body = msgs?.length ? msgs.filter(m => m.role === 'user' || m.role === 'assistant').map(m => `<div class="sa-msg ${m.role}"><div class="who">${m.role === 'user' ? _t('交给它的') : _t('它说')}　<time>${when(m.at)}</time></div><div class="sa-b">${m.role === 'user' ? esc(m.text) : md(m.text)}</div></div>`).join('') : `<div class="sub">${msgs ? _t('还没有内容') : _t('读取中…')}</div>`;
+    const v = $('#fileview'), keep = v && !v.hidden && v.classList.contains('subag') ? v.querySelector('.fvbody')?.scrollTop : null;
+    openSide(x.name, sub(s), body);
+    $('#fileview').classList.add('subag');
+    if (keep != null) $('#fileview .fvbody').scrollTop = keep;
+  };
+  draw(null);
+  const tick = async () => {
+    if (S.subOpen?.id !== x.id) return;
+    if ($('#fileview')?.hidden) { S.subOpen = null; renderItems(); return; }
+    const s = (S.overview?.conversations ?? []).flatMap(c => c.subs ?? []).find(y => y.id === x.id);
+    try { draw(await invoke('subagent_messages', {path: x.id}), s); } catch (e) { draw([], s); toast(String(e), true); return; }
+    if (s?.running) setTimeout(tick, 4000);
+  };
+  tick();
+}
+document.addEventListener('click', e => {
+  const r = e.target.closest?.('[data-subag]'); if (!r) return;
+  e.stopPropagation();
+  showSub({id: r.dataset.subag, name: r.dataset.subagName, kind: r.dataset.subagKind});
+});
 function roleLine(role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
@@ -3720,8 +3755,14 @@ function mentionCands(q, cur) {
   const all = (S.overview?.conversations ?? []).filter(c => !c.archived && c.id !== cur);
   const proj = convOf(cur)?.project ?? S.project, low = q.toLowerCase();
   const pname = id => projectOf(id)?.name ?? '';
-  return all.filter(c => !q || niceTitle(c.title).toLowerCase().includes(low) || pname(c.project).toLowerCase().includes(low) || (c.role ?? '').toLowerCase().includes(low))
-    .sort((a, b) => (b.project === proj) - (a.project === proj) || b.last_at - a.last_at).slice(0, 8);
+  // 只能 @ 主任务（角色子任务、帮手、交叉评审不算）
+  // 先同项目在活跃的，再别的项目在活跃的，最后其余的（同项目在前），各档按最近动静
+  // 活跃：终端开着、在干活 / 在问 / 在等，或者 6 小时内有动静
+  const now = Date.now();
+  const active = c => c.terminal || !['ended', 'handed', 'done', 'stopped', 'idle'].includes(c.status) || now - c.last_at < 6 * 3600_000;
+  const tier = c => active(c) ? (c.project === proj ? 0 : 1) : (c.project === proj ? 2 : 3);
+  return all.filter(c => !c.parent && (!q || niceTitle(c.title).toLowerCase().includes(low) || pname(c.project).toLowerCase().includes(low)))
+    .sort((a, b) => tier(a) - tier(b) || b.last_at - a.last_at).slice(0, 8);
 }
 async function withMentions(text, cur) {
   const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
@@ -3744,7 +3785,7 @@ async function withMentions(text, cur) {
   const draw = () => {
     if (!st?.list.length) return hide();
     const b = box(), r = st.ta.getBoundingClientRect();
-    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<b>${esc(niceTitle(c.title))}</b><span class="sub">${esc(projectOf(c.project)?.name ?? '')}${c.role ? ' · ' + esc(c.role) : ''}</span><time>${when(c.last_at)}</time></button>`).join('');
+    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<span class="ap-proj">${esc(projectOf(c.project)?.name ?? '')}</span><b>${esc(niceTitle(c.title))}</b><time>${when(c.last_at)}</time></button>`).join('');
     b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
   };
   const pick = i => {
