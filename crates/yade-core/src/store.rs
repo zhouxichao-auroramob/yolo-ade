@@ -9,7 +9,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 
 pub struct Store {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 const SCHEMA: &str = "
