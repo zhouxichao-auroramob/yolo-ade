@@ -304,7 +304,8 @@ fn respond(
     let mut link = link;
     let mut transport = Relay(&mut link);
     let mut secure = rustls::Stream::new(&mut stream, &mut transport);
-    let mut input = BufReader::new(&mut secure).take(32768);
+    // 一行一个请求；手机传图（upload）一行就是整张图的 base64，所以上限放到 12MB（只有登录过的设备连得进来）
+    let mut input = BufReader::new(&mut secure).take(12 << 20);
     let mut first = String::new();
     input.read_line(&mut first)?;
     anyhow::ensure!(first.ends_with('\n') && !svc.stopped.load(Ordering::Acquire));
@@ -620,6 +621,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "cross_review"
             | "set_compact_at"
             | "take_back"
+            | "upload"
     ) {
         return Err("不支持的操作".into());
     }
@@ -706,6 +708,13 @@ fn mutate(
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
+    }
+    // 手机传的图：存进 ADE 的上传目录（跟电脑上粘贴的一样），返回路径，手机发话时写成「[图1：路径]」
+    if action == "upload" {
+        let name = req["name"].as_str().unwrap_or("手机的图片.jpg").to_string();
+        let data = req["data"].as_str().ok_or("没有图")?.to_string();
+        let path = crate::save_paste(name, data)?;
+        return Ok(json!({"id": id, "path": path}));
     }
     // 「还没送到 · 取回」：不再重试，把那句话还给手机放回输入框
     if action == "take_back" {
