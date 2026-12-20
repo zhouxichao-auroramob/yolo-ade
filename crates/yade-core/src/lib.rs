@@ -9,6 +9,7 @@ pub mod models;
 pub mod prompts;
 pub mod relay;
 pub mod sessions;
+pub mod skill_health;
 pub mod store;
 pub mod tokens;
 pub mod transcript;

@@ -1699,3 +1699,17 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 /* 选模型：用不了的型号 / 厂商收起来，点开看原因，选不了 */
 .pk-row .pk-bad{margin-left:auto;font-size:11.5px;color:var(--red);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
 .pk-row.off{opacity:.55;cursor:default;display:flex;align-items:center;gap:8px}
+/* 技能体检 */
+.skh{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,transparent)}
+.skh-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
+.skh-head .skh-when{margin-left:auto}
+.skh-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:1px solid var(--line);min-width:0}
+.skh-row b{flex:none}
+.skh-row .skh-why{color:var(--red);font-size:12px;flex:none}
+.skh-row .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;font-size:11.5px}
+.skh-row input{flex:none;margin:0;align-self:center}
+.skh-act{display:flex;align-items:center;gap:10px;padding-top:8px}
+.skh-note{padding-top:8px;line-height:1.6}
+.skh-trash{padding-top:8px}
+.skh-trash .skh-row button{flex:none}
+.ghost.danger{color:var(--red)}

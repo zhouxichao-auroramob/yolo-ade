@@ -687,3 +687,15 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`在这里写`]: `Write h
 Object.assign(EN, Object.fromEntries(Object.entries({ [`使用说明`]: `Guide`, [`正在打开…`]: `Opening…` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了：`]: `Not usable: `, [`还没检测`]: `Not checked yet`, [`用不了`]: `Not usable`, [`个用不了`]: `not usable` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了的`]: `Not usable:`, [`家`]: `tools` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({
+  [`说明里写着已废弃`]: `marked deprecated`, [`是备份`]: `a backup copy`, [`没有说明，CLI 读不出来`]: `no description; CLIs can't load it`,
+  [`90 天没用过`]: `unused for 90 days`, [`说明太长`]: `long description`, [`占地方`]: `large`,
+  [`正在检查技能…`]: `Checking skills…`, [`正在统计最近 90 天用了几次…`]: `Counting uses over the last 90 days…`,
+  [`按最近 90 天的对话统计`]: `Based on the last 90 days`, [`建议清理`]: `Suggested cleanup:`, [`没有要清理的`]: `Nothing to clean up`,
+  [`技能说明一共约`]: `Skill descriptions total about`, [`字，每次对话都要带上`]: `characters, sent with every conversation`,
+  [`重新统计`]: `Recount`, [`看看`]: `Show`, [`收起`]: `Hide`, [`移到技能垃圾`]: `Move to skill trash`,
+  [`能恢复；各家 CLI 都不再加载`]: `Restorable; no CLI loads them meanwhile`, [`说明太长的`]: `Long descriptions:`,
+  [`个（超过 400 字，用得上就留着，可以让 agent 精简说明）`]: `(over 400 characters; keep the useful ones, or have an agent trim them)`,
+  [`技能垃圾`]: `Skill trash`, [`恢复`]: `Restore`, [`移到技能垃圾了`]: `Moved to skill trash:`, [`个，点「技能垃圾」能恢复`]: `— restore from Skill trash`,
+  [`恢复了`]: `Restored`, [`个建议清理`]: `to clean up`,
+}).filter(([k]) => !(k in EN))));

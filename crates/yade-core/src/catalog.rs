@@ -115,6 +115,10 @@ pub fn clis() -> Vec<Cli> {
 }
 
 /// 读 Markdown 开头的 --- 头信息里某个字段：单行 key: value，或者 YAML 的多行写法（key: >- / | 后面缩进的几行）
+pub fn front_matter_pub(text: &str, key: &str) -> Option<String> {
+    front_matter(text, key)
+}
+
 fn front_matter(text: &str, key: &str) -> Option<String> {
     let body = text.strip_prefix("---")?;
     let end = body.find("\n---")?;

@@ -833,7 +833,7 @@ function settingsList() {
   const rows = [
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
-    ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}` : ''],
+    ['skills', 'book', _t('技能'), c ? `${mergedSkills(c).length} ${_t(`个`)}${skillCandidates().length ? ` · ${skillCandidates().length} ${_t('个建议清理')}` : ''}` : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     ['mobile', 'system', '手机联动', S.mobile?.online ? '在线' : S.mobile?.enabled ? '连接中' : ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
@@ -1114,7 +1114,49 @@ function skillsShown(c) {
 function skillsHtml(c) {
   const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
   const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
-  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillRows(skillsShown(c))}</div>`;
+  if (!S.skillHealth) loadSkillHealth();
+  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}${skillRows(skillsShown(c))}</div>`;
+}
+// ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
+const SK_WHY = {deprecated: '说明里写着已废弃', backup: '是备份', broken: '没有说明，CLI 读不出来', unused: '90 天没用过', long_desc: '说明太长', big: '占地方'};
+const SK_CLEAN = ['deprecated', 'backup', 'broken', 'unused'];
+async function loadSkillHealth(rescan) {
+  if (S.skillHealthLoading) return; S.skillHealthLoading = true;
+  try { S.skillHealth = await invoke('skill_health', {rescan: !!rescan}); }
+  catch (e) { S.skillHealth = {items: [], trash: [], error: String(e)}; }
+  S.skillHealthLoading = false;
+  renderSettings?.();
+  if (S.pop?.kind === 'skills') renderPop();
+}
+T.event.listen('skill-health', () => { S.skillHealth = null; loadSkillHealth(); });
+// 每天看一次（开着 ADE 就行）：缓存超过一天后台会重扫，扫完推 skill-health
+setTimeout(() => loadSkillHealth(), 90_000); setInterval(() => loadSkillHealth(), 6 * 3600_000);
+function skillCandidates() {
+  return (S.skillHealth?.items ?? []).filter(x => x.flags.some(f => SK_CLEAN.includes(f)));
+}
+const skHome = p => (p || '').replace(/^\/Users\/[^/]+/, '~');
+function fmtSize(n) { return n > 1 << 20 ? `${(n / (1 << 20)).toFixed(0)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
+function skillHealthHtml() {
+  const h = S.skillHealth;
+  if (!h) return `<div class="skh"><span class="sub">${_t('正在检查技能…')}</span></div>`;
+  const cand = skillCandidates(), trash = h.trash ?? [];
+  const words = (h.items ?? []).reduce((n, x) => n + x.desc_len, 0);
+  const long = (h.items ?? []).filter(x => x.flags.includes('long_desc'));
+  S.skPick ??= new Set(cand.map(x => x.dir));
+  const picked = cand.filter(x => S.skPick.has(x.dir));
+  const whenTxt = h.scanning ? _t('正在统计最近 90 天用了几次…') : h.scannedAt ? `${_t('按最近 90 天的对话统计')} · ${when(h.scannedAt)}` : '';
+  const head = `<div class="skh-head"><b>${cand.length ? `${_t('建议清理')} ${cand.length} ${_t('个')}` : _t('没有要清理的')}</b>
+    <span class="sub">${_t('技能说明一共约')} ${words} ${_t('字，每次对话都要带上')}</span>
+    <span class="sub skh-when">${whenTxt}</span><button class="link" data-skh-rescan ${h.scanning ? 'disabled' : ''}>${_t('重新统计')}</button>
+    ${cand.length ? `<button class="link" data-skh-open>${S.skhOpen ? _t('收起') : _t('看看')}</button>` : ''}</div>`;
+  const rows = S.skhOpen ? cand.map(x => {
+    const why = x.flags.map(f => _t(SK_WHY[f])).join('、') + (x.size > 50 << 20 ? ` · ${fmtSize(x.size)}` : '');
+    return `<label class="skh-row"><input type="checkbox" data-skh-pick="${esc(x.dir)}" ${S.skPick.has(x.dir) ? 'checked' : ''}><b>${esc(x.name)}</b><span class="skh-why">${esc(why)}</span><span class="sub mono">${esc(skHome(x.dir))}</span></label>`;
+  }).join('') + `<div class="skh-act"><button class="ghost sm danger" data-skh-trash ${picked.length ? '' : 'disabled'}>${_t('移到技能垃圾')}（${picked.length}）</button><span class="sub">${_t('能恢复；各家 CLI 都不再加载')}</span></div>` : '';
+  const longNote = S.skhOpen && long.length ? `<div class="skh-note sub">${_t('说明太长的')} ${long.length} ${_t('个（超过 400 字，用得上就留着，可以让 agent 精简说明）')}：${long.map(x => esc(x.name)).join('、')}</div>` : '';
+  const tr = trash.length ? `<div class="skh-trash"><button class="link" data-skh-trashopen>${_t('技能垃圾')} ${trash.length} ${_t('个')} ${icon(S.skhTrashOpen ? 'up' : 'down')}</button>
+    ${S.skhTrashOpen ? trash.map(t => `<div class="skh-row"><b>${esc(t.name)}</b><span class="sub">${when(t.at)}</span><span class="sub mono">${esc(skHome(t.from))}</span><button class="link" data-skh-restore="${esc(t.id)}">${_t('恢复')}</button></div>`).join('') : ''}</div>` : '';
+  return `<div class="skh">${head}${rows}${longNote}${tr}</div>`;
 }
 document.addEventListener('input', e => {
   if (!e.target.matches?.('[data-skq]')) return;
@@ -3740,6 +3782,26 @@ document.addEventListener('click', async e => {
   if (S.pop && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
+  if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; return renderPop(); }
+  if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; return renderPop(); }
+  if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
+  const skp = e.target.closest('[data-skh-pick]');
+  if (skp) { S.skPick ??= new Set(); skp.checked ? S.skPick.add(skp.dataset.skhPick) : S.skPick.delete(skp.dataset.skhPick); return renderPop(); }
+  if (e.target.closest('[data-skh-trash]')) {
+    const dirs = skillCandidates().filter(x => S.skPick?.has(x.dir)).map(x => x.dir);
+    try {
+      const n = await invoke('skill_trash', {dirs});
+      toast(`${_t('移到技能垃圾了')} ${n} ${_t('个，点「技能垃圾」能恢复')}`);
+      S.skPick = null; S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth();
+    } catch (err) { toast(String(err)); }
+    return;
+  }
+  const skr = e.target.closest('[data-skh-restore]');
+  if (skr) {
+    try { await invoke('skill_restore', {id: skr.dataset.skhRestore}); toast(_t('恢复了')); S.skillHealth = null; S.catalog = normCatalog(await invoke('local_catalog')); loadSkillHealth(); }
+    catch (err) { toast(String(err)); }
+    return;
+  }
   if (e.target.closest('[data-skill-unify]')) {
     try { const n = await invoke('unify_skills'); toast(n ? `${_t(`补齐了`)} ${n} ${_t(`个，两边都能用了`)}` : _t('两边已经都有了')); S.catalog = normCatalog(await invoke('local_catalog')); renderPop(); } catch (err) { toast(String(err)); }
     return;

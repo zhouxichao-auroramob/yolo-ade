@@ -1133,6 +1133,47 @@ fn unify_skills() -> Result<usize, String> {
     yade_core::catalog::unify_skills().map_err(err)
 }
 
+/// 技能体检：每个技能用了几次、该不该清理。用量缓存超过一天就后台重扫（扫完推 skill-health 事件）
+#[tauri::command]
+async fn skill_health(handle: tauri::AppHandle, rescan: Option<bool>) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let skills = catalog::skills();
+        let scanned = yade_core::skill_health::cached_usage().map(|(t, _)| t);
+        if rescan == Some(true) || scanned.is_none_or(|t| yade_core::now_ms() - t > 86_400_000) {
+            let h = handle.clone();
+            yade_core::skill_health::scan_in_background(move || {
+                let _ = h.emit("skill-health", ());
+            });
+        }
+        serde_json::json!({
+            "items": yade_core::skill_health::check(&skills),
+            "scannedAt": scanned,
+            "scanning": yade_core::skill_health::scanning(),
+            "trash": yade_core::skill_health::trashed(),
+        })
+    })
+    .await
+}
+
+/// 把技能移到技能垃圾（~/.yolo/ade/skill-trash，能恢复）；各家目录里指向它的链接一起拿掉
+#[tauri::command]
+async fn skill_trash(dirs: Vec<String>) -> Result<usize, String> {
+    blocking(move || {
+        let mut n = 0;
+        for d in &dirs {
+            yade_core::skill_health::trash(d).map_err(err)?;
+            n += 1;
+        }
+        Ok(n)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn skill_restore(id: String) -> Result<(), String> {
+    blocking(move || yade_core::skill_health::restore(&id).map_err(err)).await?
+}
+
 /// 子任务的 HTML 汇报用系统浏览器打开（只认 ADE 汇报目录里的 .html）
 #[tauri::command]
 fn open_report(path: String) -> Result<(), String> {
@@ -4028,7 +4069,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
