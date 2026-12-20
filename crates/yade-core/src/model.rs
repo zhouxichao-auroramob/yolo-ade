@@ -45,6 +45,9 @@ pub struct Conversation {
     /// 它在后台跑着的命令（模型那一轮已经说完了，命令还在跑）
     #[serde(default)]
     pub jobs: Vec<Job>,
+    /// CLI 自己开的子代理（Claude 的 Agent、Codex 的子线程、agy 的 invoke_subagent），只读显示
+    #[serde(default)]
+    pub subs: Vec<crate::subagents::SubAgent>,
     pub tags: Vec<String>,
     /// 这个会话挂着飞书分身监听时，分身里显示的名字
     pub feishu: Option<String>,

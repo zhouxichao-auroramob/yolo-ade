@@ -2,6 +2,7 @@
 //! M0 不启动、不接管任何进程，只读文件。
 
 pub mod agy_log;
+pub mod subagents;
 pub mod catalog;
 pub mod codex_log;
 pub mod model;

@@ -1791,3 +1791,6 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .lchart .lx span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 .stats2 .legend i.lt{width:14px;height:2px;border-radius:1px;background:var(--blue);vertical-align:middle}
 .stats2 .legend i.lf{width:14px;height:0;border-top:2px dashed var(--green,#34c27a);border-radius:0;background:none;vertical-align:middle}
+/* CLI 自己开的子代理：跟角色同一种行，前面一个「子代理」小标，跟 ADE 派的角色区分开 */
+.rline.subag{cursor:default}
+.rline.subag .sa-tag{flex:none;font-size:10.5px;font-weight:500;padding:0 5px;border-radius:4px;line-height:16px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}

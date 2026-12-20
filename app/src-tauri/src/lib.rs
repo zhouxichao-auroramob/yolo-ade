@@ -281,6 +281,17 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             c.jobs = j;
         }
     }
+    // Codex、agy 自己开的子代理（Claude 的在 core 里补过了）：最近 6 小时有动静的任务才看
+    for c in ov.conversations.iter_mut().filter(|c| !c.archived && c.host.is_none() && yade_core::now_ms() - c.last_at < 6 * 3_600_000) {
+        let p = match c.cli.as_str() {
+            "codex" => yade_core::codex_log::known(&c.id),
+            "agy" => yade_core::agy_log::known(&c.id),
+            _ => None,
+        };
+        if let Some(p) = p {
+            c.subs = yade_core::subagents::of(&c.cli, &p, yade_core::now_ms());
+        }
+    }
     for c in ov.conversations.iter_mut().filter(|c| c.parent.is_some()) {
         c.report = app.store.setting(&format!("report:{}", c.id)).and_then(|v| serde_json::from_str(&v).ok());
         c.lead = is_lead(app, &c.id);

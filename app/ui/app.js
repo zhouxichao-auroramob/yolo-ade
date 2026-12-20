@@ -1352,7 +1352,7 @@ function renderItems() {
   if (S.tag) convs = convs.filter(c => c.tags.includes(S.tag));
   const top = convs.filter(c => !c.parent || !convs.some(x => x.id === c.parent));
   // 一个任务和它下面有事的角色是一组，组和组之间有分隔
-  const tgroup = c => `<div class="tgroup">${item(c)}${kids(c.id)}</div>`;
+  const tgroup = c => `<div class="tgroup">${item(c)}${subLines(c)}${kids(c.id)}</div>`;
   // 卡片下面只列「现在有事」的角色（在干活 / 在问你 / 出问题），一行一个；其余的在卡片第二行的小标签里
   // 6 小时前就做完的角色收起来，只留一行「还有 N 个早做完的」，点了再显示
   const kids = id => {
@@ -3118,6 +3118,16 @@ function roleChips(main) {
   return `<span class="rchips">${shown.map(({r, k, f}) => `<span class="rchip ${f.cls}" data-open="${k.id}" data-tip="${esc(r)}：${esc(f.state)}" data-tip-sub="${esc(subTitle(k))}"><i></i>${esc(r)}</span>`).join('')}</span>${more ? `<span class="rchip more" data-rmore="${main}${_t(`" data-tip="还有`)} ${more} ${_t(`个角色">+`)}${more}</span>` : ''}`;
 }
 // 有事的角色：一行「● 研发 在干活 · IAA 接线与 Uno 契约设计 …… 2 分 41 秒」
+// CLI 自己开的子代理（Claude 的 Agent、Codex 子线程、agy 的 invoke_subagent）：在跑的、和做完 5 分钟内的挂在任务下面，
+// 跟角色一样一行一个；在跑的超过 3 个折成「还有 N 个在跑」；做完 5 分钟后自己收掉
+function subLines(c) {
+  const now = Date.now(), subs = (c.subs ?? []).filter(x => x.running || now - x.last < 5 * 60_000);
+  if (!subs.length) return '';
+  const run = subs.filter(x => x.running), done = subs.filter(x => !x.running);
+  const show = [...run.slice(0, 3), ...done.slice(-2)], more = run.length - Math.min(run.length, 3);
+  const line = x => `<div class="rline subag quiet" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('它自己开的子代理，只能看')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
+  return show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
+}
 function roleLine(role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));

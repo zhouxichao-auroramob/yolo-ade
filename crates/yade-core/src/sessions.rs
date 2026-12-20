@@ -161,6 +161,11 @@ impl Scanner {
                     lead: false,
                     attention: None,
                     jobs: vec![],
+                    // Claude 开的子代理：最近 6 小时有动静的任务才看（Codex、agy 的在 ADE 那边按它们的记录补）
+                    subs: match file {
+                        Some((p, m)) if t.cli == "claude" && now_ms() - *m < 6 * 3_600_000 => crate::subagents::of("claude", p, now_ms()),
+                        _ => vec![],
+                    },
                     tags: store.tags(&t.id),
                     feishu: listeners.get(&t.id).map(|l| l.name.clone()),
                     background_runs: runs.get(&t.id).map_or(0, Vec::len),

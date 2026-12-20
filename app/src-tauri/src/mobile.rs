@@ -530,7 +530,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,"attention":c.attention,
                 "lastAt":c.last_at,"createdAt":c.created_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,
                 "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
-                "report":c.report,"pinned":pin_of("tasks", &c.id)})).collect();
+                "report":c.report,"pinned":pin_of("tasks", &c.id),
+                // CLI 自己开的子代理：在跑的、做完 5 分钟内的
+                "subs":c.subs.iter().filter(|x| x.running || yade_core::now_ms() - x.last < 300_000).map(|x| json!({"name":x.name,"running":x.running})).collect::<Vec<_>>()})).collect();
         let projects: Vec<_> = ov
             .projects
             .iter()
