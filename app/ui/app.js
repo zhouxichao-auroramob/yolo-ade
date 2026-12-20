@@ -58,6 +58,8 @@ function shownStatus(c, all) {
   // 派出去的人还在干、或者它让跑的命令还在后台跑：主任务是在等它们，不是在等你
   if (c.status === 'idle' && all.some(k => k.parent === c.id && !k.archived && (working(k) || k.jobs?.length))) return 'wait';
   if (c.parent && !working(c)) return c.report ? (c.report.kind === 'ask' ? 'asking' : 'handed') : c.status === 'idle' ? 'stopped' : c.status;
+  // 「等你回复」只算 24 小时：一天都没回，就当没在跑（终端还开着，发话照样直接打进去）
+  if (c.status === 'idle' && c.last_at && Date.now() - c.last_at > 24 * 3600e3) return 'ended';
   return c.status;
 }
 // 项目头像上的点：有要你处理的 → 橙；有在干活的 → 蓝；有开着等你回复的 → 绿；都没在跑 → 灰
@@ -877,6 +879,8 @@ function syncSum() {
 }
 async function loadSync() { try { S.sync = await invoke('sync_status'); } catch { S.sync = null; } renderSettings(); if (S.pop?.kind === 'twomac' || S.pop?.kind === 'mobile') renderPop(); }
 T.event.listen('sync-status', () => loadSync());
+// 手机上调了项目顺序：左栏跟着换
+T.event.listen('rail-changed', async () => { try { S.rail = await invoke('get_rail'); renderRail(); } catch {} });
 T.event.listen('tasks-changed', () => loadPins().then(() => { renderRail(); renderItems(); }));
 setTimeout(loadSync, 3000);
 // 这个任务正在另一台上跑
@@ -2118,7 +2122,9 @@ function hudButton() {
   const list = (S.usage ?? []).filter(u => u.windows.length);
   if (!list.length) return `<button class="tool hud" data-pop="usage" data-tip="${_t(`各账号用量`)}">${icon('gauge')}</button>`;
   return `<button class="tool hud" data-pop="usage">${list.map(u => {
-    const top = u.windows.reduce((a, w) => w.used > a.used ? w : a);
+    // 顶栏只看每周的（有好几个每周的，比如 Gemini / 其他模型，取最高的那个）；没有每周的才看别的
+    const wk = u.windows.filter(w => /周|week/i.test(w.label));
+    const top = (wk.length ? wk : u.windows).reduce((a, w) => w.used > a.used ? w : a);
     const tip = `${modelName(u.cli)}：${u.windows.map(w => `${w.label} ${Math.round(w.used)}%`).join('，')}`;
     return `<span class="hu ${level(top.used)}" data-tip="${esc(tip)}">${brand(u.cli)}<span>${Math.round(top.used)}%</span></span>`;
   }).join('')}</button>`;

@@ -576,6 +576,31 @@ fn active_prompt_for(app: &App, id: &str, is_root: bool) -> (Option<Value>, Opti
     (None, None)
 }
 
+/// 电脑左栏的项目顺序（rail 设置里的项目，没在里面的新项目按加进来的先后、新的在前，放最上面）
+fn rail_order(app: &Shared, ids: &[String]) -> Vec<String> {
+    let rail: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let known: Vec<String> = rail.iter().filter_map(|x| x["p"].as_str().map(String::from)).filter(|p| ids.contains(p)).collect();
+    let mut out: Vec<String> = ids.iter().filter(|p| !known.contains(p)).rev().cloned().collect();
+    out.extend(known);
+    out
+}
+
+/// 手机上拖好的新顺序写回电脑左栏：分割线留在原来的位置，项目按新的顺序填进去
+fn set_rail_order(app: &Shared, order: &[String]) -> Result<(), String> {
+    let mut rail: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    // 没在 rail 里的项目先补到最前面（跟左栏显示的一样）
+    let have: Vec<String> = rail.iter().filter_map(|x| x["p"].as_str().map(String::from)).collect();
+    let mut front: Vec<Value> = order.iter().filter(|p| !have.contains(p)).map(|p| json!({"p": p})).collect();
+    front.append(&mut rail);
+    let present: Vec<String> = order.iter().filter(|p| front.iter().any(|x| x["p"].as_str() == Some(p.as_str()))).cloned().collect();
+    let mut next = present.iter();
+    let out: Vec<Value> = front
+        .into_iter()
+        .map(|x| if x["p"].is_string() && order.iter().any(|o| Some(o.as_str()) == x["p"].as_str()) { next.next().map(|p| json!({"p": p})).unwrap_or(x) } else { x })
+        .collect();
+    app.store.set_setting("rail", &Value::Array(out).to_string()).map_err(err)
+}
+
 fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Value, String> {
     let action = req["action"].as_str().unwrap_or("");
     let id = req["id"].as_str().unwrap_or("");
@@ -606,10 +631,13 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 "report":c.report,"pinned":pin_of("tasks", &c.id),
                 // CLI 自己开的子代理：在跑的、做完 5 分钟内的
                 "subs":c.subs.iter().filter(|x| x.running || yade_core::now_ms() - x.last < 300_000).map(|x| json!({"name":x.name,"running":x.running})).collect::<Vec<_>>()})).collect();
+        // 跟电脑左栏一样的顺序（你排的；没排过的新项目在最上面）：手机上不再按最近动静跳来跳去
+        let rail = rail_order(app, &ov.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
         let projects: Vec<_> = ov
             .projects
             .iter()
-            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status,"pinned":pin_of("projects", &p.id)}))
+            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status,"pinned":pin_of("projects", &p.id),
+                "order": rail.iter().position(|x| x == &p.id).unwrap_or(usize::MAX >> 1)}))
             .collect();
         let models: Vec<_> = app
             .store
@@ -762,6 +790,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "upload"
             | "rename"
             | "pin"
+            | "set_order"
             | "archive"
             | "remove"
             | "switch_vendor"
@@ -890,6 +919,14 @@ fn mutate(
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
+    }
+    // 项目顺序：ids 是全部项目的新顺序
+    if action == "set_order" {
+        let ids: Vec<String> = req["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        set_rail_order(app, &ids)?;
+        let _ = handle.emit("rail-changed", ());
+        let _ = handle.emit("tasks-changed", ());
+        return Ok(json!({"ok": true}));
     }
     // 置顶 / 取消置顶：text 里写 task 或 project，on 是 true / false
     if action == "pin" {
