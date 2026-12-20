@@ -1629,3 +1629,16 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 /* 点了「N 步 ↓」：面板长高把最近几步都摆出来（平时固定三行高，不跳） */
 .dock.open{height:auto;max-height:min(60vh,420px);overflow-y:auto}
 .dock .dstep.early{color:var(--weak);font-size:12px}
+/* 模型页一张表：名字下面一小行是升级情况，行尾「检查更新」；顶上一排放自动更新、全部检查更新、重新检测 */
+.mact .cu-auto{margin-left:auto;font-size:12px;color:var(--muted)}
+.mact .cu-auto ~ .ghost.sm{margin-left:0}
+.mact .link{font-size:12px;white-space:nowrap}
+.mline{display:flex;align-items:center;gap:8px;border-radius:6px}
+.mline .mrow{flex:1;min-width:0}
+.mline .mupdbtn{flex:none;white-space:nowrap}
+.mrow .mname{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mrow .mname > span:first-child{display:flex;align-items:baseline;gap:10px;min-width:0}
+.mrow .mupd{display:flex;align-items:center;gap:8px;font-size:11.5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .mupd .cu-at{font-size:11px}
+.mrow > span.no, .mrow > span.ok, .mrow > span.trying{width:58px;text-align:right;font-size:12px;white-space:nowrap;flex:none}
+.mline .mupdbtn.ph{visibility:hidden;display:inline-flex;align-items:center;padding:0 10px;border:1px solid transparent}

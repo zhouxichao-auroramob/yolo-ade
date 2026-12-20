@@ -108,21 +108,26 @@ T.event.listen('cli-update', ({payload: u}) => {
   if (i >= 0) S.cliUpd[i] = {...S.cliUpd[i], ...u, name: S.cliUpd[i].name}; else S.cliUpd.push(u);
   if (S.pop?.kind === 'models') renderPop();
 });
-function cliUpdHtml(host) {
-  if (!S.cliUpd) { loadCliUpd(); return ''; }
-  const list = S.cliUpd.filter(u => (u.host ?? null) === host);
-  if (!list.length) return '';
-  const res = u => u.state === 'running' ? _t('<span class="cu-run"><i class="spin"></i>正在检查 / 升级</span>')
+// 模型页只有一张表：每个 CLI 一行，版本、代理、能不能用、升级情况和「检查更新」都在这一行（以前上下两张表，版本还对不上）
+const cliUpdOf = (cli, host) => (S.cliUpd ?? []).find(u => u.cli === cli && (u.host ?? null) === host);
+function cliRes(u) {
+  return u.state === 'running' ? _t('<span class="cu-run"><i class="spin"></i>正在检查 / 升级</span>')
     : u.state === 'waiting' ? _t('<span class="cu-run" data-tip="升级时会换掉 Codex 的文件，正在跑的 Codex 会报错">等本机 Codex 任务闲下来再升</span>')
     : u.result === 'upgraded' ? `<span class="cu-ok">${_t(`从`)} ${esc(u.from || '?')} ${_t(`升到了`)} ${esc(u.version || '?')}</span>`
     : u.result === 'latest' ? _t('<span class="cu-ok">已是最新</span>')
     : u.result === 'failed' ? `<span class="cu-bad" data-tip="${esc(u.detail || '')}${_t(`">升级失败`)}${u.detail ? '：' + esc(u.detail.split('\n').filter(Boolean).at(-1).slice(0, 60)) : ''}</span>`
     : _t('<span class="cu-none">还没检查过</span>');
-  const rows = list.map(u => `<div class="cu-row"><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span>${res(u)}<span class="cu-at">${u.checked_at && u.state === 'idle' ? when(u.checked_at) : ''}</span>
-      <button class="ghost sm" data-cli-upd="${esc(u.cli)}" data-cli-host="${esc(host ?? '')}" ${u.state !== 'idle' ? 'disabled' : ''}${_t(`>检查更新`)}</button></div>`).join('');
+}
+// 升级那一小行（放在名字下面）和行尾的「检查更新」
+function cliUpdLine(u) { return u ? `<span class="mupd">${cliRes(u)}${u.checked_at && u.state === 'idle' ? `<span class="cu-at">${when(u.checked_at)}</span>` : ''}</span>` : ''; }
+function cliUpdBtn(u, host) { return u ? `<button class="ghost sm mupdbtn" data-cli-upd="${esc(u.cli)}" data-cli-host="${esc(host ?? '')}" ${u.state !== 'idle' ? 'disabled' : ''}>${_t('检查更新')}</button>` : `<span class="ghost sm mupdbtn ph" aria-hidden="true">${_t('检查更新')}</span>`; }
+// 顶上那排：自动更新开关、全部检查更新
+function cliUpdHead(host) {
+  if (!S.cliUpd) { loadCliUpd(); return ''; }
+  const list = S.cliUpd.filter(u => (u.host ?? null) === host); if (!list.length) return '';
   const any = list.some(u => u.state !== 'idle');
-  return `<div class="cu"><div class="cu-head"><b>${_t(`CLI 版本`)}</b><label class="cu-auto"><input type="checkbox" data-cli-auto ${S.cliAuto ? 'checked' : ''}${_t(`>自动更新（每 6 小时）`)}</label>
-      <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}${_t(`>全部检查更新`)}</button></div>${rows}</div>`;
+  return `<label class="cu-auto"><input type="checkbox" data-cli-auto ${S.cliAuto ? 'checked' : ''}>${_t('自动更新（每 6 小时）')}</label>
+      <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}>${_t('全部检查更新')}</button>`;
 }
 // 回复里列了 A / B / C 几个选项（「**A. 卸掉 1.0.8 再装（推荐）**：代价是…」）：拆出来做成能点的选项
 function choicesOf(text) {
@@ -1036,14 +1041,19 @@ function popHtml(kind) {
           ${m.precheck ? `<div>${_t(`启动前先跑：`)}${esc(m.precheck)}</div>` : ''}
           <div>${_t(`测试地址：`)}${esc(m.endpoint || '—')}</div>
           ${m.works ? `<div>${_t(`试了一句，正常回复`)}${m.actual_model ? `${_t(`（实际模型`)} ${esc(m.actual_model.replace(/\[.*\]$/, ''))}）` : ''}</div>` : ''}</div>` : '';
-      return `<button class="mrow ${open ? 'open' : ''}" data-model-row="${esc(m.id)}"><b>${esc(m.name)}</b><span class="ver">${esc(m.version || '')}</span>
-        <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : _t('直连'))}</span>${state}</button>${detail}`;
-    }).join('');
+      // 同一个 CLI 有好几行时，升级情况只放第一行
+      const cli = m.id.split('@')[0], u = list.find(x => x.id.split('@')[0] === cli) === m ? cliUpdOf(cli, id || null) : null;
+      return `<div class="mline"><button class="mrow ${open ? 'open' : ''}" data-model-row="${esc(m.id)}"><span class="mname"><span><b>${esc(m.name)}</b><span class="ver">${esc(u?.version || m.version || '')}</span></span>${cliUpdLine(u)}</span>
+        <span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : _t('直连'))}</span>${state}</button>${cliUpdBtn(u, id || null)}</div>${detail}`;
+    }).join('') + (S.cliUpd ?? []).filter(u => (u.host ?? null) === (id || null) && !list.some(m => m.id.split('@')[0] === u.cli)).map(u =>
+      // 装了、在升级表里，但没导入 / 用不了的 CLI：也给一行，能看版本、检查更新
+      `<div class="mline"><div class="mrow"><span class="mname"><span><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span></span>${cliUpdLine(u)}</span><span class="px"></span><span class="no">—</span></div>${cliUpdBtn(u, id || null)}</div>`).join('');
     const okCount = list.filter(m => m.works).length;
     const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried ? `${okCount} ${_t(`个能用`)}` : `${list.length} ${_t(`个模型`)}`}</span>
+      ${cliUpdHead(id || null)}
       <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? _t('检测中…') : all.length || h ? _t('重新检测') : _t('一键导入')}</button>
       ${h ? `<button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`;
-    return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}${cliUpdHtml(id || null)}
+    return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}
       <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
       ${hidden.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">${_t(`另有`)} ${hidden.length} ${_t(`个装了但用不了，没列出来：`)}${hidden.map(m => `${esc(m.name)}（${esc(m.fail || _t('没回复'))}）`).join('；')}</div>` : ''}
  <div class="pop-note">${busy || tried || !list.length ? _t('每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。') : _t('这些是旧的检测结果，点「重新检测」真试一遍。')}${_t(`启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。`)}</div>`;
@@ -3793,7 +3803,7 @@ document.addEventListener('click', async e => {
   if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],button[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
