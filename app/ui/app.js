@@ -406,8 +406,15 @@ document.addEventListener('click', e => {
 document.addEventListener('contextmenu', e => {
   const b = e.target.closest?.('[data-away]'); if (!b) return;
   e.preventDefault();
-  const t = prompt(_t('点「我先睡了」时发的话：'), awayText());
-  if (t != null) { try { t.trim() ? localStorage.setItem('away-text', t.trim()) : localStorage.removeItem('away-text'); } catch {} b.dataset.tip = awayText(); }
+  // Tauri 的页面里没有浏览器自带的 prompt()（点了没反应），用自己的弹窗
+  modal(`<h3>${_t('点「我先睡了」时发的话')}</h3>
+    <textarea id="awaytext" rows="4" style="width:100%;margin:10px 0;resize:vertical">${esc(awayText())}</textarea>
+    <div class="foot"><button class="ghost" data-away-reset>${_t('恢复默认')}</button><span style="flex:1"></span><button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-away-save>${_t('保存')}</button></div>`);
+  const ta = $('#awaytext'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const save = v => { try { v.trim() ? localStorage.setItem('away-text', v.trim()) : localStorage.removeItem('away-text'); } catch {} document.querySelectorAll('[data-away]').forEach(x => x.dataset.tip = awayText()); closeModal(); toast(_t('改好了')); };
+  $('[data-away-save]').onclick = () => save(ta.value);
+  $('[data-away-reset]').onclick = () => save('');
+  ta.addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) save(ta.value); });
 });
 // ---------- 输入框打「/」：马上弹出能用的命令（自己写的命令、技能、插件、几个内置的），↑↓ 选，回车 / Tab 填进去，Esc 关 ----------
 S.slash = {};   // 「工具|目录」→ [{name, desc}]
