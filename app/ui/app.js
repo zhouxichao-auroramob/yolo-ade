@@ -1021,6 +1021,7 @@ function mobilePanel() {
   }
   return `<div class="pop-title">手机联动 · ${m.online ? '已连接' : '正在连接'}</div>
     <b>${esc(m.email)}</b><div class="pop-note">在手机上扫码或用同一邮箱登录。退出登录后，手机将无法访问这台电脑上的会话。</div>
+    ${m.safety ? `<div class="safety"><span>${_t('安全码')}</span><code>${esc(m.safety)}</code></div><div class="pop-note">${_t('手机和这台电脑之间端到端加密，中转服务器看不到内容。手机「设置」里这台电脑的安全码应该跟这里一样；扫码登录的会自动核对。')}</div>` : ''}
     ${svg}<button class="primary" data-mobile="qr">${svg ? '刷新登录二维码' : '生成登录二维码'}</button>
     <button class="nav" data-mobile="logout">退出登录</button>`;
 }

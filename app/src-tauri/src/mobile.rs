@@ -134,9 +134,11 @@ fn start(
     token: String,
     device: String,
 ) -> Result<Arc<Service>, String> {
-    let identity =
-        rcgen::generate_simple_self_signed(vec!["desktop.local".to_owned()]).map_err(err)?;
-    let cert = identity.cert.der().clone();
+    // 手机跟这台电脑之间的第二层 TLS 用的证书：固定一份存在本机（以前每次启动都换一张），
+    // 手机记住它的指纹（扫码登录时从二维码里拿，邮箱登录时第一次连上记住），之后换了就拒绝连接——
+    // 中转服务器只转加密后的字节，就算它把证书换成自己的，手机也不会认
+    let (cert_der, key_der) = identity()?;
+    let cert = rustls::pki_types::CertificateDer::from(cert_der);
     let name = std::process::Command::new("/usr/sbin/scutil")
         .args(["--get", "ComputerName"])
         .output()
@@ -153,7 +155,7 @@ fn start(
             .with_no_client_auth()
             .with_single_cert(
                 vec![cert],
-                PrivatePkcs8KeyDer::from(identity.key_pair.serialize_der()).into(),
+                PrivatePkcs8KeyDer::from(key_der).into(),
             )
             .map_err(err)?,
     );
@@ -197,6 +199,45 @@ fn start(
     Ok(service)
 }
 
+fn identity_path() -> std::path::PathBuf {
+    yade_core::store::workspace_root().join("run/mobile-id.json")
+}
+
+/// 固定的证书和私钥（DER）：有就读，没有就生成一份存起来（只有自己能读）
+fn identity() -> Result<(Vec<u8>, Vec<u8>), String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let p = identity_path();
+    if let Some(v) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        if let (Some(c), Some(k)) = (v["cert"].as_str().and_then(|x| b64.decode(x).ok()), v["key"].as_str().and_then(|x| b64.decode(x).ok())) {
+            return Ok((c, k));
+        }
+    }
+    let id = rcgen::generate_simple_self_signed(vec!["desktop.local".to_owned()]).map_err(err)?;
+    let (c, k) = (id.cert.der().to_vec(), id.key_pair.serialize_der());
+    let body = json!({"cert": b64.encode(&c), "key": b64.encode(&k)}).to_string();
+    let _ = std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")));
+    std::fs::write(&p, body).map_err(err)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok((c, k))
+}
+
+/// 证书指纹（SHA-256，十六进制）
+fn fingerprint(der: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, der).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 给人对的安全码：指纹前 24 位，四个一组
+pub(crate) fn safety_code() -> Option<String> {
+    let (c, _) = identity().ok()?;
+    let f = fingerprint(&c);
+    Some(f[..24].as_bytes().chunks(4).map(|x| String::from_utf8_lossy(x).to_uppercase()).collect::<Vec<_>>().join(" "))
+}
+
 fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud>>> {
     let mut reader = BufReader::new(cloud(offer.clone())?);
     let initial = receive(&mut reader)?;
@@ -223,7 +264,7 @@ fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud
 fn status(slot: &Option<Arc<Service>>) -> Value {
     match slot.as_ref().filter(|s| !s.stopped.load(Ordering::Acquire)) {
         Some(s) => {
-            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0})
+            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0,"safety":safety_code()})
         }
         None => json!({"enabled":false}),
     }
@@ -275,7 +316,9 @@ pub(super) async fn mobile_login(
             let svc = slot.as_ref().ok_or("请先登录")?;
             let result = call(json!({"action":"qr","token":svc.token}))?;
             let ticket = result["ticket"].as_str().ok_or("二维码生成失败")?;
-            let qr = qrcode::QrCode::new(format!("ade-login:v1:{ticket}")).map_err(err)?;
+            // v2：后面带上这台电脑证书的指纹，手机扫码时直接记住（不经过服务器）
+            let fp = identity().map(|(c, _)| fingerprint(&c)).unwrap_or_default();
+            let qr = qrcode::QrCode::new(format!("ade-login:v2:{ticket}:{fp}")).map_err(err)?;
             return Ok(json!({"width":qr.width(),"pixels":qr.to_colors().iter().map(|c| *c==qrcode::Color::Dark).collect::<Vec<_>>() }));
         }
         if !matches!(action.as_str(),"register"|"login"|"mail"|"code") || status(&slot)["enabled"] == true {

@@ -4509,6 +4509,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "rcgen",
+ "ring",
  "rustls",
  "security-framework",
  "serde",
