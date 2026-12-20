@@ -4126,8 +4126,15 @@ pub fn run() {
             // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
             twomac::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             tauri::Listener::listen(app, "task-live", |_| mobile::changed());
-            if let Err(e) = mobile::mobile_access(app.handle().clone(), app.state::<Shared>(), "boot".into()) {
-                eprintln!("手机中转未启动：{e}");
+            // 手机联动要读钥匙串：换了签名的第一次会弹框等人点，放到后台，别让整个 ADE 卡在启动这一步
+            // （没人看着的那台电脑上，派活接口、两台同步、任务重开都要先起来）
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = mobile::mobile_access(h.clone(), h.state::<Shared>(), "boot".into()) {
+                        eprintln!("手机中转未启动：{e}");
+                    }
+                });
             }
             // 给协调者的派活接口和 ade 命令
             if let Err(e) = api::serve(api_handler(app.handle().clone(), app.state::<Shared>().inner().clone())) {
