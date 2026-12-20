@@ -1047,22 +1047,83 @@ function twomacHtml() {
       <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。那边正在跑的任务不往它的对话里写；两边都接着聊了的不合并，各留一份。')}</div>`;
 }
 
+// ---------- 多设备：一个大抽屉，左边手机、右边另一台电脑，两张卡片 ----------
+function multiHtml() {
+  const m = S.mobile;
+  // 手机卡片
+  let phone;
+  if (!m) phone = S.mobileErr ? `<div class="pop-note bad">${_t('暂时读不到手机联动的状态：')}${esc(S.mobileErr)}</div><button class="ghost" data-mobile="status">${_t('重试')}</button>` : `<div class="md-empty">${_t('正在读取登录状态…')}</div>`;
+  else if (!m.enabled) phone = mobilePanel();
+  else {
+    const qr = S.mobileQr;
+    let svg = '';
+    if (qr && qr.until > Date.now()) {
+      const dots = qr.pixels.map((v, i) => v ? 'M' + (i % qr.width + 4) + ' ' + (Math.floor(i / qr.width) + 4) + 'h1v1h-1z' : '').join('');
+      svg = `<div class="md-qr"><svg class="login-qr" viewBox="0 0 ${qr.width + 8} ${qr.width + 8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><span>${_t('在手机上点「扫码登录」，90 秒内有效，只给自己用')}</span></div>`;
+    }
+    phone = `<div class="md-kv"><span>${_t('账号')}</span><b>${esc(m.email)}</b></div>
+      ${m.safety ? `<div class="md-kv"><span>${_t('安全码')}</span><code class="md-code">${esc(m.safety)}</code></div>` : ''}
+      ${svg}
+      <div class="md-acts"><button class="primary" data-mobile="qr">${svg ? _t('刷新登录二维码') : _t('生成登录二维码')}</button><button class="ghost" data-mobile="logout">${_t('退出登录')}</button></div>`;
+  }
+  const pst = !m ? '' : !m.enabled ? `<span class="md-st">${_t('没登录')}</span>` : m.online ? `<span class="md-st ok">${_t('已连接')}</span>` : `<span class="md-st wait">${_t('连接中')}</span>`;
+  // 另一台电脑卡片
+  const sy = S.sync ?? {}, st = sy.status, peer = sy.peer ? hostOf(sy.peer) : null;
+  const pc = !S.hosts.length ? '' : `<section class="md-card">
+      <div class="md-h">${icon('monitor')}<b>${_t('另一台电脑')}</b>${peer ? (st?.running ? `<span class="md-st wait">${_t('正在同步')}</span>` : st && !st.ok ? `<span class="md-st bad">${_t('同步失败')}</span>` : `<span class="md-st ok">${_t('自动同步')}</span>`) : `<span class="md-st">${_t('没开')}</span>`}</div>
+      ${S.hosts.map(h => `<label class="md-peer"><input type="checkbox" data-sync-peer="${esc(h.id)}" ${sy.peer === h.id ? 'checked' : ''}><span class="md-pn"><b>${esc(h.name)}</b><small>${esc(h.target)}</small></span><span class="md-tg">${sy.peer === h.id ? _t('同步中') : _t('点一下开始同步')}</span></label>`).join('')}
+      ${peer ? `<div class="md-kpis">
+          <div><span>${_t('上次同步')}</span><b>${st ? when(st.at) : '—'}</b></div>
+          <div><span>${_t('拿回')}</span><b>${st ? st.pulled + st.files_down : 0}</b></div>
+          <div><span>${_t('推过去')}</span><b>${st ? st.pushed + st.files_up : 0}</b></div></div>
+        ${st && !st.ok ? `<div class="pop-note bad">${_t('同步失败：')}${esc(st.err || '')}</div>` : ''}
+        <div class="md-kv"><span>${_t('主')}</span><b>${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}</b><small>${_t('两边改了同一处时听主的')}</small></div>
+        ${st?.conflicts?.length ? `<div class="md-conf"><b>${st.conflicts.length} ${_t('个任务两边都接着聊了，各留一份：')}</b>${st.conflicts.map(id => `<span>${esc(convOf(id)?.title ?? id.slice(0, 8))}</span>`).join('')}</div>` : ''}
+        <div class="md-acts"><button class="primary" data-sync-now ${st?.running ? 'disabled' : ''}>${st?.running ? _t('正在同步…') : _t('立即同步')}</button></div>`
+      : `<div class="md-empty">${_t('勾上一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录')}</div>`}
+    </section>`;
+  return `<div class="pop-title">${S.hosts.length ? _t('多设备') : _t('手机联动')}</div>
+    <div class="pop-body md-grid${pc ? '' : ' one'}">
+      <section class="md-card"><div class="md-h">${icon('phone')}<b>${_t('手机')}</b>${pst}</div>${phone}</section>${pc}
+    </div>
+    <div class="md-notes"><p>${_t('手机和电脑之间端到端加密，中转服务器看不到内容；手机「设置」里的安全码跟这里一样才是你的电脑。')}</p>${pc ? `<p>${_t('每 2 分钟、或任务有改动时同步一次；那边正在跑的任务不往它的对话里写，两边都接着聊了的不合并。')}</p>` : ''}</div>`;
+}
+
+// ---------- 我的习惯：一页 HTML（ADE 总结的），右上角「重新总结」；猜下一句用的短文字收在下面 ----------
+S.habitsPage = undefined; S.habitsBusy = false; S.habitsEdit = false;
+async function loadHabitsPage() {
+  try { const p = await invoke('habits_page'); S.habitsPage = p ? {path: p, mt: await invoke('file_mtime', {path: p}).catch(() => Date.now())} : null; }
+  catch { S.habitsPage = null; }
+  if (S.pop?.kind === 'habits') renderPop();
+}
+T.event.listen('habits-updated', ({payload: ok}) => {
+  S.habitsBusy = false;
+  if (!ok) toast(_t('这次没总结出来（说过的话太少，或者模型没回）'), true);
+  loadHabitsPage();
+});
+function habitsHtml() {
+  if (S.habitsPage === undefined) { S.habitsPage = null; loadHabitsPage(); }
+  if (S.habits == null) { S.habits = ''; invoke('habits_get').then(t => { S.habits = t; if (S.pop?.kind === 'habits') renderPop(); }).catch(() => {}); }
+  const pg = S.habitsPage, manual = S.habits.startsWith('手动'), body = S.habits.replace(/^手动\n?/, '');
+  const btn = `<button class="ghost" data-habits-refresh ${S.habitsBusy ? 'disabled' : ''}>${icon('reset')}${S.habitsBusy ? _t('正在总结…几分钟') : _t('重新总结')}</button>`;
+  const page = pg ? `<iframe class="htmlframe habframe" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${esc(`adefile://localhost${encodeURI(pg.path)}?t=${pg.mt}`)}"></iframe>`
+    : `<div class="htmlwait">${icon('sliders')}<b>${_t('还没有总结')}</b><span>${_t('ADE 每天从你最近 7 天说过的话里总结一次；也可以现在点「重新总结」')}</span>${btn}</div>`;
+  const edit = S.habitsEdit ? `<div class="hab-edit"><div class="pop-note">${manual ? _t('你改过，以你写的为准；清空保存就交回给 ADE 自动总结。') : _t('猜你下一句时会带上这几行，可以直接改。')}</div>
+      <textarea id="habitstext" rows="6" placeholder="${_t('还没总结出来')}">${esc(body)}</textarea>
+      <div class="foot"><span style="flex:1"></span><button class="primary" data-habits-save>${_t('保存')}</button></div></div>` : '';
+  return `<div class="pop-title">${_t('我的习惯')}<span class="hab-acts"><button class="link" data-habits-edit>${S.habitsEdit ? _t('收起') : _t('给猜下一句用的')}</button>${pg ? btn : ''}</span></div>
+    ${edit}<div class="pop-body hab-body">${page}</div>`;
+}
+
 function popHtml(kind) {
   const c = S.catalog;
-  if (kind === 'mobile') return mobilePanel() + (S.hosts.length ? `<div class="pop-sep"></div>${twomacHtml()}` : '');
+  if (kind === 'mobile') return multiHtml();
   if (kind === 'usage') return usagePop();
   if (kind === 'stats') return statsHtml();
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
   if (kind === 'twomac') return twomacHtml();
-  // 我的习惯：ADE 每天用这周剩得最多的模型从你说过的话里总结一次，猜你下一句时用；改过就以你写的为准、不再自动覆盖
-  if (kind === 'habits') {
-    if (S.habits == null) { S.habits = ''; invoke('habits_get').then(t => { S.habits = t; if (S.pop?.kind === 'habits') renderPop(); }).catch(() => {}); }
-    const manual = S.habits.startsWith('手动'), body = S.habits.replace(/^手动\n?/, '');
-    return `<div class="pop-title">${_t('我的习惯')}</div>
-      <div class="pop-note">${manual ? _t('你改过，以你写的为准。清空保存就交回给 ADE 每天自动总结。') : _t('ADE 每天从你最近 7 天说过的话里总结一次（用这周剩得最多的模型），猜你下一句时用。可以直接改。')}</div>
-      <textarea id="habitstext" rows="9" placeholder="${_t('还没总结出来（说过的话太少时不总结）')}">${esc(body)}</textarea>
-      <div class="foot"><span style="flex:1"></span><button class="primary" data-habits-save>${_t('保存')}</button></div>`;
-  }
+  if (kind === 'habits') return habitsHtml();
+
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
     return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
@@ -1294,7 +1355,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac'];
+const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
@@ -4145,6 +4206,8 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-rescan]')) { S.skillHealth = {...S.skillHealth, scanning: true}; renderPop(); return loadSkillHealth(true); }
+  if (e.target.closest('[data-habits-edit]')) { S.habitsEdit = !S.habitsEdit; return renderPop(); }
+  if (e.target.closest('[data-habits-refresh]')) { S.habitsBusy = true; renderPop(); invoke('habits_refresh').catch(err => { S.habitsBusy = false; toast(String(err), true); renderPop(); }); return; }
   if (e.target.closest('[data-habits-save]')) { const t = $('#habitstext').value; invoke('habits_set', {text: t}).then(() => { S.habits = t.trim() ? '手动\n' + t.trim() : ''; toast(_t('存好了')); renderPop(); }).catch(err => toast(String(err))); return; }
   if (e.target.closest('[data-skh-all]')) return trashSkills(skillCandidates().map(x => x.dir));
   const skd = e.target.closest('[data-skh-del]');

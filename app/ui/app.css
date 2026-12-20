@@ -2050,3 +2050,61 @@ body.rail-min #app{--rail:52px}
 /* @ 任务：项目名在前（浅色小标），再是任务标题 */
 #atpop .ap-row .ap-proj{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--muted);background:var(--hover);border-radius:var(--r-tag);padding:0 6px;line-height:18px}
 #atpop .ap-row b{flex:1 1 auto}
+
+/* ---------------- 多设备：大抽屉，两张卡片 ---------------- */
+.pop.drawer.pop-mobile{width:62vw;min-width:640px}
+.pop-mobile .md-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin:4px 0 0;overflow:auto}
+.pop-mobile .md-grid.one{grid-template-columns:minmax(0,520px)}
+.md-card{display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:var(--r-card);background:var(--surface);min-width:0}
+.md-h{display:flex;align-items:center;gap:8px;font-size:14px}
+.md-h svg{width:16px;height:16px;color:var(--muted)}
+.md-h b{font-weight:600}
+.md-st{margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:10px;color:var(--muted);background:var(--hover)}
+.md-st.ok{color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+.md-st.wait{color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,transparent)}
+.md-st.bad{color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent)}
+.md-kv{display:flex;align-items:baseline;gap:12px;font-size:13px;min-width:0}
+.md-kv > span{flex:0 0 52px;font-size:12px;color:var(--weak)}
+.md-kv b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md-kv small{font-size:12px;color:var(--weak)}
+.md-code{font:500 14px/22px ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:1px;padding:4px 10px;border-radius:var(--r-btn);background:var(--bg);color:var(--ink)}
+.md-qr{display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px;border-radius:var(--r-card);background:var(--bg)}
+.md-qr .login-qr{width:220px;height:220px;border-radius:6px}
+.md-qr span{font-size:12px;color:var(--weak)}
+.md-acts{display:flex;gap:8px;flex-wrap:wrap}
+.md-acts .primary,.md-acts .ghost{height:32px;padding:0 14px;border-radius:var(--r-btn);font-size:13px;font-weight:500}
+.md-peer{display:flex;align-items:center;gap:12px;padding:12px;border-radius:var(--r-btn);background:var(--bg);cursor:pointer}
+.md-peer input{flex:none;width:16px;height:16px;margin:0;accent-color:var(--blue)}
+.md-pn{display:flex;flex-direction:column;min-width:0;flex:1}
+.md-pn b{font-size:13px;font-weight:500}
+.md-pn small{font-size:12px;color:var(--weak);font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.md-tg{font-size:12px;color:var(--weak);flex:none}
+.md-kpis{display:grid;grid-template-columns:1.3fr 1fr 1fr;border-radius:var(--r-card);background:var(--bg)}
+.md-kpis > div{display:flex;flex-direction:column;gap:2px;padding:12px 16px}
+.md-kpis > div + div{border-left:1px solid var(--line)}
+.md-kpis span{font-size:12px;color:var(--weak)}
+.md-kpis b{font-size:24px;line-height:32px;font-weight:600;font-variant-numeric:tabular-nums}
+.md-conf{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--red)}
+.md-conf b{width:100%;font-weight:500}
+.md-conf span{padding:1px 8px;border-radius:var(--r-tag);background:var(--bg);color:var(--muted)}
+.md-empty{font-size:13px;color:var(--weak);padding:8px 0}
+.md-notes{margin-top:16px;display:flex;flex-direction:column;gap:4px}
+.md-notes p{margin:0;font-size:12px;line-height:18px;color:var(--weak)}
+.md-card .pop-title{padding:0;font-size:13px}
+.md-card input#mobile-email,.md-card input#mobile-code,.md-card input#mobile-password{height:34px;border-radius:var(--r-btn);border:1px solid var(--line);background:var(--bg);padding:0 10px}
+
+/* ---------------- 我的习惯：宽抽屉里放那一页 ---------------- */
+.pop.drawer.pop-habits{width:62vw;min-width:640px}
+.pop-habits .pop-title{display:flex;align-items:center;gap:12px}
+.pop-habits .hab-acts{margin-left:auto;margin-right:28px;display:flex;align-items:center;gap:10px}
+.pop-habits .hab-acts .link{font-size:12px;font-weight:400;color:var(--blue)}
+.pop-habits .hab-acts .ghost,.pop-habits .htmlwait .ghost{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;font-size:13px;font-weight:500;border-radius:var(--r-btn)}
+.pop-habits .hab-acts .ghost svg,.pop-habits .htmlwait .ghost svg{width:14px;height:14px}
+.pop-habits .hab-body{flex:1;display:flex;margin:0;border-radius:var(--r-card);overflow:hidden;background:var(--surface)}
+.pop-habits .habframe{flex:1;border:0;background:#fff}
+.pop-habits .htmlwait{gap:10px;text-align:center;padding:40px}
+.pop-habits .htmlwait span{font-size:12px;color:var(--weak);max-width:360px}
+.pop-habits .hab-edit{margin:0 0 12px;padding:12px 16px;border-radius:var(--r-card);background:var(--surface)}
+/* 设置行：名字不让右边的小字挤没，小字放不下就省略 */
+.row.set .name{flex:1 0 auto;min-width:max-content}
+.row.set .sum{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
