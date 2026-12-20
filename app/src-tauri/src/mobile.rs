@@ -359,7 +359,7 @@ fn changes_since(last: &Value, next: &Value) -> Value {
         return next.clone();
     }
     let mut delta = json!({});
-    for key in ["projects", "tasks", "quickPrompts", "models", "usage", "hosts", "detail"] {
+    for key in ["projects", "tasks", "quickPrompts", "models", "badModels", "usage", "hosts", "detail"] {
         if next[key] != last[key] {
             delta[key] = next[key].clone();
         }
@@ -549,6 +549,14 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 })
             })
             .collect();
+        // 装了但检测没过的：手机选模型时收在「用不了的」里，点开看原因
+        let bad_models: Vec<_> = app
+            .store
+            .models()
+            .into_iter()
+            .filter(|m| m.host.is_none() && m.kind != "none" && m.works == Some(false))
+            .map(|m| json!({"name": m.name, "fail": m.fail}))
+            .collect();
         let hosts: Vec<_> = app
             .store
             .hosts()
@@ -560,6 +568,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "tasks": tasks,
             "quickPrompts": cached_quick_prompts(),
             "models": models,
+            "badModels": bad_models,
             "usage": cached_usage(app),
             "hosts": hosts,
         }));
