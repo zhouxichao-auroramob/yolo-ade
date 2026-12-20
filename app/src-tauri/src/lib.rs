@@ -1616,17 +1616,13 @@ fn kid_spec(app: &App, id: &str) -> Option<ModelSpec> {
     app.store.setting(&format!("kid-spec:{id}")).and_then(|v| serde_json::from_str(&v).ok()).filter(valid_spec)
 }
 
-fn set_perm_of(app: &App, id: &str, perm: &str) -> Result<String, String> {
-    if !PERMS.contains(&perm) {
-        return Err("不认识的权限模式".into());
-    }
-    app.store.set_setting(&format!("perm:{id}"), perm).map_err(err)?;
-    Ok("改好了，下次接着跑（或重开）时生效；正在跑的在终端里按 Shift+Tab 也能切".into())
-}
-
 #[tauri::command]
 fn set_task_perm(app: State<'_, Shared>, id: String, perm: String) -> Result<String, String> {
-    set_perm_of(&app, &id, &perm)
+    if !PERMS.contains(&perm.as_str()) {
+        return Err("不认识的权限模式".into());
+    }
+    app.store.set_setting(&format!("perm:{id}"), &perm).map_err(err)?;
+    Ok("改好了，下次接着跑（或重开）时生效；正在跑的在终端里按 Shift+Tab 也能切".into())
 }
 
 #[tauri::command]
@@ -3345,16 +3341,12 @@ fn parse_menu(tail: &str) -> Option<Menu> {
     Some(Menu { question, options, title, shown, detail, cur })
 }
 
-fn term_menu_of(app: &App, id: &str) -> Option<Menu> {
-    if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
-        return None;
-    }
-    parse_menu(&app.terminals.tail(id, 14)?)
-}
-
 #[tauri::command]
 fn term_menu(app: State<'_, Shared>, id: String) -> Option<Menu> {
-    term_menu_of(&app, &id)
+    if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
+        return None;
+    }
+    parse_menu(&app.terminals.tail(&id, 14)?)
 }
 
 /// 认不出选项的确认框：页面上照屏幕原样列出来，给「确认（回车）」「取消（Esc）」两个按钮，不用去终端
@@ -3363,31 +3355,29 @@ fn term_screen(app: State<'_, Shared>, id: String) -> Option<String> {
     app.terminals.tail(&id, 16)
 }
 
-fn term_key_of(app: &App, id: &str, key: &str) -> Result<(), String> {
+#[tauri::command]
+fn term_key(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
     // 确认框已经没了（被别处答掉、它自己往下走了）：不要再按，免得这下回车 / Esc 落到别的地方
-    if !app.terminals.tail(id, 14).is_some_and(|t| menu_on_screen(&t)) {
+    if !app.terminals.tail(&id, 14).is_some_and(|t| menu_on_screen(&t)) {
         return Err("这个确认框已经没了".into());
     }
-    let k = match key {
+    let k = match key.as_str() {
         "enter" => "\r",
         "esc" => "\x1b",
         _ => return Err("只能按回车或 Esc".into()),
     };
-    app.terminals.write(id, k).map_err(err)
+    app.terminals.write(&id, k).map_err(err)
 }
 
+/// 在页面上点了菜单的某一项：先再看一眼菜单还在不在，再按那个数字
 #[tauri::command]
-fn term_key(app: State<'_, Shared>, id: String, key: String) -> Result<(), String> {
-    term_key_of(&app, &id, &key)
-}
-
-fn choose_menu_of(app: &App, id: &str, key: &str, question: Option<&str>) -> Result<(), String> {
-    let menu = app.terminals.tail(id, 14).and_then(|t| parse_menu(&t)).ok_or("菜单已经没了")?;
+fn choose_menu(app: State<'_, Shared>, id: String, key: String, question: Option<String>) -> Result<(), String> {
+    let menu = app.terminals.tail(&id, 14).and_then(|t| parse_menu(&t)).ok_or("菜单已经没了")?;
     // 页面上看到的是上一个问题（终端已经换成下一条命令的确认了）：不按，免得答到新问题上
     if question.is_some_and(|q| q != menu.question) {
         return Err("问题已经变了，再看一眼".into());
     }
-    if !menu.options.iter().any(|(k, _)| k == key) {
+    if !menu.options.iter().any(|(k, _)| *k == key) {
         return Err("选项变了，再看一眼".into());
     }
     // 「@2」= 往下挪两项再回车；数字直接按
@@ -3395,30 +3385,24 @@ fn choose_menu_of(app: &App, id: &str, key: &str, question: Option<&str>) -> Res
         Some(n) => {
             let arrow = if n > 0 { "\x1b[B" } else { "\x1b[A" };
             for _ in 0..n.abs() {
-                app.terminals.write(id, arrow).map_err(err)?;
+                app.terminals.write(&id, arrow).map_err(err)?;
                 std::thread::sleep(std::time::Duration::from_millis(120));
             }
-            app.terminals.write(id, "\r").map_err(err)
+            app.terminals.write(&id, "\r").map_err(err)
         }
         // 编号菜单：有的 CLI 按数字就选上（Claude），有的只认上下键加回车（Codex 的「信任这个文件夹」按 1 没反应）。
         // 一律从当前选中那项按上下键挪过去再回车，哪家都一样
         None => {
-            let to = menu.options.iter().position(|(k, _)| k == key).unwrap_or(0) as i64;
-            let Some(from) = menu.cur.map(|c| c as i64) else { return app.terminals.write(id, key).map_err(err) };
+            let to = menu.options.iter().position(|(k, _)| *k == key).unwrap_or(0) as i64;
+            let Some(from) = menu.cur.map(|c| c as i64) else { return app.terminals.write(&id, &key).map_err(err) };
             let arrow = if to > from { "\x1b[B" } else { "\x1b[A" };
             for _ in 0..(to - from).abs() {
-                app.terminals.write(id, arrow).map_err(err)?;
+                app.terminals.write(&id, arrow).map_err(err)?;
                 std::thread::sleep(std::time::Duration::from_millis(120));
             }
-            app.terminals.write(id, "\r").map_err(err)
+            app.terminals.write(&id, "\r").map_err(err)
         }
     }
-}
-
-/// 在页面上点了菜单的某一项：先再看一眼菜单还在不在，再按那个数字
-#[tauri::command]
-fn choose_menu(app: State<'_, Shared>, id: String, key: String, question: Option<String>) -> Result<(), String> {
-    choose_menu_of(&app, &id, &key, question.as_deref())
 }
 
 /// Claude 用 AskUserQuestion 问的、还没回答的问题（从对话记录里读，比认终端画面准）
@@ -3528,83 +3512,63 @@ struct Answer {
     text: Option<String>,
 }
 
-fn answer_question_of(app: &App, id: &str, tool: &str, answers: Vec<Answer>) -> Result<(), String> {
-    let asking = asking_now(app, id).ok_or("这个问题已经答过了")?;
-    if asking.tool != tool || asking.questions.len() != answers.len() {
-        return Err("问题变了，再看一眼".to_string());
-    }
-    // Codex 的这种问法不卡住它：回答就是发一句话（它在干活也行，排着队，手上这步做完就读到）
-    if tool.starts_with("codex:") {
-        let one = asking.questions.len() == 1;
-        let mut parts = vec![];
-        for (q, a) in asking.questions.iter().zip(&answers) {
-            let picked: Vec<String> = a.pick.into_iter().chain(a.picks.iter().copied()).filter_map(|i| q.options.get(i).map(|o| o.label.clone())).collect();
-            let said = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).or_else(|| (!picked.is_empty()).then(|| picked.join("、"))).ok_or("每个问题都要选一个或写一句")?;
-            parts.push(if one { format!("（回你问的「{}」）{said}", yade_core::transcript::shorten(&q.question, 40)) } else { format!("「{}」：{said}", yade_core::transcript::shorten(&q.question, 40)) });
-        }
-        clear_interrupt(id);
-        return if submit(app, id, &parts.join("；")) { Ok(()) } else { Err("它的终端已经关了，没发出去".to_string()) };
-    }
-    let w = |s: &str| app.terminals.write(id, s).map_err(err);
-    let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
-    // 先全部核对完再按键：按到一半才发现后面没答，前面的已经打进终端了
-    if asking.questions.iter().zip(&answers).any(|(q, a)| {
-        a.text.as_deref().is_none_or(|t| t.trim().is_empty()) && a.pick.is_none_or(|i| i >= q.options.len()) && (a.picks.is_empty() || a.picks.iter().any(|&i| i >= q.options.len()))
-    }) {
-        return Err("每个问题都要选一个或写一句".to_string());
-    }
-    for (q, a) in asking.questions.iter().zip(&answers) {
-        // 多选题也当成自己写的回答，把选的几项连起来
-        let text = match (a.pick, &a.text) {
-            (_, Some(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
-            _ if q.multi && !a.picks.is_empty() => Some(a.picks.iter().filter_map(|&i| q.options.get(i).map(|o| o.label.clone())).collect::<Vec<_>>().join("、")),
-            (Some(i), _) if q.multi => q.options.get(i).map(|o| o.label.clone()),
-            _ => None,
-        };
-        match (text, a.pick) {
-            (Some(t), _) => {
-                w(&(q.options.len() + 1).to_string())?;
-                pause(400);
-                let clean: String = t.chars().filter(|c| !c.is_control()).collect();
-                w(&clean)?;
-                pause(300);
-                w("\r")?;
-            }
-            (None, Some(i)) if i < q.options.len() => w(&(i + 1).to_string())?,
-            _ => return Err("每个问题都要选一个或写一句".to_string()),
-        }
-        pause(600);
-    }
-    if asking.questions.len() > 1 {
-        w("\r")?;
-    }
-    Ok(())
-}
-
 /// 照 Claude 的提问界面按键：按选项的数字；自己写的就选最后那个「其他」再打字回车；问了好几个最后再回车提交
 #[tauri::command]
 async fn answer_question(app: State<'_, Shared>, id: String, tool: String, answers: Vec<Answer>) -> Result<(), String> {
     let app = app.inner().clone();
-    blocking(move || answer_question_of(&app, &id, &tool, answers)).await?
-}
-
-fn interrupt_of(app: &Shared, id: &str) -> Result<(), String> {
-    app.terminals.write(id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
-    let at = yade_core::now_ms();
-    INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_owned(), at);
-    // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次。
-    // 这期间你又发了话（打断记号被清掉了）、或者有人在终端里打字：那是新的一轮，别再按
-    let app = app.clone();
-    let id = id.to_owned();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        let still = INTERRUPTED.lock().unwrap().as_ref().and_then(|m| m.get(&id).copied()) == Some(at);
-        let typed = app.terminals.last_input(&id).is_some_and(|t| t > at + 100);
-        if still && !typed && app.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t)) {
-            let _ = app.terminals.write(&id, "\x1b");
+    blocking(move || {
+        let asking = asking_now(&app, &id).ok_or("这个问题已经答过了")?;
+        if asking.tool != tool || asking.questions.len() != answers.len() {
+            return Err("问题变了，再看一眼".to_string());
         }
-    });
-    Ok(())
+        // Codex 的这种问法不卡住它：回答就是发一句话（它在干活也行，排着队，手上这步做完就读到）
+        if tool.starts_with("codex:") {
+            let one = asking.questions.len() == 1;
+            let mut parts = vec![];
+            for (q, a) in asking.questions.iter().zip(&answers) {
+                let picked: Vec<String> = a.pick.into_iter().chain(a.picks.iter().copied()).filter_map(|i| q.options.get(i).map(|o| o.label.clone())).collect();
+                let said = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).or_else(|| (!picked.is_empty()).then(|| picked.join("、"))).ok_or("每个问题都要选一个或写一句")?;
+                parts.push(if one { format!("（回你问的「{}」）{said}", yade_core::transcript::shorten(&q.question, 40)) } else { format!("「{}」：{said}", yade_core::transcript::shorten(&q.question, 40)) });
+            }
+            clear_interrupt(&id);
+            return if submit(&app, &id, &parts.join("；")) { Ok(()) } else { Err("它的终端已经关了，没发出去".to_string()) };
+        }
+        let w = |s: &str| app.terminals.write(&id, s).map_err(err);
+        let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        // 先全部核对完再按键：按到一半才发现后面没答，前面的已经打进终端了
+        if asking.questions.iter().zip(&answers).any(|(q, a)| {
+            a.text.as_deref().is_none_or(|t| t.trim().is_empty()) && a.pick.is_none_or(|i| i >= q.options.len()) && (a.picks.is_empty() || a.picks.iter().any(|&i| i >= q.options.len()))
+        }) {
+            return Err("每个问题都要选一个或写一句".to_string());
+        }
+        for (q, a) in asking.questions.iter().zip(&answers) {
+            // 多选题也当成自己写的回答，把选的几项连起来
+            let text = match (a.pick, &a.text) {
+                (_, Some(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                _ if q.multi && !a.picks.is_empty() => Some(a.picks.iter().filter_map(|&i| q.options.get(i).map(|o| o.label.clone())).collect::<Vec<_>>().join("、")),
+                (Some(i), _) if q.multi => q.options.get(i).map(|o| o.label.clone()),
+                _ => None,
+            };
+            match (text, a.pick) {
+                (Some(t), _) => {
+                    w(&(q.options.len() + 1).to_string())?;
+                    pause(400);
+                    let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+                    w(&clean)?;
+                    pause(300);
+                    w("\r")?;
+                }
+                (None, Some(i)) if i < q.options.len() => w(&(i + 1).to_string())?,
+                _ => return Err("每个问题都要选一个或写一句".to_string()),
+            }
+            pause(600);
+        }
+        if asking.questions.len() > 1 {
+            w("\r")?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// 任务的右键操作：重命名、归档、停下来、从 ADE 删除
@@ -3619,7 +3583,23 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
         "archive" => app.store.set_task_archived(&id, true).map_err(err),
         "unarchive" => app.store.set_task_archived(&id, false).map_err(err),
         // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
-        "interrupt" => interrupt_of(app.inner(), &id),
+        "interrupt" => {
+            app.terminals.write(&id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
+            let at = yade_core::now_ms();
+            INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), at);
+            // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次。
+            // 这期间你又发了话（打断记号被清掉了）、或者有人在终端里打字：那是新的一轮，别再按
+            let app = app.inner().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let still = INTERRUPTED.lock().unwrap().as_ref().and_then(|m| m.get(&id).copied()) == Some(at);
+                let typed = app.terminals.last_input(&id).is_some_and(|t| t > at + 100);
+                if still && !typed && app.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t)) {
+                    let _ = app.terminals.write(&id, "\x1b");
+                }
+            });
+            Ok(())
+        }
         "remove" => {
             for t in app.store.tasks().into_iter().filter(|t| t.id == id || t.parent.as_deref() == Some(id.as_str())) {
                 app.terminals.kill(&t.id);
