@@ -1056,9 +1056,12 @@ function popHtml(kind) {
       const bad = hidden.find(m => m.id.split('@')[0] === u.cli);
       const why = bad ? (bad.fail || _t('没回复')) : _t('还没检测');
       return `<div class="mline"><div class="mrow"><span class="mname"><span><b>${esc(u.name)}</b><span class="ver">${esc(u.version || '—')}</span></span><span class="mupd"><span class="cu-bad">${_t('用不了：')}${esc(why)}</span></span>${cliUpdLine(u)}</span><span class="px">${esc(bad?.proxy ? bad.proxy.replace('（带账号）', '') : '')}</span><span class="no bad" data-tip="${esc(why)}">${bad ? _t('用不了') : '—'}</span></div>${cliUpdBtn(u, id || null)}</div>`;
-    }).join('');
-    const shownBad = new Set((S.cliUpd ?? []).filter(u => (u.host ?? null) === (id || null)).map(u => u.cli));
-    const hiddenLeft = hidden.filter(m => !shownBad.has(m.id.split('@')[0]));
+    }).join('')
+      // 升级表里还没有的、检测没过的：也一行，红字写原因（以前只在页面最底下一句话，看不到）
+      + hidden.filter(m => !(S.cliUpd ?? []).some(u => (u.host ?? null) === (id || null) && u.cli === m.id.split('@')[0])).map(m => {
+        const why = m.fail || _t('没回复');
+        return `<div class="mline"><div class="mrow"><span class="mname"><span><b>${esc(m.name)}</b><span class="ver">${esc(m.version || '')}</span></span><span class="mupd"><span class="cu-bad">${_t('用不了：')}${esc(why)}</span></span></span><span class="px">${esc(m.proxy ? m.proxy.replace('（带账号）', '') : '')}</span><span class="no bad" data-tip="${esc(why)}">${_t('用不了')}</span></div></div>`;
+      }).join('');
     const okCount = list.filter(m => m.works).length;
     const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried || hidden.length ? `${okCount} ${_t(`个能用`)}${hidden.length ? `${_t('，')}${hidden.length} ${_t('个用不了')}` : ''}` : `${list.length} ${_t(`个模型`)}`}</span>
       ${cliUpdHead(id || null)}
@@ -1066,7 +1069,6 @@ function popHtml(kind) {
       ${h ? `<button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`;
     return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}
       <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
-      ${hiddenLeft.length && !(busy && S.trying.size) ? `<div class="pop-note hidden-note">${_t(`另有`)} ${hiddenLeft.length} ${_t(`个装了但用不了，没列出来：`)}${hiddenLeft.map(m => `${esc(m.name)}（${esc(m.fail || _t('没回复'))}）`).join('；')}</div>` : ''}
  <div class="pop-note">${busy || tried || !list.length ? _t('每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。') : _t('这些是旧的检测结果，点「重新检测」真试一遍。')}${_t(`启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。`)}</div>`;
   }
   if (kind === 'roles') {

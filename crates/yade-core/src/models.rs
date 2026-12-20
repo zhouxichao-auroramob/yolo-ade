@@ -710,10 +710,9 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
                 if m.kind == "none" {
                     return;
                 }
-                if m.reach_ok == Some(false) {
-                    m.works = Some(false);
-                    m.fail = Some(format!("连不上 {}", m.endpoint.as_deref().unwrap_or("服务地址")));
-                } else if let Some(script) = trial_script(m.cli()) {
+                // 服务地址连不上也照样真试一句：有的 CLI 自己在函数里挂代理（agy 读 ~/.gemini/proxy.env），
+                // 我们测连通时看不到，会误判。真试回得上来就算能用；回不上来再把「连不上」当原因
+                if let Some(script) = trial_script(m.cli()) {
                     let mut cmd = Command::new(shell);
                     match host {
                         Some(h) => cmd.args(["-l", "-i", "-c", &format!("ssh {} '{}'", ssh_args(h, false).join(" "), remote_command(&script))]),
@@ -721,6 +720,10 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
                     };
                     cmd.current_dir(home());
                     let (ok, model, fail) = judge(m.cli(), run_with_timeout(cmd, TRIAL_SECS).as_deref());
+                    let fail = match (ok, m.reach_ok) {
+                        (false, Some(false)) => Some(format!("连不上 {}", m.endpoint.as_deref().unwrap_or("服务地址"))),
+                        _ => fail,
+                    };
                     (m.works, m.actual_model, m.fail) = (Some(ok), model, fail);
                     // 这家能用：每个型号也各试一句（同时进行），选模型时把用不了的收起来
                     if ok && m.variants.len() > 1 && matches!(m.cli(), "claude" | "codex" | "agy") {
