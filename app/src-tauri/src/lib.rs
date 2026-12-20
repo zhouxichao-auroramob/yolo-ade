@@ -839,6 +839,17 @@ fn quick_model(prompt: &str) -> Option<String> {
     (!t.is_empty() && t.chars().count() <= 40).then_some(t)
 }
 
+/// 一句话去掉链接、文件路径后还剩不少字：值得让模型起个名字
+fn has_substance(prompt: &str) -> bool {
+    let text = yade_core::transcript::strip_brief(prompt);
+    let left: String = text
+        .split_whitespace()
+        .filter(|w| !(w.contains("://") || w.starts_with('/') || w.starts_with("~/")))
+        .collect::<Vec<_>>()
+        .join("");
+    left.chars().filter(|c| c.is_alphanumeric()).count() >= 12
+}
+
 /// 主任务的名字跟着它在做的事走：每压缩一次上下文，按最近的对话重新起个名字。用户自己改过名的不动
 fn start_retitler(app: Shared) {
     std::thread::spawn(move || loop {
@@ -2270,6 +2281,23 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             archived: false,
         })
         .map_err(err)?;
+    // 第一句有实质内容（去掉链接、路径后还剩一句话）：让快模型起个名字，别拿一串链接当任务名。用户自己改过名的不动
+    if r.parent.is_none() && role.is_none() && has_substance(&prompt) {
+        let (handle2, id2, ask_src) = (handle.clone(), id.clone(), yade_core::transcript::shorten(yade_core::transcript::strip_brief(&prompt), 2000));
+        std::thread::spawn(move || {
+            let app2 = handle2.state::<Shared>().inner().clone();
+            let ask = if english(&app2) {
+                format!("Name this task from the user's first message: 3-8 English words saying what is being asked (object + action). Output only the name, no quotes or ending punctuation.\n\n{ask_src}")
+            } else {
+                format!("根据用户给任务的第一句话，给这个任务起个名字：10~20 个字的简体中文，说清楚要做什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{ask_src}")
+            };
+            if let Some(name) = quick_model(&ask) {
+                if app2.store.setting(&format!("named:{id2}")).is_none() && app2.store.rename_task(&id2, &name).is_ok() {
+                    let _ = handle2.emit("tasks-changed", ());
+                }
+            }
+        });
+    }
     let session = if cli == "claude" { r#" --session-id "$YADE_SESSION""# } else { "" };
     let mode = models::prompt_mode(&cli);
     let with_prompt = match mode {
@@ -4244,5 +4272,16 @@ mod slash_tests {
         eprintln!("SLASH claude {} 条，例如 {:?}", c.len(), c.iter().skip(6).take(3).map(|x| (&x.name, &x.desc)).collect::<Vec<_>>());
         let x = super::slash_commands("codex".into(), None);
         eprintln!("SLASH codex {} 条，例如 {:?}", x.len(), x.iter().skip(6).take(2).map(|x| (&x.name, &x.desc)).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    #[test]
+    fn names_tasks_whose_first_message_has_content() {
+        assert!(super::has_substance("file:///Users/x/.yolo/ade/reports/wiggle-112.html 这个分析太浅了，需要加上今天的1.1.1和1.1.0版本的比较"));
+        assert!(!super::has_substance("https://ganbalu.feishu.cn/wiki/FZa3wKumui8XJ6kkEn6cgCUB"));
+        assert!(!super::has_substance("看一下"));
+        assert!(!super::has_substance("/Users/x/code/a.md ~/b.md"));
     }
 }
