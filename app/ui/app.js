@@ -2781,7 +2781,7 @@ async function start(prompt) {
   // 没开成：附件放回去（不然输入框里的「[图1]」对不上图）
   const ak = attKey(), attSnap = (S.atts[ak] ?? []).slice();
   const putBack = () => { if (attSnap.length && !(S.atts[ak]?.length)) { S.atts[ak] = attSnap; renderAtts(); } };
-  prompt = withAtts(prompt);
+  prompt = await withMentions(withAtts(prompt), null);
   try {
     const p = projectOf(S.project), d = coordNow(), h = d && !p?.host && hostOf(d.host);
     let remote = null;
@@ -2956,6 +2956,8 @@ document.addEventListener('click', e => {
 function ownWords(t) {
   t = t.replace(/<\/?pasted_content[^>]*>/g, '').trim();
   if (t.startsWith('[ADE · Updated instructions')) { const i = t.lastIndexOf('\n---\n'); t = i >= 0 ? t.slice(i + 5).trim() : ''; }
+  // @ 别的任务时 ADE 在后面补的那段背景：气泡里不显示
+  const k = t.indexOf('\n\n[ADE · 提到的任务]'); if (k >= 0) t = t.slice(0, k).trim();
   return t;
 }
 // ADE 转给主 agent 的子任务进展里，每条是谁、什么事：「8 位 id「研发」 交回了：…」，老格式「「研发」（8 位 id）阶段进展」
@@ -3486,7 +3488,7 @@ async function sendReply(id, fixed, viaTarget) {
   }
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
   const attSnap = own ? (S.atts[attKey()] ?? []).slice() : [];
-  const raw = own ? ta.value : '', text = own ? withAtts(ta.value.trim()) : String(fixed).trim();
+  const raw = own ? ta.value : '', text = await withMentions(own ? withAtts(ta.value.trim()) : String(fixed).trim(), id);
   // 没发出去：附件也放回去（不然输入框里的「[图1]」对不上图）
   const restore = () => { if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); if (attSnap.length) { S.atts[attKey()] = attSnap; renderAtts(); } } };
   if (!text) return;
@@ -3657,6 +3659,65 @@ function addAtt(path, name) {
     ta.dispatchEvent(new Event('input', {bubbles: true}));
   }
   renderAtts();
+}
+// ---------- @ 别的任务：输入框里打 @，选一个任务，插进「@「标题」」；发出去时在话后面补上那个任务的背景 ----------
+// 只是引用（告诉当前任务有这么个任务、它最近的结论、怎么看全文），不替你给那个任务发话
+S.mentions = {};   // 输入框（attKey）→ {标题: 任务 id}
+function mentionCands(q, cur) {
+  const all = (S.overview?.conversations ?? []).filter(c => !c.archived && c.id !== cur);
+  const proj = convOf(cur)?.project ?? S.project, low = q.toLowerCase();
+  const pname = id => projectOf(id)?.name ?? '';
+  return all.filter(c => !q || niceTitle(c.title).toLowerCase().includes(low) || pname(c.project).toLowerCase().includes(low) || (c.role ?? '').toLowerCase().includes(low))
+    .sort((a, b) => (b.project === proj) - (a.project === proj) || b.last_at - a.last_at).slice(0, 8);
+}
+async function withMentions(text, cur) {
+  const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
+  if (!hits.length) return text;
+  const lines = [];
+  for (const t of hits) {
+    const id = map[t], c = convOf(id);
+    let last = '';
+    try { const d = await invoke('conversation', {id, limit: 8}); last = [...(d.messages ?? [])].reverse().find(m => m.role === 'assistant' && m.text.trim().length > 20)?.text ?? ''; } catch {}
+    const tail = last.replace(/\s+/g, ' ').trim().slice(-600);
+    const where = c?.host ? `${_t('在')} ${hostOf(c.host)?.name ?? _t('另一台电脑')} ${_t('上跑，只能看')}` : `${_t('看全文用')} \`ade read ${id}\`${_t('，确实需要它帮忙时再用')} \`ade send ${id} "…"\``;
+    lines.push(`- 「${t}」（${projectOf(c?.project)?.name ?? ''}，id ${id}）${tail ? `${_t('它最近的结论（末尾一段）：')}${tail}` : _t('还没有结论')}；${where}`);
+  }
+  return `${text}\n\n[ADE · 提到的任务]\n${lines.join('\n')}`;
+}
+{
+  let st = null;   // {ta, from, q, i, list}
+  const box = () => $('#atpop') ?? document.body.appendChild(Object.assign(document.createElement('div'), {id: 'atpop'}));
+  const hide = () => { st = null; $('#atpop')?.remove(); };
+  const draw = () => {
+    if (!st?.list.length) return hide();
+    const b = box(), r = st.ta.getBoundingClientRect();
+    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<b>${esc(niceTitle(c.title))}</b><span class="sub">${esc(projectOf(c.project)?.name ?? '')}${c.role ? ' · ' + esc(c.role) : ''}</span><time>${when(c.last_at)}</time></button>`).join('');
+    b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
+  };
+  const pick = i => {
+    const c = st?.list[i]; if (!c) return hide();
+    const ta = st.ta, t = niceTitle(c.title).replace(/[」\n]/g, ' ').slice(0, 40), ins = `@「${t}」 `;
+    ta.value = ta.value.slice(0, st.from) + ins + ta.value.slice(ta.selectionStart);
+    const at = st.from + ins.length; ta.setSelectionRange(at, at);
+    (S.mentions[ta.id === 'prompt' ? 'new' : attKey()] ??= {})[t] = c.id;
+    hide(); ta.focus(); ta.dispatchEvent(new Event('input', {bubbles: true}));
+  };
+  document.addEventListener('input', e => {
+    const ta = e.target; if (ta?.id !== 'reply' && ta?.id !== 'prompt') return;
+    // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
+    const before = ta.value.slice(0, ta.selectionStart), m = before.match(/(^|\s)@([^\s@「」]{0,20})$/);
+    if (!m) return hide();
+    const cur = ta.id === 'prompt' ? null : S.sel;
+    st = {ta, from: before.length - m[2].length - 1, q: m[2], i: 0, list: mentionCands(m[2], cur)};
+    draw();
+  });
+  document.addEventListener('keydown', e => {
+    if (!st || e.target !== st.ta || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); st.i = (st.i + (e.key === 'ArrowDown' ? 1 : st.list.length - 1)) % st.list.length; draw(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(st.i); }
+    else if (e.key === 'Escape') { e.preventDefault(); hide(); }
+  }, true);
+  document.addEventListener('mousedown', e => { const r = e.target.closest?.('[data-ap]'); if (r) { e.preventDefault(); pick(+r.dataset.ap); } else if (!e.target.closest?.('#atpop')) hide(); });
 }
 // 发出去：「[图1]」换成「[图1：路径]」；记号被删掉了的附件放在最后
 function withAtts(text) {
@@ -4596,8 +4657,8 @@ document.addEventListener('change', e => {
 
 // ---------- 输入框里的「[图1]」：看着是一块（背后垫一层画出底色），删的时候整块删，附件跟着删 ----------
 {
-  const TOKEN = /\[(?:图|文件|Image|File)\s*\d+\]/g;
-  const hasToken = v => /\[(?:图|文件|Image|File)\s*\d+\]/.test(v);
+  const TOKEN = /\[(?:图|文件|Image|File)\s*\d+\]|@「[^」\n]{1,60}」/g;
+  const hasToken = v => /\[(?:图|文件|Image|File)\s*\d+\]|@「[^」\n]{1,60}」/.test(v);
   const layerOf = ta => {
     let l = ta.previousElementSibling;
     if (!l?.classList.contains('tokhl')) { l = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }

@@ -1828,3 +1828,11 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .skh-bar .skh-n{font-size:20px;color:var(--orange,#f59e0b)}
 .skh-bar .primary.sm{background:var(--red);border-color:var(--red)}
 #modal{z-index:70}
+/* @ 任务的候选 */
+#atpop{position:fixed;z-index:65;background:var(--side);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px;max-height:340px;overflow:auto}
+#atpop .ap-h{font-size:11.5px;color:var(--weak);padding:2px 8px 6px}
+#atpop .ap-row{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:7px;background:none;color:var(--ink);text-align:left;font-size:13px;cursor:pointer}
+#atpop .ap-row.on,#atpop .ap-row:hover{background:var(--hover)}
+#atpop .ap-row b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+#atpop .ap-row .sub{flex:1;min-width:0;font-size:12px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#atpop .ap-row time{flex:none;font-size:11.5px;color:var(--weak)}
