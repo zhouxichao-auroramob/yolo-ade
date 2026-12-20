@@ -1747,3 +1747,15 @@ textarea.tok-on{position:relative;z-index:1;background:transparent}
 .pinmark{display:inline-flex;color:var(--blue);margin-left:auto}
 .pinmark svg{width:12px;height:12px}
 .gtitle.pin svg{width:13px;height:13px;color:var(--blue)}
+/* 对话版面（12-20）：阅读列收窄到 860，回复和你的话在同一列里对齐；你的话浅一点、松一点；段落、消息之间多留白 */
+#work *{--readw:clamp(640px,72cqw,860px)}
+.msgs{gap:28px}
+.msg .who{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--weak);margin-bottom:8px}
+.msg.user .who{justify-content:flex-end}
+.msg.user .bubble{max-width:78%;font-size:14px;line-height:1.7;padding:10px 14px;border-radius:14px 14px 4px 14px;background:color-mix(in srgb,var(--blue) 14%,var(--bg));border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
+.msg.assistant .bubble{font-size:14.5px;line-height:1.85}
+.bubble p{margin:0 0 14px}
+.bubble > :last-child{margin-bottom:0}
+.bubble ul,.bubble ol{margin:4px 0 14px}
+.bubble li{margin:5px 0}
+.bubble code{font-size:12.5px;padding:1px 6px;border-radius:5px}
