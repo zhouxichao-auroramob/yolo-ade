@@ -6,7 +6,7 @@ use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
 };
 use security_framework::passwords::{
-    delete_generic_password, get_generic_password, set_generic_password,
+    delete_generic_password, get_generic_password,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -199,6 +199,29 @@ fn start(
     Ok(service)
 }
 
+fn login_path() -> std::path::PathBuf {
+    yade_core::store::workspace_root().join("run/mobile-login.json")
+}
+
+/// 手机联动的登录（邮箱 + token）：只有自己能读的文件
+fn read_login(device: &str) -> Option<(String, String)> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(login_path()).ok()?).ok()?;
+    (v["device"].as_str() == Some(device)).then(|| (v["email"].as_str().unwrap_or("").to_string(), v["token"].as_str().unwrap_or("").to_string())).filter(|x| !x.1.is_empty())
+}
+
+fn write_login(device: &str, email: &str, token: &str) -> Result<(), String> {
+    let p = login_path();
+    let _ = std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")));
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, json!({"device": device, "email": email, "token": token}).to_string()).map_err(err)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(err)?;
+    }
+    std::fs::rename(&tmp, &p).map_err(err)
+}
+
 fn identity_path() -> std::path::PathBuf {
     yade_core::store::workspace_root().join("run/mobile-id.json")
 }
@@ -279,9 +302,15 @@ pub(super) fn mobile_access(
     let mut slot = SERVICE.lock().map_err(err)?;
     if action == "boot" {
         if let Some(device) = app.store.setting("mobile-device") {
-            if let Ok(data) = get_generic_password(KEYCHAIN, &device) {
-                let (email, token): (String, String) =
-                    serde_json::from_slice(&data).map_err(err)?;
+            // 登录信息存在本机一个只有自己能读的文件里（以前在钥匙串：自签名的包每换一次版本钥匙串都要再问一次密码）。
+            // 老的还在钥匙串里：读出来挪到文件（这一次会问），以后不再碰钥匙串
+            let saved = read_login(&device).or_else(|| {
+                let data = get_generic_password(KEYCHAIN, &device).ok()?;
+                let v: (String, String) = serde_json::from_slice(&data).ok()?;
+                let _ = write_login(&device, &v.0, &v.1);
+                Some(v)
+            });
+            if let Some((email, token)) = saved {
                 *slot = Some(start(handle, app.inner().clone(), email, token, device)?);
             }
         }
@@ -304,7 +333,8 @@ pub(super) async fn mobile_login(
         let device = app.store.setting("mobile-device").unwrap_or_else(|| Uuid::new_v4().to_string());
         if action == "logout" {
             if let Some(s) = slot.as_ref() {
-                delete_generic_password(KEYCHAIN,&device).map_err(err)?;
+                let _ = std::fs::remove_file(login_path());
+                let _ = delete_generic_password(KEYCHAIN,&device);
                 s.stopped.store(true,Ordering::Release);
                 let token = s.token.clone();
                 std::thread::spawn(move || { let _ = call(json!({"action":"logout","token":token})); });
@@ -329,7 +359,7 @@ pub(super) async fn mobile_login(
         let token = result["token"].as_str().ok_or("登录失败")?.to_owned();
         let email = result["email"].as_str().ok_or("登录失败")?.to_owned();
         app.store.set_setting("mobile-device",&device).map_err(err)?;
-        set_generic_password(KEYCHAIN,&device,&serde_json::to_vec(&(&email,&token)).map_err(err)?).map_err(err)?;
+        write_login(&device,&email,&token)?;
         *slot = Some(start(handle,app,email,token,device)?);
         Ok(status(&slot))
     }).await?
