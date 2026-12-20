@@ -2054,16 +2054,30 @@ function statsHtml() {
     <div class="kpi"><span class="kl">${_t(`输出`)}</span><b>${tok(T.output)}</b><span class="ks">${_t(`模型写出来的`)}</span></div></div>`;
   const mix = `<div class="mix">${PARTS.map(([k]) => `<i class="p-${k}" style="width:${pct(T[k])}%"></i>`).join('')}</div>
     <div class="mixl">${PARTS.map(([k, l]) => `<span><i class="p-${k}"></i>${l} ${tok(T[k])}<em>${pct(T[k])}%</em></span>`).join('')}</div>`;
-  // 趋势：今天按小时，近 7 天 / 全部按天
-  const series = r === 'today' ? a.hours : a.days.slice(r === 'week' ? -7 : 0);
-  const max = Math.max(1, ...series.map(([, t]) => tokSum(t)));
-  const label = at => { const d = new Date(at); return r === 'today' ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()}`; };
-  const every = r === 'today' ? 3 : r === 'week' ? 1 : 5;
-  const bars = series.map(([at, t], i) => {
-    const h = v => (v / max * 100).toFixed(1), f = t.input + t.output + t.cache_write;
-    return `<div class="bar" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}${_t(`（新算的`)} ${tok(f)}${_t(`，读缓存`)} ${tok(t.cache_read)}）`)}"><div class="stack"><i class="c" style="height:${h(t.cache_read)}%"></i><i class="f" style="height:${h(f)}%"></i></div><span>${i % every === 0 || i === series.length - 1 ? label(at) : ''}</span></div>`;
-  }).join('');
-  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天') : _t('最近 30 天')}<span class="legend"><i class="f"></i>${_t(`新算的`)}<i class="c"></i>${_t(`读缓存`)}</span><span class="cmax">${_t(`最高`)} ${tok(max)}</span></div><div class="chart">${bars}</div></div>`;
+  // 趋势：折线。今天按小时（24 个点），近 7 天按小时（168 个点），全部按天（30 个点）
+  // 读缓存占了九成以上，跟「新算的」放一个刻度上新算的就是一条贴地的线：两条线各用各的刻度（左边合计、右边新算的）
+  const series = r === 'today' ? a.hours : r === 'week' ? (a.week_hours?.length ? a.week_hours : a.days.slice(-7)) : a.days;
+  const byHour = r === 'today' || (r === 'week' && a.week_hours?.length);
+  const fr = t => t.input + t.output + t.cache_write;
+  const max = Math.max(1, ...series.map(([, t]) => tokSum(t))), fmax = Math.max(1, ...series.map(([, t]) => fr(t)));
+  const label = at => { const d = new Date(at); return byHour && r === 'today' ? `${d.getHours()} ${_t(`点`)}` : byHour ? `${d.getMonth() + 1}-${d.getDate()} ${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`; };
+  const W = 1000, H = 200, n = series.length, x = i => n > 1 ? i / (n - 1) * W : W / 2;
+  const ya = v => (H - v / max * (H - 8)).toFixed(1), yf = v => (H - v / fmax * (H - 8)).toFixed(1);
+  const line = f => series.map(([, t], i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${f(t)}`).join('');
+  const totalPath = line(t => ya(tokSum(t))), freshPath = line(t => yf(fr(t)));
+  // 横轴：按天的分隔线 + 日期（7 天的按小时也是每天一格）
+  const ticks = [];
+  series.forEach(([at], i) => {
+    const d = new Date(at);
+    if (r === 'today' ? d.getHours() % 3 === 0 : byHour ? d.getHours() === 0 : (r === 'all' ? i % 5 === 0 || i === n - 1 : true)) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`]);
+  });
+  const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
+    + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
+  const hits = series.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('新算的')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
+  const chart = `<div class="lchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
+      <path d="${totalPath}L${W} ${H}L0 ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
+      <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div></div>`;
+  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天（每小时）') : _t('最近 30 天')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('新算的（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('新算的最高')} ${tok(fmax)}</span></div>${chart}</div>`;
   // 按工具、按项目：份额条
   const share = (title, rows, name) => {
     const list = rows.map(([k, v]) => [k, tokSum(v[r])]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]);

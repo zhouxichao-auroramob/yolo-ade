@@ -433,6 +433,8 @@ struct AdeStats {
     days: Vec<(i64, yade_core::tokens::Tokens)>,
     /// 今天每小时的：[(这个小时开始的毫秒数, 用量)]
     hours: Vec<(i64, yade_core::tokens::Tokens)>,
+    /// 最近 7 天每小时的（168 个点，画折线用）
+    week_hours: Vec<(i64, yade_core::tokens::Tokens)>,
     tools: Vec<(String, Span)>,
     /// 按模型：[(模型 id, 用量)]
     models: Vec<(String, Span)>,
@@ -495,6 +497,7 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
         out.days = (today - 29..=today).map(|d| (d * 86_400_000 - tz_ms, total.days.get(&d).copied().unwrap_or_default())).collect();
         let h0 = hour_of(today * 86_400_000 - tz_ms, tz_ms);
         out.hours = (h0..h0 + 24).map(|h| (h * 3_600_000 - tz_ms, total.hours.get(&h).copied().unwrap_or_default())).collect();
+        out.week_hours = (h0 - 6 * 24..h0 + 24).map(|h| (h * 3_600_000 - tz_ms, total.hours.get(&h).copied().unwrap_or_default())).collect();
         out.total = span(&total);
         out.top.sort_by_key(|x| std::cmp::Reverse(sum(&x.all)));
         out.tools = tools.iter().map(|(k, u)| (k.clone(), span(u))).collect();
