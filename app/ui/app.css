@@ -1720,3 +1720,4 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .skrow .skdel:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
 .toast.act{display:flex;align-items:center;gap:14px}
 .ghost.danger{color:var(--red)}
+.hpick{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:320px;overflow:auto}

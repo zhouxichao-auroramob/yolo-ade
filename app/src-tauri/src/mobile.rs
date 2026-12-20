@@ -557,11 +557,20 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             .filter(|m| m.host.is_none() && m.kind != "none" && m.works == Some(false))
             .map(|m| json!({"name": m.name, "fail": m.fail}))
             .collect();
+        let all_models = app.store.models();
         let hosts: Vec<_> = app
             .store
             .hosts()
             .into_iter()
-            .map(|h| json!({"id": h.id, "name": h.name, "target": h.target}))
+            .map(|h| {
+                // 这台机器上的模型（能不能用、为什么），手机交接时判断任务的模型那边能不能接
+                let ms: Vec<_> = all_models
+                    .iter()
+                    .filter(|m| m.host.as_deref() == Some(h.id.as_str()) && m.kind != "none")
+                    .map(|m| json!({"cli": m.cli(), "name": m.name, "works": m.works, "fail": m.fail, "variants": m.variants}))
+                    .collect();
+                json!({"id": h.id, "name": h.name, "target": h.target, "models": ms})
+            })
             .collect();
         return Ok(json!({
             "projects": projects,

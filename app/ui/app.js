@@ -1007,8 +1007,9 @@ function popHtml(kind) {
     return `<div class="pop-title">${_t(`交给别的机器接着做`)}</div>
       <div class="pop-note">${_t(`交出去之前，Claude 会先写一份交接说明（做到哪了、下一步干啥），跟代码一起推到任务分支上。那台机器拉下来接着干，每干完一轮自动提交一次。你随时可以收回来。`)}</div>
       <div class="pop-body">${S.hosts.map(h => {
-        const ms = S.models.filter(m => m.host === h.id).map(m => m.name).join('、');
-        return `<button class="pr rrow" data-hand="send" data-host="${esc(h.id)}"><div class="l1"><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span><span class="st">${_t(`交出去 →`)}</span></div><div class="sub">${esc(ms || _t('还没查过模型'))}</div></button>`;
+        const fit = handoffFit(c, h.id);
+        const line = fit.ok ? `${_t('那边用')} ${esc(fit.label)} ${_t('接着做')}` : `<span class="cu-bad">${esc(fit.why)}</span>${_t('，点了换一个那边能用的')}`;
+        return `<button class="pr rrow" data-hand="send" data-host="${esc(h.id)}"><div class="l1"><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span><span class="st">${_t(`交出去 →`)}</span></div><div class="sub">${line}</div></button>`;
       }).join('')}</div>
       <div class="pop-note">${c?.terminal ? _t('点了之后，Claude 会在终端里开始写交接说明，你可以看着它写。') : _t('这个任务已经停了，会先把它重新打开，再让它交接。')}${_t(`需要线上权限、本机账号才能做的事，它会留给你来做。`)}</div>`;
   }
@@ -2278,6 +2279,40 @@ async function tellClaude(c, text) {
   await refreshOverview(); refreshDetail();
 }
 
+// 交给远程机器时用哪个模型：任务自己的模型在那边能用就用它；用不了（那边没装、没登录、检测没过，
+// 或者那边的接力脚本不支持这家）就要用户换一个那边能用的。本机任务的模型不动，收回来接着用原来的
+const HANDOFF_ENGINES = ['agy', 'codex'];
+function remoteChoices(hostId) {
+  return S.models.filter(m => m.host === hostId && usable(m) && HANDOFF_ENGINES.includes(cliOf(m)))
+    .flatMap(m => { const vs = (m.variants ?? []).filter(v => v.id && v.works !== false); return vs.length ? vs.map(v => ({cli: cliOf(m), model: v.id, label: `${modelName(cliOf(m))} · ${v.name || v.id}`})) : [{cli: cliOf(m), model: '', label: modelName(cliOf(m))}]; });
+}
+function handoffFit(c, hostId) {
+  const cli = c?.cli || 'claude', model = c?.model || '';
+  const m = S.models.find(x => x.host === hostId && cliOf(x) === cli);
+  const name = specInfo({cli, model, effort: c?.effort}).name || modelName(cli);
+  if (!HANDOFF_ENGINES.includes(cli)) return {ok: false, why: `${modelName(cli)} ${_t('在那边接不了')}`};
+  if (!m) return {ok: false, why: `${_t('那边没装')} ${modelName(cli)}`};
+  if (!usable(m)) return {ok: false, why: `${_t('那边的')} ${modelName(cli)} ${_t('用不了')}${m.fail ? '：' + m.fail : ''}`};
+  const v = model && findVariant(m.variants ?? [], model);
+  if (model && (m.variants ?? []).length && (!v || v.works === false)) return {ok: false, why: `${_t('那边的')} ${modelName(cli)} ${_t('没有')} ${name}`};
+  return {ok: true, cli, model: v?.id || model, label: name};
+}
+function handoffPick(c, h, why) {
+  const ch = remoteChoices(h.id);
+  modal(`<h3>${_t('交给')} ${esc(h.name)}：${_t('换个模型')}</h3>
+    <p class="sub">${esc(why)}${_t('，按原来的模型交过去那边跑不起来。选一个那边能用的；本机这个任务的模型不变，收回来还用原来的。')}</p>
+    <p class="sub">${_t('换了模型，之前的缓存用不上：那边第一轮要从头读交接说明和代码，会慢一点、多花点额度。')}</p>
+    <div class="hpick">${ch.length ? ch.map(x => `<button class="pr rrow" data-hand-pick="${esc(x.cli)}|${esc(x.model)}" data-host="${esc(h.id)}"><b>${esc(x.label)}</b></button>`).join('') : `<div class="empty">${_t('那边现在没有能用的模型，先去「模型」里给那台机器重新检测')}</div>`}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t('取消')}</button></div>`);
+}
+async function handoffSend(c, h, spec) {
+  const p = projectOf(c.project);
+  const env = `${_t(`（运行 handoff.sh 时加环境变量 HANDOFF_MINI=`)}${h.target}）`;
+  const flags = `-e ${spec.cli}${spec.model ? ' -m ' + spec.model : ''}`;
+  await tellClaude(c, `${_t(`用 mini-handoff 把这个任务交给`)} ${h.name}${env}${_t(`：按 SKILL 的模板写好 .handoff/HANDOFF.md，再 handoff.sh send`)} ${flags}${_t(`，最后告诉我提交号和那边开始了没有。`)}`);
+  toast(`${_t('交给')} ${h.name}${_t('，那边用')} ${spec.label}`);
+  setTimeout(() => pollHandoff(p.path, true), 20000);
+}
 async function handoffAction(action, hostId) {
   const c = S.detail?.conversation, p = projectOf(c?.project), h = hostOf(hostId);
   if (!c || !h) return;
@@ -2285,11 +2320,11 @@ async function handoffAction(action, hostId) {
   closePop();
   try {
     if (action === 'send') {
-      await tellClaude(c, `${_t(`用 mini-handoff 把这个任务交给`)} ${h.name}${env}${_t(`：按 SKILL 的模板写好 .handoff/HANDOFF.md，再 handoff.sh send，最后告诉我提交号和那边开始了没有。`)}`);
-      toast(`${_t(`已经让 Claude 去交接给`)} ${h.name} ${_t(`了`)}`);
-      setTimeout(() => pollHandoff(p.path, true), 20000);
+      const fit = handoffFit(c, h.id);
+      if (!fit.ok) return handoffPick(c, h, fit.why);
+      await handoffSend(c, h, fit);
     } else if (action === 'take' || action === 'take-wait') {
-      await tellClaude(c, `${_t(`用 mini-handoff 把`)} ${h.name} ${_t(`上的活收回本机`)}${env}${action === 'take-wait' ? _t('，等它跑完当前这轮再收（take -w）') : ''}${_t(`：按 SKILL 的「收回来」核实它做的改动，然后跟我汇报做了什么、有没有卡住、接下来本机做什么。`)}`);
+      await tellClaude(c, `${_t(`用 mini-handoff 把`)} ${h.name} ${_t(`上的活收回本机`)}${env}${action === 'take-wait' ? _t('，等它跑完当前这轮再收（take -w）') : ''}${_t(`：按 SKILL 的「收回来」核实它做的改动，然后跟我汇报做了什么、有没有卡住、接下来本机做什么。`)}${_t('本机接着用这个任务原来的模型')}（${specInfo({cli: c.cli, model: c.model, effort: c.effort}).name || modelName(c.cli)}）${_t('，不要换成那边用的。')}`);
       toast(_t('已经让 Claude 去收回了'));
     } else if (action === 'stop') {
       toast(`${_t(`正在暂停`)} ${h.name}…`);
@@ -3904,7 +3939,7 @@ document.addEventListener('click', async e => {
   if (mobile) return mobileAccess(mobile.dataset.mobile);
   const kp = e.target.closest('[data-key-press]');
   if (kp) { const undo = cardAnswered(kp.dataset.keyPress === 'enter' ? _t('选了：确认') : _t('选了：取消')); return invoke('term_key', {id: kp.dataset.id, key: kp.dataset.keyPress}).catch(err => { toast(String(err)); undo(); }); }
-  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],button[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
+  const t = e.target.closest('[data-close],[data-project-menu],[data-open],[data-project],[data-set],[data-tag],[data-tags],[data-copy],button[data-theme],[data-focus],[data-new],[data-start],[data-hint],[data-send],[data-stash],[data-menu],[data-ask],[data-ask-submit],[data-ask-skip],[data-add-project],[data-create],[data-close-modal],[data-rename],[data-rename-ok],[data-task-act],[data-show-arch],[data-todo-hide],[data-todo-pick],[data-tpick],[data-texpand],[data-earlier],[data-tundo],[data-tsend],[data-quick],[data-cli-upd],[data-go-on],[data-switch-go],[data-ctx-menu],[data-tgt-menu],[data-lang],[data-rmore],[data-remove],[data-remove-ok],[data-cli],[data-import],[data-pop],[data-rail],[data-rail-open],[data-new-host],[data-add-host],[data-cancel-host],[data-remove-host],[data-remove-host-ok],[data-phost],[data-fix-host],[data-machine],[data-model-row],[data-role-new],[data-role-edit],[data-role-save],[data-role-cancel],[data-role-del],[data-mo-up],[data-mo-down],[data-mo-del],[data-mo-add],[data-role-pick],[data-hand],[data-hand-pick],[data-pd-add],[data-pd-del],[data-pd-main],[data-ed-add],[data-ed-del],[data-ed-save],[data-dirs],[data-drawer],[data-drawer-new],[data-pop-close]');
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   const d = t.dataset;
   if (d.close) {
@@ -3920,6 +3955,13 @@ document.addEventListener('click', async e => {
   if ('newHost' in d) { S.addingHost = true; renderPop(); $('#hname')?.focus(); return; }
   if ('cancelHost' in d) { S.addingHost = false; S.hostError = null; return renderPop(); }
   if (d.fixHost) return fixHost(d.fixHost);
+  if (d.handPick) {
+    const [cli, model] = d.handPick.split('|'), h = hostOf(d.host), c = S.detail?.conversation;
+    closeModal(); if (!c || !h) return;
+    const x = remoteChoices(h.id).find(y => y.cli === cli && y.model === model);
+    try { await handoffSend(c, h, {cli, model, label: x?.label || modelName(cli)}); } catch (e) { toast(String(e)); }
+    return;
+  }
   if (d.hand) return handoffAction(d.hand, d.host);
   if ('drawer' in d) return toggleDrawer();
   if ('drawerNew' in d) { const p = projectOf(S.project); if (p) mountDrawer(p, true); return; }
