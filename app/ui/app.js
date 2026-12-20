@@ -2707,7 +2707,7 @@ function ensureTerm(id) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   const el = Object.assign(document.createElement('div'), {className: 'termbox'});
-  t = {term, fit, el, queue: [], opened: false};
+  t = {term, fit, el, queue: [], opened: false, seen: Date.now()};
   terms.set(id, t);
   term.onData(data => invoke('pty_write', {id, data}).catch(() => {}));
   term.onResize(({cols, rows}) => invoke('pty_resize', {id, cols, rows}).catch(() => {}));
@@ -2728,8 +2728,18 @@ function ensureTerm(id) {
 }
 
 // 不支持带着问题启动的模型：等它的界面安静 1.5 秒（最多 20 秒），再把问题输进去
+// 省内存：5 分钟没摆出来过的终端，前端这份拆掉（后端的终端照常跑；再打开时从后端重放，内容不丢）
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, t] of terms) {
+    if (t.el.isConnected || now - (t.seen ?? now) < 5 * 60_000 || !convOf(id) || id.startsWith('shell:')) continue;
+    try { t.term.dispose(); } catch {}
+    terms.delete(id);
+  }
+}, 60_000);
 function mountTerm(id, host, noFocus) {
   const t = ensureTerm(id);
+  t.seen = Date.now();
   const shell = host.id === 'dhs';
   if (t.shell !== shell) { t.shell = shell; t.term.options.theme = termTheme(shell); }
   if (t.el.parentNode !== host) host.append(t.el);
