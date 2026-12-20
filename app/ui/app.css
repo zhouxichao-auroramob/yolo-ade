@@ -1200,9 +1200,11 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 /* 对话最后一条和下面的面板之间留点空，不贴边 */
 #body .page{padding-bottom:36px}
 .rbox{position:relative}
-#newbtn{position:absolute;top:-44px;left:50%;transform:translateX(-50%);z-index:3;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel,#151b2b);color:var(--ink);font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
-#newbtn svg{width:12px;height:12px}
-#newbtn:hover{border-color:var(--blue);color:var(--blue)}
+/* 回到最新：蓝底白字、大一点、带阴影，往上翻着看时一眼能看到 */
+#newbtn{position:absolute;top:-52px;left:50%;transform:translateX(-50%);z-index:3;display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border-radius:999px;border:0;background:var(--blue);color:var(--on-blue,#fff);font-size:13.5px;font-weight:600;box-shadow:0 6px 20px color-mix(in srgb,var(--blue) 45%,transparent),0 2px 6px rgba(0,0,0,.35);animation:newbtn-in .18s ease-out}
+#newbtn svg{width:15px;height:15px;stroke-width:2.6}
+#newbtn:hover{background:var(--blue-ink,var(--blue));transform:translateX(-50%) translateY(-1px)}
+@keyframes newbtn-in{from{opacity:0;transform:translateX(-50%) translateY(6px)}to{opacity:1;transform:translateX(-50%)}}
 /* 确认框里的主按钮：蓝底白字，看得清 */
 #menucard .opts button.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
 #menucard .opts button.primary:hover{filter:brightness(1.1)}
