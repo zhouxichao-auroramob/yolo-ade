@@ -112,6 +112,26 @@ pub fn next_for(app: &Shared, id: &str) -> Option<String> {
     s
 }
 
+static INFLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+/// 手机来看这个任务时用：算过就直接给；没算过、这轮做完了，就在后台开始算（下一次推送带上），这次先不给
+pub fn peek_or_start(app: &Shared, id: &str, busy: bool, last_key: &str) -> Option<String> {
+    if let Some((k, v)) = NEXT.lock().unwrap().get_or_insert_with(HashMap::new).get(id) {
+        if k == last_key {
+            return v.clone();
+        }
+    }
+    if busy || last_key.is_empty() || !INFLIGHT.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_string()) {
+        return None;
+    }
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let _ = next_for(&app, &id);
+        INFLIGHT.lock().unwrap().get_or_insert_with(Default::default).remove(&id);
+    });
+    None
+}
+
 /// 这周剩余用量最多的那家（看不到用量的不算）
 fn roomiest(app: &Shared) -> Option<String> {
     let usable: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false)).map(|m| m.cli().to_string()).collect();

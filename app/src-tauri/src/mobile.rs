@@ -646,7 +646,11 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             .activity(id)
             .filter(|(alive, _)| *alive)
             .and_then(|_| app.terminals.tail(id, 28));
+        // 猜的下一句（跟电脑上同一份；一轮做完才有）
+        let last_key = d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| format!("{}:{}", m.at, m.text.len())).unwrap_or_default();
+        let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
         return Ok(json!({
+            "suggest": suggest,
             "messages": d.messages,
             "menu": menu,
             "context": d.context,
