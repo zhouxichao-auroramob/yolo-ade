@@ -4500,11 +4500,17 @@ document.addEventListener('change', e => {
         <div class="q-row"><textarea rows="1" placeholder="${_t('对这段说点什么，回车发送（Esc 取消）')}"></textarea>
         <button class="primary sm" data-q-send>${icon('send')}</button><button class="ghost sm" data-q-put data-tip="${_t('放到下面的输入框里接着写')}">${_t('放到输入框')}</button></div>`;
       document.body.append(box);
-      const w = Math.min(520, innerWidth - 24);
-      box.style.width = w + 'px';
-      box.style.left = Math.max(12, Math.min(last.left, innerWidth - w - 12)) + 'px';
-      const below = last.bottom + 8, h = box.offsetHeight;
-      box.style.top = (below + h > innerHeight - 12 ? Math.max(12, r.getBoundingClientRect().top - h - 8) : below) + 'px';
+      // 贴在下面输入框的正上方、跟它一样宽：不挡选中的字，也不跟划词翻译这类工具条叠在一起
+      const rb = ($('#resume .rbox') ?? $('#resume'))?.getBoundingClientRect();
+      if (rb && rb.width) {
+        box.style.left = rb.left + 'px'; box.style.width = rb.width + 'px';
+        box.style.bottom = (innerHeight - rb.top + 8) + 'px';
+      } else {
+        const w = Math.min(520, innerWidth - 24);
+        box.style.width = w + 'px';
+        box.style.left = Math.max(12, Math.min(last.left, innerWidth - w - 12)) + 'px';
+        box.style.top = Math.min(last.bottom + 56, innerHeight - box.offsetHeight - 12) + 'px';
+      }
       const ta = box.querySelector('textarea');
       const send = async () => {
         const ask = ta.value.trim(); if (!ask) return ta.focus();
