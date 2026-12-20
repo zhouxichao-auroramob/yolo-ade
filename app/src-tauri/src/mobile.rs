@@ -524,15 +524,17 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             }
         }
         let moved = app.store.settings_with_prefix("moved-to:");
+        let pins = crate::pins_of(app);
+        let pin_of = |kind: &str, id: &str| pins[kind].get(id).and_then(|v| v.as_i64()).unwrap_or(0);
         let tasks: Vec<_> = ov.conversations.iter().filter(|c| !c.archived && !moved.iter().any(|(k,_)| k == &c.id))
             .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,"attention":c.attention,
                 "lastAt":c.last_at,"createdAt":c.created_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,
                 "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
-                "report":c.report})).collect();
+                "report":c.report,"pinned":pin_of("tasks", &c.id)})).collect();
         let projects: Vec<_> = ov
             .projects
             .iter()
-            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status}))
+            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status,"pinned":pin_of("projects", &p.id)}))
             .collect();
         let models: Vec<_> = app
             .store
@@ -680,6 +682,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "take_back"
             | "upload"
             | "rename"
+            | "pin"
             | "archive"
             | "remove"
             | "switch_vendor"
@@ -807,6 +810,13 @@ fn mutate(
 ) -> Result<Value, String> {
     if action == "interrupt" {
         interrupt_of(app, id)?;
+        return Ok(json!({"id": id}));
+    }
+    // 置顶 / 取消置顶：text 里写 task 或 project，on 是 true / false
+    if action == "pin" {
+        let kind = req["text"].as_str().unwrap_or("task");
+        crate::set_pin_of(app, kind, id, req["on"].as_bool().unwrap_or(true))?;
+        let _ = handle.emit("tasks-changed", ());
         return Ok(json!({"id": id}));
     }
     // 改名 / 归档 / 删掉：跟电脑上任务菜单里的一样
