@@ -2955,10 +2955,31 @@ function renderMsgs(d, c, fresh) {
     return setHtml(box, c.terminal ? '' : `<div class="empty">${!['claude', 'codex', 'agy'].includes(c.cli) ? `${esc(modelName(c.cli))} ${_t(`的对话记录还读不了，在下面的终端里看（⌘J）`)}` : _t('还没有消息')}</div>`);
   }
   if (!old.length) { box.innerHTML = ''; delete box.dataset.html; }
+  let oldKeys = old;
+  // 只显示最近 N 条：来了新消息，最前面的一条掉出去，整串往前挪一格。这时只删掉前面掉出去的那几条，
+  // 不整页重画（重画时页面先变矮，正往上翻着看的会被弹回最上面）
+  if (oldKeys.length && oldKeys[0] !== keys[0]) {
+    const d = oldKeys.indexOf(keys[0]);
+    if (d > 0 && box.children.length === oldKeys.length && oldKeys.slice(d).every((k, i) => i >= keys.length || k === keys[i])) {
+      const bb = $('#body'), first = box.children[d], before = first && bb ? first.getBoundingClientRect().top : 0;
+      for (let i = 0; i < d; i++) box.firstElementChild.remove();
+      // 删掉的在上面：把滚动位置往回补，眼前看的那段不动
+      if (first && bb && !stick) bb.scrollTop += first.getBoundingClientRect().top - before;
+      oldKeys = oldKeys.slice(d);
+    }
+  }
   let same = 0;
-  while (same < old.length && same < keys.length && old[same] === keys[same]) same++;
+  while (same < oldKeys.length && same < keys.length && oldKeys[same] === keys[same]) same++;
+  // 还是要整段重画时：记下眼前看的那条和它离顶上多远，画完放回原处
+  const bodyEl = $('#body');
+  let anchor = null;
+  if (!fresh && !stick && bodyEl && same < oldKeys.length) {
+    const top = bodyEl.getBoundingClientRect().top;
+    const kids = [...box.children], i = kids.findIndex(el => el.getBoundingClientRect().bottom > top);
+    if (i >= 0 && i < oldKeys.length) anchor = {key: oldKeys[i], off: kids[i].getBoundingClientRect().top - top, scroll: bodyEl.scrollTop};
+  }
   // 只有最后一条变了（它正在往下写）：原地换内容，不删节点重建（选中的字、代码块滚到哪、展开状态都不丢）
-  const inPlace = old.length === keys.length && same === keys.length - 1 && box.children.length === keys.length;
+  const inPlace = oldKeys.length === keys.length && same === keys.length - 1 && box.children.length === keys.length;
   if (!inPlace) while (box.children.length > same) box.lastElementChild.remove();
   const parts = groups.slice(same).map((g, j) => {
     // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
@@ -3039,6 +3060,11 @@ function renderMsgs(d, c, fresh) {
   } else box.insertAdjacentHTML('beforeend', parts.join(''));
   box._keys = keys;
   foldTodoSection();
+  if (anchor && bodyEl) {
+    const i = keys.indexOf(anchor.key), el = i >= 0 ? box.children[i] : null;
+    if (el) bodyEl.scrollTop += el.getBoundingClientRect().top - bodyEl.getBoundingClientRect().top - anchor.off;
+    else bodyEl.scrollTop = anchor.scroll;
+  }
 }
 
 // 它在干活时，消息下面像 Claude Code 终端那样一条条出它做的步骤，最下面是正在转的那一行
