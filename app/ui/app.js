@@ -3970,7 +3970,7 @@ function mentionCands(q, cur) {
 async function withMentions(text, cur) {
   // @@「人」：本机装了消息桥时，找聊天工具里的人；提示 agent 用 ade msg 发，对方回复会转回这个任务
   const people = S.bridge ? [...new Set([...text.matchAll(/@@「([^」\n]{1,60})」/g)].map(m => m[1]))] : [];
-  if (people.length) text = `${text}\n\n[ADE · 提到的人（${S.bridge.name}）]\n${people.map(n => `- ${n}：要找他就用 \`ade msg "${n}" "<要说的话>"\`（替你发出去；他回复后 ADE 会把回复转到这个任务，不用原地等）`).join('\n')}`;
+  if (people.length) text = `${text}\n\n[ADE · 提到的人（${S.bridge.name}）]\n${people.map(n => `- ${n}：要找他就用 \`ade msg "${n}" "<要说的话>"\`（只是替你发一条过去，不等他回复）`).join('\n')}`;
   const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/(?<!@)@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
   if (!hits.length) return text;
   const lines = [];
@@ -4991,14 +4991,15 @@ document.addEventListener('change', e => {
 {
   const TOKEN = /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@{1,2}「[^」\n]{1,60}」/g;
   const hasToken = v => /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@{1,2}「[^」\n]{1,60}」/.test(v);
+  // 垫层记在输入框自己身上，不靠「紧挨在前面」去找：别的东西插到中间时，旧层会被丢下、带着旧色块一直留在空输入框上
   const layerOf = ta => {
-    let l = ta.previousElementSibling;
-    if (!l?.classList.contains('tokhl')) { l = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }
+    let l = ta._tokhl;
+    if (!l?.isConnected || l.nextElementSibling !== ta) { l?.remove(); l = ta._tokhl = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }
     return l;
   };
   window.syncTokens = ta => {
     if (!ta) return;
-    if (!hasToken(ta.value)) { ta.classList.remove('tok-on'); ta.previousElementSibling?.classList.contains('tokhl') && (ta.previousElementSibling.innerHTML = ''); return; }
+    if (!hasToken(ta.value)) { ta.classList.remove('tok-on'); if (ta._tokhl) ta._tokhl.innerHTML = ''; return; }
     const l = layerOf(ta), cs = getComputedStyle(ta);
     for (const k of ['font', 'letterSpacing', 'lineHeight', 'padding', 'borderWidth', 'boxSizing', 'whiteSpace', 'wordBreak', 'overflowWrap', 'tabSize']) l.style[k] = cs[k];
     l.style.width = ta.offsetWidth + 'px'; l.style.height = ta.offsetHeight + 'px';
@@ -5009,10 +5010,10 @@ document.addEventListener('change', e => {
   };
   const ids = t => t?.id === 'reply' || t?.id === 'prompt';
   document.addEventListener('input', e => { if (ids(e.target)) syncTokens(e.target); });
-  document.addEventListener('scroll', e => { if (ids(e.target)) { const l = e.target.previousElementSibling; if (l?.classList.contains('tokhl')) l.scrollTop = e.target.scrollTop; } }, true);
+  document.addEventListener('scroll', e => { if (ids(e.target) && e.target._tokhl) e.target._tokhl.scrollTop = e.target.scrollTop; }, true);
   addEventListener('resize', () => { syncTokens($('#reply')); syncTokens($('#prompt')); });
   // 发出去、换任务时代码直接改了输入框（不触发 input）：对不上就重画
-  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta.previousElementSibling; const shown = l?.classList.contains('tokhl') ? l.textContent.slice(0, -1) : ''; const moved = l?.classList.contains('tokhl') && (l.style.top !== ta.offsetTop + 'px' || l.style.left !== ta.offsetLeft + 'px' || l.style.width !== ta.offsetWidth + 'px' || l.style.height !== ta.offsetHeight + 'px'); if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && (shown !== ta.value || moved)) syncTokens(ta); } }, 150);
+  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta._tokhl?.isConnected ? ta._tokhl : null; const shown = l ? l.textContent.slice(0, -1) : ''; const moved = !!l && (l.nextElementSibling !== ta || l.style.top !== ta.offsetTop + 'px' || l.style.left !== ta.offsetLeft + 'px' || l.style.width !== ta.offsetWidth + 'px' || l.style.height !== ta.offsetHeight + 'px'); if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && (shown !== ta.value || moved)) syncTokens(ta); } }, 150);
   // 退格紧挨着一块、或 Delete 紧挨着一块：整块删掉，对应的附件也拿掉
   document.addEventListener('keydown', e => {
     const ta = e.target;
@@ -5033,29 +5034,6 @@ document.addEventListener('change', e => {
   });
 }
 
-// 输入框里的 @「任务」：后面垫一层同样排版的字，把 @ 那段涂上色块（textarea 自己没法给一段字上色）
-function atHl(ta) {
-  if (!ta?.isConnected) return;
-  const has = /@「[^」\n]{1,60}」/.test(ta.value);
-  let bd = ta._athl;
-  if (!has) { if (bd) bd.hidden = true; return; }
-  if (!bd) {
-    bd = ta._athl = document.createElement('div'); bd.className = 'athl';
-    ta.parentElement.style.position ||= 'relative';
-    if (getComputedStyle(ta.parentElement).position === 'static') ta.parentElement.style.position = 'relative';
-    ta.before(bd); ta.classList.add('athl-on');
-    ta.addEventListener('scroll', () => { bd.scrollTop = ta.scrollTop; });
-  }
-  const cs = getComputedStyle(ta);
-  for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth', 'boxSizing', 'textIndent', 'wordSpacing']) bd.style[k] = cs[k];
-  Object.assign(bd.style, {top: ta.offsetTop + 'px', left: ta.offsetLeft + 'px', width: ta.offsetWidth + 'px', height: ta.offsetHeight + 'px'});
-  bd.hidden = false;
-  bd.innerHTML = esc(ta.value).replace(/(@{1,2}「[^」\n]{1,60}」)/g, '<mark>$1</mark>') + '\n';
-  bd.scrollTop = ta.scrollTop;
-}
-document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') atHl(e.target); });
-// 选了 @、发出去清空：这些是代码改的值，没有 input 事件，隔一会儿对一下
-setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 400);
 
 
 // 命令后面的「!」：用 ! 在当前任务的终端里跑（Claude Code / Gemini / Codex 都认行首的 !），跑出来的东西它自己看得到
