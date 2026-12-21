@@ -2229,9 +2229,9 @@ function statsHtml() {
   const fresh = T.input + T.output + T.cache_write;
   const kpis = `<div class="kpis4">
     <div class="kpi main"><span class="kl">${_t(`合计`)}</span><b>${tok(tokSum(T))}</b><span class="ks">${a.top.filter(t => tokSum(t[r])).length} ${_t(`个任务用过`)}</span></div>
-    <div class="kpi"><span class="kl">${_t(`新算的`)}</span><b>${tok(fresh)}</b><span class="ks">${_t(`输入`)} ${tok(T.input)} ${_t(`· 输出`)} ${tok(T.output)} ${_t(`· 写缓存`)} ${tok(T.cache_write)}</span></div>
-    <div class="kpi"><span class="kl">${_t(`读缓存`)}</span><b>${tok(T.cache_read)}</b><span class="ks">${_t(`占`)} ${pct(T.cache_read)}${_t(`%，便宜得多`)}</span></div>
-    <div class="kpi"><span class="kl">${_t(`输出`)}</span><b>${tok(T.output)}</b><span class="ks">${_t(`模型写出来的`)}</span></div></div>`;
+    <div class="kpi"><span class="kl">${_t(`输入`)}</span><b>${tok(T.input)}</b><span class="ks">${_t(`发给模型、没走缓存的`)}</span></div>
+    <div class="kpi"><span class="kl">${_t(`输出`)}</span><b>${tok(T.output)}</b><span class="ks">${_t(`模型写出来的`)}</span></div>
+    <div class="kpi"><span class="kl">${_t(`缓存`)}</span><b>${tok(T.cache_read + T.cache_write)}</b><span class="ks">${_t(`读`)} ${tok(T.cache_read)} · ${_t(`写`)} ${tok(T.cache_write)}，${_t(`占`)} ${pct(T.cache_read + T.cache_write)}%</span></div></div>`;
   const mix = `<div class="mix">${PARTS.map(([k]) => `<i class="p-${k}" style="width:${pct(T[k])}%"></i>`).join('')}</div>
     <div class="mixl">${PARTS.map(([k, l]) => `<span><i class="p-${k}"></i>${l} ${tok(T[k])}<em>${pct(T[k])}%</em></span>`).join('')}</div>`;
   // 趋势：折线。今天按小时（24 个点），近 7 天按小时（168 个点），全部按天（30 个点）
@@ -2253,13 +2253,13 @@ function statsHtml() {
   });
   const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
     + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
-  const hits = series.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('新算的')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
+  const hits = series.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
   const chart = `<div class="lchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
       <path d="${totalPath}L${W} ${H}L0 ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
       <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div>
       <div class="ly l">${[1, 0.75, 0.5, 0.25, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(max * f) : '0'}</span>`).join('')}</div>
       <div class="ly r">${[1, 0.5, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(fmax * f) : ''}</span>`).join('')}</div></div>`;
-  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天（每小时）') : _t('最近 30 天')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('新算的（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('新算的最高')} ${tok(fmax)}</span></div>${chart}</div>`;
+  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天（每小时）') : _t('最近 30 天')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('不算缓存（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('不算缓存最高')} ${tok(fmax)}</span></div>${chart}</div>`;
   // 按工具、按项目：份额条
   const share = (title, rows, name) => {
     const list = rows.map(([k, v]) => [k, tokSum(v[r])]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]);

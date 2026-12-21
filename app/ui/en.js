@@ -1,5 +1,12 @@
 // 英文字典：键是代码里的中文原文（和代码里写法一样的转义），值是英文。空字符串表示英文里不需要这个词。
 Object.assign(EN, {
+  [`发给模型、没走缓存的`]: `Sent to the model, not from cache`,
+  [`缓存`]: `Cache`,
+  [`读`]: `read`,
+  [`写`]: `write`,
+  [`不算缓存`]: `Excluding cache`,
+  [`不算缓存（右边刻度）`]: `Excluding cache (right axis)`,
+  [`不算缓存最高`]: `Peak excluding cache`,
   [`要你处理`]: `Needs you`,
   [`在干活`]: `Working`,
   [`后台在跑`]: `Background running`,
