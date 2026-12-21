@@ -599,7 +599,9 @@ function attnBanner(c) {
   // 「要你定 N 件」说的是它上一条话：你已经回了（在发 / 它又在干活了）就不再提，不等后台重算
   const answered = x => working(convOf(x.id) ?? x) || !!pending[x.id] || (x.id === S.detail?.conversation?.id && S.detail?.messages?.at(-1)?.role === 'user');
   const DECIDE = /^要你定|^\d+ decisions? for you|^Decisions? for you/i;
-  const list = attnOf(c).filter(x => !(x.id === carded && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || answered(x)))); if (!list.length) return '';
+  // 刚在卡片上点了确认：后台状态要过几秒才更新，这几秒里横条别再喊同一个确认
+  const justPicked = x => S.menuPicked?.[x.id] && Date.now() - S.menuPicked[x.id] < 8000;
+  const list = attnOf(c).filter(x => !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -3849,13 +3851,16 @@ async function answerAsking(text) {
   const said = answers.map((x, i) => x.text ?? [x.pick, ...x.picks].filter(j => j != null).map(j => a.questions[i].options[j]?.label).filter(Boolean).join('、')).filter(Boolean).join('；');
   asking = null;
   const undo = cardAnswered((a.from ? `${_t('回给「')}${a.from.role || _t('子任务')}」：` : '') + said);
-  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); setTimeout(() => S.sel && pollMenu(S.sel), 1500); }
+  (S.menuPicked ??= {})[a.id] = Date.now(); renderAttnNow(a.id);
+  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); }
   catch (e) { toast(String(e)); undo(); }
 }
+const renderAttnNow = id => { const c = S.detail?.conversation; if (c) renderAttn(c); };
 async function chooseMenu(id, key, label) {
   const question = shownMenu?.id === id ? shownMenu.question : null;
   const undo = cardAnswered(label ? `${_t('选了：')}${label}` : '');
-  try { await invoke('choose_menu', {id, key, question}); setTimeout(() => S.sel && pollMenu(S.sel), 1500); } catch (e) { toast(String(e)); undo(); }
+  (S.menuPicked ??= {})[id] = Date.now(); renderAttnNow(id);
+  try { await invoke('choose_menu', {id, key, question}); setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); } catch (e) { delete S.menuPicked[id]; toast(String(e)); undo(); }
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]
