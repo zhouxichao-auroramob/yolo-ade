@@ -908,7 +908,7 @@ function settingsList() {
     ['skills', 'blocks', _t('技能'), c ? (skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
-    ['mobile', 'devices', S.hosts.length ? _t('多设备') : _t('手机联动'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
+    ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), ''],
@@ -1052,7 +1052,7 @@ async function mobileAccess(action) {
 
 function mobilePanel() {
   const m = S.mobile;
-  if (!m) return S.mobileErr ? `<div class="pop-title">${_t('手机联动')}</div><div class="pop-note bad">${_t('暂时读不到手机联动的状态：')}${esc(S.mobileErr)}</div><button class="ghost" data-mobile="status">${_t('重试')}</button>` : `<div class="pop-note">${_t('正在读取登录状态…')}</div>`;
+  if (!m) return S.mobileErr ? `<div class="pop-title">${_t('多设备')}</div><div class="pop-note bad">${_t('暂时读不到手机联动的状态：')}${esc(S.mobileErr)}</div><button class="ghost" data-mobile="status">${_t('重试')}</button>` : `<div class="pop-note">${_t('正在读取登录状态…')}</div>`;
   if (!m.enabled) {
     const mode = S.mobileMode || 'code';
     const signup = mode === 'register', code = mode === 'code';
@@ -1074,7 +1074,7 @@ function mobilePanel() {
     const dots = qr.pixels.map((v,i) => v ? 'M'+(i%qr.width+4)+' '+(Math.floor(i/qr.width)+4)+'h1v1h-1z' : '').join('');
     svg = `<svg class="login-qr" viewBox="0 0 ${qr.width+8} ${qr.width+8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><div class="pop-note">在手机上点击「扫码登录」。二维码 90 秒内有效，仅限本人使用，请勿转发。</div>`;
   }
-  return `<div class="pop-title">手机联动 · ${m.online ? '已连接' : '正在连接'}</div>
+  return `<div class="pop-title">多设备 · ${m.online ? '已连接' : '正在连接'}</div>
     <b>${esc(m.email)}</b><div class="pop-note">在手机上扫码或用同一邮箱登录。退出登录后，手机将无法访问这台电脑上的会话。</div>
     ${m.safety ? `<div class="safety"><span>${_t('安全码')}</span><code>${esc(m.safety)}</code></div><div class="pop-note">${_t('手机和这台电脑之间端到端加密，中转服务器看不到内容。手机「设置」里这台电脑的安全码应该跟这里一样；扫码登录的会自动核对。')}</div>` : ''}
     ${svg}<button class="primary" data-mobile="qr">${svg ? '刷新登录二维码' : '生成登录二维码'}</button>
@@ -1130,7 +1130,7 @@ function multiHtml() {
         <div class="md-acts"><button class="primary" data-sync-now ${st?.running ? 'disabled' : ''}>${st?.running ? _t('正在同步…') : _t('立即同步')}</button></div>`
       : `<div class="md-empty">${_t('勾上一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录')}</div>`}
     </section>`;
-  return `<div class="pop-title">${S.hosts.length ? _t('多设备') : _t('手机联动')}</div>
+  return `<div class="pop-title">${_t('多设备')}</div>
     <div class="pop-body md-grid${pc ? '' : ' one'}">
       <section class="md-card"><div class="md-h">${icon('phone')}<b>${_t('手机')}</b>${pst}</div>${phone}</section>${pc}
     </div>
@@ -1153,7 +1153,7 @@ function habitsHtml() {
   if (S.habitsPage === undefined) { S.habitsPage = null; loadHabitsPage(); }
   if (S.habits == null) { S.habits = ''; invoke('habits_get').then(t => { S.habits = t; if (S.pop?.kind === 'habits') renderPop(); }).catch(() => {}); }
   const pg = S.habitsPage, manual = S.habits.startsWith('手动'), body = S.habits.replace(/^手动\n?/, '');
-  const btn = `<button class="ghost" data-habits-refresh ${S.habitsBusy ? 'disabled' : ''}>${icon('reset')}${S.habitsBusy ? _t('正在总结…几分钟') : _t('重新总结')}</button>`;
+  const btn = `<button class="ghost" data-habits-refresh ${S.habitsBusy ? 'disabled' : ''}>${icon('reset')}${S.habitsBusy ? _t('正在总结…要几分钟') : _t('重新总结')}</button>`;
   const page = pg ? `<iframe class="htmlframe habframe" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${esc(`adefile://localhost${encodeURI(pg.path)}?t=${pg.mt}`)}"></iframe>`
     : `<div class="htmlwait">${icon('sliders')}<b>${_t('还没有总结')}</b><span>${_t('ADE 每天从你最近 7 天说过的话里总结一次；也可以现在点「重新总结」')}</span>${btn}</div>`;
   const edit = S.habitsEdit ? `<div class="hab-edit"><div class="pop-note">${manual ? _t('你改过，以你写的为准；清空保存就交回给 ADE 自动总结。') : _t('猜你下一句时会带上这几行，可以直接改。')}</div>
@@ -1180,7 +1180,7 @@ function popHtml(kind) {
   if (kind === 'handoff') {
     const c = S.detail?.conversation;
     return `<div class="pop-title">${_t(`交给别的机器接着做`)}</div>
-      <div class="pop-note">${_t(`交出去之前，Claude 会先写一份交接说明（做到哪了、下一步干啥），跟代码一起推到任务分支上。那台机器拉下来接着干，每干完一轮自动提交一次。你随时可以收回来。`)}</div>
+      <div class="pop-note">${_t(`交出去之前，Claude 会先写一份交接说明（做到哪了、下一步做什么），跟代码一起推到任务分支上。那台机器拉下来接着做，每做完一轮自动提交一次。你随时可以收回来。`)}</div>
       <div class="pop-body">${S.hosts.map(h => {
         const fit = handoffFit(c, h.id);
         const line = fit.ok ? `${_t('那边用')} ${esc(fit.label)} ${_t('接着做')}` : `<span class="cu-bad">${esc(fit.why)}</span>${_t('，点了换一个那边能用的')}`;
@@ -1629,7 +1629,7 @@ function tabCtx() {
   if (!c || S.sel !== c.id) return '';
   const p = projectOf(c.project);
   const away = runsElsewhere(c.id);
-  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${away ? `<span class="tag elsewhere" data-tip="${_t('那台上开着它的终端；这边接着发话会两边分叉')}">${_t('正在')} ${esc(away.name)} ${_t('上跑')}</span>` : ''}${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
+  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${away ? `<span class="tag elsewhere" data-tip="${_t('那台机器上开着它的终端；在这边接着发，两边的对话会分叉')}">${_t('正在')} ${esc(away.name)} ${_t('上跑')}</span>` : ''}${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
 }
 function renderTabs() {
   // 正在标签栏里改标签：先不重画，免得打的字没了
@@ -1756,7 +1756,7 @@ function handoffBar(c, p) {
       <button class="link" data-hand="log" data-host="${esc(st.host)}${_t(`">看日志`)}</button></div></div>`;
 }
 
-// 一个人的工作区头部：他是谁、在干嘛；手上这件、同时在做的、交回过的（点了换到那件的对话）、他找的帮手
+// 一个人的工作区头部：他是谁、在干嘛；手上这件、同时在做的、交回过的（点了换到那件的对话）、它找的帮手
 function personHead(c, parent, d) {
   const all = S.overview?.conversations ?? [];
   // 帮手的工作区：上一级是他的负责人
@@ -1778,7 +1778,7 @@ function personHead(c, parent, d) {
     ${busyOthers.length ? `<div class="pjob"><span class="pl">${_t(`同时在做`)}</span><span class="jchips">${busyOthers.map(chip).join('')}</span></div>` : ''}
     ${leftOthers.length ? `<div class="pjob"><span class="pl">${_t(`没交回的`)}</span><span class="jchips">${leftOthers.map(chip).join('')}</span></div>` : ''}
     ${doneOthers.length ? `<details class="pjob pdone"><summary><span class="pl">${_t(`交回过`)}</span>${doneOthers.length} ${_t(`件`)} ${icon('right')}</summary><span class="jchips">${doneOthers.map(chip).join('')}</span></details>` : ''}
-    ${helpers.length ? `<div class="pjob"><span class="pl">${_t(`他的帮手`)}</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
+    ${helpers.length ? `<div class="pjob"><span class="pl">${_t(`它的帮手`)}</span><span class="jchips">${helpers.map(chip).join('')}</span></div>` : ''}`;
 }
 
 // ---------- 主任务的「协作」：每个角色现在怎样；展开是主 agent 和各个人的来往，按时间倒着排 ----------
@@ -1788,7 +1788,7 @@ function collabHtml(c) {
   const all = S.overview?.conversations ?? [];
   const summary = groups.map(([r, g]) => {
     const cur = currentOf(g), f = mateFacts(cur);
-    // 在返工：写上主 agent 最后让他改什么
+    // 在返工：写上主 agent 最后让它改什么
     const why = f.state === _t('在返工') ? (f.th.filter(x => x.who !== 'kid').at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 18) : '';
     return `<button class="cchip" data-open="${cur.id}">${stIcon(shownStatus(cur, all))}<b>${esc(r)}</b><span class="kst ${f.cls}">${f.state}</span>${why ? `<em>${esc(why)}…</em>` : ''}</button>`;
   }).join('');
@@ -1798,7 +1798,7 @@ function collabHtml(c) {
     const ev = groups.flatMap(([r, g]) => g.flatMap(k => (S.threads[c.id]?.[k.id] ?? []).map(it => ({...it, role: r, kid: k}))))
       .sort((a, b) => b.at - a.at).slice(0, 12);
     const arrow = it => it.who === 'kid' ? `<b>${esc(it.role)}</b> ${_t(`→ 主 agent`)}` : it.who === 'user' ? `${_t(`你 →`)} <b>${esc(it.role)}</b>` : `${_t(`主 agent →`)} <b>${esc(it.role)}</b>`;
-    const verb = it => it.who === 'kid' ? (KIND[it.kind] ?? _t('说')) : it.kind === 'dispatch' ? _t('派活') : _t('让他改');
+    const verb = it => it.who === 'kid' ? (KIND[it.kind] ?? _t('说')) : it.kind === 'dispatch' ? _t('派活') : _t('让它改');
     list = `<div class="clist">${ev.map(it => `<button class="cev" data-open="${it.kid.id}"><time>${hm(it.at)}</time><span class="ca">${arrow(it)}</span><span class="cv">${verb(it)}</span><span class="ct">${esc(briefless(it.text).replace(/\s+/g, ' ').slice(0, 90))}</span></button>`).join('') || _t('<div class="sub">还没有来往</div>')}</div>`;
   }
   return `<div class="collab${open ? ' open' : ''}"><div class="crow"><button class="ctoggle" data-collab>${icon('right')}${_t(`协作`)}</button><span class="cchips">${summary}</span></div>${list}</div>`;
@@ -2075,7 +2075,7 @@ function pickModels(s) {
     }).join('') + (badList.length ? `<button class="pk-row more" data-pk-bad="${esc(cli)}">${_t('用不了的')} ${badList.length} ${_t('个')} ${icon(open ? 'up' : 'down')}</button>`
       + (open ? badList.map(v => `<div class="pk-row off" data-tip="${esc(v.fail || '')}">${esc(v.name || v.id)}<span class="pk-bad">${esc((v.fail || _t('没回复')).slice(0, 24))}</span></div>`).join('') : '') : '') + (pk.custom === cli
       ? `<div class="pk-custom"><input id="pkcustom" data-cli="${esc(cli)}${_t(`" placeholder="填完整型号，比如 claude-fable-5-2" autocomplete="off" spellcheck="false">`)}</div>`
-      : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其它型号…`)}</button>`);
+      : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其他型号…`)}</button>`);
   }).join('');
   // 整家用不了的（检测没过）：收在最下面，点开看为什么，选不了
   const badClis = inTask && !canSwitch ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)));
@@ -2292,7 +2292,7 @@ function statsHtml() {
   const gl = [...groups.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u));
   const cells = (u, bar) => `<span>${tok(u.input)}</span><span>${tok(u.output)}</span><span>${tok(u.cache_read)}</span><span class="tt"><b>${tok(tokSum(u))}</b>${bar ? `<span class="sbar"><i style="width:${(tokSum(u) / all * 100).toFixed(1)}%"></i></span>` : ''}</span>`;
   const taskRow = (t, u, cls, extra = '') => `<button class="trow ${cls}" data-open="${t.id}"><span class="tn"><span class="t">${esc(t.title)}</span><span class="sub">${brand(t.cli)}${esc(modelName(t.cli))}${extra}</span></span>${cells(u)}</button>`;
-  const table = `<div class="card"><div class="ctitle">${_t(`按项目、任务`)}<span class="cmax">${_t(`主任务的数含它派出去的人；点任务打开`)}</span></div>
+  const table = `<div class="card"><div class="ctitle">${_t(`按项目、任务`)}<span class="cmax">${_t(`主任务的数字包含它派出去的人；点任务可以打开`)}</span></div>
     <div class="trow thead"><span>${_t(`项目 / 任务`)}</span><span>${_t(`输入`)}</span><span>${_t(`输出`)}</span><span>${_t(`读缓存`)}</span><span>${_t(`合计`)}</span></div>
     ${gl.map((g, i) => `<details class="pgrp" data-key="p:${esc(g.name || '')}"${(S.statsOpen.get('p:' + (g.name || '')) ?? i < 3) ? ' open' : ''}><summary class="trow prow"><span class="tn"><span class="t">${icon('right')}${esc(g.name || _t('（没有项目）'))}</span><span class="sub">${g.mains.size} ${_t(`个任务`)}${(() => { const n = [...g.mains.values()].reduce((a, m) => a + m.kids.length, 0); return n ? `${_t(`，派出去`)} ${n} ${_t(`人`)}` : ''; })()}</span></span>${cells(g.u, true)}</summary>${
       [...g.mains.values()].sort((x, y) => tokSum(y.u) - tokSum(x.u)).map(m => {
@@ -2419,7 +2419,7 @@ async function importModels(host, quiet) {
     S.models = await invoke('import_models', {host: host || null});
     const here = S.models.filter(m => (m.host ?? '') === (host || '') && m.kind !== 'none');
     const bad = here.filter(m => !usable(m)).length;
-    toast(`${quiet ? `${_t(`自动试了一遍`)}${host ? hostOf(host)?.name ?? '' : _t('本机')}${_t(`的模型`)}` : _t('试完了')}：${here.length - bad} ${_t(`个能用`)}${bad ? `，${bad} ${_t(`个用不了已隐藏`)}` : ''}`);
+    toast(`${quiet ? `${_t(`自动试了一遍`)}${host ? hostOf(host)?.name ?? '' : _t('本机')}${_t(`的模型`)}` : _t('试完了')}：${here.length - bad} ${_t(`个能用`)}${bad ? `，${bad} ${_t(`个用不了，已隐藏`)}` : ''}`);
   } catch (e) { toast(_t('检测失败：') + e); }
   S.importing = false; S.trying = new Set(); renderPop(); renderSettings();
   // 新任务页只换模型那一行，正在打的字不丢
@@ -3452,7 +3452,7 @@ function openRoleGroup(main, role) {
   const g = kidsOf(main).filter(k => (k.role || _t('子任务')) === role).sort((a, b) => (working(b)) - (working(a)) || (b.report?.at || b.last_at) - (a.report?.at || a.last_at));
   const row = k => { const f = mateFacts(k); return `<div class="grow" role="button" data-mate="${k.id}"><div class="g1">${stIcon(shownStatus(k, all))}<span class="gt">${esc(subTitle(k))}</span><span class="gm"><b class="kst ${f.cls}">${f.state}</b>${_t(`第`)} ${f.rounds} ${_t(`轮`)}　${when(k.report?.at || k.last_at)}</span></div><div class="gl">${esc(f.last)}</div></div>`; };
   const live = g.filter(k => !staleKid(k)), old = g.filter(staleKid);
-  openSide(`「${role}」${g.length} ${_t(`件活`)}`, '', `<div class="sub" style="margin-bottom:10px">${_t(`以前主 agent 每件活开一个子任务；以后同一个角色只有一个人，活都交给他。点一件看它和主 agent 的来往。`)}</div>
+  openSide(`「${role}」${g.length} ${_t(`件活`)}`, '', `<div class="sub" style="margin-bottom:10px">${_t(`以前主 agent 每件活开一个子任务；以后同一个角色只有一个人，活都交给它。点一件看它和主 agent 的来往。`)}</div>
     <div class="glist">${live.map(row).join('')}</div>${old.length ? `<details class="gold"><summary>${_t(`6 小时前就做完的`)} ${old.length} ${_t(`件`)}</summary><div class="glist">${old.map(row).join('')}</div></details>` : ''}`);
   S.mate = 'role:' + main + ':' + role; $('#fileview').classList.add('mate'); renderItems();
 }
@@ -3533,7 +3533,7 @@ function mateHtml(k) {
     <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || _t('在想…')}</div></div>` : '';
   const all = S.overview?.conversations ?? [];
   const helpers = all.filter(x => x.parent === k.id);
-  const help = helpers.length ? `<div class="helpers"><div class="hh">${_t(`他找的帮手`)} ${helpers.length} ${_t(`个`)}</div>${helpers.map(h => `<div class="grow" role="button" data-mate="${h.id}"><div class="g1">${stIcon(shownStatus(h, all))}<span class="gt">${esc(subTitle(h))}</span><span class="gm">${esc(mateFacts(h).state)}</span></div></div>`).join('')}</div>` : '';
+  const help = helpers.length ? `<div class="helpers"><div class="hh">${_t(`它找的帮手`)} ${helpers.length} ${_t(`个`)}</div>${helpers.map(h => `<div class="grow" role="button" data-mate="${h.id}"><div class="g1">${stIcon(shownStatus(h, all))}<span class="gt">${esc(subTitle(h))}</span><span class="gm">${esc(mateFacts(h).state)}</span></div></div>`).join('')}</div>` : '';
   return `${help}<div class="mfacts"><span class="mst ${f.cls}">${f.state}</span>${_t(`第`)} ${f.rounds} ${_t(`轮　从派出去到现在`)} ${dur(f.to - f.from)}　${esc(shortSpec({cli: k.cli, model: k.model, effort: k.effort, host: k.host}))}</div><div class="thread">${items}${now}</div>`;
 }
 function openMate(id) {
