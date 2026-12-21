@@ -407,7 +407,7 @@ document.addEventListener('click', e => {
 // 「我先睡了」：一下把常用的托付交代发出去（不碰线上；按最佳实践自己处理）。右键可以改这句话
 const AWAY_DEFAULT = '我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置';
 const awayText = () => { try { return localStorage.getItem('away-text') || _t(AWAY_DEFAULT); } catch { return _t(AWAY_DEFAULT); } };
-const awayBtn = id => `<button class="mpill away" data-away="${id}" data-tip="${esc(awayText())}" data-tip-sub="${esc(_t('右键改这句话'))}">${icon('moon')}${_t('我先睡了')}</button>`;
+const awayBtn = id => `<button class="mpill away" data-away="${id}" data-tip="${esc(awayText())}" data-tip-sub="${esc(_t('右键改这句话'))}">${icon('moon')}<span class="lbl">${_t('我先睡了')}</span></button>`;
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-away]'); if (!b) return;
   const ta = $('#reply'); if (!ta) return;
@@ -495,7 +495,7 @@ function ctxHtml(x) {
   const pct = Math.min(100, Math.round(x.used / x.window * 100));
   const k = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1000) + 'k';
   const at = S.compactAt;
-  return `<button class="ctxhud ${pct >= (at || 80) ? 'hot' : ''}${_t(`" data-ctx-menu data-tip="上下文用了`)} ${k(x.used)} / ${k(x.window)}" data-tip-sub="${at ? `${_t(`用到`)} ${at}${_t(`% 自动压缩`)}` : _t('快满了才自动压缩')}${_t(`，压缩后之前的细节它只记得摘要。点了改"><i style="width:`)}${pct}%"></i><b>${_t(`上下文`)} ${pct}%</b></button>`;
+  return `<button class="ctxhud ${pct >= (at || 80) ? 'hot' : ''}${_t(`" data-ctx-menu data-tip="上下文用了`)} ${k(x.used)} / ${k(x.window)}" data-tip-sub="${at ? `${_t(`用到`)} ${at}${_t(`% 自动压缩`)}` : _t('快满了才自动压缩')}${_t(`，压缩后之前的细节它只记得摘要。点了改"><i style="width:`)}${pct}%"></i><b><span class="lbl">${_t(`上下文`)} </span>${pct}%</b></button>`;
 }
 // 点上下文：选用到多少就压缩（所有任务一个设置），或者现在就压
 function ctxMenu(el) {
@@ -623,7 +623,7 @@ function when(ms) {
 }
 
 // ---------- 简单 Markdown：代码块、标题、列表、行内代码、加粗 ----------
-const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+const inline = s => esc(s).replace(/`([^`]+)`/g, (m, c) => `<code>${c}</code>${runBtn(c)}`).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
   .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="#" data-url="$2" data-tip="$2">$1</a>')
   .replace(/(^|[\s（(：:，,、])(https?:\/\/[^\s<>"）)，。、]+)/g, '$1<a href="#" data-url="$2">$2</a>')
   // [文字](<带空格的路径>)：尖括号是 Markdown 的写法，不是路径的一部分（esc 之后是 &lt; &gt;）
@@ -660,10 +660,13 @@ function linkIds(html) {
     return c ? `<a href="#" class="tid" data-open="${c.id}" data-tip="${esc(c.role ? c.role + '：' : '')}${esc(c.title)}"><code>${id}</code></a>` : m;
   });
 }
+// 看着像一条 shell 命令（一行、常见命令开头）：后面放个小「!」，点了用 ! 在这个任务的终端里直接跑，输出它也看得到
+const CMD_RE = /^(?:(?:bash|sh|zsh|source|cd|npm|npx|pnpm|yarn|bun|node|deno|python3?|pip3?|uv|git|gh|brew|open|make|cargo|go|swift|xcodebuild|xcrun|chmod|ls|cat|tail|head|grep|rg|curl|docker|kubectl|adb|flutter|gradle|mvn|java|ssh|scp|rsync|tar|unzip|mkdir|cp|mv|lsof|kill|pkill|ps|env|export|ade)\s|(?:\.{0,2}|~)\/\S)/;
+const runBtn = h => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return t.length < 400 && !t.includes('\n') && CMD_RE.test(t) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
 function md(text) {
   const out = [];
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
-    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code></pre>`); return; }
+    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code>${runBtn(esc(part.trim()))}</pre>`); return; }
     let para = [], list = null, table = null, quote = [], m;
     const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
     const flushL = () => {
@@ -1853,11 +1856,11 @@ function permMenu(btn) {
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('check')}${_t(`交叉评审：关`)}</button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('check')}${_t(`交叉评审：另一个模型`)}</button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('check')}${_t(`交叉评审：`)}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
 }
 // 输入框发给谁：默认主 agent；派出去的人正在做的活，可以直接发给他（主 agent 不用再转一遍，省一轮）
 S.sendTo = {};
@@ -1870,7 +1873,7 @@ function sendTarget(id) {
 function tgtPill(id) {
   const kids = liveKids(id); if (!kids.length) return '';
   const k = sendTarget(id);
-  return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('send')}${_t('发给：')}${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</button>`;
+  return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('send')}<span class="pre">${_t('发给：')}</span><span class="val">${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</span></button>`;
 }
 // 暂存：写了一半的话先放一边（⌘S 或点「暂存」），输入框空出来说别的；之后点「暂存」挑一条取回。每个任务各存各的，存在本机，重开 ADE 也在
 const stashAll = () => { try { return JSON.parse(localStorage.getItem('stash') || '{}'); } catch { return {}; } };
@@ -1890,7 +1893,7 @@ function syncStash() {
 }
 function stashBtn(id) {
   const n = stashList(id).length;
-  return `<button class="mpill stashbtn${n ? ' has' : ''}" data-stash="${esc(id)}" data-tip="${n ? _t('暂存了的话：点开取回') : _t('把输入框里的话先存起来，空出来说别的')}" data-tip-sub="⌘S">${icon('archive')}<span>${_t('暂存')}${n ? ` ${n}` : ''}</span></button>`;
+  return `<button class="mpill stashbtn${n ? ' has' : ''}" data-stash="${esc(id)}" data-tip="${n ? _t('暂存了的话：点开取回') : _t('把输入框里的话先存起来，空出来说别的')}" data-tip-sub="⌘S">${icon('archive')}<span><span class="lbl">${_t('暂存')}</span>${n ? ` ${n}` : ''}</span></button>`;
 }
 function stashNow(id) {
   const ta = $('#reply'); if (!ta?.value.trim()) return false;
@@ -1948,9 +1951,9 @@ function kidPill(id) {
   // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
   if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
   const s = S.kidSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('users')}${_t(`子任务：跟主 agent`)}</button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('users')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${_t('跟主 agent')}</span></button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('users')}${_t(`子任务：`)}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('users')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
 }
 async function loadTaskOpts(c) {
   loadSlash(c.cli, c.cwd);
@@ -3587,7 +3590,7 @@ function prunePending(id, msgs, busy) {
     if (p.pick) return now - p.at < 20000 && !msgs.some(m => m.at > p.at);
     if (landed(p)) return false;
     // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
-    if (isSlash(p.text)) return now - p.at < 10000;
+    if (isSlash(p.text) || /^\s*!/.test(p.text)) return now - p.at < 10000;
     // 还在排队（它在干活）就一直挂着；闲下来 2 分钟还没到、或者挂了半小时，就不挂了
     return now - p.at < 1800000 && (busy || p.stuck || now - p.at < 120000);
   });
@@ -4951,3 +4954,12 @@ setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 4
   const fo = HTMLElement.prototype.focus;
   HTMLElement.prototype.focus = function (o) { if (this.closest?.('#body') && !o?.preventScroll) push({k: 'focus', el: this.id || this.className, stack: st()}); return fo.call(this, o); };
 }
+
+// 命令后面的「!」：用 ! 在当前任务的终端里跑（Claude Code / Gemini / Codex 都认行首的 !），跑出来的东西它自己看得到
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-bang]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = S.detail?.conversation?.id; if (!id) return;
+  sendReply(id, '!' + b.dataset.bang);
+  toast(_t('在它的终端里跑了：') + b.dataset.bang.slice(0, 60));
+}, true);

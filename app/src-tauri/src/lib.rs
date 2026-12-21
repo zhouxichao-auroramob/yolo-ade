@@ -2553,10 +2553,28 @@ pub(crate) fn submit_lock(id: &str) -> std::sync::Arc<Mutex<()>> {
     LOCKS.lock().unwrap().get_or_insert_with(Default::default).entry(id.to_string()).or_default().clone()
 }
 
+/// 一行、以 ! 开头：要它在 shell 里直接跑的命令，返回 ! 后面那段
+pub(crate) fn bang_cmd(text: &str) -> Option<&str> {
+    let t = text.trim();
+    let cmd = t.strip_prefix('!')?.trim_start();
+    (!cmd.is_empty() && !t.contains('\n')).then_some(cmd)
+}
+
 /// 整段贴进终端再回车；回车也打进去了才算送到
 pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     let lock = submit_lock(id);
     let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    // 「!命令」：先单独打一个 !（Claude Code / Gemini / Codex 看到行首敲了 ! 才切到 shell 模式，整段贴进去不认），再贴后面的命令
+    let text = match bang_cmd(text) {
+        Some(cmd) => {
+            if app.terminals.write(id, "!").is_err() {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            cmd
+        }
+        None => text,
+    };
     if app.terminals.write(id, &format!("\x1b[200~{text}\x1b[201~")).is_err() {
         return false;
     }
@@ -4182,7 +4200,7 @@ fn send_to_live_task(app: &App, id: String, text: String) -> Result<(), String> 
     }
     clear_interrupt(&id);
     let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-    let sent = with_update(app, &id, &clean);
+    let sent = if bang_cmd(&clean).is_some() { clean.clone() } else { with_update(app, &id, &clean) };
     if !submit(app, &id, &sent) {
         return Err("它的终端已经关了，没发出去".to_string());
     }

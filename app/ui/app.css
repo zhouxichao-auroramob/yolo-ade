@@ -2127,11 +2127,23 @@ button.skh-chip.ai.on { border-color: currentColor; }
 .athl { position: absolute; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; border-color: transparent; border-style: solid; }
 .athl mark { color: transparent; background: color-mix(in srgb, var(--blue) 22%, transparent); border-radius: 4px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent); }
 textarea.athl-on { position: relative; z-index: 1; background: transparent !important; }
-/* 输入框底下那一行永远一行：右边按钮（我先睡了 / 上下文 / 暂存 / 发送）不缩；左边的选项挤不下就从后往前缩成省略号，不换行（换行会让输入框变高，把对话挤得一跳） */
+/* 回复框底栏：永远一行、高度固定；不裁半截字，按宽度一级级把文字收成图标（完整意思在悬停提示里）
+   ≥1000：全文；<1000：去掉「子任务：」「交叉评审：」「发给：」前缀；<860：子任务 / 交叉评审 / 我先睡了只剩图标；
+   <720：暂存只剩图标、上下文只剩百分比。模型、权限、发给谁、发送 / 打断一直看得见。还放不下：左边整颗按钮不显示（不切半截） */
+.composer{container-type:inline-size}
 .composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
-.composer .bar .lp{flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow:hidden}
-.composer .bar .lp > *{flex-shrink:1;min-width:24px;overflow:hidden}
-.composer .bar .lp > #tpick{flex-shrink:.3}
-.composer .bar .lp > #rvpick,.composer .bar .lp > #kpick{flex-shrink:3}
-.composer .bar .lp > * > *{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.composer .bar .rp{flex:none}
+.composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:center;height:32px;overflow:hidden;row-gap:32px}
+.composer .bar .lp > *{flex-shrink:0}
+.composer .bar .rp{flex:none;margin-left:auto}
+@container (max-width: 1000px){ .composer .bar .pre{display:none} }
+@container (max-width: 860px){ .composer .bar #kpick .val,.composer .bar #rvpick .val,.composer .bar .away .lbl{display:none} .composer .bar #kpick .mpill,.composer .bar #rvpick .mpill,.composer .bar .away{padding:0 9px} }
+@container (max-width: 720px){ .composer .bar .stashbtn .lbl,.composer .bar .ctxhud .lbl{display:none} }
+/* 快捷短语：只一行、只放得下的整颗按钮，不折第二行 */
+.qprompts{flex-wrap:wrap;max-height:24px;overflow:hidden;row-gap:24px;max-width:56%}
+.qprompts button.sugchip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* 状态头不换行 */
+#feedbox{white-space:nowrap;overflow:hidden}
+/* 命令后面的小「!」：点了在任务终端里直接跑 */
+.runbang{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:3px;vertical-align:middle;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
+.runbang:hover{background:var(--blue);color:#fff}
+pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;margin:0}
