@@ -1681,7 +1681,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：点一下开始、再点结束；或者按住右 ⌥ 说话、松开结束')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：点一下开始说，再点一下结束')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -4996,7 +4996,7 @@ document.addEventListener('click', e => {
 }, true);
 
 
-// ---------- 语音输入（照 Typeless）：按住右 ⌥ 说话、松开就整理好放进输入框；或者点麦克风（⌘⇧M）开始、再点一下结束；Esc 不要了 ----------
+// ---------- 语音输入（照 Typeless 的样子）：点麦克风（⌘⇧M）开始说、再点一下结束；Esc 不要了。右 ⌥ 留给 Typeless 自己用，这里不占 ----------
 // 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
@@ -5076,20 +5076,11 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     e.preventDefault();
     if (rec && !rec.done) stop(); else start(false);
   });
-  // 按住右 ⌥：按住超过 0.25 秒才开始（中间按了别的键就是组合键，不算）
-  let holdTimer = null;
   document.addEventListener('keydown', e => {
     if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (rec && !rec.done) stop(); else start(false); return; }
-    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
-    if (e.code === 'AltRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 250); return; }
-    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); }
   }, true);
-  document.addEventListener('keyup', e => {
-    if (e.code !== 'AltRight') return;
-    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; return; }
-    if (rec?.hold && !rec.done) stop();
-  }, true);
+  // 换了任务：不要了
   // 窗口切走了、换了任务：按住的松不开了，当作说完；换任务就不要了
-  addEventListener('blur', () => { if (rec?.hold && !rec.done) stop(); });
   setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
 }
