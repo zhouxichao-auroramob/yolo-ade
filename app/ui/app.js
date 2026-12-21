@@ -5069,7 +5069,10 @@ document.addEventListener('click', e => {
 // 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
-  let rec = null;   // {id, before, after, said, orig, done, hold}
+  // 语音直接接管输入框（跟 Typeless 一样）：说的字实时写进输入框，一句定下来就用最便宜的模型改错字、原地换掉；
+  // 你随时能插手：点一下或打字就停止听写、字留着随便改；Esc 不要这次说的（输入框回到开始前的样子）
+  let rec = null;   // {id, before, after, said, shown, fixes, orig, done, hold}
+  let late = null;  // 说完了、还在等改错字的那次（改好的字在框里没被你动过才换上）
   const BARS = 18;
   const ta = () => $('#reply');
   const cap = () => {
@@ -5087,7 +5090,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const b = $('#micbtn'); if (b) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
     if (!st) return $('#voicecap')?.remove();
     const c = cap(); c.className = st;
-    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('整理中…') : rec?.hold ? _t('松开结束') : _t('再点一下结束');
+    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('在改错字…') : rec?.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改');
   };
   const level = v => {
     const w = $('#voicecap .vwave'); if (!w) return;
@@ -5098,48 +5101,75 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       bars[i].style.height = Math.max(3, Math.round(4 + v * 22 * shape * (0.6 + Math.random() * 0.4))) + 'px';
     }
   };
-  const showText = t => { const x = $('#voicecap .vtext'); if (x) { x.textContent = t || _t('在听…'); x.scrollLeft = x.scrollWidth; } };
-  const put = text => {
-    const t = ta(); if (!t || !rec) return;
-    t.value = rec.before + text + rec.after;
-    const at = (rec.before + text).length; t.setSelectionRange(at, at);
+  const showText = t => { const x = $('#voicecap .vtext'); if (x) x.textContent = t ? '' : _t('在听…'); };
+  // 改好的句子换进识别出来的原文（定下来的句子在后面的中间结果里不会再变，原样能找到）
+  const applyFixes = (r, said) => r.fixes.reduce((t, f) => t.replace(f.orig, f.text), said);
+  let writing = false;
+  const put = (r, text) => {
+    const t = ta(); if (!t || !r || S.detail?.conversation?.id !== r.id) return;
+    writing = true;
+    t.value = r.before + text + r.after;
+    const at = (r.before + text).length; t.setSelectionRange(at, at);
     autoGrow(t); syncSendBtn(); syncQuick();
+    r.shown = text;
+    writing = false;
   };
+  const render = r => put(r, applyFixes(r, r.said));
   async function start(hold) {
     const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
-    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', orig: t.value, hold};
+    late = null;
+    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', shown: '', fixes: [], orig: t.value, hold};
     paint('on'); showText(''); level(0);
     try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); }
   }
   function stop() { if (rec && !rec.done) invoke('asr_stop').catch(() => {}); }
+  // Esc：不要这次说的，输入框回到开始前
   function cancel() {
     if (!rec) return;
     invoke('asr_cancel').catch(() => {});
-    rec = null; paint();
+    const r = rec; rec = null; late = null; paint();
+    const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); }
   }
-  async function finish(text) {
+  // 你在输入框里点了 / 打字了：停止听写，已经说的留在框里，之后的改错字不再动它
+  function takeOver() {
+    if (!rec || rec.done) return;
+    rec.edited = true;
+    invoke('asr_stop').catch(() => {});
+  }
+  function finish(text) {
     const r = rec; if (!r || r.done) return;
-    r.done = true;
-    if (!text.trim()) { rec = null; paint(); return; }
-    put(text);
-    const t = ta(); if (t) { saveDraft(r.id, t.value); t.focus(); }
-    paint('fixing'); showText(text);
-    const fixed = await invoke('asr_polish', {id: r.id, text}).catch(() => null);
-    const t2 = ta();
-    // 整理好了、框里那段还是原样（你没动过）才换上去
-    if (fixed && fixed !== text && t2 && S.detail?.conversation?.id === r.id && t2.value === r.before + text + r.after) { put(fixed); saveDraft(r.id, t2.value); }
-    if (rec === r) { rec = null; paint(); }
+    r.done = true; rec = null;
+    if (!r.edited) { r.said = text; render(r); }
+    const t = ta(); if (t && S.detail?.conversation?.id === r.id) saveDraft(r.id, t.value);
+    if (!text.trim()) { paint(); return; }
+    // 最后一截还在改：小胶囊写「在改错字…」，改好或者 8 秒还没回来就收起
+    late = r; paint('fixing');
+    clearTimeout(r.timer); r.timer = setTimeout(() => { if (late === r) { late = null; paint(); } }, 8000);
+  }
+  // 改好的一句到了：还在说就原地换；说完了的，框里那段还是原样（你没动过）才换
+  function onFix(f) {
+    const r = rec ?? late; if (!r || !f.orig || f.orig === f.text) return;
+    r.fixes.push(f);
+    if (r === rec && !r.edited) return render(r);
+    const t = ta();
+    if (r.edited || !t || S.detail?.conversation?.id !== r.id || t.value !== r.before + r.shown + r.after) return;
+    render(r); saveDraft(r.id, t.value);
   }
   T.event.listen('asr', ({payload: p}) => {
+    if (p.fix) return onFix(p.fix);
+    if (p.fixdone) { if (late) { clearTimeout(late.timer); late = null; if (!rec) paint(); } return; }
     if (!rec || rec.done) return;
     if (p.error) { toast(p.error); rec = null; paint(); return; }
     if (p.level != null) level(p.level);
-    if (p.partial != null) { rec.said = p.partial; showText(p.partial); }
+    if (p.partial != null) { rec.said = p.partial; showText(p.partial); if (!rec.edited) render(rec); }
     if (p.final != null) finish(p.final);
     if (p.end && rec && !rec.done) finish(rec.said);
   });
+  // 在输入框里点一下、打字：就是你要接手了
+  document.addEventListener('mousedown', e => { if (rec && !rec.done && e.target.closest?.('#reply')) takeOver(); }, true);
+  document.addEventListener('input', e => { if (!writing && rec && !rec.done && e.target.id === 'reply') takeOver(); }, true);
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;
     e.preventDefault();
@@ -5151,7 +5181,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
     if (e.code === 'MetaRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 300); return; }
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-    if (rec?.hold && !rec.done && e.code !== 'MetaRight') cancel();
+    // 按着说的时候按了别的键（开始打字了）：停止听写，字留着
+    if (rec && !rec.done && e.code !== 'MetaRight' && !['Meta', 'Shift', 'Control', 'Alt'].includes(e.key)) takeOver();
   }, true);
   document.addEventListener('keyup', e => {
     if (e.code !== 'MetaRight') return;

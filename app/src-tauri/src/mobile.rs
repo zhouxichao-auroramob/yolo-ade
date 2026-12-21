@@ -813,7 +813,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     // 手机语音转出来的字：用这个任务那一家最便宜的模型改错字、补标点（改不了就是 null，手机保留原文）
     if action == "voice_polish" {
-        return Ok(json!({"text": crate::asr::polish(app, id, req["text"].as_str().unwrap_or(""))}));
+        return Ok(json!({"text": crate::asr::fix_for(app, id, req["text"].as_str().unwrap_or(""))}));
+    }
+    // 手机开始说话：先把改错字的模型起好（第一句要等它起来）
+    if action == "voice_warm" {
+        crate::asr::warm();
+        return Ok(json!({"ok": true}));
     }
     if action == "file" {
         return file_for(app, id, req["path"].as_str().unwrap_or(""));
