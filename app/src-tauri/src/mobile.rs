@@ -665,7 +665,14 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             .models()
             .into_iter()
             .filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false))
-            .map(|m| {
+            .map(|mut m| {
+                // 本机 agy 没选型号时用它自己的默认（跟电脑上的模型按钮一样，手机才写得出「Gemini 4 Neon 高」）
+                if m.id == "agy" {
+                    if let Some((v, e)) = yade_core::models::agy_default(&m.variants) {
+                        m.default_variant.get_or_insert(v);
+                        m.default_effort.get_or_insert(e);
+                    }
+                }
                 json!({
                     "cli": m.cli(),
                     "name": m.name,
