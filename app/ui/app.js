@@ -1682,6 +1682,7 @@ function renderBody() {
 
   const c = d.conversation;
   const key = c.id;
+  if (c.role === RECEPT_ROLE) { renderReception(c); return; }
   restoreDrawer();
 
   // 只改变了的地方：换任务才整页重画；同一个任务里消息只往后加，标题、进展有变化才换，页面不跳
@@ -2400,7 +2401,7 @@ function composePage() {
   const hints = `<div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>`;
   return `<div class="compose-page"><div class="cp-block"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
-      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span style="flex:1"></span>
+      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${receptPill()}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
     ${hints}</div>
 </div>`;
@@ -2999,6 +3000,7 @@ async function start(prompt) {
     const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
     saveDraft('new:' + (req.project ?? ''), '');
+    if (S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || _t('飞书接待'), bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
     closePop();
     const t = ensureTerm(id);
     S.tabs = S.tabs.filter(x => x !== 'new');
@@ -4712,6 +4714,7 @@ function taskMenu(id, x, y) {
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
   m.innerHTML = `<button data-task-act="pin" data-id="${id}">${pinnedTask(id) ? _t('取消置顶') : _t('置顶')}</button><button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
     + (c.terminal && working(c) ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
+    + (!c.parent && !c.host ? `<button data-recept-add="${id}" data-tip="${_t('飞书分身收到、分到这个任务的消息，由它查完以分身身份回复')}">${_t('加一个接待')}</button>` : '')
     + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
     + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
@@ -5128,3 +5131,87 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   // 窗口切走了、换了任务：按住的松不开了，当作说完；换任务就不要了
   setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
 }
+
+// ---------- 接待子任务（飞书分身）：主任务下面一个「接待」子任务，名字自己起。每批消息由 uno-relay 起独立处理进程处理、以分身回复；
+// 这一页看它在不在接待、改设置（负责什么 / 现在在做什么 / 可以对外说的 / 待你拍板），下面按时间排每批的经过。权限、审批都在 relay 和飞书里，这里只看 ----------
+const RECEPT_ROLE = '接待';
+S.newRecept ??= {on: false, name: '', bot: localStorage.getItem('recept-bot') || ''};
+function receptPill() {
+  const r = S.newRecept;
+  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：飞书分身分到这个任务的消息由它处理、以分身回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || _t('飞书接待')) : _t('不开')}</span></button>`;
+}
+async function receptDialog(main, forNew) {
+  const bots = await invoke('reception_bots').catch(() => []);
+  const last = localStorage.getItem('recept-bot') || bots[0] || '';
+  const c = main && convOf(main);
+  modal(`<h3>${forNew ? _t('建任务时开一个接待') : _t('加一个接待')}</h3>
+    <div class="pop-note">${_t('飞书分身收到、被 Uno 分到这个任务的消息，每一批起一个独立的处理进程（Claude）查代码、查日志后以分身身份回复。它会读这个项目；同事要改东西、往外发，都要你在飞书里批。')}</div>
+    <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || _t('飞书接待'))}"></label>
+    <label class="fl">${_t('分身')}<select id="rc-bot">${bots.map(b => `<option ${b === last ? 'selected' : ''}>${esc(b)}</option>`).join('') || `<option value="">${_t('没有能监听的分身（先在终端 uno-relay login）')}</option>`}</select></label>
+    ${forNew ? '' : `<label class="fl">${_t('负责什么（Uno 按这个分派）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
+    <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
+  $('#modal [data-rc-ok]').onclick = async () => {
+    const name = $('#rc-name').value.trim() || _t('飞书接待'), bot = $('#rc-bot').value;
+    if (!bot) return toast(_t('先选一个分身'));
+    localStorage.setItem('recept-bot', bot);
+    if (forNew) { S.newRecept = {on: true, name, bot}; closeModal(); setHtml($('#rcpick'), receptPill()); return; }
+    try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); closeModal(); await refreshOverview(); open(r.sub); toast(_t('开始接待了')); }
+    catch (e) { toast(String(e)); }
+  };
+  $('#modal [data-rc-off]')?.addEventListener('click', () => { S.newRecept.on = false; closeModal(); setHtml($('#rcpick'), receptPill()); });
+}
+document.addEventListener('click', e => {
+  const a = e.target.closest?.('[data-recept-add]');
+  if (a) { document.querySelector('.menu')?.remove(); receptDialog(a.dataset.receptAdd, false); return; }
+  if (e.target.closest?.('[data-recept-new]')) { receptDialog(null, true); }
+});
+
+let receptTimer = null;
+async function renderReception(c) {
+  const b = $('#body'), resume = $('#resume'), live = $('#live');
+  resume.hidden = true; live.hidden = true; $('#drawer') && !$('#drawer').hidden && toggleDrawer(false);
+  const k = 'recept:' + c.id, first = b.dataset.key !== k;
+  b.dataset.key = k;
+  if (first) b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div id="rc-feed" class="rc-feed"></div></div>`;
+  const [info, feed] = await Promise.all([invoke('reception_get', {sub: c.id}).catch(() => null), invoke('reception_feed', {sub: c.id}).catch(() => [])]);
+  if (b.dataset.key !== k) return;
+  if (!info) { setHtml($('#rc-head'), `<div class="pop-note bad">${_t('找不到这个接待的设置')}</div>`); return; }
+  const f = info.conf, on = info.running;
+  const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
+  const editing = document.activeElement?.closest?.('#rc-head');
+  if (!editing) setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span class="rc-meta">${_t('分身')} ${esc(f.bot)}</span><span style="flex:1"></span>
+      ${f.on ? `<button class="ghost sm" data-rc-stop="${c.id}">${_t('停止接待')}</button>` : `<button class="primary sm" data-rc-start="${c.id}">${_t('开始接待')}</button>`}</div>
+    ${f.err && f.on ? `<div class="pop-note">${esc(f.err)}</div>` : ''}
+    <details class="rc-set" ${feed.length ? '' : 'open'}><summary>${_t('设置和给它看的上下文')}</summary>
+      <label class="fl">${_t('负责什么（稳定，Uno 按这个分派）')}<input data-rc-f="duty" value="${esc(f.duty)}"></label>
+      <label class="fl">${_t('现在在做什么（阶段变了再改）')}<input data-rc-f="now" value="${esc(f.now)}"></label>
+      <label class="fl">${_t('可以对同事说的进展')}<textarea data-rc-f="notes" rows="3">${esc(f.notes)}</textarea></label>
+      <label class="fl">${_t('要你拍板的（被问到就答「需要你处理」）')}<textarea data-rc-f="pending" rows="2">${esc(f.pending)}</textarea></label>
+      <div class="foot"><button class="primary sm" data-rc-save="${c.id}">${_t('保存')}</button></div>
+      <details class="rc-ctx"><summary>${_t('处理进程看到的上下文（只来自上面这几栏、任务标题和最近提交，不读主任务的对话）')}</summary><pre>${esc(info.context)}</pre></details>
+    </details>`);
+  const when2 = ms => ms ? when(ms) : '';
+  setHtml($('#rc-feed'), feed.length ? feed.slice().reverse().map(x => {
+    const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你在飞书批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
+    return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || _t('有人'))}</b>${x.from_owner ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
+      ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
+      ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
+      ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}</div>`;
+  }).join('') : `<div class="empty">${_t('还没有分到这里的消息。同事在飞书里 @分身，Uno 按「负责什么」分到这个任务后会出现在这里。')}</div>`);
+  clearTimeout(receptTimer);
+  receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest?.('[data-rc-stop],[data-rc-start],[data-rc-save]'); if (!t) return;
+  const sub = t.dataset.rcStop || t.dataset.rcStart || t.dataset.rcSave, c = convOf(sub) ?? S.detail?.conversation;
+  try {
+    if (t.dataset.rcStop) { const out = await invoke('reception_stop', {sub}); toast(out && /未回|没回|待回复/.test(out) ? out.slice(0, 200) : _t('停了')); }
+    else if (t.dataset.rcStart) { await invoke('reception_start', {sub}); toast(_t('开始接待了')); }
+    else {
+      const patch = {}; document.querySelectorAll('[data-rc-f]').forEach(x => { patch[x.dataset.rcF] = x.value; });
+      await invoke('reception_update', {sub, patch}); toast(_t('保存了'));
+      document.activeElement?.blur();
+    }
+  } catch (err) { toast(String(err)); }
+  if (c) renderReception(c);
+});

@@ -2,6 +2,7 @@
 //! 读文件的命令放进阻塞线程池，不占界面线程。
 
 mod api;
+mod reception;
 mod asr;
 mod mobile;
 mod twomac;
@@ -2850,7 +2851,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             }
             return Ok(format!("{} 能用的型号（大致从强到弱）：\n{}\n派的时候：ade dispatch <角色> \"<要做的事>\" \"<短标题>\" --model <型号> [--effort <档位>]", models::display_name(&me.cli), lines.join("\n")));
         }
-        let children: Vec<&Task> = tasks.iter().filter(|t| t.parent.as_deref() == Some(&parent)).collect();
+        // 接待子任务不是派出去干活的人：主 agent 不能 ade send / dispatch 给它（同事的消息只在它自己的处理进程里处理）
+        let children: Vec<&Task> = tasks.iter().filter(|t| t.parent.as_deref() == Some(&parent) && t.role.as_deref() != Some(reception::ROLE)).collect();
         let child = |id: Option<String>| -> Result<&Task, String> {
             let id = id.ok_or("要写编号，ade tasks 看看")?;
             children.iter().copied().find(|t| t.id.starts_with(&id)).ok_or_else(|| format!("没有编号是 {id} 的子任务，ade tasks 看看"))
@@ -4234,6 +4236,45 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
     blocking(move || asr::polish(&app, &id, &text)).await
 }
 
+/// 接待子任务（飞书分身）
+#[tauri::command]
+async fn reception_bots() -> Result<Vec<String>, String> {
+    blocking(reception::bots).await
+}
+#[tauri::command]
+async fn reception_create(app: State<'_, Shared>, handle: tauri::AppHandle, main: String, name: String, bot: String, duty: String) -> Result<reception::Conf, String> {
+    let app = app.inner().clone();
+    let r = blocking(move || reception::create(&app, &main, &name, &bot, &duty)).await?;
+    let _ = handle.emit("tasks-changed", ());
+    r
+}
+#[tauri::command]
+fn reception_get(app: State<'_, Shared>, sub: String) -> Option<serde_json::Value> {
+    let app = app.inner();
+    let c = reception::get(app, &sub)?;
+    Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "context": reception::context_text(app, &c)}))
+}
+#[tauri::command]
+async fn reception_update(app: State<'_, Shared>, sub: String, patch: serde_json::Value) -> Result<reception::Conf, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::update(&app, &sub, &patch)).await?
+}
+#[tauri::command]
+async fn reception_stop(app: State<'_, Shared>, sub: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::stop(&app, &sub)).await?
+}
+#[tauri::command]
+async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || reception::start(&app, &sub)).await?
+}
+#[tauri::command]
+async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<Vec<reception::Batch>, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::feed(&app, &sub)).await
+}
+
 /// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
 #[tauri::command]
 async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
@@ -4376,6 +4417,7 @@ pub fn run() {
             start_retitler(app.state::<Shared>().inner().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
+            reception::supervise(app.state::<Shared>().inner().clone());
             // 上次退出时还开着的 Claude 任务，接着原来的对话重新开起来
             migrate_agy_perm(app.state::<Shared>().inner());
             restore_running(app.handle(), app.state::<Shared>().inner());
@@ -4399,7 +4441,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
@@ -4414,6 +4456,7 @@ pub fn run() {
                 let state = app.state::<Shared>();
                 remember_running(&state);
                 state.terminals.kill_all();
+                reception::shutdown();
             }
         });
 }
