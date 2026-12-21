@@ -5224,17 +5224,12 @@ async function renderReception(c) {
   const f = info.conf, on = info.running;
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
   const editing = document.activeElement?.closest?.('#rc-head');
-  if (!editing) setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span class="rc-meta">${esc(f.bot)}</span><span style="flex:1"></span>
+  if (!editing) setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span style="flex:1"></span>
       ${f.on ? `<button class="ghost sm" data-rc-stop="${c.id}">${_t('停止接待')}</button>` : `<button class="primary sm" data-rc-start="${c.id}">${_t('开始接待')}</button>`}</div>
+    <div class="rc-what">${_t('别人找')} <b>${esc(f.bot)}</b> ${_t('问这方面的事，会分到这里，它自动查完替你回复：')}</div>
+    <input class="rc-duty" data-rc-duty="${c.id}" value="${esc(f.duty)}" placeholder="${_t('比如：风控规则、拦截记录')}">
     ${f.err && f.on ? `<div class="pop-note">${esc(f.err)}</div>` : ''}
-    <details class="rc-set" ${feed.length ? '' : 'open'}><summary>${_t('设置和给它看的上下文')}</summary>
-      <label class="fl">${_t('负责什么（稳定，按这个分派消息）')}<input data-rc-f="duty" value="${esc(f.duty)}"></label>
-      <label class="fl">${_t('现在在做什么（阶段变了再改）')}<input data-rc-f="now" value="${esc(f.now)}"></label>
-      <label class="fl">${_t('可以对外说的进展')}<textarea data-rc-f="notes" rows="3">${esc(f.notes)}</textarea></label>
-      <label class="fl">${_t('要你拍板的（被问到就答「需要你处理」）')}<textarea data-rc-f="pending" rows="2">${esc(f.pending)}</textarea></label>
-      <div class="foot"><button class="primary sm" data-rc-save="${c.id}">${_t('保存')}</button></div>
-      <details class="rc-ctx"><summary>${_t('处理方看到的上下文（只来自上面这几栏、任务标题、最近提交和这个任务发出去的提问，不读主任务的对话）')}</summary><pre>${esc(info.context)}</pre></details>
-    </details>`);
+    <details class="rc-ctx"><summary>${_t('它能看到什么')}</summary><pre>${esc(info.context)}</pre></details>`);
   const when2 = ms => ms ? when(ms) : '';
   setHtml($('#rc-feed'), feed.length ? feed.slice().reverse().map(x => {
     const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
@@ -5242,10 +5237,15 @@ async function renderReception(c) {
       ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
       ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
       ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}</div>`;
-  }).join('') : `<div class="empty">${_t('还没有分到这里的消息。有人找机器人、按「负责什么」分到这个任务后，会出现在这里。')}</div>`);
+  }).join('') : `<div class="empty">${_t('还没有消息。')}</div>`);
   clearTimeout(receptTimer);
   receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
 }
+document.addEventListener('change', async e => {
+  const t = e.target.closest?.('[data-rc-duty]'); if (!t) return;
+  try { await invoke('reception_update', {sub: t.dataset.rcDuty, patch: {duty: t.value}}); toast(_t('改好了')); } catch (err) { toast(String(err)); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-rc-duty]')) e.target.blur(); });
 document.addEventListener('click', async e => {
   const t = e.target.closest?.('[data-rc-stop],[data-rc-start],[data-rc-save]'); if (!t) return;
   const sub = t.dataset.rcStop || t.dataset.rcStart || t.dataset.rcSave, c = convOf(sub) ?? S.detail?.conversation;
