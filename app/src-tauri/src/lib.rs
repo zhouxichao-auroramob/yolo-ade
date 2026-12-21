@@ -279,6 +279,17 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             }
         }
     }
+    // CLI 自己开的子代理：进程重开过（ADE 重启、终端关了又接回）之后就没再写过的，跟着旧进程一起没了，不算在跑；
+    // 终端没开着的任务，子代理一个都不在跑（不然记录里没写完成，要等 10 分钟才不转圈）
+    for c in ov.conversations.iter_mut().filter(|c| !c.subs.is_empty()) {
+        let alive = app.terminals.activity(&c.id).is_some_and(|(a, _)| a);
+        let started = app.terminals.started(&c.id);
+        for sub in c.subs.iter_mut().filter(|x| x.running) {
+            if !alive || started.is_some_and(|st| st > sub.last) {
+                sub.running = false;
+            }
+        }
+    }
     // 接待不开终端：在听就算「后台在跑」，不写「没在跑」
     for c in ov.conversations.iter_mut().filter(|c| c.role.as_deref() == Some(reception::ROLE)) {
         if reception::running(&c.id) {
