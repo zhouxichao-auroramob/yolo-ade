@@ -17,21 +17,27 @@ const IDLE_MS: i64 = 60_000;
 pub fn start(handle: tauri::AppHandle, app: Shared) {
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_DELAY);
-        refresh_missing_variants(&handle, &app);
         loop {
+            refresh_local_variants(&handle, &app);
             run_once(&handle, &app);
             std::thread::sleep(EVERY);
         }
     });
 }
 
-/// 本机型号表是空的、或者只有「默认型号」占位的（比如以前 agy 的列表没认出来）：启动时重新读一遍
-fn refresh_missing_variants(handle: &tauri::AppHandle, app: &Shared) {
+/// 本机各个 CLI 的型号表：启动 1 分钟后、之后每 6 小时重新读一遍（CLI 在 ADE 外面升级了、或者那家上了新型号，都能马上选到）。
+/// 读不出来（没联网、没登录）就留着原来的，不清空
+fn refresh_local_variants(handle: &tauri::AppHandle, app: &Shared) {
     let mut list: Vec<models::LocalModel> = app.store.models().into_iter().filter(|m| m.host.is_none()).collect();
     let mut changed = false;
-    for m in list.iter_mut().filter(|m| m.kind != "none" && m.variants.iter().all(|v| v.id.is_empty())) {
+    for m in list.iter_mut().filter(|m| m.kind != "none") {
+        let before = m.variants.clone();
         models::refresh_variants(std::slice::from_mut(m), None);
-        changed |= m.variants.iter().any(|v| !v.id.is_empty());
+        if m.variants.iter().all(|v| v.id.is_empty()) && before.iter().any(|v| !v.id.is_empty()) {
+            m.variants = before;
+            continue;
+        }
+        changed |= serde_json::to_string(&m.variants).ok() != serde_json::to_string(&before).ok();
     }
     if changed {
         let _ = app.store.save_models(None, &list);

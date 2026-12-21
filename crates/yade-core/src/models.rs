@@ -287,7 +287,11 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                     Some((b, e)) if AGY_EFFORTS.contains(&e) => (b.to_string(), Some(e.to_string())),
                     _ => (id.to_string(), None),
                 };
-                let name = name.split(" (").next().unwrap_or(name).to_string();
+                // 只去掉括号里的档位（「Gemini Neon (High)」）；「Orchestrator (Neon)」「Orchestrator (Carbon)」括号里是型号，要留着，不然两个同名
+                let name = match name.rsplit_once(" (") {
+                    Some((b, e)) if AGY_EFFORTS.contains(&e.trim_end_matches(')').to_lowercase().as_str()) => b.to_string(),
+                    _ => name.to_string(),
+                };
                 match variants.iter_mut().find(|v| v.id == base) {
                     Some(v) => v.efforts.extend(eff),
                     None => variants.push(Variant { id: base, name, efforts: eff.into_iter().collect(), ..Default::default() }),
@@ -626,7 +630,9 @@ pub fn agy_default(variants: &[Variant]) -> Option<(String, String)> {
 fn agy_default_of(name: &str, variants: &[Variant]) -> Option<(String, String)> {
     let (base, eff) = name.trim().rsplit_once(" (")?;
     let eff = eff.trim_end_matches(')').trim().to_lowercase();
-    let v = variants.iter().find(|v| v.name == base.trim())?;
+    // 名字前后版本可能写法不同（设置里「Gemini 4 Neon」、型号表里「Gemini Neon」）：去掉单独的数字再比
+    let norm = |s: &str| s.split_whitespace().filter(|w| !w.chars().all(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ").to_lowercase();
+    let v = variants.iter().find(|v| v.name == base.trim()).or_else(|| variants.iter().find(|v| norm(&v.name) == norm(base)))?;
     v.efforts.contains(&eff).then(|| (v.id.clone(), eff))
 }
 
@@ -756,6 +762,17 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agy_models_keep_model_names_in_brackets() {
+        let out = "Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-helium-high\tGemini Helium (High)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n";
+        let (v, _, _) = parse_variants("agy", out);
+        let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, vec!["Gemini Neon", "Gemini Helium", "Orchestrator (Neon)", "Orchestrator (Carbon)"]);
+        assert_eq!(v[0].efforts, vec!["low", "high"]);
+        // 设置里写的「Gemini 4 Neon (High)」也认得出是型号表里的「Gemini Neon」
+        assert_eq!(agy_default_of("Gemini 4 Neon (High)", &v), Some(("gemini-4-neon".to_string(), "high".to_string())));
+    }
+
     use super::*;
 
     #[test]
