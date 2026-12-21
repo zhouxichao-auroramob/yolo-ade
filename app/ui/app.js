@@ -5103,7 +5103,15 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   };
   const showText = t => { const x = $('#voicecap .vtext'); if (x) x.textContent = t ? '' : _t('在听…'); };
   // 改好的句子换进识别出来的原文（定下来的句子在后面的中间结果里不会再变，原样能找到）
-  const applyFixes = (r, said) => r.fixes.reduce((t, f) => f.orig ? t.replace(f.orig, f.text) : t, said);
+  // 原文去掉当成指令的那几句
+  const rawOf = r => r.fixes.reduce((t, f) => f.orig && f.text === '' ? t.replace(f.orig, '') : t, r.said);
+  // 显示：模型整理好的全文（对应当时的原文）+ 之后新说的原文；其余替换（转给任务、发给同事）照旧换进去
+  const applyFixes = (r, said) => {
+    const raw = rawOf(r);
+    let t = r.clean && raw.startsWith(r.clean.basis) ? r.clean.text + raw.slice(r.clean.basis.length) : raw;
+    for (const f of r.fixes) if (f.orig && f.text !== '') t = t.replace(f.orig, f.text);
+    return t;
+  };
   let writing = false;
   const put = (r, text) => {
     const t = ta(); if (!t || !r || S.detail?.conversation?.id !== r.id) return;
@@ -5125,13 +5133,14 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     // 最近几条对话：它要靠这个认出说的是哪个产品、哪个文件（识别器常把英文名听错）
     const msgs = (S.detail?.conversation?.id === r.id ? S.detail.messages ?? [] : []).filter(m => m.role === 'user' || m.role === 'assistant').slice(-4);
     const recent = msgs.map(m => `${m.role === 'user' ? '用户' : 'agent'}：${m.text.slice(-600)}`).join('\n');
-    return {buttons: [...new Set(btns)], tasks, box: t ? t.value : '', people: !!S.bridge, recent};
+    return {buttons: [...new Set(btns)], tasks, box: t ? t.value : '', people: !!S.bridge, recent, dictated: rawOf(r), cleaned: r.clean?.text ?? ''};
   };
   function queueRead(r, sentence) {
     r.chain = (r.chain ?? Promise.resolve()).then(async () => {
       if (r.dropped) return;
-      const res = await invoke('asr_read', {id: r.id, text: sentence, ctx: screenCtx(r)}).catch(() => null);
-      if (res) await act(r, sentence, res);
+      const ctx = screenCtx(r);
+      const res = await invoke('asr_read', {id: r.id, text: sentence, ctx}).catch(() => null);
+      if (res) { if (res.do === 'type') res.basis = ctx.dictated; await act(r, sentence, res); }
     });
   }
   // 这句不打进输入框（它是一句指令）
@@ -5148,7 +5157,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const t = ta();
     switch (res.do) {
       case 'type':
-        if (res.text && res.text !== sentence) { r.fixes.push({orig: sentence, text: res.text}); refresh(r); }
+        // 整理好的是到这句为止的全文：记下它对应的原文，之后新说的接在后面
+        if (res.text) { r.clean = {basis: res.basis, text: res.text}; refresh(r); }
         break;
       case 'send':
         drop(r, sentence); stopListening(r);
@@ -5156,8 +5166,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
         break;
       case 'interrupt': { drop(r, sentence); const b = $('#stopbtn:not([hidden])'); if (b) { b.click(); toast(_t('打断了')); } else toast(_t('它现在没在干活')); break; }
       // 清空：识别器给的是从头到现在的全部字，记下清空时说到哪了，之后只要后面的
-      case 'clear': r.skip = (r.skip ?? 0) + r.said.length; r.said = ''; r.fixes = []; r.prev = []; r.sent = 0; if (r === rec) render(r); toast(_t('清掉了')); break;
-      case 'undo': { drop(r, sentence); const prev = sentencesOf(r.said).filter(x => x !== sentence && !r.fixes.some(f => f.orig === x && f.text === '')).at(-1); if (prev) drop(r, prev); break; }
+      case 'clear': r.skip = (r.skip ?? 0) + r.said.length; r.said = ''; r.fixes = []; r.clean = null; r.prev = []; r.sent = 0; if (r === rec) render(r); toast(_t('清掉了')); break;
+      case 'undo': { r.clean = null; drop(r, sentence); const prev = sentencesOf(r.said).filter(x => x !== sentence && !r.fixes.some(f => f.orig === x && f.text === '')).at(-1); if (prev) drop(r, prev); break; }
       case 'replace': drop(r, sentence); if (res.old && t?.value.includes(res.old)) { writing = true; t.value = t.value.replace(res.old, res.new ?? ''); autoGrow(t); syncSendBtn(); writing = false; r.before = r.before.replace(res.old, res.new ?? ''); r.fixes.push({orig: res.old, text: res.new ?? ''}); refresh(r); } break;
       case 'click': {
         drop(r, sentence);

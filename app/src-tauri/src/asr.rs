@@ -181,12 +181,15 @@ struct Fixer {
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
 
-const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住麦克风对着一个编程 agent 的输入框说话，识别器每定下一句就交给你，你判断这句要做什么。
+const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住麦克风对着一个编程 agent 的输入框说话，识别器每定下一句就交给你：你判断最新这句要做什么，并且把这次说的全部内容整理成用户真正想写的样子。
 每次会给你：原文（语音识别出来的，可能有错字）、这个任务里最近的对话（用户和 agent 在聊什么、提到过哪些产品名 / 项目名 / 文件名）、常见的术语、输入框里现在的字、屏幕上能点的按钮、这个项目里别的任务的名字、能不能给同事发消息。
 认名词时一定对照最近的对话和术语：识别器常把英文名、产品名听成发音相近的字母或词（比如把 Wiggle 听成 VG、wake），对话里提到过的名字优先。
 
 你能调用的系统能力（只能用这些）：
-1. type：这句是要打进输入框、发给 agent 的内容（最常见）。text 写改好的句子：改同音错字、听错的英文术语和代码名（对照术语表）、补标点、去掉口头禅（嗯、那个、就是）和说重复的；不改意思、不增删内容。
+1. type：最新这句是要打进输入框的内容（最常见）。text 写这次口述从开头到现在**整理后的全文**（不是只写这一句）：
+   - 说话时常有的毛病都要收拾掉：前后说了两遍、换个说法又说一遍的（「如果不好的话查一查哪里。如果不好，查一查哪里不好。」→「如果不好，查一查哪里不好。」），只留最完整的那一遍；说到一半改口的，按改过的写；口头禅（嗯、那个、就是、我说的是）去掉；
+   - 改同音错字、听错的英文名和代码名（对照最近的对话和术语），补标点；
+   - 只整理，不添内容、不改意思、不回答问题、不加解释；上次整理好的部分没问题就照抄，保持稳定。
 2. send：把输入框里的字发给 agent（「发送」「发吧」「就这样发」「发出去」）。
 3. interrupt：打断 agent 手上正在做的（「打断」「先停下」「别做了」）。
 4. clear：清掉这次说进输入框的字（「清空」「全删了」「重新说」）。
@@ -260,7 +263,7 @@ pub fn warm() {
 
 /// 手机来改一句：先用一直开着的那个（快），不行再现起一个（慢）
 pub fn fix_for(app: &Shared, id: &str, text: &str) -> Option<String> {
-    let v = read(text, &hints(app, id), &serde_json::json!({}));
+    let v = read(text, &hints(app, id), &serde_json::json!({"dictated": text}));
     match v {
         Some(v) if v["do"] == "type" && v["then"].is_null() => v["text"].as_str().map(str::to_string).filter(|t| t.trim() != text.trim()),
         Some(_) => None,
@@ -282,13 +285,15 @@ fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_j
     let list = |k: &str, max: usize| ctx[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).take(max).map(|x| format!("「{x}」")).collect::<Vec<_>>().join(" ")).unwrap_or_default();
     let boxed: String = { let b: Vec<char> = ctx["box"].as_str().unwrap_or("").chars().collect(); b[b.len().saturating_sub(300)..].iter().collect() };
     let msg = format!(
-        "最近的对话：\n{}\n术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n原文：{t}",
+        "最近的对话：\n{}\n术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n这次口述从开头到现在的原文：{}\n上次整理好的：{}\n最新这句（原文）：{t}",
         { let r: Vec<char> = ctx["recent"].as_str().unwrap_or("").chars().collect(); r[r.len().saturating_sub(1500)..].iter().collect::<String>() },
         hints.iter().take(40).cloned().collect::<Vec<_>>().join("、"),
         if boxed.trim().is_empty() { "（空）".into() } else { boxed },
         list("buttons", 24),
         list("tasks", 30),
-        if ctx["people"].as_bool().unwrap_or(false) { "是" } else { "否" }
+        if ctx["people"].as_bool().unwrap_or(false) { "是" } else { "否" },
+        ctx["dictated"].as_str().unwrap_or(t),
+        ctx["cleaned"].as_str().filter(|c| !c.is_empty()).unwrap_or("（还没有）")
     );
     let out = fix(&msg, &[])?;
     let line = out.lines().map(str::trim).find(|l| l.starts_with('{'))?;
@@ -297,10 +302,11 @@ fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_j
     if !ok(&v) || (!v["then"].is_null() && !ok(&v["then"])) {
         return None;
     }
-    // 改字改出一大段（像是在回答问题）：不要
+    // 整理出来的比说的长出一大截（像是在回答问题）：不要
     if v["do"] == "type" {
+        let all = ctx["dictated"].as_str().map_or(n, |d| d.chars().count() as f64);
         let m = v["text"].as_str()?.chars().count() as f64;
-        if !(m > 0.0 && m < n * 1.6 + 10.0) {
+        if !(m > 0.0 && m < all * 1.3 + 12.0) {
             return None;
         }
     }
