@@ -5152,6 +5152,20 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (r.edited || !t || S.detail?.conversation?.id !== r.id || t.value !== r.before + r.shown + r.after) return;
     render(r); saveDraft(r.id, t.value);
   }
+  let sendTimer = null;
+  function disarmSend() { if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; $('#voicecap')?.classList.remove('arming'); const h = $('#voicecap .vhint'); if (h && rec) h.textContent = rec.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改'); } }
+  function armSend(r) {
+    disarmSend();
+    const said = r.said, c = $('#voicecap');
+    if (c) { c.classList.add('arming'); c.querySelector('.vhint').textContent = _t('像是说完了，2 秒后发送 · 接着说或点一下就不发'); }
+    sendTimer = setTimeout(() => {
+      sendTimer = null;
+      // 这 2 秒里又说了、你动了输入框、换了任务：不发
+      if (r.said !== said || r.edited || S.detail?.conversation?.id !== r.id) return;
+      const t = ta(); if (!t || !t.value.trim()) return;
+      stopListening(r); saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('说完了，发了'));
+    }, 2000);
+  }
   function stopListening(r) { r.edited = true; if (!r.done) { invoke('asr_cancel').catch(() => {}); r.done = true; } if (rec === r) rec = null; late = null; paint(); }
   async function act(r, sentence, res) {
     const t = ta();
@@ -5159,6 +5173,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       case 'type':
         // 整理好的是到这句为止的全文：记下它对应的原文，之后新说的接在后面
         if (res.text) { r.clean = {basis: res.basis, text: res.text}; refresh(r); }
+        // 它看内容和语气觉得你说完了：停顿下来 2 秒就发；这 2 秒里接着说、点输入框、按任意键都不发
+        if (res.ready) armSend(r); else disarmSend();
         break;
       case 'send':
         drop(r, sentence); stopListening(r);
@@ -5202,11 +5218,13 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   function cancel() {
     if (!rec) return;
     invoke('asr_cancel').catch(() => {});
+    disarmSend();
     const r = rec; r.dropped = true; rec = null; late = null; paint();
     const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); }
   }
   // 你在输入框里点了 / 打字了：停止听写，已经说的留在框里，之后的改错字不再动它
   function takeOver() {
+    disarmSend();
     if (!rec || rec.done) return;
     rec.edited = true;
     invoke('asr_stop').catch(() => {});
@@ -5227,6 +5245,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (p.error) { toast(p.error); rec = null; paint(); return; }
     if (p.level != null) level(p.level);
     if (p.partial != null) {
+      if (sendTimer && p.partial.slice(rec.skip ?? 0) !== rec.said) disarmSend();
       rec.said = p.partial.slice(rec.skip ?? 0); showText(rec.said); if (rec.edited) return;
       // 跟上一次中间结果比，前面一样的那几句算定下来了，按顺序交给模型
       const parts = sentencesOf(rec.said).filter(x => /[。？！?!]\s*$/.test(x)), prev = rec.prev ?? [];
@@ -5248,7 +5267,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (p.end && rec && !rec.done) finish(rec.said);
   });
   // 在输入框里点一下、打字：就是你要接手了
-  document.addEventListener('mousedown', e => { if (rec && !rec.done && e.target.closest?.('#reply')) takeOver(); }, true);
+  document.addEventListener('mousedown', e => { if (sendTimer && !e.target.closest?.('#voicecap')) disarmSend(); if (rec && !rec.done && e.target.closest?.('#reply')) takeOver(); }, true);
+  document.addEventListener('keydown', e => { if (sendTimer && !['Meta', 'Shift', 'Control', 'Alt'].includes(e.key)) disarmSend(); }, true);
   document.addEventListener('input', e => { if (!writing && rec && !rec.done && e.target.id === 'reply') takeOver(); }, true);
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;

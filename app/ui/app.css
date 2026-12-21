@@ -2234,3 +2234,5 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-reply textarea{flex:1;resize:vertical;min-height:32px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:6px 9px;font:inherit;font-size:13.5px}
 .rc-reply textarea:focus{outline:none;border-color:color-mix(in srgb,var(--blue) 55%,var(--line))}
 .rc-q,.rc-r{white-space:pre-wrap;word-break:break-word}
+#voicecap.arming{border-color:color-mix(in srgb,var(--blue) 70%,transparent)}
+#voicecap.arming .vhint{color:var(--blue)}
