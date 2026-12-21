@@ -57,7 +57,9 @@ function shownStatus(c, all) {
   if (!c.parent && all.some(k => k.attention && !k.archived && (k.parent === c.id || all.find(x => x.id === k.parent)?.parent === c.id))) return 'attn';
   // 派出去的人还在干、或者它让跑的命令还在后台跑：主任务是在等它们，不是在等你
   if (c.status === 'idle' && all.some(k => k.parent === c.id && !k.archived && (working(k) || k.jobs?.length))) return 'wait';
-  if (c.parent && !working(c)) return c.report ? (c.report.kind === 'ask' ? 'asking' : 'handed') : c.status === 'idle' ? 'stopped' : c.status;
+  // 子任务问的是主 agent：问题已经交给主任务、主任务之后也回过话了，就不再挂「在问」（不是要你处理的事）
+  const answered = r => { const up = all.find(x => x.id === c.parent); return r.delivered && up && !working(up) && up.last_at > r.at; };
+  if (c.parent && !working(c)) return c.report ? (c.report.kind === 'ask' && !answered(c.report) ? 'asking' : 'handed') : c.status === 'idle' ? 'stopped' : c.status;
   // 「等你回复」只算 24 小时：一天都没回，就当没在跑（终端还开着，发话照样直接打进去）
   if (c.status === 'idle' && c.last_at && Date.now() - c.last_at > 24 * 3600e3) return 'ended';
   return c.status;
@@ -3815,7 +3817,7 @@ function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.in
 const ATT_RE = /\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
 const isImgPath = p => /\.(png|jpe?g|gif|webp|heic)$/i.test(p.trim());
 function userBubble(text) {
-  return esc(text).replace(/\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
+  return esc(text).replace(/@「([^」\n]{1,60})」/g, '<span class="atref">@$1</span>').replace(/\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
 }
 function userImgs(text, next) {
   const paths = [...String(text).matchAll(ATT_RE)].map(m => m[3].trim()).filter(isImgPath);
@@ -4904,3 +4906,27 @@ document.addEventListener('change', e => {
     ta.dispatchEvent(new Event('input', {bubbles: true}));
   });
 }
+
+// 输入框里的 @「任务」：后面垫一层同样排版的字，把 @ 那段涂上色块（textarea 自己没法给一段字上色）
+function atHl(ta) {
+  if (!ta?.isConnected) return;
+  const has = /@「[^」\n]{1,60}」/.test(ta.value);
+  let bd = ta._athl;
+  if (!has) { if (bd) bd.hidden = true; return; }
+  if (!bd) {
+    bd = ta._athl = document.createElement('div'); bd.className = 'athl';
+    ta.parentElement.style.position ||= 'relative';
+    if (getComputedStyle(ta.parentElement).position === 'static') ta.parentElement.style.position = 'relative';
+    ta.before(bd); ta.classList.add('athl-on');
+    ta.addEventListener('scroll', () => { bd.scrollTop = ta.scrollTop; });
+  }
+  const cs = getComputedStyle(ta);
+  for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth', 'boxSizing', 'textIndent', 'wordSpacing']) bd.style[k] = cs[k];
+  Object.assign(bd.style, {top: ta.offsetTop + 'px', left: ta.offsetLeft + 'px', width: ta.offsetWidth + 'px', height: ta.offsetHeight + 'px'});
+  bd.hidden = false;
+  bd.innerHTML = esc(ta.value).replace(/@「([^」\n]{1,60})」/g, '<mark>@「$1」</mark>') + '\n';
+  bd.scrollTop = ta.scrollTop;
+}
+document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') atHl(e.target); });
+// 选了 @、发出去清空：这些是代码改的值，没有 input 事件，隔一会儿对一下
+setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 400);

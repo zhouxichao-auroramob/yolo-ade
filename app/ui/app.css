@@ -2124,3 +2124,9 @@ button.skh-chip.ai.on { border-color: currentColor; }
 .skrow .skh-chip.ai.merge { color: var(--orange, #f59e0b); }
 .skrow .skh-chip.ai.improve { color: var(--accent, #6e9bff); border-color: color-mix(in srgb, var(--accent, #6e9bff) 45%, transparent); }
 .msg.user.pending .pnow { margin-left: 8px; font-size: 12px; }
+
+/* @ 提到的任务：发出去的话里、输入框里都是一块蓝色 */
+.atref { color: var(--blue); background: color-mix(in srgb, var(--blue) 16%, transparent); border-radius: 5px; padding: 0 5px; margin: 0 1px; font-weight: 500; }
+.athl { position: absolute; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; border-color: transparent; border-style: solid; }
+.athl mark { color: transparent; background: color-mix(in srgb, var(--blue) 22%, transparent); border-radius: 4px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent); }
+textarea.athl-on { position: relative; z-index: 1; background: transparent !important; }

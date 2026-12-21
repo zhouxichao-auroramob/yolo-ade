@@ -2806,6 +2806,12 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let id = id.ok_or("要写编号，ade tasks 看看")?;
             children.iter().copied().find(|t| t.id.starts_with(&id)).ok_or_else(|| format!("没有编号是 {id} 的子任务，ade tasks 看看"))
         };
+        // 别的主任务（用户 @ 过来的、同级的）：ade read / ade send 也能用（只认主任务，不碰别人派出去的子任务）
+        let peer = |id: Option<String>| -> Option<&Task> {
+            let id = id?;
+            if id.len() < 6 { return None }
+            tasks.iter().find(|t| t.id.starts_with(&id) && t.parent.is_none() && !t.archived && t.id != me.id && t.host.is_none())
+        };
         match path {
             "dispatch" => {
                 // 只派一层：角色自己做完交回，不再开帮手（一层层转述、验收太慢）
@@ -2924,6 +2930,15 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     .join("\n"))
             }
             "read" => {
+                if let (Err(_), Some(t)) = (child(get("id")), peer(get("id"))) {
+                    let d = app.scanner.detail(&app.store, &t.id).filter(|d| !d.messages.is_empty());
+                    if let Some(d) = d {
+                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.role == "user" { "用户说" } else { "它说" }, m.text)).collect();
+                        return Ok(format!("任务「{}」最近的对话：\n\n{}", t.title, msgs.join("\n\n")));
+                    }
+                    let n: usize = get("lines").and_then(|v| v.parse().ok()).unwrap_or(40).clamp(5, 400);
+                    return app.terminals.tail(&t.id, n).filter(|s| !s.is_empty()).ok_or_else(|| "这个任务还没有输出，或者终端已经关了".to_string());
+                }
                 let t = child(get("id"))?;
                 let n: usize = get("lines").and_then(|v| v.parse().ok()).unwrap_or(40).clamp(5, 400);
                 // Claude 的子任务读对话记录，比终端画面干净；其他的读终端
@@ -2979,6 +2994,22 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 Ok(format!("已交给交叉评审（编号 {}），用 {label}，审完会交回给你", short(&id)))
             }
             "send" => {
+                // 发给别的主任务：写明是哪个任务发来的（用户 @ 了它，让这边去找它）
+                if let (Err(_), Some(t)) = (child(get("id")), peer(get("id"))) {
+                    let text = get("text").ok_or("要写说什么")?;
+                    let from = tasks.iter().find(|x| x.id == me.id).map(|x| x.title.clone()).unwrap_or_default();
+                    let msg = format!("{text}\n\n[ADE · 这句来自另一个任务「{from}」（id {}），回它用 ade send {} \"…\"]", me.id, me.id);
+                    if !app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
+                        let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).ok_or("找不到它的目录")?;
+                        resume_task(&handle, &app, &t.id, cwd, Some(msg), false)?;
+                        let _ = handle.emit("tasks-changed", ());
+                        return Ok(format!("「{}」的终端之前关了，已经接上它的对话把话发过去了", t.title));
+                    }
+                    if !submit(&app, &t.id, &msg) {
+                        return Err("它的终端已经关了，没发出去".into());
+                    }
+                    return Ok(format!("已发给任务「{}」", t.title));
+                }
                 let t = child(get("id"))?;
                 let text = get("text").ok_or("要写说什么")?;
                 thread_push(&app, &t.id, "main", "send", &text);
