@@ -4800,63 +4800,48 @@ document.addEventListener('change', e => {
   if (t) invoke('set_cli_autoupdate', {on: t.checked}).then(() => { S.cliAuto = t.checked; toast(t.checked ? _t('自动更新开了：每 6 小时检查一次') : _t('自动更新关了，要升级就点「检查更新」')); });
 });
 
-// ---------- 选中一段话 → 就地引用着问（不用复制粘贴到下面的输入框） ----------
+// ---------- 选中一段话：选区留着（照常 ⌘C 复制），末尾冒个「引用」小按钮，点它或 ⌘L 放进下面的输入框 ----------
 {
   const hide = () => $('#qbox')?.remove();
-  const quoted = (t, ask) => `『${t.replace(/\s+\n/g, '\n').trim()}』 ${ask}`.trim();
+  const quoted = t => `『${t.replace(/\s+\n/g, '\n').trim()}』 `;
+  const picked = () => {
+    const sel = window.getSelection(), text = sel?.toString().trim() ?? '';
+    if (!S.detail?.conversation?.id || !text || text.length < 2 || text.length > 4000 || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0), host = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+    return host?.closest?.('#msgs .msg') ? {text, r} : null;
+  };
+  const put = text => {
+    const rb = $('#reply'), id = S.detail?.conversation?.id; hide(); if (!rb || !id) return;
+    const q = quoted(text);
+    rb.value = rb.value ? `${rb.value.replace(/\s*$/, '')}\n${q}` : q; saveDraft(id, rb.value); autoGrow(rb); syncSendBtn(); syncQuick();
+    window.syncTokens?.(rb);
+    rb.focus(); rb.setSelectionRange(rb.value.length, rb.value.length);
+    toast(_t('放进输入框了'));
+  };
   document.addEventListener('mouseup', e => {
     if (e.target.closest('#qbox')) return;
     setTimeout(() => {
-      const sel = window.getSelection(), text = sel?.toString().trim() ?? '';
-      const id = S.detail?.conversation?.id;
-      if (!id || !text || text.length < 2 || text.length > 4000 || !sel.rangeCount) return hide();
-      const r = sel.getRangeAt(0), host = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
-      if (!host?.closest?.('#msgs .msg')) return hide();
-      const rects = [...r.getClientRects()], last = rects[rects.length - 1] ?? r.getBoundingClientRect();
-      hide();
-      const box = Object.assign(document.createElement('div'), {id: 'qbox'});
-      box.innerHTML = `<div class="q-cite">${esc(text.length > 80 ? text.slice(0, 80) + '…' : text)}</div>
-        <div class="q-row"><textarea rows="1" placeholder="${_t('对这段说点什么，回车发送（Esc 取消）')}"></textarea>
-        <button class="primary sm" data-q-send>${icon('send')}</button><button class="ghost sm" data-q-put data-tip="${_t('放到下面的输入框里接着写')}">${_t('放到输入框')}</button></div>`;
+      const p = picked(); hide(); if (!p) return;
+      const rects = [...p.r.getClientRects()].filter(x => x.width), last = rects[rects.length - 1] ?? p.r.getBoundingClientRect();
+      const box = Object.assign(document.createElement('button'), {id: 'qbox', type: 'button'});
+      box.innerHTML = `${_t('引用')}<kbd>⌘L</kbd>`;
+      box.dataset.tip = _t('放进下面的输入框');
       document.body.append(box);
-      // 贴在下面输入框的正上方、跟它一样宽：不挡选中的字，也不跟划词翻译这类工具条叠在一起
-      const rb = ($('#resume .rbox') ?? $('#resume'))?.getBoundingClientRect();
-      if (rb && rb.width) {
-        box.style.left = rb.left + 'px'; box.style.width = rb.width + 'px';
-        box.style.bottom = (innerHeight - rb.top + 8) + 'px';
-      } else {
-        const w = Math.min(520, innerWidth - 24);
-        box.style.width = w + 'px';
-        box.style.left = Math.max(12, Math.min(last.left, innerWidth - w - 12)) + 'px';
-        box.style.top = Math.min(last.bottom + 56, innerHeight - box.offsetHeight - 12) + 'px';
-      }
-      const ta = box.querySelector('textarea');
-      const send = async () => {
-        const ask = ta.value.trim(); if (!ask) return ta.focus();
-        hide(); window.getSelection()?.removeAllRanges();
-        await sendReply(id, quoted(text, ask));
-      };
-      const put = () => {
-        const rb = $('#reply'); hide(); if (!rb) return;
-        const q = quoted(text, '') + ' ';
-        rb.value = rb.value ? `${q}${rb.value}` : q; saveDraft(id, rb.value); autoGrow(rb); syncSendBtn(); syncQuick();
-        rb.focus(); rb.setSelectionRange(rb.value.length, rb.value.length);
-      };
-      ta.addEventListener('keydown', ev => {
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
-        if (ev.key === 'Escape') { hide(); }
-      });
-      ta.addEventListener('input', () => autoGrow(ta));
-      box.querySelector('[data-q-send]').onclick = send;
-      box.querySelector('[data-q-put]').onclick = put;
-      // 选完就能直接打字（中文输入法也直接进这个框）；框里还空着时 ⌘C 复制的是选中的那段
-      ta.focus({preventScroll: true});
-      ta.addEventListener('copy', ev => { if (!ta.value) { ev.preventDefault(); ev.clipboardData.setData('text/plain', text); toast(_t('复制了')); } });
+      // 贴在选中那段最后一行的右上方：不挡字，也不跟划词翻译这类贴在下面的工具条叠在一起
+      const w = box.offsetWidth, h = box.offsetHeight;
+      box.style.left = Math.max(8, Math.min(last.right + 6, innerWidth - w - 8)) + 'px';
+      box.style.top = Math.max(8, last.top - h - 4) + 'px';
+      box.addEventListener('mousedown', ev => ev.preventDefault()); // 点按钮不清掉选区
+      box.onclick = () => put(p.text);
     }, 0);
   });
   document.addEventListener('mousedown', e => { if (!e.target.closest('#qbox')) hide(); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') hide();
+    if (e.key === 'Escape') return hide();
+    if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      const p = picked(); if (!p) return;
+      e.preventDefault(); e.stopPropagation(); put(p.text);
+    }
   }, true);
   $('#body')?.addEventListener('scroll', hide, {passive: true});
 }
