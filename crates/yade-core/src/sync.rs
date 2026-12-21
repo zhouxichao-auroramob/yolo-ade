@@ -84,7 +84,8 @@ impl Store {
         for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?.flatten() {
             items.insert(format!("dir:{}|{}", r.0, to_tilde(&r.1, home)), serde_json::json!({"pos": r.2}));
         }
-        let mut st = conn.prepare("SELECT id, project, cli, title, created_at, host, cwd, parent, role, model, effort, archived FROM task")?;
+        // 回收站里的不导出：另一台看到它没了，就也放进回收站
+        let mut st = conn.prepare("SELECT id, project, cli, title, created_at, host, cwd, parent, role, model, effort, archived FROM task WHERE deleted_at = 0")?;
         for r in st
             .query_map([], |r| {
                 let mut m = Map::new();
@@ -161,12 +162,12 @@ impl Store {
                          VALUES(?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11)
                          ON CONFLICT(id) DO UPDATE SET project = excluded.project, cli = excluded.cli, title = excluded.title,
                            cwd = excluded.cwd, parent = excluded.parent, role = excluded.role, model = excluded.model,
-                           effort = excluded.effort, archived = excluded.archived",
+                           effort = excluded.effort, archived = excluded.archived, deleted_at = 0",
                         params![rest, s(v, "project"), s(v, "cli"), s(v, "title"), n(v, "created_at"), cwd, s(v, "parent"), s(v, "role"), s(v, "model"), s(v, "effort"), n(v, "archived")],
                     )?;
                 }
                 ("task", None) => {
-                    tx.execute("DELETE FROM task WHERE id = ?1 AND host = ''", params![rest])?;
+                    tx.execute("UPDATE task SET deleted_at = ?2 WHERE id = ?1 AND host = '' AND deleted_at = 0", params![rest, crate::now_ms()])?;
                 }
                 ("tag", v) => {
                     let (c, t) = rest.split_once('|').unwrap_or((rest, ""));

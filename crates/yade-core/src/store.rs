@@ -67,6 +67,8 @@ fn migrate(conn: &Connection) -> Result<()> {
         let _ = conn.execute(&format!("ALTER TABLE task ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"), []);
     }
     let _ = conn.execute("ALTER TABLE task ADD COLUMN archived INTEGER NOT NULL DEFAULT 0", []);
+    // 删了先进回收站（记下删的时间），7 天后才真删
+    let _ = conn.execute("ALTER TABLE task ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0", []);
     // 老库：项目原来以目录为主键（同一个目录只能建一个项目），搬到 proj，id 沿用原目录，任务和关联目录不用改
     conn.execute(
         "INSERT INTO proj(id, path, name, added_at, host) SELECT path, path, name, added_at, host FROM project
@@ -257,9 +259,48 @@ impl Store {
     /// 从 ADE 里删掉这个任务（模型自己的对话记录不动）；它派出去的子任务一起删
     pub fn remove_task(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM task WHERE id = ?1 OR parent = ?1", params![id])?;
-        conn.execute("DELETE FROM tags WHERE conv = ?1", params![id]).ok();
+        // 进回收站：连同它派出去的子任务，记同一个时间（恢复时一起回来）
+        conn.execute("UPDATE task SET deleted_at = ?2 WHERE (id = ?1 OR parent = ?1) AND deleted_at = 0", params![id, crate::now_ms()])?;
         Ok(())
+    }
+
+    /// 回收站里的主任务（最近删的在前）：(任务, 删的时间)
+    pub fn trash(&self) -> Vec<(Task, i64)> {
+        let conn = self.conn.lock().unwrap();
+        let del: std::collections::HashMap<String, i64> = conn
+            .prepare("SELECT id, deleted_at FROM task WHERE deleted_at > 0")
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|r| r.flatten().collect()))
+            .unwrap_or_default();
+        drop(conn);
+        let mut out: Vec<(Task, i64)> = self.all_tasks().into_iter().filter_map(|t| del.get(&t.id).map(|d| (t, *d))).filter(|(t, d)| t.parent.as_ref().is_none_or(|p| !del.get(p).is_some_and(|pd| pd == d))).collect();
+        out.sort_by_key(|(_, d)| -d);
+        out
+    }
+
+    /// 从回收站拿回来（一起删的子任务也回来）
+    pub fn restore_task(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let at: i64 = conn.query_row("SELECT deleted_at FROM task WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or(0);
+        if at > 0 {
+            conn.execute("UPDATE task SET deleted_at = 0 WHERE id = ?1 OR (parent = ?1 AND deleted_at = ?2)", params![id, at])?;
+        }
+        Ok(())
+    }
+
+    /// 真删：回收站里点「彻底删除」，或者放满 7 天
+    pub fn purge_task(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM tags WHERE conv = ?1 OR conv IN (SELECT id FROM task WHERE parent = ?1 AND deleted_at > 0)", params![id]).ok();
+        conn.execute("DELETE FROM task WHERE (id = ?1 OR parent = ?1) AND deleted_at > 0", params![id])?;
+        Ok(())
+    }
+
+    /// 回收站里放了超过 keep 毫秒的，真删
+    pub fn purge_trash(&self, keep: i64) -> usize {
+        let cut = crate::now_ms() - keep;
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM tags WHERE conv IN (SELECT id FROM task WHERE deleted_at > 0 AND deleted_at < ?1)", params![cut]).ok();
+        conn.execute("DELETE FROM task WHERE deleted_at > 0 AND deleted_at < ?1", params![cut]).unwrap_or(0)
     }
 
     /// 任务中途换型号、档位（下次启动、接回时也用这个）
@@ -271,9 +312,18 @@ impl Store {
         Ok(())
     }
 
+    /// 没删的任务（回收站里的不算）
     pub fn tasks(&self) -> Vec<Task> {
+        self.task_rows("WHERE deleted_at = 0")
+    }
+
+    fn all_tasks(&self) -> Vec<Task> {
+        self.task_rows("")
+    }
+
+    fn task_rows(&self, filter: &str) -> Vec<Task> {
         let conn = self.conn.lock().unwrap();
-        let Ok(mut st) = conn.prepare_cached("SELECT id, project, cli, title, created_at, host, cwd, parent, role, model, effort, archived FROM task ORDER BY created_at DESC") else { return vec![] };
+        let Ok(mut st) = conn.prepare_cached(&format!("SELECT id, project, cli, title, created_at, host, cwd, parent, role, model, effort, archived FROM task {filter} ORDER BY created_at DESC")) else { return vec![] };
         let opt = |s: String| Some(s).filter(|s| !s.is_empty());
         st.query_map([], |r| {
             Ok(Task {
@@ -472,5 +522,23 @@ mod tests {
         s.set_setting("theme", "dark").unwrap();
         s.set_setting("theme", "light").unwrap();
         assert_eq!(s.setting("theme").as_deref(), Some("light"));
+    }
+
+    #[test]
+    fn deleted_tasks_go_to_trash_and_come_back() {
+        let s = Store::in_memory().unwrap();
+        let t = |id: &str, parent: Option<&str>| Task { id: id.into(), project: "p".into(), cli: "claude".into(), title: id.into(), parent: parent.map(Into::into), ..Default::default() };
+        s.add_task(&t("a", None)).unwrap();
+        s.add_task(&t("a1", Some("a"))).unwrap();
+        s.add_task(&t("b", None)).unwrap();
+        s.remove_task("a").unwrap();
+        assert_eq!(s.tasks().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(s.trash().iter().map(|(t, _)| t.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
+        s.restore_task("a").unwrap();
+        assert_eq!(s.tasks().len(), 3);
+        s.remove_task("b").unwrap();
+        assert_eq!(s.purge_trash(7 * 86_400_000), 0);
+        assert_eq!(s.purge_trash(-1), 1);
+        assert!(s.trash().is_empty());
     }
 }

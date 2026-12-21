@@ -4242,6 +4242,28 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
     blocking(move || asr::polish(&app, &id, &text)).await
 }
 
+/// 回收站：删掉的主任务（7 天后自动真删）
+#[tauri::command]
+fn trash_list(app: State<'_, Shared>) -> Vec<serde_json::Value> {
+    let projects = app.store.projects();
+    app.store
+        .trash()
+        .into_iter()
+        .map(|(t, at)| serde_json::json!({"id": t.id, "title": t.title, "project": t.project, "project_name": projects.iter().find(|p| p.id == t.project).map(|p| p.name.clone()), "cli": t.cli, "deleted_at": at}))
+        .collect()
+}
+#[tauri::command]
+fn trash_restore(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
+    app.store.restore_task(&id).map_err(err)?;
+    let _ = handle.emit("tasks-changed", ());
+    Ok(())
+}
+#[tauri::command]
+fn trash_purge(app: State<'_, Shared>, id: String) -> Result<(), String> {
+    app.store.purge_task(&id).map_err(err)
+}
+pub(crate) const TRASH_KEEP_MS: i64 = 7 * 24 * 3600_000;
+
 /// 消息桥（本机装了才有）：名字、默认接待名
 #[tauri::command]
 async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
@@ -4433,6 +4455,14 @@ pub fn run() {
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
+            {
+                // 回收站里放满 7 天的真删：起来时一次，之后每小时看一次
+                let st = app.state::<Shared>().inner().clone();
+                std::thread::spawn(move || loop {
+                    st.store.purge_trash(TRASH_KEEP_MS);
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                });
+            }
             // 上次退出时还开着的 Claude 任务，接着原来的对话重新开起来
             migrate_agy_perm(app.state::<Shared>().inner());
             restore_running(app.handle(), app.state::<Shared>().inner());
@@ -4456,7 +4486,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, bridge_info, bridge_people, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

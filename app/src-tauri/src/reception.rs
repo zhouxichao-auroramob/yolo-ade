@@ -277,6 +277,14 @@ pub fn supervise(app: Shared) {
             if bridge().is_some() {
                 for mut c in all(&app).into_iter().filter(|c| c.on) {
                     if !app.store.tasks().iter().any(|t| t.id == c.sub && !t.archived) {
+                        // 删了 / 归档了：还在听就停掉（不改「要接待」，从回收站拿回来会接着听）
+                        if running(&c.sub) {
+                            let _ = call(&["stop", &c.sub]);
+                            if let Some(mut ch) = PROCS.lock().unwrap().get_or_insert_with(HashMap::new).remove(&c.sub) {
+                                let _ = ch.kill();
+                                let _ = ch.wait();
+                            }
+                        }
                         continue;
                     }
                     let exit = {

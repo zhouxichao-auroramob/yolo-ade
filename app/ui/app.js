@@ -765,6 +765,7 @@ let lastOverview = '';
 async function refreshOverview() {
   try {
     const ov = await invoke('overview');
+    S.trash = await invoke('trash_list').catch(() => S.trash ?? []);
     S.moved = await invoke('moved_tasks').catch(() => S.moved ?? {});
     const shown = ov.conversations.map(c => shownStatus(c, ov.conversations));
     ov.conversations.forEach((c, i) => { c.run = c.status; c.status = shown[i]; });
@@ -1553,10 +1554,13 @@ function renderItems() {
   // 换了厂商的旧任务：新任务里能翻到它的对话，列表里不再单独占一行
   const arch = top.filter(c => c.archived && !S.moved?.[c.id]);
   const archHtml = arch.length ? `<button class="gtitle fold" data-show-arch>${icon(S.showArch ? 'chevron' : 'right')}${_t(`已归档`)}<span>${arch.length}</span></button>` + (S.showArch ? arch.map(c => tgroup(c)).join('') : '') : '';
+  // 回收站：删掉的任务放 7 天，能拿回来
+  const trashN = (S.trash ?? []).filter(t => !S.project || t.project === S.project).length;
+  const trashHtml = trashN ? `<button class="gtitle fold" data-trash>${icon('right')}${_t('回收站')}<span>${trashN}</span></button>` : '';
   // 列表最后一行就是「新任务」：不用记快捷键、也不用先关掉右边的任务
   const newRow = `<button class="newrow ${S.sel === 'new' ? 'on' : ''}" data-new>${icon('plus')}<span>${_t(`新任务`)}</span><kbd>⌘N</kbd></button>`;
   // 新建在栏标题右边的 ＋（⌘N）；列表下面不再重复一个大按钮，只有还没有任务时摆一个
-  setHtml($('#list'), pinHtml + html + archHtml || `<div class="empty">${_t(`还没有任务`)}</div>${newRow}`);
+  setHtml($('#list'), pinHtml + html + archHtml + trashHtml || `<div class="empty">${_t(`还没有任务`)}</div>${newRow}`);
 }
 
 // ---------- 右栏 ----------
@@ -4772,7 +4776,7 @@ async function taskAct(act, id, title) {
     return $('#trename').select();
   }
   if (act === 'remove' && title == null) {
-    return modal(`<h3>${_t(`从 ADE 删除「`)}${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">${_t(`它派出去的子任务也一起删。只是 ADE 里不显示了，代码和模型自己的对话记录都不动。`)}</div>
+    return modal(`<h3>${_t(`从 ADE 删除「`)}${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">${_t(`它派出去的子任务也一起删。先放进回收站，7 天内能拿回来，之后自动删掉。代码和模型自己的对话记录都不动。`)}</div>
       <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary danger" data-task-act="remove" data-id="${id}${_t(`" data-ok>删除`)}</button></div>`);
   }
   try {
@@ -4782,7 +4786,7 @@ async function taskAct(act, id, title) {
     if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
     lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
     if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
-    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已删除'), rename: _t('改好了')}[act]);
+    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了')}[act]);
   } catch (e) { toast(String(e)); }
 }
 
@@ -5237,4 +5241,24 @@ document.addEventListener('click', async e => {
     }
   } catch (err) { toast(String(err)); }
   if (c) renderReception(c);
+});
+
+// ---------- 回收站：删掉的任务放 7 天，到期自动删掉 ----------
+function trashDialog() {
+  const list = (S.trash ?? []).filter(t => !S.project || t.project === S.project);
+  const left = at => Math.max(1, Math.ceil((at + 7 * 86400_000 - Date.now()) / 86400_000));
+  modal(`<h3>${_t('回收站')}</h3><div class="meta" style="margin-top:6px">${_t('删掉的任务放 7 天，到期自动删掉。')}</div>
+    <div class="trash-list">${list.length ? list.map(t => `<div class="trash-row"><div class="tr-main"><b>${esc(niceTitle(t.title))}</b><span>${esc(t.project_name ?? '')} · ${when(t.deleted_at)}${_t('删的')} · ${_t('还剩')} ${left(t.deleted_at)} ${_t('天')}</span></div>
+      <button class="ghost sm" data-trash-purge="${t.id}">${_t('彻底删除')}</button><button class="primary sm" data-trash-restore="${t.id}">${_t('恢复')}</button></div>`).join('') : `<div class="empty">${_t('回收站是空的')}</div>`}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t('关闭')}</button></div>`);
+}
+document.addEventListener('click', async e => {
+  if (e.target.closest?.('[data-trash]')) return trashDialog();
+  const r = e.target.closest?.('[data-trash-restore],[data-trash-purge]'); if (!r) return;
+  try {
+    if (r.dataset.trashRestore) { await invoke('trash_restore', {id: r.dataset.trashRestore}); toast(_t('恢复了')); }
+    else { await invoke('trash_purge', {id: r.dataset.trashPurge}); toast(_t('彻底删掉了')); }
+  } catch (err) { return toast(String(err)); }
+  await refreshOverview();
+  if (S.trash?.some(t => !S.project || t.project === S.project)) trashDialog(); else closeModal();
 });
