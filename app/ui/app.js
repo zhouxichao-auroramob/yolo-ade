@@ -4202,6 +4202,8 @@ function toastEl(text, cls, err) {
   document.body.append(t);
   // 摆在右边对话区的正中，不压到左边的列表
   const w = $('#work')?.getBoundingClientRect(); if (w?.width) t.style.left = (w.left + w.width / 2) + 'px';
+  // 有输入框时浮在它上面一点，不压住底下那排按钮
+  const rb = $('#resume:not([hidden]) .rbox')?.getBoundingClientRect(); if (rb?.height) t.style.bottom = (innerHeight - rb.top + 12) + 'px';
   requestAnimationFrame(() => t.classList.add('in'));
   return t;
 }
