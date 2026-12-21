@@ -1823,7 +1823,9 @@ const effortCN = e => EFFORT_CN[e] ?? e;
 // 这个用法现在的型号、能选的档位、生效的档位（没选就是 CLI 自己的默认）
 function specInfo(s) {
   const m = modelOf(s.cli, s.host), variants = m?.variants ?? [];
-  const vid = s.model ?? m?.default_variant ?? null;
+  // 记着的型号对不上任何一个（比如只记了个「Gemini」）：按这家自己的默认型号显示，别只写厂商名
+  let vid = s.model ?? m?.default_variant ?? null;
+  if (s.model && variants.length && !findVariant(variants, s.model) && m?.default_variant && (s.model === modelName(s.cli) || !/[-\d]/.test(s.model))) vid = m.default_variant;
   const v = findVariant(variants, vid);
   // 自己填的型号不在列表里：档位按同一个 CLI 的第一项来
   const efforts = v?.efforts ?? (vid && variants[0]?.efforts) ?? (variants.length === 1 ? variants[0].efforts : []);
