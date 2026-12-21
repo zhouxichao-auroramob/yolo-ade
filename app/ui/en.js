@@ -737,3 +737,4 @@ Object.assign(EN, { [`输入框是空的，没东西可发`]: `The input box is 
 Object.assign(EN, { [`屏幕上没找到`]: `Not on screen:`, [`放进输入框了，说「发送」就发给`]: `In the box; say “send” to send it to`, [`没找到任务`]: `No task named` });
 Object.assign(EN, { [`像是说完了，2 秒后发送 · 接着说或点一下就不发`]: `Sounds finished; sending in 2s · keep talking or click to stop`, [`说完了，发了`]: `Sent` });
 Object.assign(EN, { [`说完了？转完一圈就发 · 接着说或点一下就不发`]: `Done? Sends when the ring runs out · keep talking or click to stop` });
+Object.assign(EN, { [`在整理…`]: `Tidying up…`, [`没整理成，字留着，你自己看一下再发`]: `Couldn't tidy it; the text is kept, check it and send yourself`, [`接着说，或者按回车发送`]: `Keep talking, or press Enter to send` });

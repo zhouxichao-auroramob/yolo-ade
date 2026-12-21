@@ -813,6 +813,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     // 手机语音转出来的字：用这个任务那一家最便宜的模型改错字、补标点（改不了就是 null，手机保留原文）
     // 手机说完一段：跟电脑上一样交给模型读（整理全文、看是不是指令、说完了没有）
+    if action == "voice_end" {
+        crate::asr::session_end();
+        return Ok(json!({"ok": true}));
+    }
     if action == "voice_read" {
         return Ok(json!({"res": crate::asr::read_for(app, id, req["text"].as_str().unwrap_or(""), &req["ctx"])}));
     }

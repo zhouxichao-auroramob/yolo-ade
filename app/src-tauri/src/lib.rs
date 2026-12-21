@@ -4340,6 +4340,11 @@ async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_j
     let app = app.inner().clone();
     blocking(move || Ok(asr::read_for(&app, &id, &text, &ctx))).await?
 }
+/// 一次说话结束（发了、取消了、你接手了）：换个干净的模型会话备着
+#[tauri::command]
+fn asr_session_end() {
+    asr::session_end();
+}
 #[tauri::command]
 fn asr_stop() {
     asr::stop()
@@ -4583,6 +4588,8 @@ pub fn run() {
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
             watch_main_reviews(app.handle().clone(), app.state::<Shared>().inner().clone());
+            // 语音用的快模型先在后台起好（第一句不用等七八秒）
+            asr::warm();
             {
                 // 回收站里放满 7 天的真删：起来时一次，之后每小时看一次
                 let st = app.state::<Shared>().inner().clone();
@@ -4614,7 +4621,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,

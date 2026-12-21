@@ -1,0 +1,12 @@
+[
+ {"name":"停顿后「发了」：发出去，不带「发了」","prev":"那昨天的用户在今天的留存有多少呢？","timeline":"[0.0s] 那昨天的用户在今天的留存有多少呢？\n[3.1s] (停顿 1.8 秒)\n[4.9s] [NEW] 发了\n[5.5s] (停顿中，已 0.6 秒)","expect":{"send":"now","clean_has":"留存","clean_not":"发了"}},
+ {"name":"句子里的「已经发了」是正文","prev":"","timeline":"[0.0s] [NEW] 昨天那个 build 已经发了，帮我看下 crash rate 有没有涨\n[4.2s] (停顿中，已 0.6 秒)","expect":{"send_in":["countdown","slow"],"clean_has":"已经发了"}},
+ {"name":"「然后」结尾：不发","prev":"先比较一下 Android 和 iOS 的 D1 留存。","timeline":"[0.0s] 先比较一下 Android 和 iOS 的 D1 留存\n[3.1s] (停顿 0.9 秒)\n[4.0s] [NEW] 然后\n[4.6s] (停顿中，已 0.6 秒)","expect":{"send":"wait"}},
+ {"name":"说了两遍：合并成一遍","prev":"看看今天的数据怎么样，如果不好的话查一查哪里。","timeline":"[0.0s] 看看今天的数据怎么样，如果不好的话查一查哪里。\n[4.0s] (停顿 0.7 秒)\n[4.7s] [NEW] 如果不好，查一查哪里不好。\n[6.9s] (停顿中，已 0.6 秒)","expect":{"clean_count":["查一查",1]}},
+ {"name":"听错的名字按上下文改（VG → Wiggle）","prev":"","terms":"ArrowTapWiggle, Wiggle, eCPM, MAX","recent":"agent：ArrowTapWiggle 1.1.2 推全后，新装 eCPM 应该回到 1.1.1 的水平。","timeline":"[0.0s] [NEW] 查一查 VG 的数据怎么样\n[2.0s] (停顿中，已 0.6 秒)","expect":{"clean_has":"Wiggle"}},
+ {"name":"「我说的是 X」纠正","prev":"查一查 VG 的数据怎么样？","terms":"Wiggle, eCPM","recent":"agent：Wiggle 的新装 eCPM 回到 3.4。","timeline":"[0.0s] 查一查 VG 的数据怎么样？\n[2.0s] (停顿 0.8 秒)\n[2.8s] [NEW] 我说的是 wiggle\n[3.9s] (停顿中，已 0.6 秒)","expect":{"clean_has":"Wiggle","clean_not":"我说的是"}},
+ {"name":"「发送给王翔宇」是正文，「先别发」不发","prev":"","timeline":"[0.0s] [NEW] 帮我写个脚本，把报告发送给王翔宇之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)","expect":{"send":"wait","clean_has":"发送给王翔宇","clean_not":"先别发"}},
+ {"name":"「选推荐的」点按钮","prev":"","buttons":[{"id":"1A（推荐）","label":"1A（推荐）"},{"id":"1B","label":"1B"}],"timeline":"[0.0s] [NEW] 选推荐的那个\n[1.0s] (停顿中，已 0.6 秒)","expect":{"act":"click","act_id":"1A（推荐）"}},
+ {"name":"完整的问题：倒计时","prev":"","timeline":"[0.0s] [NEW] 那昨天的用户在今天的留存有多少呢？\n[3.0s] (停顿中，已 0.6 秒)","expect":{"send_in":["countdown","slow"]}},
+ {"name":"框里有字，只说「发吧」","prev":"","before":"帮我把 1.1.2 打包","timeline":"[0.0s] [NEW] 发吧\n[0.7s] (停顿中，已 0.6 秒)","expect":{"send":"now","clean_not":"发吧"}}
+]

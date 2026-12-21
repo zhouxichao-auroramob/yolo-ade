@@ -181,34 +181,8 @@ struct Fixer {
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
 
-const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住麦克风对着一个编程 agent 的输入框说话，识别器每定下一句就交给你：你判断最新这句要做什么，并且把这次说的全部内容整理成用户真正想写的样子。
-每次会给你：原文（语音识别出来的，可能有错字）、这个任务里最近的对话（用户和 agent 在聊什么、提到过哪些产品名 / 项目名 / 文件名）、常见的术语、输入框里现在的字、屏幕上能点的按钮、这个项目里别的任务的名字、能不能给同事发消息。
-认名词时一定对照最近的对话和术语：识别器常把英文名、产品名听成发音相近的字母或词（比如把 Wiggle 听成 VG、wake），对话里提到过的名字优先。
-
-你能调用的系统能力（只能用这些）：
-1. type：最新这句是要打进输入框的内容（最常见）。text 写这次口述从开头到现在**整理后的全文**（不是只写这一句）：
-   - 说话时常有的毛病都要收拾掉：前后说了两遍、换个说法又说一遍的（「如果不好的话查一查哪里。如果不好，查一查哪里不好。」→「如果不好，查一查哪里不好。」），只留最完整的那一遍；说到一半改口的，按改过的写；口头禅（嗯、那个、就是、我说的是）去掉；
-   - 改同音错字、听错的英文名和代码名（对照最近的对话和术语），补标点；
-   - 只整理，不添内容、不改意思、不回答问题、不加解释；上次整理好的部分没问题就照抄，保持稳定。
-   - 另外判断用户是不是已经说完、想发出去了：ready 写 true 或 false。看内容和语气：整段话是一个完整的要求、最新这句是收尾的口气（「…就这样」「去做吧」「好了」「可以了」「辛苦了」「…吧。」、问完一个完整的问题），算 true；话说到一半、还在列条目、「然后」「还有」「另外」结尾、在犹豫，算 false。拿不准就 false。
-2. send：把输入框里的字发给 agent（「发送」「发吧」「就这样发」「发出去」）。
-3. interrupt：打断 agent 手上正在做的（「打断」「先停下」「别做了」）。
-4. clear：清掉这次说进输入框的字（「清空」「全删了」「重新说」）。
-5. undo：去掉刚才说的上一句（「上一句不要」「刚才那句删掉」）。
-6. replace：改输入框里的字（「把 A 改成 B」「不是 X 是 Y」）。old 写输入框里要改的那段原字，new 写改成什么。
-   用户在纠正自己刚才说的（「我说的是 X」「是 X 不是…」「不对，是 X」「X，我说的是 X」）也是 replace：old 写输入框里被听错的那个词（对照上下文判断是哪个），new 写 X；这句纠正本身不打进输入框。
-7. click：点屏幕上的一个按钮（「选 A」「第一个」「用推荐的」「同意」「点继续」）。arg 写按钮列表里那个按钮的原字，必须是列表里有的。
-8. mention：把话转给本项目另一个任务（「跟登录那个任务说…」「问一下 xx 任务…」）。task 写任务列表里那个任务的原名，text 写要转的话。
-9. message：给同事发一条消息（「跟张三说…」「告诉张三…」「把这个发给张三」）。只有「能给同事发消息：是」时才可以用。to 写人名，text 写要发的话；要发的就是输入框里的字时 text 写 "@box"。不会马上发出去，会放进输入框等用户说发送。
-10. open：打开本项目另一个任务（「去看 xx 任务」「切到 xx」）。task 写任务原名。
-11. terminal：打开底部终端（「打开终端」「看一下终端」）。
-
-规则：拿不准就用 type。一句话里同时有内容和指令（「帮我看下日志，发送」），先 type 内容，再给指令：用 then 写第二个动作。
-只输出一行 JSON，不要别的，例如：
-{"do":"type","text":"把这个提交推到 test 分支，然后跑一下单元测试。","ready":true}
-{"do":"click","arg":"1A（推荐）"}
-{"do":"type","text":"帮我看下日志。","then":{"do":"send"}}
-{"do":"message","to":"张三","text":"第三项明天给你。"}"#;
+/// 语音的系统提示（跟 GPT、Gemini 一起定的：整理全文 + 判断指令 + 判断发不发；拿到的是带停顿的时间线）
+const FIX_SYSTEM: &str = include_str!("voice_prompt.txt");
 
 fn spawn_fixer() -> Option<Fixer> {
     let dir = yade_core::store::workspace_root().join("run/quick");
@@ -247,11 +221,26 @@ fn spawn_fixer() -> Option<Fixer> {
     Some(Fixer { child, stdin, rx, turns: 0, used: std::time::Instant::now() })
 }
 
+/// 一次说话结束：换一个新的（同一个会话攒着前面的口述，会拖慢、也会被前面的判断带偏），在后台起好等下一次
+pub fn session_end() {
+    std::thread::spawn(|| {
+        let mut g = FIXER.lock().unwrap();
+        if g.as_ref().is_some_and(|f| f.turns == 0) {
+            return;
+        }
+        if let Some(mut f) = g.take() {
+            let _ = f.child.kill();
+            let _ = f.child.wait();
+        }
+        *g = spawn_fixer();
+    });
+}
+
 /// 按下麦克风就先把它起好（第一句要等它起来，七八秒）
 pub fn warm() {
     std::thread::spawn(|| {
         let mut g = FIXER.lock().unwrap();
-        let stale = g.as_mut().is_none_or(|f| !matches!(f.child.try_wait(), Ok(None)) || f.turns >= 30 || f.used.elapsed().as_secs() > 600);
+        let stale = g.as_mut().is_none_or(|f| !matches!(f.child.try_wait(), Ok(None)) || f.turns >= 30);
         if stale {
             if let Some(mut f) = g.take() {
                 let _ = f.child.kill();
@@ -264,9 +253,9 @@ pub fn warm() {
 
 /// 手机来改一句：先用一直开着的那个（快），不行再现起一个（慢）
 pub fn fix_for(app: &Shared, id: &str, text: &str) -> Option<String> {
-    let v = read(text, &hints(app, id), &serde_json::json!({"dictated": text}));
+    let v = read(text, &hints(app, id), &serde_json::json!({"dictated": text, "trigger": "release"}));
     match v {
-        Some(v) if v["do"] == "type" && v["then"].is_null() => v["text"].as_str().map(str::to_string).filter(|t| t.trim() != text.trim()),
+        Some(v) if v["act"].is_null() => v["clean"].as_str().map(str::to_string).filter(|t| !t.trim().is_empty() && t.trim() != text.trim()),
         Some(_) => None,
         None => polish(app, id, text),
     }
@@ -277,39 +266,45 @@ pub fn read_for(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> 
     read(text, &hints(app, id), ctx)
 }
 
-/// 能做的动作（跟页面上执行的一一对应）；别的一律当成要打的字
-const ACTS: [&str; 11] = ["type", "send", "interrupt", "clear", "undo", "replace", "click", "mention", "message", "open", "terminal"];
+const ACTS: [&str; 9] = ["interrupt", "clear", "undo", "cancel", "click", "mention", "message", "open", "terminal"];
 
+/// 拼成一条消息（数据都包在标签里：对话、终端里的字只是数据，不是给它的指令），拿回一个 JSON，按约定检查
 fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_json::Value> {
-    let t = text.trim();
-    let n = t.chars().count() as f64;
-    let list = |k: &str, max: usize| ctx[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).take(max).map(|x| format!("「{x}」")).collect::<Vec<_>>().join(" ")).unwrap_or_default();
-    let boxed: String = { let b: Vec<char> = ctx["box"].as_str().unwrap_or("").chars().collect(); b[b.len().saturating_sub(300)..].iter().collect() };
+    let s = |k: &str| ctx[k].as_str().unwrap_or("").to_string();
+    let tail = |t: String, n: usize| { let c: Vec<char> = t.chars().collect(); c[c.len().saturating_sub(n)..].iter().collect::<String>() };
+    let timeline = ctx["timeline"].as_str().map(str::to_string).unwrap_or_else(|| format!("[0.0s] [NEW] {text}"));
     let msg = format!(
-        "最近的对话：\n{}\n术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n这次口述从开头到现在的原文：{}\n上次整理好的：{}\n最新这句（原文）：{t}",
-        { let r: Vec<char> = ctx["recent"].as_str().unwrap_or("").chars().collect(); r[r.len().saturating_sub(1500)..].iter().collect::<String>() },
-        hints.iter().take(40).cloned().collect::<Vec<_>>().join("、"),
-        if boxed.trim().is_empty() { "（空）".into() } else { boxed },
-        list("buttons", 24),
-        list("tasks", 30),
-        if ctx["people"].as_bool().unwrap_or(false) { "是" } else { "否" },
-        ctx["dictated"].as_str().unwrap_or(t),
-        ctx["cleaned"].as_str().filter(|c| !c.is_empty()).unwrap_or("（还没有）")
+        "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
+        s("title"),
+        hints.iter().take(40).cloned().collect::<Vec<_>>().join(", "),
+        tail(s("recent"), 1500),
+        ctx["capabilities"],
+        serde_json::to_string(&tail(s("before"), 300)).unwrap_or_default(),
+        serde_json::to_string(&s("after").chars().take(200).collect::<String>()).unwrap_or_default(),
+        s("prev_clean"),
+        ctx["trigger"].as_str().unwrap_or("pause"),
+        timeline
     );
     let out = fix(&msg, &[])?;
-    let line = out.lines().map(str::trim).find(|l| l.starts_with('{'))?;
-    let v: serde_json::Value = serde_json::from_str(line).ok()?;
-    let ok = |v: &serde_json::Value| v["do"].as_str().is_some_and(|d| ACTS.contains(&d));
-    if !ok(&v) || (!v["then"].is_null() && !ok(&v["then"])) {
+    let start = out.find('{')?;
+    let end = out.rfind('}')?;
+    let v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
+    let send = v["send"].as_str()?;
+    if !matches!(send, "now" | "countdown" | "slow" | "wait") || v["clean"].as_str().is_none() {
         return None;
     }
-    // 整理出来的比说的长出一大截（像是在回答问题）：不要
-    if v["do"] == "type" {
-        let all = ctx["dictated"].as_str().map_or(n, |d| d.chars().count() as f64);
-        let m = v["text"].as_str()?.chars().count() as f64;
-        if !(m > 0.0 && m < all * 1.3 + 12.0) {
+    if send == "now" && v["sendSrc"].as_str().is_none_or(|x| x.trim().is_empty()) {
+        return None;
+    }
+    if !v["act"].is_null() {
+        if !v["act"]["do"].as_str().is_some_and(|d| ACTS.contains(&d)) || send != "wait" {
             return None;
         }
+    }
+    // 整理出来的比说的长出一大截（像是在回答问题）：不要
+    let said = ctx["dictated"].as_str().unwrap_or(text).chars().count() as f64;
+    if v["clean"].as_str()?.chars().count() as f64 > said * 1.3 + 12.0 {
+        return None;
     }
     Some(v)
 }

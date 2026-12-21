@@ -5069,10 +5069,15 @@ document.addEventListener('click', e => {
 // 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
-  // 语音直接接管输入框（跟 Typeless 一样）：说的字实时写进输入框，一句定下来就用最便宜的模型改错字、原地换掉；
-  // 你随时能插手：点一下或打字就停止听写、字留着随便改；Esc 不要这次说的（输入框回到开始前的样子）
-  let rec = null;   // {id, before, after, said, shown, fixes, orig, done, hold}
-  let late = null;  // 说完了、还在等改错字的那次（改好的字在框里没被你动过才换上）
+  // 语音直接接管输入框（v3，跟 GPT、Gemini 一起定的）：
+  // - 说的字实时写进输入框（你开始说之前框里的字不动，只管这次说的那段）
+  // - 麦克风音量判断你在说还是停了（不等识别器出字）；把带停顿的时间线、这次说的全文、上次整理好的、最近的对话、
+  //   屏幕上能点的交给最便宜的模型：它整理全文（合并重说、按改口改、纠正听错的名字），听出指令，判断发不发：
+  //   now = 你说了发 → 马上发；countdown = 说完了 → 停 1.5 秒转一圈（2.5 秒）发；slow = 可能还要补 → 停 3.5 秒再转；wait = 不发
+  // - 模型只出主意，执行由这里把关：你又开口、点了、按了键、改了输入框、它读的是旧的、读失败了，一律不发
+  // - 一次只读一份、最多再排一份最新的；读的时候带上版本号，回来时对不上就只当没读
+  let rec = null;
+  let writing = false;
   const BARS = 18;
   const ta = () => $('#reply');
   const cap = () => {
@@ -5086,219 +5091,257 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (rb) { c.style.left = (rb.left + rb.width / 2) + 'px'; c.style.bottom = (innerHeight - rb.top + 10) + 'px'; }
     return c;
   };
+  const hint = t => { const h = $('#voicecap .vhint'); if (h) h.textContent = t; };
+  const defaultHint = () => rec?.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改');
   const paint = st => {
     const b = $('#micbtn'); if (b) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
     if (!st) return $('#voicecap')?.remove();
     const c = cap(); c.className = st;
-    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('在改错字…') : rec?.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改');
+    hint(st === 'fixing' ? _t('在整理…') : defaultHint());
   };
-  const level = v => {
+  const wave = v => {
     const w = $('#voicecap .vwave'); if (!w) return;
-    const bars = w.children;
-    for (let i = 0; i < bars.length; i++) {
-      // 中间高两边低，再加一点抖动，看着像在说话
-      const shape = 1 - Math.abs(i - (bars.length - 1) / 2) / bars.length * 1.4;
-      bars[i].style.height = Math.max(3, Math.round(4 + v * 22 * shape * (0.6 + Math.random() * 0.4))) + 'px';
+    for (let i = 0; i < w.children.length; i++) {
+      const shape = 1 - Math.abs(i - (w.children.length - 1) / 2) / w.children.length * 1.4;
+      w.children[i].style.height = Math.max(3, Math.round(4 + v * 22 * shape * (0.6 + Math.random() * 0.4))) + 'px';
     }
   };
-  const showText = t => { const x = $('#voicecap .vtext'); if (x) x.textContent = t ? '' : _t('在听…'); };
-  // 改好的句子换进识别出来的原文（定下来的句子在后面的中间结果里不会再变，原样能找到）
-  // 原文去掉当成指令的那几句
-  const rawOf = r => r.fixes.reduce((t, f) => f.orig && f.text === '' ? t.replace(f.orig, '') : t, r.said);
-  // 显示：模型整理好的全文（对应当时的原文）+ 之后新说的原文；其余替换（转给任务、发给同事）照旧换进去
-  const applyFixes = (r, said) => {
-    const raw = rawOf(r);
-    let t = r.clean && raw.startsWith(r.clean.basis) ? r.clean.text + raw.slice(r.clean.basis.length) : raw;
-    for (const f of r.fixes) if (f.orig && f.text !== '') t = t.replace(f.orig, f.text);
-    return t;
-  };
-  let writing = false;
-  const put = (r, text) => {
-    const t = ta(); if (!t || !r || S.detail?.conversation?.id !== r.id) return;
+  const now = () => performance.now();
+
+  // ---- 框里的字：开始前的 before / after 不动，中间是这次说的（整理好的 + 之后新说的原文）----
+  const raw = r => r.said;
+  const shown = r => r.clean && raw(r).startsWith(r.clean.basis) ? r.clean.text + raw(r).slice(r.clean.basis.length) : (r.clean && !r.clean.basis ? r.clean.text + raw(r) : raw(r));
+  function render(r) {
+    const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     writing = true;
-    t.value = r.before + text + r.after;
-    const at = (r.before + text).length; t.setSelectionRange(at, at);
+    const mid = shown(r);
+    t.value = r.before + mid + r.after;
+    const at = (r.before + mid).length; t.setSelectionRange(at, at);
     autoGrow(t); syncSendBtn(); syncQuick();
-    r.shown = text;
     writing = false;
-  };
-  const render = r => put(r, applyFixes(r, r.said));
-  // 每定下一句（在两次中间结果里都一样）就交给模型：它知道 ADE 能做什么、屏幕上有什么，判断这句是要打的字（改好错字）、
-  // 还是要做的事（发送、打断、点某个按钮、转给别的任务、给同事发消息…）。不做关键字匹配
-  const sentencesOf = t => t.split(/(?<=[。？！?!])/).filter(x => x.trim());
-  const screenCtx = r => {
+  }
+
+  // ---- 音量判断在不在说话：0.1 秒以上的声音算开口（马上取消要发的），0.5 秒以上安静算停顿 ----
+  function onLevel(r, v) {
+    const t = now();
+    if (v > 0.3) {
+      r.loudSince ??= t;
+      if (!r.speaking && t - r.loudSince >= 100) {
+        r.speaking = true; r.epoch++;
+        const quiet = t - r.quietAt;
+        // 停顿后接着说：时间线另起一行，记下停了多久
+        if (r.quietAt && quiet >= 400) r.lines.push({at: raw(r).length, t: t - r.t0, pause: quiet});
+        disarm(r);
+      }
+      r.lastVoice = t;
+    } else {
+      r.loudSince = null;
+      if (r.speaking && t - r.lastVoice >= 500) { r.speaking = false; r.quietAt = r.lastVoice; }
+    }
+  }
+  const silence = r => r.speaking ? 0 : now() - (r.quietAt || r.t0);
+
+  // ---- 时间线（给模型看停顿）----
+  function timeline(r) {
+    const s = raw(r), out = [];
+    const lines = [{at: 0, t: 0, pause: 0}, ...r.lines.filter(l => l.at > 0 && l.at <= s.length)];
+    lines.forEach((l, i) => {
+      const text = s.slice(l.at, lines[i + 1]?.at ?? s.length).trim(); if (!text) return;
+      if (l.pause) out.push(`[${((l.t - l.pause) / 1000).toFixed(1)}s] (停顿 ${(l.pause / 1000).toFixed(1)} 秒)`);
+      out.push(`[${(l.t / 1000).toFixed(1)}s]${l.at + text.length > r.consumed ? ' [NEW]' : ''} ${text}`);
+    });
+    if (!r.speaking) out.push(`[${((now() - r.t0) / 1000).toFixed(1)}s] (停顿中，已 ${(silence(r) / 1000).toFixed(1)} 秒)`);
+    return out.join('\n');
+  }
+
+  // ---- 读：一次一份，最多再排一份最新的 ----
+  function screen(r) {
     const btns = [...document.querySelectorAll('#todocard button, #menucard button, #qprompts button, .aopt')].filter(b => b.offsetParent && !b.closest('#voicecap')).map(b => b.textContent.replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 40);
-    const p = S.project, tasks = (S.overview?.conversations ?? []).filter(c => c.project === p && !c.parent && !c.archived && c.id !== r.id).map(c => niceTitle(c.title)).slice(0, 30);
-    const t = ta();
-    // 最近几条对话：它要靠这个认出说的是哪个产品、哪个文件（识别器常把英文名听错）
+    const tasks = (S.overview?.conversations ?? []).filter(c => c.project === S.project && !c.parent && !c.archived && c.id !== r.id).map(c => niceTitle(c.title)).slice(0, 30);
     const msgs = (S.detail?.conversation?.id === r.id ? S.detail.messages ?? [] : []).filter(m => m.role === 'user' || m.role === 'assistant').slice(-4);
-    const recent = msgs.map(m => `${m.role === 'user' ? '用户' : 'agent'}：${m.text.slice(-600)}`).join('\n');
-    return {buttons: [...new Set(btns)], tasks, box: t ? t.value : '', people: !!S.bridge, recent, dictated: rawOf(r), cleaned: r.clean?.text ?? ''};
-  };
-  function queueRead(r, sentence) {
-    r.chain = (r.chain ?? Promise.resolve()).then(async () => {
-      if (r.dropped) return;
-      const ctx = screenCtx(r);
-      const res = await invoke('asr_read', {id: r.id, text: sentence, ctx}).catch(() => null);
-      if (res) { if (res.do === 'type') res.basis = ctx.dictated; await act(r, sentence, res); }
+    return {
+      title: niceTitle(convOf(r.id)?.title ?? ''),
+      recent: msgs.map(m => `- ${m.role === 'user' ? 'user' : 'assistant'}: ${m.text.slice(-600)}`).join('\n'),
+      capabilities: {interrupt: !!$('#stopbtn:not([hidden])'), terminal: true, buttons: [...new Set(btns)].map(b => ({id: b, label: b})), tasks: tasks.map(t => ({id: t, name: t})), people: !!S.bridge},
+      before: r.before, after: r.after,
+    };
+  }
+  function read(r, trigger) {
+    if (r.dropped || r.edited) return;
+    if (r.busy) { r.pending = trigger; return; }
+    const snap = {rev: r.rev, epoch: r.epoch, basis: raw(r), consumed: r.consumed};
+    if (!snap.basis.trim()) return;
+    r.busy = true; r.lastRead = now(); r.readRev = r.rev; r.readEpoch = r.epoch;
+    const ctx = {...screen(r), timeline: timeline(r), prev_clean: r.clean?.text ?? '', dictated: snap.basis, trigger};
+    invoke('asr_read', {id: r.id, text: snap.basis.slice(snap.consumed), ctx}).catch(() => null).then(res => {
+      r.busy = false;
+      if (res) apply(r, res, snap); else if (trigger === 'release') { r.failed = true; hint(_t('没整理成，字留着，你自己看一下再发')); }
+      if (r.pending && !r.dropped && !r.edited && (r.rev !== r.readRev || r.epoch !== r.readEpoch)) { const p = r.pending; r.pending = null; read(r, p); }
+      else { r.pending = null; if (r.done && !r.busy && !r.sendTimer && !r.waitSend) end(r); }
     });
   }
-  // 这句不打进输入框（它是一句指令）
-  const drop = (r, sentence) => { r.fixes.push({orig: sentence, text: ''}); refresh(r); };
-  // 框里的字跟着改：还在说就重画；说完了的，框里那段你没动过才改
-  function refresh(r) {
-    if (r === rec && !r.edited) return render(r);
-    const t = ta();
-    if (r.edited || !t || S.detail?.conversation?.id !== r.id || t.value !== r.before + r.shown + r.after) return;
-    render(r); saveDraft(r.id, t.value);
+  // 模型说的指令原文必须真在最新那截里（防止它把正文当指令）
+  const inNew = (r, snap, src) => !!src && snap.basis.slice(snap.consumed).replace(/\s/g, '').includes(src.replace(/\s/g, ''));
+  function apply(r, res, snap) {
+    if (r.dropped || r.edited) return;
+    // 整理好的：对应当时的原文，之后新说的接在后面（原文前面那截被识别器改了的话，这份作废）
+    if (typeof res.clean === 'string' && raw(r).startsWith(snap.basis)) { r.clean = {basis: snap.basis, text: res.clean}; render(r); }
+    // 要做事、要发：读的必须是最新的（期间又开口、又出字了就不算）
+    const fresh = r.rev === snap.rev && r.epoch === snap.epoch;
+    if (res.act && fresh && inNew(r, snap, res.act.src)) { r.consumed = snap.basis.length; act(r, res.act); return; }
+    r.decision = fresh ? {send: res.send, rev: snap.rev, epoch: snap.epoch, src: res.sendSrc} : null;
+    if (fresh && res.send === 'now' && inNew(r, snap, res.sendSrc)) { r.consumed = snap.basis.length; return sendNow(r); }
+    if (fresh && res.send === 'wait') r.waitSince = now();
+    tick(r);
   }
-  let sendTimer = null;
-  function disarmSend() { if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; if (!rec) setTimeout(() => { if (!rec && !sendTimer) { late = null; paint(); } }, 0); $('#voicecap .vring')?.remove(); $('#voicecap')?.classList.remove('arming'); const h = $('#voicecap .vhint'); if (h && rec) h.textContent = rec.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改'); } }
-  function armSend(r) {
-    disarmSend();
-    const said = r.said, c = $('#voicecap');
-    if (c) {
-      c.classList.add('arming'); c.querySelector('.vhint').textContent = _t('说完了？转完一圈就发 · 接着说或点一下就不发');
-      // 一圈倒计时：转到 0 就发
-      c.querySelector('.vring')?.remove();
-      c.insertAdjacentHTML('afterbegin', `<svg class="vring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
-    }
-    sendTimer = setTimeout(() => {
-      sendTimer = null;
-      // 这 2 秒里又说了、你动了输入框、换了任务：不发
-      const quit = () => { $('#voicecap .vring')?.remove(); if (!rec) { late = null; paint(); } };
-      if (r.said !== said || r.edited || S.detail?.conversation?.id !== r.id) return quit();
-      const t = ta(); if (!t || !t.value.trim()) return quit();
-      stopListening(r); saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('说完了，发了'));
+
+  // ---- 发不发：模型给档位，这里的钟数时间 ----
+  const boxText = r => { const t = ta(); return t ? t.value.trim() : ''; };
+  function sendNow(r) {
+    if (r.edited || r.dropped) return;
+    if (!boxText(r)) { toast(_t('输入框是空的，没东西可发')); return end(r); }
+    stopAsr(r); r.done = true;
+    saveDraft(r.id, ta().value); $('#sendbtn')?.click(); toast(_t('发了'));
+    end(r);
+  }
+  function tick(r) {
+    if (!r.decision || r.sendTimer || r.edited || r.dropped || r.speaking) return;
+    if (r.decision.rev !== r.rev || r.decision.epoch !== r.epoch) return;
+    const need = r.decision.send === 'countdown' ? 1500 : r.decision.send === 'slow' ? 3500 : Infinity;
+    const s = r.done ? Infinity : silence(r);
+    if (s >= need || (r.done && need < Infinity)) arm(r);
+    else if (r.decision.send === 'wait' && s >= 6000 && !r.waitHint) { r.waitHint = true; hint(_t('接着说，或者按回车发送')); }
+  }
+  function arm(r) {
+    if (!boxText(r)) return;
+    const c = $('#voicecap') ?? (paint('on'), $('#voicecap'));
+    c.classList.add('arming'); hint(_t('说完了？转完一圈就发 · 接着说或点一下就不发'));
+    c.querySelector('.vring')?.remove();
+    c.insertAdjacentHTML('afterbegin', `<svg class="vring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
+    const at = {rev: r.rev, epoch: r.epoch};
+    r.sendTimer = setTimeout(() => {
+      r.sendTimer = null;
+      if (r.rev !== at.rev || r.epoch !== at.epoch || r.edited || r.dropped) return disarm(r);
+      sendNow(r);
     }, 2500);
   }
-  function stopListening(r) { r.edited = true; if (!r.done) { invoke('asr_cancel').catch(() => {}); r.done = true; } if (rec === r) rec = null; late = null; paint(); }
-  async function act(r, sentence, res) {
-    const t = ta();
-    switch (res.do) {
-      case 'type':
-        // 整理好的是到这句为止的全文：记下它对应的原文，之后新说的接在后面
-        if (res.text) { r.clean = {basis: res.basis, text: res.text}; refresh(r); }
-        // 它看内容和语气觉得你说完了：停顿下来 2 秒就发；这 2 秒里接着说、点输入框、按任意键都不发
-        // 模型觉得说完了就马上转圈；觉得没说完不取消——停 2 秒没说话本身就是说完了（取消只看你接着说、点了、按了键）
-        if (res.ready && !sendTimer) armSend(r);
-        break;
-      case 'send':
-        drop(r, sentence); stopListening(r);
-        if (t && t.value.trim()) { saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('发了')); } else toast(_t('输入框是空的，没东西可发'));
-        break;
-      case 'interrupt': { drop(r, sentence); const b = $('#stopbtn:not([hidden])'); if (b) { b.click(); toast(_t('打断了')); } else toast(_t('它现在没在干活')); break; }
-      // 清空：识别器给的是从头到现在的全部字，记下清空时说到哪了，之后只要后面的
-      case 'clear': r.skip = (r.skip ?? 0) + r.said.length; r.said = ''; r.fixes = []; r.clean = null; r.prev = []; r.sent = 0; if (r === rec) render(r); toast(_t('清掉了')); break;
-      case 'undo': { r.clean = null; drop(r, sentence); const prev = sentencesOf(r.said).filter(x => x !== sentence && !r.fixes.some(f => f.orig === x && f.text === '')).at(-1); if (prev) drop(r, prev); break; }
-      case 'replace': drop(r, sentence); if (res.old && t?.value.includes(res.old)) { writing = true; t.value = t.value.replace(res.old, res.new ?? ''); autoGrow(t); syncSendBtn(); writing = false; r.before = r.before.replace(res.old, res.new ?? ''); r.fixes.push({orig: res.old, text: res.new ?? ''}); refresh(r); } break;
-      case 'click': {
-        drop(r, sentence);
-        const want = (res.arg ?? '').replace(/\s+/g, ' ').trim();
-        const b = [...document.querySelectorAll('#todocard button, #menucard button, #qprompts button, .aopt')].find(x => x.offsetParent && x.textContent.replace(/\s+/g, ' ').trim() === want);
-        if (b) { stopListening(r); b.click(); toast(`${_t('点了')}「${want.slice(0, 20)}」`); } else toast(`${_t('屏幕上没找到')}「${want.slice(0, 20)}」`);
-        break;
-      }
-      case 'mention': r.fixes.push({orig: sentence, text: `@「${res.task}」${res.text ?? ''}`}); refresh(r); break;
-      case 'message': {
-        const body = res.text === '@box' ? '' : (res.text ?? '');
-        r.fixes.push({orig: sentence, text: `@@「${res.to}」${body}`}); refresh(r);
-        toast(`${_t('放进输入框了，说「发送」就发给')} ${res.to}`);
-        break;
-      }
-      case 'open': { drop(r, sentence); const c = (S.overview?.conversations ?? []).find(x => niceTitle(x.title) === res.task || x.title === res.task); if (c) { stopListening(r); open(c.id); } else toast(`${_t('没找到任务')}「${res.task ?? ''}」`); break; }
-      case 'terminal': drop(r, sentence); toggleDrawer(true); break;
-    }
-    if (res.then) await act(r, '', res.then);
+  function disarm(r) {
+    if (!r?.sendTimer) return;
+    clearTimeout(r.sendTimer); r.sendTimer = null;
+    $('#voicecap .vring')?.remove(); $('#voicecap')?.classList.remove('arming');
+    if (r.done) end(r); else hint(defaultHint());
   }
+
+  // ---- 指令 ----
+  function act(r, a) {
+    const t = ta();
+    switch (a.do) {
+      case 'interrupt': { const b = $('#stopbtn:not([hidden])'); if (b) { b.click(); toast(_t('打断了')); } else toast(_t('它现在没在干活')); break; }
+      case 'clear': r.skip += r.said.length; r.said = ''; r.clean = null; r.consumed = 0; r.lines = []; r.rev++; render(r); toast(_t('清掉了')); break;
+      case 'undo': { if (r.clean) { const parts = r.clean.text.split(/(?<=[。？！?!])/).filter(x => x.trim()); parts.pop(); r.clean = {basis: raw(r), text: parts.join('')}; render(r); } break; }
+      case 'cancel': cancel(); break;
+      case 'click': {
+        const b = [...document.querySelectorAll('#todocard button, #menucard button, #qprompts button, .aopt')].find(x => x.offsetParent && x.textContent.replace(/\s+/g, ' ').trim() === a.id);
+        if (b) { stopAsr(r); r.done = true; b.click(); toast(`${_t('点了')}「${a.id.slice(0, 20)}」`); end(r); } else toast(`${_t('屏幕上没找到')}「${(a.id ?? '').slice(0, 20)}」`);
+        break;
+      }
+      case 'mention': r.clean = {basis: raw(r), text: (r.clean?.text ?? '') + `@「${a.id}」${a.text ?? ''}`}; render(r); break;
+      case 'message': r.clean = {basis: raw(r), text: (r.clean?.text ?? '') + `@@「${a.id ?? a.to ?? ''}」${a.text ?? ''}`}; render(r); toast(`${_t('放进输入框了，说「发送」就发给')} ${a.id ?? a.to ?? ''}`); break;
+      case 'open': { const c = (S.overview?.conversations ?? []).find(x => niceTitle(x.title) === a.id || x.title === a.id); if (c) { stopAsr(r); r.done = true; end(r); open(c.id); } else toast(`${_t('没找到任务')}「${a.id ?? ''}」`); break; }
+      case 'terminal': toggleDrawer(true); break;
+    }
+  }
+
+  // ---- 开始 / 结束 ----
   async function start(hold) {
     const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
-    late = null;
-    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', shown: '', fixes: [], orig: t.value, hold};
-    paint('on'); showText(''); level(0);
+    rec = {id, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value, said: '', skip: 0, clean: null, consumed: 0,
+      rev: 0, epoch: 0, lines: [], t0: now(), quietAt: 0, lastVoice: now(), speaking: false};
+    paint('on'); wave(0);
     try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); }
   }
-  function stop() { if (rec && !rec.done) invoke('asr_stop').catch(() => {}); }
-  // Esc：不要这次说的，输入框回到开始前
+  function stopAsr(r) { if (!r.asrDone) { r.asrDone = true; invoke('asr_stop').catch(() => {}); } }
+  // 这次说话彻底结束：收起胶囊、换个干净的模型会话备着
+  function end(r) {
+    if (r.ended) return; r.ended = true;
+    clearTimeout(r.sendTimer); r.sendTimer = null;
+    if (rec === r) rec = null;
+    if (!rec) paint();
+    invoke('asr_session_end').catch(() => {});
+  }
+  // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
+  function stop() { if (rec && !rec.done) { stopAsr(rec); } }
+  // Esc / 「算了」：不要这次说的，输入框回到开始前
   function cancel() {
-    if (!rec) return;
-    invoke('asr_cancel').catch(() => {});
-    disarmSend();
-    const r = rec; r.dropped = true; rec = null; late = null; paint();
+    const r = rec; if (!r) return;
+    r.dropped = true; invoke('asr_cancel').catch(() => {});
     const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); }
+    end(r);
   }
-  // 你在输入框里点了 / 打字了：停止听写，已经说的留在框里，之后的改错字不再动它
+  // 你在输入框里点了 / 打字了：停止听写，字留着，之后整理好的不再动它
   function takeOver() {
-    disarmSend();
-    if (!rec || rec.done) return;
-    rec.edited = true;
-    invoke('asr_stop').catch(() => {});
+    const r = rec; if (!r) return;
+    disarm(r); r.edited = true; stopAsr(r);
+    const t = ta(); if (t) saveDraft(r.id, t.value);
+    end(r);
   }
-  function finish(text) {
-    const r = rec; if (!r || r.done) return;
-    r.done = true; rec = null;
-    if (!r.edited) { r.said = text; render(r); }
+  function finish(r, text) {
+    if (r.done) return;
+    r.done = true;
+    if (text != null) { const s = text.slice(r.skip); if (s !== r.said) { r.said = s; r.rev++; } }
+    render(r);
     const t = ta(); if (t && S.detail?.conversation?.id === r.id) saveDraft(r.id, t.value);
-    if (!text.trim()) { paint(); return; }
-    // 最后一截还在改：小胶囊写「在改错字…」，改好或者 8 秒还没回来就收起
-    late = r; paint('fixing');
-    clearTimeout(r.timer); r.timer = setTimeout(() => { if (late === r) { late = null; paint(); } }, 12000);
-    (r.chain ?? Promise.resolve()).then(() => { if (late === r && !sendTimer) { clearTimeout(r.timer); late = null; if (!rec) paint(); } });
+    if (!raw(r).trim()) return end(r);
+    paint('fixing');
+    read(r, 'release');
+    // 最后一读 6 秒还没回来：不等了，字留着，你自己发
+    setTimeout(() => { if (!r.ended && !r.sendTimer) end(r); }, 6000);
   }
+
   T.event.listen('asr', ({payload: p}) => {
-    if (!rec || rec.done) return;
-    if (p.error) { toast(p.error); rec = null; paint(); return; }
-    if (p.level != null) level(p.level);
+    const r = rec; if (!r || r.done || r.dropped) return;
+    if (p.error) { toast(p.error); return end(r); }
+    if (p.level != null) { wave(p.level); onLevel(r, p.level); tick(r); }
     if (p.partial != null) {
-      if (sendTimer && p.partial.slice(rec.skip ?? 0) !== rec.said) disarmSend();
-      rec.said = p.partial.slice(rec.skip ?? 0); showText(rec.said); if (rec.edited) return;
-      // 跟上一次中间结果比，前面一样的那几句算定下来了，按顺序交给模型
-      const parts = sentencesOf(rec.said).filter(x => /[。？！?!]\s*$/.test(x)), prev = rec.prev ?? [];
-      rec.sent ??= 0;
-      while (rec.sent < parts.length && prev[rec.sent] === parts[rec.sent]) queueRead(rec, parts[rec.sent++]);
-      rec.prev = parts;
-      // 停顿 0.6 秒没新字：把还没读的（定下来的句子、没标点的最后一截）马上交给它读，判断要及时
-      clearTimeout(rec.tailTimer);
-      const r0 = rec, snap = rec.said;
-      r0.tailTimer = setTimeout(() => {
-        if (rec !== r0 || r0.edited || r0.said !== snap) return;
-        const ps = sentencesOf(snap).filter(x => /[。？！?!]\s*$/.test(x));
-        while ((r0.sent ?? 0) < ps.length) queueRead(r0, ps[r0.sent++]);
-        const tail = snap.slice(ps.join('').length);
-        if (tail.trim() && r0.tailDone !== tail) { r0.tailDone = tail; queueRead(r0, tail); }
-      }, 600);
-      // 2 秒没有新字、输入框里有东西：当你说完了，开始转圈（模型先判断说完了的话会更早转）
-      clearTimeout(rec.quietTimer);
-      r0.quietTimer = setTimeout(() => { if (rec === r0 && !r0.edited && r0.said === snap && snap.trim() && !sendTimer) armSend(r0); }, 2000);
-      render(rec);
+      const s = p.partial.slice(r.skip);
+      if (s !== r.said) { r.said = s; r.rev++; disarm(r); r.waitHint = false; }
+      if (r.edited) return;
+      render(r);
+      // 说话中：句子定下来、离上次读超过 1.8 秒、够长，顺手读一次（整理，不急）
+      if (/[。？！?!]\s*$/.test(s) && now() - (r.lastRead ?? 0) >= 1800 && s.length >= 20) read(r, 'speaking');
     }
-    if (p.final != null) {
-      const r = rec, said = p.final.slice(r.skip ?? 0), parts = sentencesOf(said);
-      clearTimeout(r.tailTimer);
-      if (!r.edited) parts.slice(r.sent ?? 0).filter(x => x !== r.tailDone).forEach(x => queueRead(r, x));
-      finish(said);
-    }
-    if (p.end && rec && !rec.done) finish(rec.said);
+    if (p.final != null) finish(r, p.final);
+    if (p.end && !r.done) finish(r, null);
   });
-  // 在输入框里点一下、打字：就是你要接手了
-  document.addEventListener('mousedown', e => { if (sendTimer && !e.target.closest?.('#voicecap')) disarmSend(); if (rec && !rec.done && e.target.closest?.('#reply')) takeOver(); }, true);
-  document.addEventListener('keydown', e => { if (sendTimer && !['Meta', 'Shift', 'Control', 'Alt'].includes(e.key)) disarmSend(); }, true);
-  document.addEventListener('input', e => { if (!writing && rec && !rec.done && e.target.id === 'reply') takeOver(); }, true);
+  // 停顿 0.6 秒、有没读过的新字：马上读（判断要及时）；之后每 0.1 秒看一眼要不要转圈
+  setInterval(() => {
+    const r = rec; if (!r || r.dropped || r.edited) return;
+    // 又开过口（哪怕没出新字，比如咳了一声）也要重读：之前的判断作废了
+    if (!r.done && !r.speaking && silence(r) >= 600 && (r.rev !== r.readRev || r.epoch !== r.readEpoch) && raw(r).trim()) read(r, 'pause');
+    tick(r);
+    if (!r.done && S.detail?.conversation?.id !== r.id) cancel();
+  }, 100);
+
+  // 你接手：在输入框里点、打字（输入法开始拼字也算）；转圈时点哪儿、按什么键都不发
+  document.addEventListener('mousedown', e => { if (!rec) return; if (e.target.closest?.('#voicecap')) { disarm(rec); return; } if (rec.sendTimer) disarm(rec); if (e.target.closest?.('#reply')) takeOver(); }, true);
+  document.addEventListener('input', e => { if (!writing && rec && e.target.id === 'reply') takeOver(); }, true);
+  document.addEventListener('compositionstart', e => { if (rec && e.target.id === 'reply') takeOver(); }, true);
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;
     e.preventDefault();
-    if (rec && !rec.done) stop(); else start(false);
+    if (rec && !rec.done) stop(); else if (!rec) start(false);
   });
+  // 你自己点了发送：这次说话结束（之后整理好的不会再发一次）
+  document.addEventListener('click', e => { if (rec && e.target.closest?.('#sendbtn') && !writing) { rec.edited = true; end(rec); } }, true);
   // 按住右 ⌘ 超过 0.3 秒才开始；中间按了别的键（⌘C 这种组合键）就不算
   let holdTimer = null;
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
+    if (e.key === 'Escape' && rec) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
     if (e.code === 'MetaRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 300); return; }
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-    // 按着说的时候按了别的键（开始打字了）：停止听写，字留着
-    if (rec && !rec.done && e.code !== 'MetaRight' && !['Meta', 'Shift', 'Control', 'Alt'].includes(e.key)) takeOver();
+    if (rec && !['Meta', 'Shift', 'Control', 'Alt', 'CapsLock'].includes(e.key)) { if (rec.sendTimer) disarm(rec); if (!rec.done) takeOver(); }
   }, true);
   document.addEventListener('keyup', e => {
     if (e.code !== 'MetaRight') return;
@@ -5306,9 +5349,6 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (rec?.hold && !rec.done) stop();
   }, true);
   addEventListener('blur', () => { clearTimeout(holdTimer); holdTimer = null; if (rec?.hold && !rec.done) stop(); });
-  // 换了任务：不要了
-  // 窗口切走了、换了任务：按住的松不开了，当作说完；换任务就不要了
-  setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
 }
 
 // ---------- 接待子任务（飞书分身）：主任务下面一个「接待」子任务，名字自己起。每批消息由 uno-relay 起独立处理进程处理、以分身回复；
