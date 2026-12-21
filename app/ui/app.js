@@ -1712,7 +1712,7 @@ function renderBody() {
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div id="rcstrip" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
+      resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
         <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
@@ -2007,37 +2007,45 @@ function taskReceptPill(c) {
     : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-open-recept]'); if (b) open(b.dataset.openRecept); });
-// 主任务里看得见它的接待替你回了谁什么（只给你看，不发给 agent）：最近 24 小时的最后两条，点了去接待页；✕ 收起到有新的为止
-const rcSeen = () => { try { return JSON.parse(localStorage.getItem('rc-seen') || '{}'); } catch { return {}; } };
-const rcStripAt = {};
+// 接待替你处理的消息插进主任务的对话里（按收到的时间）：同事说了什么、接待回了什么；只给你看，不发给 agent
+S.rcFeed = {};
+const rcAt = {};
 async function loadRcStrip(c, force) {
-  const box = $('#rcstrip'); if (!box) return;
   const r = S.bridge && !c.host && !c.parent && (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
-  if (!r) { box.hidden = true; box.dataset.for = ''; return; }
-  if (!force && box.dataset.for === c.id && Date.now() - (rcStripAt[c.id] ?? 0) < 15000) return;
-  rcStripAt[c.id] = Date.now();
-  const feed = await invoke('reception_feed', {sub: r.id}).catch(() => []);
-  if (S.detail?.conversation.id !== c.id || !$('#rcstrip')) return;
-  box.dataset.for = c.id;
-  const seen = rcSeen()[c.id] ?? 0, since = Math.max(seen, Date.now() - 24 * 3600_000);
-  const list = feed.filter(x => !x.from_owner && +x.at > since).slice(-2);
-  if (!list.length) { box.hidden = true; return; }
-  box.hidden = false;
-  setHtml(box, `<div class="rcs-h">${icon('users')}<span>${_t('接待替你处理的消息')}</span><button class="link" data-open-recept="${r.id}">${_t('看全部')}</button><button class="icon-btn" data-rc-seen="${c.id}" data-tip="${_t('收起，有新的再出来')}">✕</button></div>`
-    + list.map(x => {
-      const reply = x.replies.filter(y => !y.pending).at(-1)?.text;
-      const st = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : reply ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-      return `<div class="rcs-row" data-open-recept="${r.id}"><div class="rcs-q"><b>${esc(x.sender || _t('有人'))}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')} · ${when(+x.at)}</span>${st}<i>${esc(x.texts.join(' ').slice(0, 120))}</i></div>${reply ? `<div class="rcs-r"><span>${_t('已回复')}</span>${esc(reply.slice(0, 160))}</div>` : ''}</div>`;
-    }).join(''));
+  if (!r) { if (S.rcFeed[c.id]) { delete S.rcFeed[c.id]; if (S.detail?.conversation.id === c.id) renderMsgs(S.detail, c); } return; }
+  if (!force && Date.now() - (rcAt[c.id] ?? 0) < 10000) return;
+  rcAt[c.id] = Date.now();
+  const feed = await invoke('reception_feed', {sub: r.id}).catch(() => null);
+  if (!feed) return;
+  const list = feed.filter(x => !x.from_owner).map(x => ({...x, sub: r.id}));
+  const sig = JSON.stringify(list.map(x => [x.id, x.state, x.replies.length, x.approvals.length]));
+  if (S.rcFeed[c.id]?.sig === sig) return;
+  S.rcFeed[c.id] = {sig, list};
+  if (S.detail?.conversation.id === c.id) renderMsgs(S.detail, c);
 }
 setInterval(() => { const c = S.detail?.conversation; if (c && !document.hidden) loadRcStrip(c); }, 5000);
+function rcCardHtml(x) {
+  const who = x.sender || _t('同事'), bot = S.bridge?.name ? `${esc(S.bridge.name)} · ` : '';
+  const done = x.replies.filter(y => !y.pending), pend = x.replies.filter(y => y.pending);
+  const st = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : done.length ? `<span class="rc-bs ok">${_t('已回复')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
+  return `<div class="msg rcmsg"><div class="rcm-card">
+    <div class="rcm-h"><span class="rcm-av">${esc([...who][0])}</span><b>${esc(who)}</b><span class="rcm-meta">${bot}${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time data-at="${+x.at}">${when(+x.at)}</time>${st}</div>
+    <div class="rcm-q">${x.texts.map(t => esc(t)).join('<br><br>')}</div>
+    ${pend.map(r => `<div class="rcm-r pend"><span class="rcm-rl">${_t('先回了')}</span>${esc(r.text)}</div>`).join('')}
+    ${done.map(r => `<div class="rcm-r"><span class="rcm-rl">${_t('接待回复')}</span>${esc(r.text)}</div>`).join('')}
+    ${x.approvals.map(a => `<div class="rcm-r warn"><span class="rcm-rl">${_t('等你批')}</span>${esc(a)}</div>`).join('')}
+    <div class="rcm-act"><button class="ghost sm" data-rc-take="${esc(x.id)}" data-tip="${_t('把这条消息和接待的回复放进输入框，你补一句要它做什么再发')}">${_t('交给这个任务处理')}</button><button class="ghost sm" data-open-recept="${x.sub}" data-tip="${_t('看接待那边的全部消息和设置')}">${_t('看接待')}</button></div>
+  </div></div>`;
+}
 document.addEventListener('click', e => {
-  const b = e.target.closest?.('[data-rc-seen]'); if (!b) return;
-  e.stopPropagation();
-  const m = rcSeen(); m[b.dataset.rcSeen] = Date.now();
-  try { localStorage.setItem('rc-seen', JSON.stringify(m)); } catch {}
-  $('#rcstrip').hidden = true;
-}, true);
+  const b = e.target.closest?.('[data-rc-take]'); if (!b) return;
+  const c = S.detail?.conversation, x = S.rcFeed[c?.id]?.list.find(y => y.id === b.dataset.rcTake); if (!x) return;
+  const reply = x.replies.filter(y => !y.pending).at(-1)?.text;
+  const quote = `${_t('同事发来的消息')}：\n${x.texts.join('\n')}${reply ? `\n\n${_t('接待已经回了')}：\n${reply}` : ''}\n\n`;
+  const ta = $('#reply'); if (!ta) return;
+  ta.value = quote + ta.value; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+});
 function kidPill(id) {
   // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
   if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
@@ -3248,6 +3256,13 @@ function noteWho(t) {
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
+  // 接待处理的消息按时间插进来（只插这段对话开头之后的）
+  const rc = !c.parent && S.rcFeed[c.id]?.list;
+  if (rc?.length) {
+    const from = d.messages[0]?.at ?? 0;
+    const add = rc.filter(x => +x.at >= from).map(x => ({role: 'rc', at: +x.at, text: `${x.id}:${x.state}:${x.replies.length}:${x.approvals.length}`, rc: x}));
+    if (add.length) d = {...d, messages: [...d.messages, ...add].sort((a, b) => a.at - b.at)};
+  }
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
   const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40);
   const groups = [];
@@ -3306,6 +3321,7 @@ function renderMsgs(d, c, fresh) {
     // 用户自己贴的图：跟在用户那句话下面、靠右
     if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
     if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
+    if (g.role === 'rc') return rcCardHtml(g.parts[0].rc);
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(_tb(g.parts[0].text))}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
