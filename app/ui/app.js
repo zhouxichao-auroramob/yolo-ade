@@ -1681,7 +1681,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：说完再点一下，Esc 不要了')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：点一下开始、再点结束；或者按住右 ⌥ 说话、松开结束')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -4977,32 +4977,6 @@ document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') a
 // 选了 @、发出去清空：这些是代码改的值，没有 input 事件，隔一会儿对一下
 setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 400);
 
-// ---------- 临时：记下对话区附近哪一块变了高度、滚动被谁挪了（查页面跳），存 localStorage['jumplog']，最多 300 条 ----------
-{
-  const push = x => { try { const l = JSON.parse(localStorage.getItem('jumplog') || '[]'); l.push({t: Date.now() % 1e7, ...x}); localStorage.setItem('jumplog', JSON.stringify(l.slice(-300))); } catch {} };
-  const name = el => el.id ? '#' + el.id : (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ').slice(0, 2).join('.') : el.tagName) + (el.parentElement?.id ? '<#' + el.parentElement.id : '');
-  const hs = new WeakMap();
-  const ro = new ResizeObserver(es => { for (const e of es) { const h = Math.round(e.target.getBoundingClientRect().height), o = hs.get(e.target); if (o != null && Math.abs(h - o) >= 6) push({k: 'h', el: name(e.target), from: o, to: h}); hs.set(e.target, h); } });
-  const seen = new WeakSet();
-  const watch = () => {
-    const els = [$('#body'), $('#live'), $('#resume'), $('#body .page'), ...($('#body .page')?.children ?? []), ...[...($('#msgs')?.children ?? [])].slice(-3), ...($('#resume .rbox')?.children ?? [])].filter(Boolean);
-    for (const el of els) if (!seen.has(el)) { seen.add(el); hs.set(el, Math.round(el.getBoundingClientRect().height)); ro.observe(el); }
-  };
-  setInterval(watch, 300);
-  let lastTop = null;
-  document.addEventListener('scroll', e => { if (e.target.id !== 'body') return; const b = e.target, t = Math.round(b.scrollTop); if (lastTop != null && Math.abs(t - lastTop) >= 6) push({k: 's', from: lastTop, to: t, gap: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), stick}); lastTop = t; }, true);
-}
-// 临时：谁在挪对话区的滚动（带调用栈）
-{
-  const push = x => { try { const l = JSON.parse(localStorage.getItem('jumplog') || '[]'); l.push({t: Date.now() % 1e7, ...x}); localStorage.setItem('jumplog', JSON.stringify(l.slice(-300))); } catch {} };
-  const st = () => (new Error().stack || '').split('\n').slice(2, 7).map(s => s.replace(/tauri:\/\/localhost\//, '').trim()).join(' | ');
-  const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-  Object.defineProperty(Element.prototype, 'scrollTop', {get() { return d.get.call(this); }, set(v) { if (this.id === 'body') { const before = d.get.call(this); d.set.call(this, v); const after = d.get.call(this); if (Math.abs(after - before) >= 6 && this.scrollHeight - after - this.clientHeight > 1) push({k: 'set', from: Math.round(before), to: Math.round(after), stack: st()}); } else d.set.call(this, v); }, configurable: true});
-  const sv = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (...a) { if (this.closest?.('#body')) push({k: 'siv', el: this.id || this.className, stack: st()}); return sv.apply(this, a); };
-  const fo = HTMLElement.prototype.focus;
-  HTMLElement.prototype.focus = function (o) { if (this.closest?.('#body') && !o?.preventScroll) push({k: 'focus', el: this.id || this.className, stack: st()}); return fo.call(this, o); };
-}
 
 // 命令后面的「!」：用 ! 在当前任务的终端里跑（Claude Code / Gemini / Codex 都认行首的 !），跑出来的东西它自己看得到
 document.addEventListener('click', e => {
@@ -5022,63 +4996,100 @@ document.addEventListener('click', e => {
 }, true);
 
 
-// ---------- 语音输入：点麦克风（⌘⇧M）说话，字跟着出现在光标处；再点一下说完，用这一家最便宜的模型改错字、补标点；Esc 不要了 ----------
+// ---------- 语音输入（照 Typeless）：按住右 ⌥ 说话、松开就整理好放进输入框；或者点麦克风（⌘⇧M）开始、再点一下结束；Esc 不要了 ----------
+// 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
-  let rec = null;   // {id, before, after, said, orig, done}
+  let rec = null;   // {id, before, after, said, orig, done, hold}
+  const BARS = 18;
   const ta = () => $('#reply');
-  const btn = () => $('#micbtn');
-  const paint = st => { const b = btn(); if (!b) return; b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); };
+  const cap = () => {
+    let c = $('#voicecap');
+    if (!c) {
+      c = Object.assign(document.createElement('div'), {id: 'voicecap'});
+      c.innerHTML = `<span class="vdot"></span><span class="vwave">${'<i></i>'.repeat(BARS)}</span><span class="vtext"></span><span class="vhint"></span>`;
+      document.body.append(c);
+    }
+    const rb = $('#resume .composer')?.getBoundingClientRect();
+    if (rb) { c.style.left = (rb.left + rb.width / 2) + 'px'; c.style.bottom = (innerHeight - rb.top + 10) + 'px'; }
+    return c;
+  };
+  const paint = st => {
+    const b = $('#micbtn'); if (b) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
+    if (!st) return $('#voicecap')?.remove();
+    const c = cap(); c.className = st;
+    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('整理中…') : rec?.hold ? _t('松开结束 · Esc 不要了') : _t('再点一下结束 · Esc 不要了');
+  };
+  const level = v => {
+    const w = $('#voicecap .vwave'); if (!w) return;
+    const bars = w.children;
+    for (let i = 0; i < bars.length; i++) {
+      // 中间高两边低，再加一点抖动，看着像在说话
+      const shape = 1 - Math.abs(i - (bars.length - 1) / 2) / bars.length * 1.4;
+      bars[i].style.height = Math.max(3, Math.round(4 + v * 22 * shape * (0.6 + Math.random() * 0.4))) + 'px';
+    }
+  };
+  const showText = t => { const x = $('#voicecap .vtext'); if (x) { x.textContent = t || _t('在听…'); x.scrollLeft = x.scrollWidth; } };
   const put = text => {
     const t = ta(); if (!t || !rec) return;
     t.value = rec.before + text + rec.after;
     const at = (rec.before + text).length; t.setSelectionRange(at, at);
     autoGrow(t); syncSendBtn(); syncQuick();
   };
-  async function start() {
-    const t = ta(), id = S.detail?.conversation?.id; if (!t || !id) return;
+  async function start(hold) {
+    const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
-    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', orig: t.value};
-    paint('on');
+    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', orig: t.value, hold};
+    paint('on'); showText(''); level(0);
     try { await invoke('asr_start'); } catch (e) { rec = null; paint(); toast(String(e)); }
   }
   function stop() { if (rec && !rec.done) invoke('asr_stop').catch(() => {}); }
   function cancel() {
     if (!rec) return;
     invoke('asr_cancel').catch(() => {});
-    const t = ta(); if (t && !rec.done) { t.value = rec.orig; autoGrow(t); syncSendBtn(); syncQuick(); }
     rec = null; paint();
   }
   async function finish(text) {
-    const r = rec; if (!r) return;
-    r.done = true; put(text); r.said = text;
-    const t = ta(); if (t) saveDraft(r.id, t.value);
+    const r = rec; if (!r || r.done) return;
+    r.done = true;
     if (!text.trim()) { rec = null; paint(); return; }
-    paint('fixing');
+    put(text);
+    const t = ta(); if (t) { saveDraft(r.id, t.value); t.focus(); }
+    paint('fixing'); showText(text);
     const fixed = await invoke('asr_polish', {id: r.id, text}).catch(() => null);
     const t2 = ta();
-    // 改好了、框里那段还是原样（你没动过）才换上去
+    // 整理好了、框里那段还是原样（你没动过）才换上去
     if (fixed && fixed !== text && t2 && S.detail?.conversation?.id === r.id && t2.value === r.before + text + r.after) { put(fixed); saveDraft(r.id, t2.value); }
-    if (rec === r) rec = null;
-    paint();
+    if (rec === r) { rec = null; paint(); }
   }
   T.event.listen('asr', ({payload: p}) => {
     if (!rec || rec.done) return;
-    if (p.error) { toast(p.error); const r = rec; rec = null; paint(); const t = ta(); if (t) { t.value = r.orig; autoGrow(t); } return; }
-    if (p.partial != null) { rec.said = p.partial; put(p.partial); }
+    if (p.error) { toast(p.error); rec = null; paint(); return; }
+    if (p.level != null) level(p.level);
+    if (p.partial != null) { rec.said = p.partial; showText(p.partial); }
     if (p.final != null) finish(p.final);
     if (p.end && rec && !rec.done) finish(rec.said);
   });
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;
     e.preventDefault();
-    if (rec && !rec.done) stop(); else if (!rec) start();
+    if (rec && !rec.done) stop(); else start(false);
   });
+  // 按住右 ⌥：按住超过 0.25 秒才开始（中间按了别的键就是组合键，不算）
+  let holdTimer = null;
   document.addEventListener('keydown', e => {
-    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (rec && !rec.done) stop(); else if (!rec) start(); return; }
-    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); }
+    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (rec && !rec.done) stop(); else start(false); return; }
+    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
+    if (e.code === 'AltRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 250); return; }
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
   }, true);
-  // 录着的时候换了任务：不要了
+  document.addEventListener('keyup', e => {
+    if (e.code !== 'AltRight') return;
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; return; }
+    if (rec?.hold && !rec.done) stop();
+  }, true);
+  // 窗口切走了、换了任务：按住的松不开了，当作说完；换任务就不要了
+  addEventListener('blur', () => { if (rec?.hold && !rec.done) stop(); });
   setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
 }

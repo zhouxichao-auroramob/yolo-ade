@@ -2163,3 +2163,15 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 .micbtn.fixing{color:var(--blue);pointer-events:none}
 .micbtn.fixing svg{animation:spin 1s linear infinite}
 @keyframes mic-breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red,#e5484d) 55%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--red,#e5484d) 0%,transparent)}}
+
+/* 语音胶囊：浮在输入框正上方，深色圆角，左边红点、中间波形、右边说到现在的字 */
+#voicecap{position:fixed;z-index:70;transform:translateX(-50%);display:flex;align-items:center;gap:10px;height:44px;padding:0 16px 0 14px;border-radius:22px;background:rgba(14,18,28,.94);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);box-shadow:0 12px 32px rgba(0,0,0,.45);backdrop-filter:blur(12px);max-width:min(640px,80vw);animation:vc-in .16s ease-out}
+#voicecap .vdot{width:8px;height:8px;border-radius:50%;background:var(--red,#e5484d);flex:none;animation:vc-dot 1.1s ease-in-out infinite}
+#voicecap .vwave{display:flex;align-items:center;gap:2px;height:28px;flex:none}
+#voicecap .vwave i{width:3px;height:4px;border-radius:2px;background:#fff;opacity:.9;transition:height .08s linear}
+#voicecap .vtext{min-width:60px;max-width:360px;overflow:hidden;white-space:nowrap;color:var(--ink);font-size:13.5px;direction:ltr;text-overflow:clip}
+#voicecap .vhint{flex:none;font-size:11.5px;color:var(--muted)}
+#voicecap.fixing .vdot{background:var(--blue);animation:none}
+#voicecap.fixing .vwave i{height:4px!important;opacity:.4}
+@keyframes vc-in{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes vc-dot{0%,100%{opacity:1}50%{opacity:.35}}

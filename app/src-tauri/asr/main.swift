@@ -1,5 +1,5 @@
 // yade-asr：ADE 输入框的语音输入。录麦克风，用本机的语音识别转成字（能离线就离线），一行一个 JSON 写到标准输出：
-//   {"ready":true} 开始录了  {"partial":"…"} 说到现在的  {"final":"…"} 最后的结果  {"error":"…"} 出错了
+//   {"ready":true} 开始录了  {"level":0.4} 现在的音量  {"partial":"…"} 说到现在的  {"final":"…"} 最后的结果  {"error":"…"} 出错了
 // 标准输入读到 "stop" 或者关掉：停止录音，等最后结果出来再退出；读到 "cancel"：直接退出
 import AVFoundation
 import Foundation
@@ -32,7 +32,19 @@ let engine = AVAudioEngine()
 let input = engine.inputNode
 let fmt = input.outputFormat(forBus: 0)
 if fmt.sampleRate == 0 { fail("找不到麦克风") }
-input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in req.append(buf) }
+// 音量（给页面画波形）：每 60 毫秒报一次 0~1
+var lastLevel = Date.distantPast
+input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in
+    req.append(buf)
+    guard Date().timeIntervalSince(lastLevel) > 0.06, let ch = buf.floatChannelData?[0] else { return }
+    lastLevel = Date()
+    let n = Int(buf.frameLength)
+    var sum: Float = 0
+    for i in 0..<n { sum += ch[i] * ch[i] }
+    let rms = n > 0 ? sqrt(sum / Float(n)) : 0
+    let db = 20 * log10(max(rms, 1e-6))          // 大约 -60（安静）到 0（很响）
+    emit("level", Double(max(0, min(1, (db + 55) / 45))))
+}
 engine.prepare()
 do { try engine.start() } catch { fail("麦克风打不开：\(error.localizedDescription)") }
 emit("ready", true)
