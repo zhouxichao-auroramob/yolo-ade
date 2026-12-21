@@ -576,6 +576,27 @@ fn active_prompt_for(app: &App, id: &str, is_root: bool) -> (Option<Value>, Opti
     (None, None)
 }
 
+/// 话里的 @「标题」：附上被提到的主任务最近的结论和怎么看它（跟电脑上 withMentions 一样的格式）
+fn with_mentions(app: &Shared, text: &str, mentions: &Value) -> String {
+    let Some(map) = mentions.as_object() else { return text.to_string() };
+    let tasks = app.store.tasks();
+    let projects = app.store.projects();
+    let mut lines = vec![];
+    for (title, id) in map {
+        let Some(id) = id.as_str() else { continue };
+        if !text.contains(&format!("@「{title}」")) { continue }
+        let Some(t) = tasks.iter().find(|t| t.id == id && t.parent.is_none()) else { continue };
+        let last = app.scanner.detail_n(&app.store, id, 8).and_then(|d| d.messages.into_iter().rev().find(|m| m.role == "assistant" && m.text.trim().chars().count() > 20)).map(|m| m.text).unwrap_or_default();
+        let flat = last.split_whitespace().collect::<Vec<_>>().join(" ");
+        let n = flat.chars().count();
+        let tail: String = flat.chars().skip(n.saturating_sub(600)).collect();
+        let pname = projects.iter().find(|p| p.id == t.project).map(|p| p.name.clone()).unwrap_or_default();
+        let where_ = if t.host.is_some() { "在另一台电脑上跑，只能看".to_string() } else { format!("看全文用 `ade read {id}`，确实需要它帮忙时再用 `ade send {id} \"…\"`") };
+        lines.push(format!("- 「{title}」（{pname}，id {id}）{}；{where_}", if tail.is_empty() { "还没有结论".to_string() } else { format!("它最近的结论（末尾一段）：{tail}") }));
+    }
+    if lines.is_empty() { text.to_string() } else { format!("{text}\n\n[ADE · 提到的任务]\n{}", lines.join("\n")) }
+}
+
 /// 电脑左栏的项目顺序（rail 设置里的项目，没在里面的新项目按加进来的先后、新的在前，放最上面）
 fn rail_order(app: &Shared, ids: &[String]) -> Vec<String> {
     let rail: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
@@ -1123,6 +1144,9 @@ fn mutate(
     {
         return Err("消息为空、过长或有控制字符".into());
     }
+    // 手机上 @ 了别的任务：mentions 是 {标题: 任务 id}，跟电脑上一样在末尾附上它们最近的结论
+    let expanded = with_mentions(app, text, &req["mentions"]);
+    let text = expanded.as_str();
     if action == "create" {
         let cli = req["cli"]
             .as_str()

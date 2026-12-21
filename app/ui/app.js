@@ -333,7 +333,9 @@ function foldTodoSection() {
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
   const m = d.messages?.at(-1), key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
-  const ok = !c.parent && m?.role === 'assistant' && !working(c) && !pending[c.id] && !todoHidden.has(key);
+  // 已经在卡上点了选项、写了字：就算状态闪一下「在干活」也别收起来
+  const touched = key && (Object.keys(S.todoPicks?.[key] ?? {}).length || Object.values(S.todoNotes?.[key] ?? {}).some(v => String(v ?? '').trim()));
+  const ok = !c.parent && m?.role === 'assistant' && (!working(c) || touched) && !pending[c.id] && !todoHidden.has(key);
   const body = ok ? todoOf(m.text) : null;
   // 有选项、又在问你（有「要你做的」或者最后一句是问句）：做成能点的选项
   // 「要你做的」列了好几条：A/B/C 是其中一条的选项，放在那一条里，不把整张卡变成选 A/B/C

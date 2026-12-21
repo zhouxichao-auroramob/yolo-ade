@@ -412,7 +412,9 @@ fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms
             _ => None,
         };
         // 本机找不到它的记录（远程任务、没有记录的 CLI）：以前一律算在干活，做完了也一直转圈；现在看屏幕是不是停在输入框上
-        let done = rec.unwrap_or(idle_screen);
+        // 记录说还在跑、但终端已经 5 秒没动、停在输入框上：是停了（在干活的屏幕一直在刷新，不会这么安静）。
+        // 以前只看记录，Gemini 的会话库偶尔读到一半，会闪一下「在想…」、把「要你做的」卡收掉
+        let done = rec.map_or(idle_screen, |r| r || idle_screen);
         c.status = if done { "idle" } else { "busy" }.into();
         c.live = true;
     }
