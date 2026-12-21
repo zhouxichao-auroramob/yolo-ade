@@ -3589,7 +3589,10 @@ function pendHtml(id) {
     const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${_t('还没送到：它的终端起来又关了')}${p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : ''}${_t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
       : p.pick ? `<time>${_t('已选，正在交给它…')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
-    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
+    // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
+    const now = !p.stuck && !p.pick && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
+      ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
+    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
 }
 T.event.listen('send-stuck', ({payload: p}) => {
@@ -3602,6 +3605,8 @@ T.event.listen('send-stuck', ({payload: p}) => {
   if (S.sel === p.id) showPending(p.id);
 });
 document.addEventListener('click', async e => {
+  const pn = e.target.closest?.('[data-pend-now]');
+  if (pn) { pn.disabled = true; pn.textContent = _t('正在发…'); invoke('flush_queued', {id: pn.dataset.pendNow}).catch(err => { toast(String(err)); pn.disabled = false; }); return; }
   const b = e.target.closest?.('[data-pend-back]'); if (!b) return;
   const id = b.dataset.id, p = pending[id]?.[+b.dataset.pendBack]; if (!p) return;
   await invoke('cancel_relaunch', {id}).catch(() => {});
@@ -4434,7 +4439,7 @@ document.addEventListener('click', async e => {
   if ('new' in d) return newTask();
   if (d.start) return start(d.start === 'blank' ? '' : $('#prompt').value);
   if (d.hint) { const p = $('#prompt'); p.value = d.hint; p.focus(); return; }
-  if (d.send) return t.classList.contains('stop') ? taskAct('interrupt', d.send) : sendReply(d.send);
+  if (d.send) return t.classList.contains('stop') ? (pending[d.send]?.length ? invoke('flush_queued', {id: d.send}).catch(err => toast(String(err))) : taskAct('interrupt', d.send)) : sendReply(d.send);
   if (d.stash) return stashMenu(t, d.stash);
   if (d.lang) {
     if ((localStorage.getItem('lang') || 'auto') === d.lang) return;

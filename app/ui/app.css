@@ -2123,3 +2123,4 @@ button.skh-chip.ai.on { border-color: currentColor; }
 .skrow .skh-chip.ai.remove { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
 .skrow .skh-chip.ai.merge { color: var(--orange, #f59e0b); }
 .skrow .skh-chip.ai.improve { color: var(--accent, #6e9bff); border-color: color-mix(in srgb, var(--accent, #6e9bff) 45%, transparent); }
+.msg.user.pending .pnow { margin-left: 8px; font-size: 12px; }

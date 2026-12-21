@@ -3898,6 +3898,30 @@ fn interrupt_of(app: &Shared, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 排着的话马上发：在干活就先打断（像按 Esc），等它停下，再按一下回车。
+/// Codex 打断后自己就把排着的发出去了；Claude Code、Gemini 会把排着的放回输入框等你回车——这一下回车就是替你按的。
+/// 输入框空着时回车什么也不做；屏幕上有确认框时不按（免得回车落到确认框上）
+#[tauri::command]
+async fn flush_queued(app: State<'_, Shared>, id: String) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let busy = |a: &Shared| a.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t));
+        if busy(&app) {
+            interrupt_of(&app, &id)?;
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if !busy(&app) { break; }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if app.terminals.tail(&id, 14).is_some_and(|t| menu_on_screen(&t)) {
+            return Err("屏幕上有个确认框，先在那里选一下".into());
+        }
+        app.terminals.write(&id, "\r").map_err(|_| "它已经没在跑了".to_string())
+    })
+    .await?
+}
+
 /// 任务的右键操作：重命名、归档、停下来、从 ADE 删除
 #[tauri::command]
 fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option<String>) -> Result<(), String> {
@@ -4274,7 +4298,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
