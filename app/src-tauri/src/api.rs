@@ -35,6 +35,8 @@ case "$1" in
     call done --data-urlencode "text=$2" ;;
   ask) [ -n "$2" ] || { echo '用法：ade ask "<问题>"'; exit 1; }
     call ask --data-urlencode "text=$2" ;;
+  msg) [ $# -ge 3 ] || { echo '用法：ade msg <人> "<话>"'; exit 1; }
+    call msg --data-urlencode "to=$2" --data-urlencode "text=$3" ;;
   progress) [ -n "$2" ] || { echo '用法：ade progress "<这一阶段做成了什么>"'; exit 1; }
     call progress --data-urlencode "text=$2" ;;
   call) shift; by=; model=; effort=; tmo=300; pf=; stdin=; pos=()
@@ -93,6 +95,8 @@ ade send <编号> "<话>"             让子任务返工、补充说明、回答
 ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
 ade progress "<阶段成果>"          报一下这一阶段做成了什么（不用停下）
+都能用：
+ade msg <人> "<话>"                 本机装了消息桥时，找某人（发到聊天工具里）；对方回复后会转回这个任务
 H
   ;;
 esac

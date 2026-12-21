@@ -2401,7 +2401,7 @@ function composePage() {
   const hints = `<div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>`;
   return `<div class="compose-page"><div class="cp-block"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
-      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${receptPill()}</span><span style="flex:1"></span>
+      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${S.bridge ? receptPill() : ''}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
     ${hints}</div>
 </div>`;
@@ -3000,7 +3000,7 @@ async function start(prompt) {
     const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
     saveDraft('new:' + (req.project ?? ''), '');
-    if (S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || _t('飞书接待'), bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
+    if (S.bridge && S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || '', bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
     closePop();
     const t = ensureTerm(id);
     S.tabs = S.tabs.filter(x => x !== 'new');
@@ -3907,7 +3907,7 @@ const ATT_RE = /\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+
 const isImgPath = p => /\.(png|jpe?g|gif|webp|heic)$/i.test(p.trim());
 const isVidPath = p => /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(p.trim());
 function userBubble(text) {
-  return esc(text).replace(/@「([^」\n]{1,60})」/g, '<span class="atref">@$1</span>').replace(/\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
+  return esc(text).replace(/(@{1,2})「([^」\n]{1,60})」/g, '<span class="atref">$1$2</span>').replace(/\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
 }
 function userImgs(text, next) {
   const all = [...String(text).matchAll(ATT_RE)].map(m => m[3].trim()), paths = all.filter(isImgPath), vids = all.filter(isVidPath);
@@ -3957,7 +3957,10 @@ function mentionCands(q, cur) {
     .sort((a, b) => tier(a) - tier(b) || b.last_at - a.last_at).slice(0, 8);
 }
 async function withMentions(text, cur) {
-  const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
+  // @@「人」：本机装了消息桥时，找聊天工具里的人；提示 agent 用 ade msg 发，对方回复会转回这个任务
+  const people = S.bridge ? [...new Set([...text.matchAll(/@@「([^」\n]{1,60})」/g)].map(m => m[1]))] : [];
+  if (people.length) text = `${text}\n\n[ADE · 提到的人（${S.bridge.name}）]\n${people.map(n => `- ${n}：要找他就用 \`ade msg "${n}" "<要说的话>"\`（替你发出去；他回复后 ADE 会把回复转到这个任务，不用原地等）`).join('\n')}`;
+  const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/(?<!@)@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
   if (!hits.length) return text;
   const lines = [];
   for (const t of hits) {
@@ -3975,12 +3978,25 @@ async function withMentions(text, cur) {
   const box = () => $('#atpop') ?? document.body.appendChild(Object.assign(document.createElement('div'), {id: 'atpop'}));
   const hide = () => { st = null; $('#atpop')?.remove(); };
   const draw = () => {
-    if (!st?.list.length) return hide();
+    if (!st?.list.length && !st?.person) return hide();
     const b = box(), r = st.ta.getBoundingClientRect();
-    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<span class="ap-proj">${esc(projectOf(c.project)?.name ?? '')}</span><b>${esc(niceTitle(c.title))}</b><time>${when(c.last_at)}</time></button>`).join('');
+    if (st.person) {
+      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：输入名字，回车')}</div>` + (st.q ? `<button class="ap-row on" data-ap="0"><b>${esc(st.q)}</b></button>` : '');
+      b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
+      return;
+    }
+    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）；找人用 @@')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<span class="ap-proj">${esc(projectOf(c.project)?.name ?? '')}</span><b>${esc(niceTitle(c.title))}</b><time>${when(c.last_at)}</time></button>`).join('');
     b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
   };
   const pick = i => {
+    if (st?.person) {
+      if (!st.q) return hide();
+      const ta = st.ta, ins = `@@「${st.q.replace(/[」\n]/g, ' ')}」 `;
+      ta.value = ta.value.slice(0, st.from) + ins + ta.value.slice(ta.selectionStart);
+      const at = st.from + ins.length; ta.setSelectionRange(at, at);
+      hide(); ta.focus(); ta.dispatchEvent(new Event('input', {bubbles: true}));
+      return;
+    }
     const c = st?.list[i]; if (!c) return hide();
     const ta = st.ta, t = niceTitle(c.title).replace(/[」\n]/g, ' ').slice(0, 40), ins = `@「${t}」 `;
     ta.value = ta.value.slice(0, st.from) + ins + ta.value.slice(ta.selectionStart);
@@ -3991,7 +4007,10 @@ async function withMentions(text, cur) {
   document.addEventListener('input', e => {
     const ta = e.target; if (ta?.id !== 'reply' && ta?.id !== 'prompt') return;
     // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
-    const before = ta.value.slice(0, ta.selectionStart), m = before.match(/(^|\s)@([^\s@「」]{0,20})$/);
+    const before = ta.value.slice(0, ta.selectionStart);
+    const pm = S.bridge && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
+    if (pm) { st = {ta, from: before.length - pm[2].length - 2, q: pm[2], i: 0, list: [], person: true}; draw(); return; }
+    const m = before.match(/(^|\s)@([^\s@「」]{0,20})$/);
     if (!m) return hide();
     const cur = ta.id === 'prompt' ? null : S.sel;
     st = {ta, from: before.length - m[2].length - 1, q: m[2], i: 0, list: mentionCands(m[2], cur)};
@@ -3999,6 +4018,8 @@ async function withMentions(text, cur) {
   });
   document.addEventListener('keydown', e => {
     if (!st || e.target !== st.ta || e.isComposing) return;
+    if (st.person && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) return;
+    if (st.person && (e.key === 'Enter' || e.key === 'Tab') && !st.q) return hide();
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); st.i = (st.i + (e.key === 'ArrowDown' ? 1 : st.list.length - 1)) % st.list.length; draw(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(st.i); }
     else if (e.key === 'Escape') { e.preventDefault(); hide(); }
@@ -4714,7 +4735,7 @@ function taskMenu(id, x, y) {
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
   m.innerHTML = `<button data-task-act="pin" data-id="${id}">${pinnedTask(id) ? _t('取消置顶') : _t('置顶')}</button><button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
     + (c.terminal && working(c) ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
-    + (!c.parent && !c.host ? `<button data-recept-add="${id}" data-tip="${_t('飞书分身收到、分到这个任务的消息，由它查完以分身身份回复')}">${_t('加一个接待')}</button>` : '')
+    + (S.bridge && !c.parent && !c.host ? `<button data-recept-add="${id}" data-tip="${_t('机器人收到、分到这个任务的消息，由它查完替你回复')}">${_t('加一个接待')}</button>` : '')
     + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
     + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
@@ -4946,8 +4967,8 @@ document.addEventListener('change', e => {
 
 // ---------- 输入框里的「[图1]」：看着是一块（背后垫一层画出底色），删的时候整块删，附件跟着删 ----------
 {
-  const TOKEN = /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@「[^」\n]{1,60}」/g;
-  const hasToken = v => /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@「[^」\n]{1,60}」/.test(v);
+  const TOKEN = /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@{1,2}「[^」\n]{1,60}」/g;
+  const hasToken = v => /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@{1,2}「[^」\n]{1,60}」/.test(v);
   const layerOf = ta => {
     let l = ta.previousElementSibling;
     if (!l?.classList.contains('tokhl')) { l = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }
@@ -5007,7 +5028,7 @@ function atHl(ta) {
   for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth', 'boxSizing', 'textIndent', 'wordSpacing']) bd.style[k] = cs[k];
   Object.assign(bd.style, {top: ta.offsetTop + 'px', left: ta.offsetLeft + 'px', width: ta.offsetWidth + 'px', height: ta.offsetHeight + 'px'});
   bd.hidden = false;
-  bd.innerHTML = esc(ta.value).replace(/@「([^」\n]{1,60})」/g, '<mark>@「$1」</mark>') + '\n';
+  bd.innerHTML = esc(ta.value).replace(/(@{1,2}「[^」\n]{1,60}」)/g, '<mark>$1</mark>') + '\n';
   bd.scrollTop = ta.scrollTop;
 }
 document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') atHl(e.target); });
@@ -5135,25 +5156,27 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
 // ---------- 接待子任务（飞书分身）：主任务下面一个「接待」子任务，名字自己起。每批消息由 uno-relay 起独立处理进程处理、以分身回复；
 // 这一页看它在不在接待、改设置（负责什么 / 现在在做什么 / 可以对外说的 / 待你拍板），下面按时间排每批的经过。权限、审批都在 relay 和飞书里，这里只看 ----------
 const RECEPT_ROLE = '接待';
-S.newRecept ??= {on: false, name: '', bot: localStorage.getItem('recept-bot') || ''};
+S.newRecept ??= {on: false, name: '', bot: ''};
+S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
+invoke('bridge_info').then(v => { S.bridge = v; }).catch(() => {});
+const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
-  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：飞书分身分到这个任务的消息由它处理、以分身回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || _t('飞书接待')) : _t('不开')}</span></button>`;
+  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
 }
 async function receptDialog(main, forNew) {
   const bots = await invoke('reception_bots').catch(() => []);
-  const last = localStorage.getItem('recept-bot') || bots[0] || '';
+  const last = bots[0] || '';
   const c = main && convOf(main);
   modal(`<h3>${forNew ? _t('建任务时开一个接待') : _t('加一个接待')}</h3>
-    <div class="pop-note">${_t('飞书分身收到、被 Uno 分到这个任务的消息，每一批起一个独立的处理进程（Claude）查代码、查日志后以分身身份回复。它会读这个项目；同事要改东西、往外发，都要你在飞书里批。')}</div>
-    <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || _t('飞书接待'))}"></label>
-    <label class="fl">${_t('分身')}<select id="rc-bot">${bots.map(b => `<option ${b === last ? 'selected' : ''}>${esc(b)}</option>`).join('') || `<option value="">${_t('没有能监听的分身（先在终端 uno-relay login）')}</option>`}</select></label>
-    ${forNew ? '' : `<label class="fl">${_t('负责什么（Uno 按这个分派）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
+    <div class="pop-note">${`${esc(S.bridge?.name ?? '')} ${_t('收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。')}`}</div>
+    <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
+    <label class="fl">${_t('机器人')}<select id="rc-bot">${bots.map(b => `<option ${b === last ? 'selected' : ''}>${esc(b)}</option>`).join('') || `<option value="">${_t('没有能用的机器人')}</option>`}</select></label>
+    ${forNew ? '' : `<label class="fl">${_t('负责什么（按这个分派消息）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
     <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
   $('#modal [data-rc-ok]').onclick = async () => {
-    const name = $('#rc-name').value.trim() || _t('飞书接待'), bot = $('#rc-bot').value;
-    if (!bot) return toast(_t('先选一个分身'));
-    localStorage.setItem('recept-bot', bot);
+    const name = $('#rc-name').value.trim() || rcDefault(), bot = $('#rc-bot').value;
+    if (!bot) return toast(_t('先选一个机器人'));
     if (forNew) { S.newRecept = {on: true, name, bot}; closeModal(); setHtml($('#rcpick'), receptPill()); return; }
     try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); closeModal(); await refreshOverview(); open(r.sub); toast(_t('开始接待了')); }
     catch (e) { toast(String(e)); }
@@ -5179,25 +5202,25 @@ async function renderReception(c) {
   const f = info.conf, on = info.running;
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
   const editing = document.activeElement?.closest?.('#rc-head');
-  if (!editing) setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span class="rc-meta">${_t('分身')} ${esc(f.bot)}</span><span style="flex:1"></span>
+  if (!editing) setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span class="rc-meta">${esc(f.bot)}</span><span style="flex:1"></span>
       ${f.on ? `<button class="ghost sm" data-rc-stop="${c.id}">${_t('停止接待')}</button>` : `<button class="primary sm" data-rc-start="${c.id}">${_t('开始接待')}</button>`}</div>
     ${f.err && f.on ? `<div class="pop-note">${esc(f.err)}</div>` : ''}
     <details class="rc-set" ${feed.length ? '' : 'open'}><summary>${_t('设置和给它看的上下文')}</summary>
-      <label class="fl">${_t('负责什么（稳定，Uno 按这个分派）')}<input data-rc-f="duty" value="${esc(f.duty)}"></label>
+      <label class="fl">${_t('负责什么（稳定，按这个分派消息）')}<input data-rc-f="duty" value="${esc(f.duty)}"></label>
       <label class="fl">${_t('现在在做什么（阶段变了再改）')}<input data-rc-f="now" value="${esc(f.now)}"></label>
-      <label class="fl">${_t('可以对同事说的进展')}<textarea data-rc-f="notes" rows="3">${esc(f.notes)}</textarea></label>
+      <label class="fl">${_t('可以对外说的进展')}<textarea data-rc-f="notes" rows="3">${esc(f.notes)}</textarea></label>
       <label class="fl">${_t('要你拍板的（被问到就答「需要你处理」）')}<textarea data-rc-f="pending" rows="2">${esc(f.pending)}</textarea></label>
       <div class="foot"><button class="primary sm" data-rc-save="${c.id}">${_t('保存')}</button></div>
-      <details class="rc-ctx"><summary>${_t('处理进程看到的上下文（只来自上面这几栏、任务标题和最近提交，不读主任务的对话）')}</summary><pre>${esc(info.context)}</pre></details>
+      <details class="rc-ctx"><summary>${_t('处理方看到的上下文（只来自上面这几栏、任务标题、最近提交和这个任务发出去的提问，不读主任务的对话）')}</summary><pre>${esc(info.context)}</pre></details>
     </details>`);
   const when2 = ms => ms ? when(ms) : '';
   setHtml($('#rc-feed'), feed.length ? feed.slice().reverse().map(x => {
-    const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你在飞书批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
+    const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
     return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || (x.from_owner ? _t('你') : _t('有人')))}</b>${x.from_owner && x.sender ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
       ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
       ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
       ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}</div>`;
-  }).join('') : `<div class="empty">${_t('还没有分到这里的消息。同事在飞书里 @分身，Uno 按「负责什么」分到这个任务后会出现在这里。')}</div>`);
+  }).join('') : `<div class="empty">${_t('还没有分到这里的消息。有人找机器人、按「负责什么」分到这个任务后，会出现在这里。')}</div>`);
   clearTimeout(receptTimer);
   receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
 }

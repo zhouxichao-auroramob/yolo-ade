@@ -2826,6 +2826,12 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let _ = handle.emit("tasks-changed", ());
             return Ok(if path == "done" { "已交回，等主 agent 验收。先停下，有返工会发给你".into() } else { "已经问了，先停下等回复".into() });
         }
+        // 找人：经消息桥（本机装了才有）发给某人，对方回复后 ADE 转回这个任务
+        if path == "msg" {
+            let to = get("to").ok_or("要写发给谁")?;
+            let text = get("text").ok_or("要写说什么")?;
+            return reception::send(&app, me, &to, &text);
+        }
         // 阶段进展：不用停下，记下来顺手告诉主 agent（它不用回）
         if path == "progress" {
             let up = me.parent.as_deref().ok_or("你不是派出来的子任务，直接跟用户说就行")?;
@@ -4236,7 +4242,12 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
     blocking(move || asr::polish(&app, &id, &text)).await
 }
 
-/// 接待子任务（飞书分身）
+/// 消息桥（本机装了才有）：名字、默认接待名
+#[tauri::command]
+async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
+    blocking(reception::info).await
+}
+/// 接待子任务
 #[tauri::command]
 async fn reception_bots() -> Result<Vec<String>, String> {
     blocking(reception::bots).await
@@ -4270,7 +4281,7 @@ async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<(), Stri
     blocking(move || reception::start(&app, &sub)).await?
 }
 #[tauri::command]
-async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<Vec<reception::Batch>, String> {
+async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
     blocking(move || reception::feed(&app, &sub)).await
 }
@@ -4280,6 +4291,10 @@ async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<Vec<recep
 async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
     let app = app.inner().clone();
     blocking(move || send_to_live_task(&app, id, text)).await?
+}
+
+fn app_alive(app: &App, id: &str) -> bool {
+    app.terminals.activity(id).is_some_and(|(alive, _)| alive)
 }
 
 fn send_to_live_task(app: &App, id: String, text: String) -> Result<(), String> {
@@ -4417,7 +4432,20 @@ pub fn run() {
             start_retitler(app.state::<Shared>().inner().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
-            reception::supervise(app.state::<Shared>().inner().clone());
+            {
+                let (h, st) = (app.handle().clone(), app.state::<Shared>().inner().clone());
+                // 找人的回复转回发起的任务：终端开着就打进去，关了就接上它的对话
+                reception::supervise(st.clone(), Box::new(move |task, text| {
+                    let Some(t) = st.store.tasks().into_iter().find(|t| t.id == task) else { return };
+                    if app_alive(&st, &t.id) {
+                        if submit(&st, &t.id, &text) { return }
+                    }
+                    if let Some(cwd) = t.cwd.clone().or_else(|| st.store.project(&t.project).map(|p| p.path)) {
+                        let _ = resume_task(&h, &st, &t.id, cwd, Some(text), false);
+                        let _ = h.emit("tasks-changed", ());
+                    }
+                }));
+            }
             // 上次退出时还开着的 Claude 任务，接着原来的对话重新开起来
             migrate_agy_perm(app.state::<Shared>().inner());
             restore_running(app.handle(), app.state::<Shared>().inner());
@@ -4441,7 +4469,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, bridge_info, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
