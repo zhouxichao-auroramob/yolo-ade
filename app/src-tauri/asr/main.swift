@@ -11,7 +11,10 @@ func emit(_ k: String, _ v: Any) {
 }
 func fail(_ msg: String) -> Never { emit("error", msg); exit(1) }
 
-let locale = CommandLine.arguments.dropFirst().first ?? "zh-CN"
+let args = Array(CommandLine.arguments.dropFirst())
+let locale = args.first ?? "zh-CN"
+// 后面的参数是这个任务里常出现的词（文件名、函数名、产品名），交给识别器当提示，专有名词认得更准
+let hints = Array(args.dropFirst().prefix(100))
 let sem = DispatchSemaphore(value: 0)
 var speechOK = false
 SFSpeechRecognizer.requestAuthorization { st in speechOK = st == .authorized; sem.signal() }
@@ -27,6 +30,7 @@ let req = SFSpeechAudioBufferRecognitionRequest()
 req.shouldReportPartialResults = true
 if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
 if #available(macOS 13, *) { req.addsPunctuation = true }
+if !hints.isEmpty { req.contextualStrings = hints }
 
 let engine = AVAudioEngine()
 let input = engine.inputNode

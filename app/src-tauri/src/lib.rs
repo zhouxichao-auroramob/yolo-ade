@@ -4187,8 +4187,8 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
 
 /// 语音输入：开始录 / 说完了 / 不要了 / 改错字
 #[tauri::command]
-fn asr_start(handle: tauri::AppHandle) -> Result<(), String> {
-    asr::start(handle)
+fn asr_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
+    asr::start(handle, app.inner(), &id)
 }
 #[tauri::command]
 fn asr_stop() {

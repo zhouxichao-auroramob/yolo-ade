@@ -5042,7 +5042,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
     rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', orig: t.value, hold};
     paint('on'); showText(''); level(0);
-    try { await invoke('asr_start'); } catch (e) { rec = null; paint(); toast(String(e)); }
+    try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); }
   }
   function stop() { if (rec && !rec.done) invoke('asr_stop').catch(() => {}); }
   function cancel() {
