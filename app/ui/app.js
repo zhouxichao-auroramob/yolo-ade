@@ -1681,7 +1681,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：点一下开始说，再点一下结束')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -4996,7 +4996,7 @@ document.addEventListener('click', e => {
 }, true);
 
 
-// ---------- 语音输入（照 Typeless 的样子）：点麦克风（⌘⇧M）开始说、再点一下结束；Esc 不要了。右 ⌥ 留给 Typeless 自己用，这里不占 ----------
+// ---------- 语音输入（照 Typeless 的样子）：按住右 ⌘ 说话、松开结束；或者点麦克风开始、再点结束；Esc 不要了。右 ⌥ 留给 Typeless ----------
 // 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
@@ -5018,7 +5018,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const b = $('#micbtn'); if (b) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
     if (!st) return $('#voicecap')?.remove();
     const c = cap(); c.className = st;
-    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('整理中…') : rec?.hold ? _t('松开结束 · Esc 不要了') : _t('再点一下结束 · Esc 不要了');
+    c.querySelector('.vhint').textContent = st === 'fixing' ? _t('整理中…') : rec?.hold ? _t('松开结束') : _t('再点一下结束');
   };
   const level = v => {
     const w = $('#voicecap .vwave'); if (!w) return;
@@ -5076,10 +5076,20 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     e.preventDefault();
     if (rec && !rec.done) stop(); else start(false);
   });
+  // 按住右 ⌘ 超过 0.3 秒才开始；中间按了别的键（⌘C 这种组合键）就不算
+  let holdTimer = null;
   document.addEventListener('keydown', e => {
-    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (rec && !rec.done) stop(); else start(false); return; }
-    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); }
+    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
+    if (e.code === 'MetaRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 300); return; }
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    if (rec?.hold && !rec.done && e.code !== 'MetaRight') cancel();
   }, true);
+  document.addEventListener('keyup', e => {
+    if (e.code !== 'MetaRight') return;
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; return; }
+    if (rec?.hold && !rec.done) stop();
+  }, true);
+  addEventListener('blur', () => { clearTimeout(holdTimer); holdTimer = null; if (rec?.hold && !rec.done) stop(); });
   // 换了任务：不要了
   // 窗口切走了、换了任务：按住的松不开了，当作说完；换任务就不要了
   setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
