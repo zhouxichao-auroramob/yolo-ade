@@ -4247,6 +4247,10 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
 async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
     blocking(reception::info).await
 }
+#[tauri::command]
+async fn bridge_people(q: String) -> Result<Vec<serde_json::Value>, String> {
+    blocking(move || reception::people(&q)).await
+}
 /// 接待子任务
 #[tauri::command]
 async fn reception_bots() -> Result<Vec<String>, String> {
@@ -4469,7 +4473,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, bridge_info, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, bridge_info, bridge_people, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

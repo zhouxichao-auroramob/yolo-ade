@@ -8,7 +8,7 @@
 //! - 找人：任务里 `ade msg <人> "<话>"`，经这个任务的接待发出去；对方回复这条时，ADE 把回复转回发起的任务。
 //!
 //! 桥的协议：info | bots | listen <sid> <bot> <name> <focus>（常驻；退出码 0 取消 / 2 凭证失效 / 3 没权限 / 4 已在监听）
-//! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <sid> <to> <text> | inbox <sid> <offset>
+//! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <sid> <to> <text> | inbox <sid> <offset> | people <关键字>（[{name}]）
 
 use crate::Shared;
 use serde::{Deserialize, Serialize};
@@ -428,4 +428,12 @@ pub fn feed(app: &Shared, sub: &str) -> serde_json::Value {
 /// 能用的机器人（默认的排第一）
 pub fn bots() -> Vec<String> {
     call_json(&["bots"]).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+/// 按名字找人（桥不支持就是空的）
+pub fn people(q: &str) -> Vec<serde_json::Value> {
+    if q.trim().is_empty() {
+        return vec![];
+    }
+    call_json(&["people", q.trim()]).and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }

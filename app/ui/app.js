@@ -3974,14 +3974,16 @@ async function withMentions(text, cur) {
   return `${text}\n\n[ADE · 提到的任务]\n${lines.join('\n')}`;
 }
 {
-  let st = null;   // {ta, from, q, i, list}
+  let st = null;   // {ta, from, q, i, list, person}
+  let peopleTimer = 0;
   const box = () => $('#atpop') ?? document.body.appendChild(Object.assign(document.createElement('div'), {id: 'atpop'}));
   const hide = () => { st = null; $('#atpop')?.remove(); };
   const draw = () => {
     if (!st?.list.length && !st?.person) return hide();
     const b = box(), r = st.ta.getBoundingClientRect();
     if (st.person) {
-      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：输入名字，回车')}</div>` + (st.q ? `<button class="ap-row on" data-ap="0"><b>${esc(st.q)}</b></button>` : '');
+      const hd = !st.q ? _t('输入名字搜人') : st.searching ? _t('在搜…') : st.list.length ? _t('选一个人（↑↓ 选，回车）') : `${_t('没找到「')}${esc(st.q)}${_t('」')}`;
+      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}"><b>${esc(p.name)}</b></button>`).join('');
       b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
       return;
     }
@@ -3990,8 +3992,8 @@ async function withMentions(text, cur) {
   };
   const pick = i => {
     if (st?.person) {
-      if (!st.q) return hide();
-      const ta = st.ta, ins = `@@「${st.q.replace(/[」\n]/g, ' ')}」 `;
+      const p = st.list[i]; if (!p) return;
+      const ta = st.ta, ins = `@@「${p.name.replace(/[」\n]/g, ' ')}」 `;
       ta.value = ta.value.slice(0, st.from) + ins + ta.value.slice(ta.selectionStart);
       const at = st.from + ins.length; ta.setSelectionRange(at, at);
       hide(); ta.focus(); ta.dispatchEvent(new Event('input', {bubbles: true}));
@@ -4009,7 +4011,17 @@ async function withMentions(text, cur) {
     // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
     const before = ta.value.slice(0, ta.selectionStart);
     const pm = S.bridge && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
-    if (pm) { st = {ta, from: before.length - pm[2].length - 2, q: pm[2], i: 0, list: [], person: true}; draw(); return; }
+    if (pm) {
+      const q = pm[2], keep = st?.person && st.q === q ? st.list : [];
+      st = {ta, from: before.length - pm[2].length - 2, q, i: 0, list: keep, person: true, searching: !!q};
+      draw();
+      clearTimeout(peopleTimer);
+      if (q) peopleTimer = setTimeout(async () => {
+        const list = await invoke('bridge_people', {q}).catch(() => []);
+        if (st?.person && st.q === q) { st.list = list; st.i = 0; st.searching = false; draw(); }
+      }, 250);
+      return;
+    }
     const m = before.match(/(^|\s)@([^\s@「」]{0,20})$/);
     if (!m) return hide();
     const cur = ta.id === 'prompt' ? null : S.sel;
@@ -4018,8 +4030,7 @@ async function withMentions(text, cur) {
   });
   document.addEventListener('keydown', e => {
     if (!st || e.target !== st.ta || e.isComposing) return;
-    if (st.person && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) return;
-    if (st.person && (e.key === 'Enter' || e.key === 'Tab') && !st.q) return hide();
+    if (st.person && (e.key === 'Enter' || e.key === 'Tab') && !st.list.length) { if (!st.q) hide(); else e.preventDefault(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); st.i = (st.i + (e.key === 'ArrowDown' ? 1 : st.list.length - 1)) % st.list.length; draw(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(st.i); }
     else if (e.key === 'Escape') { e.preventDefault(); hide(); }
