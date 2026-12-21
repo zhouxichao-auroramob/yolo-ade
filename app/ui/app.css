@@ -2155,3 +2155,11 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 #todocard .trow.sub > .tbtns{padding-left:0}
 /* 命令和后面的「!」：代码不缩、不截断（#resume 里的 code 默认一行截断，放在「要你做的」卡里会被按钮盖住尾巴） */
 .runwrap > code, #resume .runwrap > code{flex:0 1 auto;min-width:auto;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
+/* 语音输入按钮：录着是红色一圈在呼吸，改错字时转圈 */
+.micbtn{width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted);flex:none}
+.micbtn svg{width:16px;height:16px}
+.micbtn:hover{color:var(--ink);background:var(--hover)}
+.micbtn.on{color:#fff;background:var(--red,#e5484d);animation:mic-breathe 1.2s ease-in-out infinite}
+.micbtn.fixing{color:var(--blue);pointer-events:none}
+.micbtn.fixing svg{animation:spin 1s linear infinite}
+@keyframes mic-breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red,#e5484d) 55%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--red,#e5484d) 0%,transparent)}}

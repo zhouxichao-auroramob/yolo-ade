@@ -1,0 +1,66 @@
+// yade-asr：ADE 输入框的语音输入。录麦克风，用本机的语音识别转成字（能离线就离线），一行一个 JSON 写到标准输出：
+//   {"ready":true} 开始录了  {"partial":"…"} 说到现在的  {"final":"…"} 最后的结果  {"error":"…"} 出错了
+// 标准输入读到 "stop" 或者关掉：停止录音，等最后结果出来再退出；读到 "cancel"：直接退出
+import AVFoundation
+import Foundation
+import Speech
+
+setvbuf(stdout, nil, _IOLBF, 0)
+func emit(_ k: String, _ v: Any) {
+    if let d = try? JSONSerialization.data(withJSONObject: [k: v]), let s = String(data: d, encoding: .utf8) { print(s) }
+}
+func fail(_ msg: String) -> Never { emit("error", msg); exit(1) }
+
+let locale = CommandLine.arguments.dropFirst().first ?? "zh-CN"
+let sem = DispatchSemaphore(value: 0)
+var speechOK = false
+SFSpeechRecognizer.requestAuthorization { st in speechOK = st == .authorized; sem.signal() }
+sem.wait()
+if !speechOK { fail("没有语音识别权限：系统设置 → 隐私与安全性 → 语音识别 里打开 YOLO ADE") }
+var micOK = false
+AVCaptureDevice.requestAccess(for: .audio) { ok in micOK = ok; sem.signal() }
+sem.wait()
+if !micOK { fail("没有麦克风权限：系统设置 → 隐私与安全性 → 麦克风 里打开 YOLO ADE") }
+
+guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { fail("这台电脑的语音识别现在用不了") }
+let req = SFSpeechAudioBufferRecognitionRequest()
+req.shouldReportPartialResults = true
+if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+if #available(macOS 13, *) { req.addsPunctuation = true }
+
+let engine = AVAudioEngine()
+let input = engine.inputNode
+let fmt = input.outputFormat(forBus: 0)
+if fmt.sampleRate == 0 { fail("找不到麦克风") }
+input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in req.append(buf) }
+engine.prepare()
+do { try engine.start() } catch { fail("麦克风打不开：\(error.localizedDescription)") }
+emit("ready", true)
+
+var last = ""
+var done = false
+let task = rec.recognitionTask(with: req) { result, error in
+    if let r = result {
+        last = r.bestTranscription.formattedString
+        if r.isFinal { emit("final", last); done = true; exit(0) }
+        emit("partial", last)
+    }
+    if error != nil, !done {
+        // 没说话就停了也会报错：有字就当结果，没字就算空
+        emit("final", last); exit(0)
+    }
+}
+
+// 读标准输入：stop → 停录、等结果（最多 1.5 秒）；cancel → 直接走
+DispatchQueue.global().async {
+    while let line = readLine() {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        if t == "cancel" { task.cancel(); exit(0) }
+        if t == "stop" { break }
+    }
+    engine.stop(); input.removeTap(onBus: 0); req.endAudio()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); exit(0) }
+}
+// 一次最多录 3 分钟
+DispatchQueue.global().asyncAfter(deadline: .now() + 180) { engine.stop(); req.endAudio() }
+RunLoop.main.run()

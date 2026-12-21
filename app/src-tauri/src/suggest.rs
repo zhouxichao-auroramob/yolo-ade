@@ -55,7 +55,7 @@ pub(crate) fn run(cmd: &str, prompt: &str, timeout: std::time::Duration) -> Opti
 }
 
 /// 这一家最便宜的那个：命令行
-fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
+pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
     let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
     let pick = |k: &str| vars.iter().find(|v| v.to_lowercase().contains(k)).cloned();
     Some(match cli {

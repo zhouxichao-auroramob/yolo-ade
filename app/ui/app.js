@@ -1681,7 +1681,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入：说完再点一下，Esc 不要了')}" data-tip-sub="⌘⇧M">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -5020,3 +5020,65 @@ document.addEventListener('click', e => {
   const x = e.target.closest?.('#dps [data-drawer]');
   if (x && drawerTask()) { e.preventDefault(); e.stopPropagation(); setShellShown(p.path, false); mountDrawer(p); }
 }, true);
+
+
+// ---------- 语音输入：点麦克风（⌘⇧M）说话，字跟着出现在光标处；再点一下说完，用这一家最便宜的模型改错字、补标点；Esc 不要了 ----------
+ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
+{
+  let rec = null;   // {id, before, after, said, orig, done}
+  const ta = () => $('#reply');
+  const btn = () => $('#micbtn');
+  const paint = st => { const b = btn(); if (!b) return; b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); };
+  const put = text => {
+    const t = ta(); if (!t || !rec) return;
+    t.value = rec.before + text + rec.after;
+    const at = (rec.before + text).length; t.setSelectionRange(at, at);
+    autoGrow(t); syncSendBtn(); syncQuick();
+  };
+  async function start() {
+    const t = ta(), id = S.detail?.conversation?.id; if (!t || !id) return;
+    const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
+    const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
+    rec = {id, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), said: '', orig: t.value};
+    paint('on');
+    try { await invoke('asr_start'); } catch (e) { rec = null; paint(); toast(String(e)); }
+  }
+  function stop() { if (rec && !rec.done) invoke('asr_stop').catch(() => {}); }
+  function cancel() {
+    if (!rec) return;
+    invoke('asr_cancel').catch(() => {});
+    const t = ta(); if (t && !rec.done) { t.value = rec.orig; autoGrow(t); syncSendBtn(); syncQuick(); }
+    rec = null; paint();
+  }
+  async function finish(text) {
+    const r = rec; if (!r) return;
+    r.done = true; put(text); r.said = text;
+    const t = ta(); if (t) saveDraft(r.id, t.value);
+    if (!text.trim()) { rec = null; paint(); return; }
+    paint('fixing');
+    const fixed = await invoke('asr_polish', {id: r.id, text}).catch(() => null);
+    const t2 = ta();
+    // 改好了、框里那段还是原样（你没动过）才换上去
+    if (fixed && fixed !== text && t2 && S.detail?.conversation?.id === r.id && t2.value === r.before + text + r.after) { put(fixed); saveDraft(r.id, t2.value); }
+    if (rec === r) rec = null;
+    paint();
+  }
+  T.event.listen('asr', ({payload: p}) => {
+    if (!rec || rec.done) return;
+    if (p.error) { toast(p.error); const r = rec; rec = null; paint(); const t = ta(); if (t) { t.value = r.orig; autoGrow(t); } return; }
+    if (p.partial != null) { rec.said = p.partial; put(p.partial); }
+    if (p.final != null) finish(p.final);
+    if (p.end && rec && !rec.done) finish(rec.said);
+  });
+  document.addEventListener('click', e => {
+    if (!e.target.closest?.('[data-mic]')) return;
+    e.preventDefault();
+    if (rec && !rec.done) stop(); else if (!rec) start();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (rec && !rec.done) stop(); else if (!rec) start(); return; }
+    if (e.key === 'Escape' && rec && !rec.done) { e.preventDefault(); e.stopPropagation(); cancel(); }
+  }, true);
+  // 录着的时候换了任务：不要了
+  setInterval(() => { if (rec && !rec.done && S.detail?.conversation?.id !== rec.id) cancel(); }, 500);
+}

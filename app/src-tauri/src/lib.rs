@@ -2,6 +2,7 @@
 //! 读文件的命令放进阻塞线程池，不占界面线程。
 
 mod api;
+mod asr;
 mod mobile;
 mod twomac;
 mod suggest;
@@ -4184,6 +4185,25 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
     set_task_model_of(handle, app.inner().clone(), id, model, effort)
 }
 
+/// 语音输入：开始录 / 说完了 / 不要了 / 改错字
+#[tauri::command]
+fn asr_start(handle: tauri::AppHandle) -> Result<(), String> {
+    asr::start(handle)
+}
+#[tauri::command]
+fn asr_stop() {
+    asr::stop()
+}
+#[tauri::command]
+fn asr_cancel() {
+    asr::cancel()
+}
+#[tauri::command]
+async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<Option<String>, String> {
+    let app = app.inner().clone();
+    blocking(move || asr::polish(&app, &id, &text)).await
+}
+
 /// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
 #[tauri::command]
 async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
@@ -4349,7 +4369,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
