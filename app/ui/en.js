@@ -728,3 +728,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({
 }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`对这段说点什么，回车发送（Esc 取消）`]: `Say something about this, Enter to send (Esc to cancel)`, [`放到下面的输入框里接着写`]: `Put it in the reply box below`, [`放到输入框`]: `To reply box` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`置顶`]: `Pin`, [`取消置顶`]: `Unpin`, [`置顶了`]: `Pinned`, [`取消置顶了`]: `Unpinned` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, { [`正在做这一步`]: `Working on this step` });

@@ -3610,7 +3610,9 @@ function feedHtml(c) {
     const st = list[i];
     if (!st) return '<div class="dstep empty"></div>';
     const next = list[i + 1]?.at ?? ended, ms = Math.max(0, (next ?? now) - st.at);
-    return `<div class="dstep${busy ? '' : ' past'}${ms > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
+    // 在干活时只有最后一步是「正在做」（蓝点在跳、时间在走），前面的都做完了，跟没在干活时一样变淡，不然看着像好几步一起在跑
+    const cur = busy && !list[i + 1];
+    return `<div class="dstep${cur ? ' now' : ' past'}${ms > 120000 ? ' slow' : ''}"${cur ? ` data-tip="${_t('正在做这一步')}"` : ''}><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
   }).join('');
   const more = (L?.steps?.length ?? 0) > 2;
   const count = L?.count ? (more ? `<button class="dn dmore" data-feed-more="${c.id}" data-tip="${open ? _t('收起') : _t('看最近几步')}">${L.count} ${_t(`步`)} ${icon(open ? 'up' : 'down')}</button>` : `<span class="dn">${L.count} ${_t(`步`)}</span>`) : '';
