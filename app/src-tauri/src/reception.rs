@@ -380,7 +380,11 @@ fn replies_of(cwd: &str, handler: &str, batch: &serde_json::Value) -> Vec<Reply>
                 continue;
             }
             if let Some(t) = arg_text(cmd) {
-                out.push(Reply { text: t.replace("\\n", "\n"), pending: cmd.contains("--pending") });
+                // 记录里同一个调用会出现两次（流式写入）：同样的话只留一条
+                let text = t.replace("\\n", "\n");
+                if !out.iter().any(|r: &Reply| r.text == text) {
+                    out.push(Reply { text, pending: cmd.contains("--pending") });
+                }
             }
         }
     }

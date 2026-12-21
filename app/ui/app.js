@@ -5193,7 +5193,7 @@ async function renderReception(c) {
   const when2 = ms => ms ? when(ms) : '';
   setHtml($('#rc-feed'), feed.length ? feed.slice().reverse().map(x => {
     const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你在飞书批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-    return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || _t('有人'))}</b>${x.from_owner ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
+    return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || (x.from_owner ? _t('你') : _t('有人')))}</b>${x.from_owner && x.sender ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
       ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
       ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
       ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}</div>`;
