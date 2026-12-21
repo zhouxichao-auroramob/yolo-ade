@@ -1115,7 +1115,12 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
     let main = t.parent.clone().unwrap_or_else(|| t.id.clone());
     // 同一件活最多审两轮（ADE 自己卡住，不靠说明）：从派这件活起算；用户自己点的不算
     if !by_user {
-        let job = thread_of(app, &t.id).iter().rev().find(|x| x.kind == "dispatch").map_or(t.created_at, |x| x.at);
+        // 主任务自己做的活：从你最后一次说话算一件活（不然一个主任务一辈子只能自动审两回）
+        let job = if t.parent.is_none() {
+            app.scanner.detail(&app.store, &t.id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "user" && !m.text.starts_with("[ADE ·")).map(|m| m.at)).unwrap_or(t.created_at)
+        } else {
+            thread_of(app, &t.id).iter().rev().find(|x| x.kind == "dispatch").map_or(t.created_at, |x| x.at)
+        };
         let key = format!("review-rounds:{}", t.id);
         let (at, n) = app.store.setting(&key).and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<u32>().ok()?)))).unwrap_or((0, 0));
         let n = if at == job { n } else { 0 };
@@ -2171,6 +2176,87 @@ fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
         && !matches!(me.role.as_deref(), Some("交叉评审" | "评审" | "测试" | "助理"))
         && !is_reviewer(app, me)
         && !review_off(app, &main.id)
+}
+
+/// 这段时间改了多少：提交数、改动行数、文件数（所有分支 / worktree 的提交，加上还没提交的）
+fn change_size(dir: &std::path::Path, since_ms: i64) -> (usize, usize, usize) {
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    let after = format!("--since=@{}", since_ms / 1000);
+    let commits = git(&["log", "--all", "--no-merges", "--format=%H", &after]).map_or(0, |o| o.lines().filter(|l| !l.trim().is_empty()).count());
+    let mut lines = 0usize;
+    let mut files = std::collections::HashSet::new();
+    let numstat = git(&["log", "--all", "--no-merges", "--numstat", "--format=", &after]).unwrap_or_default() + &git(&["diff", "--numstat", "HEAD"]).unwrap_or_default();
+    for l in numstat.lines() {
+        let mut p = l.split('\t');
+        let (a, d, f) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+        lines += a.parse::<usize>().unwrap_or(0) + d.parse::<usize>().unwrap_or(0);
+        if !f.is_empty() {
+            files.insert(f.to_string());
+        }
+    }
+    (commits, lines, files.len())
+}
+
+/// 主任务自己做完一轮（不派人、自己用子代理干的活也算）：从上次评审（或这件活开始）以来改得多，就自动交叉评审一次。
+/// 只在这一轮刚结束时看；评审开着才做（任务上的「交叉评审」没关）；正在审的不再开
+fn watch_main_reviews(handle: tauri::AppHandle, app: Shared) {
+    std::thread::spawn(move || {
+        let mut busy: std::collections::HashSet<String> = Default::default();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            let ov = merged_overview(&app);
+            let tasks = app.store.tasks();
+            for c in ov.conversations.iter().filter(|c| c.parent.is_none() && c.host.is_none() && !c.archived) {
+                let now_busy = c.status == "busy";
+                let ended = busy.contains(&c.id) && !now_busy;
+                if now_busy { busy.insert(c.id.clone()); } else { busy.remove(&c.id); }
+                if !ended || review_off(&app, &c.id) {
+                    continue;
+                }
+                let Some(t) = tasks.iter().find(|t| t.id == c.id) else { continue };
+                if is_reviewer(&app, t) {
+                    continue;
+                }
+                // 正在审：不再开
+                if tasks.iter().any(|k| k.parent.as_deref() == Some(c.id.as_str()) && is_reviewer(&app, k) && ov.conversations.iter().any(|x| x.id == k.id && x.status == "busy")) {
+                    continue;
+                }
+                let key = format!("main-reviewed:{}", c.id);
+                let last = app.store.setting(&key).and_then(|v| v.parse::<i64>().ok());
+                let now = yade_core::now_ms();
+                // 第一次看这个任务：从这一轮开头算起（不追审很早以前的）
+                let since = last.unwrap_or_else(|| now - 6 * 3600_000);
+                let Some(p) = app.store.projects().into_iter().find(|p| p.id == t.project) else { continue };
+                let mut dirs = vec![t.cwd.clone().unwrap_or_else(|| p.path.clone())];
+                dirs.extend(app.store.project_dirs(&p.id));
+                dirs.dedup();
+                let (mut n_commits, mut n_lines, mut n_files) = (0, 0, 0);
+                for d in &dirs {
+                    let (a, b, f) = change_size(std::path::Path::new(d), since);
+                    n_commits += a;
+                    n_lines += b;
+                    n_files += f;
+                }
+                if !(n_commits >= 3 || n_lines >= 300 || n_files >= 8) {
+                    continue;
+                }
+                let focus = format!("This turn's changes since the last review: {n_commits} commits, about {n_lines} changed lines in {n_files} files (all branches/worktrees of the project's repos). Review the actual diffs against what the user asked.");
+                match start_review(&handle, &app, &c.id, None, Some(focus), false) {
+                    Ok(_) => {
+                        let _ = app.store.set_setting(&key, &now.to_string());
+                        let _ = handle.emit("tasks-changed", ());
+                    }
+                    Err(e) => {
+                        // 这件活已经审过两轮：记下时间，别每一轮都来试
+                        if e.starts_with("Already reviewed") {
+                            let _ = app.store.set_setting(&key, &now.to_string());
+                        }
+                        eprintln!("主任务自动评审没开：{e}");
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// 这段时间里目录里有没有改动：git 仓库看提交和没提交的改动，不是仓库就看有没有文件改过（只看三层、最多几千个）
@@ -4485,6 +4571,7 @@ pub fn run() {
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
+            watch_main_reviews(app.handle().clone(), app.state::<Shared>().inner().clone());
             {
                 // 回收站里放满 7 天的真删：起来时一次，之后每小时看一次
                 let st = app.state::<Shared>().inner().clone();
