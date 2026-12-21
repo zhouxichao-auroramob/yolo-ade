@@ -730,3 +730,4 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [`对这段说点什么，
 Object.assign(EN, Object.fromEntries(Object.entries({ [`置顶`]: `Pin`, [`取消置顶`]: `Unpin`, [`置顶了`]: `Pinned`, [`取消置顶了`]: `Unpinned` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, { [`正在做这一步`]: `Working on this step` });
 Object.assign(EN, { [`收起这个窗口，只留 shell`]: `Hide this window, keep the shell`, [`在旁边打开这个任务里`]: `Open, next to the shell, this task's` });
+Object.assign(EN, { [`接待替你处理的消息`]: `Messages your reception handled`, [`看全部`]: `See all`, [`收起，有新的再出来`]: `Hide until something new`, [`已回复`]: `Replied` });

@@ -111,9 +111,28 @@ fn project_dir(app: &Shared, main: &str) -> Option<String> {
 }
 
 /// 渠道里这个会话的名字：「项目 / 接待子任务名」
+/// 对外（分派、对方看到的 session 名）：「项目 / 名字」。名字没改过（还是默认的）就用主任务的标题，
+/// 不然同一个项目开两个接待，名字一模一样，分不清、也容易分错
 fn shown_name(app: &Shared, c: &Conf) -> String {
-    let proj = app.store.tasks().into_iter().find(|t| t.id == c.main).and_then(|t| app.store.project(&t.project)).map(|p| p.name).unwrap_or_default();
-    if proj.is_empty() { c.name.clone() } else { format!("{proj} / {}", c.name) }
+    let main = app.store.tasks().into_iter().find(|t| t.id == c.main);
+    let proj = main.as_ref().and_then(|t| app.store.project(&t.project)).map(|p| p.name).unwrap_or_default();
+    let default = c.name == ROLE || info().and_then(|i| i["reception"].as_str().map(|n| n == c.name)).unwrap_or(false);
+    let name = match main.as_ref().map(|t| short_title(&t.title)).filter(|t| default && !t.is_empty()) {
+        Some(t) => format!("{t} {ROLE}"),
+        None => c.name.clone(),
+    };
+    if proj.is_empty() { name } else { format!("{proj} / {name}") }
+}
+
+/// 任务标题取前面一截（去掉「角色：」这种前缀），最多 16 个字
+fn short_title(t: &str) -> String {
+    let t = t.trim();
+    let t = match t.split_once('：') {
+        Some((head, rest)) if head.chars().count() <= 6 && !rest.trim().is_empty() => rest.trim(),
+        _ => t,
+    };
+    let s: String = t.chars().take(16).collect();
+    if t.chars().count() > 16 { format!("{s}…") } else { s }
 }
 
 fn focus(c: &Conf) -> String {
