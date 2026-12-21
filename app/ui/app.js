@@ -3770,6 +3770,8 @@ async function sendReply(id, fixed, viaTarget) {
     return false;
   }
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
+  // 写了 @@「某人」：这句话是给那个人的，ADE 直接替你发过去，不经过 agent，也不等他回复
+  if (own && S.bridge && /@@「[^」\n]{1,60}」/.test(ta.value)) return sendToPeople(id, ta);
   const attSnap = own ? (S.atts[attKey()] ?? []).slice() : [];
   const raw = own ? ta.value : '', text = await withMentions(own ? withAtts(ta.value.trim()) : String(fixed).trim(), id);
   // 没发出去：附件也放回去（不然输入框里的「[图1]」对不上图）
@@ -3972,9 +3974,6 @@ function mentionCands(q, cur) {
     .sort((a, b) => tier(a) - tier(b) || b.last_at - a.last_at).slice(0, 8);
 }
 async function withMentions(text, cur) {
-  // @@「人」：本机装了消息桥时，找聊天工具里的人；提示 agent 用 ade msg 发，对方回复会转回这个任务
-  const people = S.bridge ? [...new Set([...text.matchAll(/@@「([^」\n]{1,60})」/g)].map(m => m[1]))] : [];
-  if (people.length) text = `${text}\n\n[ADE · 提到的人（${S.bridge.name}）]\n${people.map(n => `- ${n}：要找他就用 \`ade msg "${n}" "<要说的话>"\`（只是替你发一条过去，不等他回复）`).join('\n')}`;
   const map = S.mentions[cur ?? 'new'] ?? {}, hits = [...new Set([...text.matchAll(/(?<!@)@「([^」\n]{1,60})」/g)].map(m => m[1]))].filter(t => map[t]);
   if (!hits.length) return text;
   const lines = [];
@@ -4002,7 +4001,7 @@ async function withMentions(text, cur) {
       b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
       return;
     }
-    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）；找人用 @@')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<span class="ap-proj">${esc(projectOf(c.project)?.name ?? '')}</span><b>${esc(niceTitle(c.title))}</b><time>${when(c.last_at)}</time></button>`).join('');
+    b.innerHTML = `<div class="ap-h">${_t('提到一个任务（↑↓ 选，回车）；要给人发消息用 @@')}</div>` + st.list.map((c, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${stIconOf(c, c.status)}<span class="ap-proj">${esc(projectOf(c.project)?.name ?? '')}</span><b>${esc(niceTitle(c.title))}</b><time>${when(c.last_at)}</time></button>`).join('');
     b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
   };
   const pick = i => {
@@ -5262,3 +5261,17 @@ document.addEventListener('click', async e => {
   await refreshOverview();
   if (S.trash?.some(t => !S.project || t.project === S.project)) trashDialog(); else closeModal();
 });
+
+// @@「某人」 后面那段话：替你发给这些人（用这个任务接待的机器人，没有就用默认的）。附件暂时发不了
+async function sendToPeople(id, ta) {
+  const raw = ta.value, people = [...new Set([...raw.matchAll(/@@「([^」\n]{1,60})」/g)].map(m => m[1]))];
+  const body = raw.replace(/@@「[^」\n]{1,60}」/g, '').replace(/[ \t]+\n/g, '\n').trim();
+  if (!body) return toast(_t('写上要跟他说的话'));
+  if (S.atts[attKey()]?.length) return toast(_t('发给人的话暂时带不了图片和文件，先去掉附件'));
+  const done = [], bad = [];
+  for (const to of people) {
+    try { await invoke('bridge_send', {task: id, to, text: body}); done.push(to); } catch (e) { bad.push(`${to}：${e}`); }
+  }
+  if (done.length) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); }
+  toast(bad.length ? `${done.length ? _t('已发给 ') + done.join('、') + '；' : ''}${_t('没发出去：')}${bad.join('；')}` : _t('已发给 ') + done.join('、'));
+}

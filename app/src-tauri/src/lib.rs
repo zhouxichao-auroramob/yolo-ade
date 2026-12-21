@@ -4269,6 +4269,16 @@ pub(crate) const TRASH_KEEP_MS: i64 = 7 * 24 * 3600_000;
 async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
     blocking(reception::info).await
 }
+/// 输入框里 @@「某人」：替你把这句话发给他（不经过 agent）
+#[tauri::command]
+async fn bridge_send(app: State<'_, Shared>, task: String, to: String, text: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let t = app.store.tasks().into_iter().find(|t| t.id == task).ok_or("找不到这个任务")?;
+        reception::send(&app, &t, &to, &text)
+    })
+    .await?
+}
 #[tauri::command]
 async fn bridge_people(q: String) -> Result<Vec<serde_json::Value>, String> {
     blocking(move || reception::people(&q)).await
@@ -4486,7 +4496,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
