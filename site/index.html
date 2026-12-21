@@ -3,705 +3,734 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>YOLO ADE · 一个窗口管好 Claude Code、Codex 和 Gemini</title>
-<meta name="description" content="macOS 桌面应用：按项目管理多个 AI 编程 CLI 的任务，状态一眼看清，要你定的事点一下，另一家模型来审，手机也能接着管。开源，MIT。">
+<title>YOLO ADE · 同时开着几个 AI 编程 CLI 时用的 Mac 应用</title>
+<meta name="description" content="Claude Code、Codex、Gemini 在同一个窗口里跑：左边项目，中间任务，右边对话。附带安卓手机 App。开源，MIT。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 64 64' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='64' height='64' rx='15' fill='%23101830'/%3E%3Cpath d='M11.5 11 L32 31.5 L52.5 11' fill='none' stroke='%23F5F8FF' stroke-width='7.3' stroke-linejoin='round'/%3E%3Crect x='27.35' y='36.6' width='9.3' height='16.7' rx='1' fill='%233767FF'/%3E%3C/svg%3E">
 <style>
+/* 颜色照 app/ui/app.css 的设计令牌：浅色冷白灰，深色石墨灰，蓝只用在选中、焦点和主操作 */
 :root{
-  --bg:#ffffff;--bg2:#f6f7fa;--card:#ffffff;--ink:#1b1d22;--muted:#4f5663;--weak:#7a8292;--line:#e6e8ee;--line2:#d5d9e1;
-  --blue:#3767ff;--blue2:#5b84ff;--wash:#eaf0ff;--green:#22a35a;--amber:#e08a00;--red:#e5484d;--violet:#7c5cff;
-  --shadow:0 1px 2px rgba(20,30,60,.06),0 12px 40px -12px rgba(20,30,60,.18);
-  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --bg:#fff;--side:#f5f6f8;--surface:#f9fafb;--hover:#eceef2;--wash:#e5eeff;
+  --ink:#1b1d22;--muted:#474e59;--weak:#6b7486;--line:#e7e9ed;--line2:#d6dae1;
+  --blue:#2255c8;--on-blue:#fff;--green:#0f704a;--green-wash:#e3f4ec;--amber:#8c5200;--amber-line:#e3c79c;--red:#b82938;
+  --stage:#f2f4f7;--shadow:0 24px 64px -24px rgba(24,32,51,.28),0 2px 6px rgba(24,32,51,.06);
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
   color-scheme:light dark;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#0c0f17;--bg2:#11151f;--card:#161a24;--ink:#eef0f4;--muted:#b3bac7;--weak:#8089a0;--line:#232a38;--line2:#2f3747;
-  --blue:#5b84ff;--blue2:#7c9dff;--wash:#1b2643;--green:#3ccf7a;--amber:#f2a73b;--red:#ff6b6f;--violet:#9d86ff;
-  --shadow:0 1px 2px rgba(0,0,0,.4),0 18px 50px -16px rgba(0,0,0,.7);
+  --bg:#15171b;--side:#101216;--surface:#1f2228;--hover:#272b32;--wash:#253653;
+  --ink:#f0f1f3;--muted:#c3c8d1;--weak:#97a0b2;--line:#2b2e35;--line2:#3a3f48;
+  --blue:#91b5ff;--on-blue:#14161a;--green:#66d6a1;--green-wash:#17302a;--amber:#f0bd68;--amber-line:#5c4a2c;--red:#ff9090;
+  --stage:#1b1e23;--shadow:0 24px 64px -24px rgba(0,0,0,.8),0 2px 6px rgba(0,0,0,.4);
 }}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-code,kbd{font-family:var(--mono);font-size:.86em}
-code{background:var(--bg2);border:1px solid var(--line);padding:1px 6px;border-radius:5px}
-.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
-section{padding:96px 0}
-.eyebrow{display:inline-block;font-size:13px;font-weight:600;color:var(--blue);letter-spacing:.04em;margin-bottom:12px}
-h1,h2,h3{margin:0;letter-spacing:-.01em}
-h2.sec{font-size:clamp(28px,4vw,40px);line-height:1.25;font-weight:700}
-p.sub{color:var(--muted);font-size:17px;max-width:640px;margin:14px 0 0}
+code,kbd,pre{font-family:var(--mono)}
+code{font-size:.88em;background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+kbd{font-size:13px;display:inline-block;min-width:24px;text-align:center;padding:0 6px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:6px;background:var(--bg);color:var(--ink);line-height:22px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 32px}
 
-/* 顶栏 */
-nav{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.6) blur(14px);-webkit-backdrop-filter:saturate(1.6) blur(14px);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;align-items:center;gap:28px;height:60px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
-.brand svg{width:28px;height:28px}
-nav .links{display:flex;gap:24px;font-size:14px;color:var(--muted);margin-left:auto}
-nav .links a:hover{color:var(--ink)}
-.btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:10px;font-size:15px;font-weight:600;border:1px solid var(--line2);background:var(--card);color:var(--ink);transition:transform .15s,background .15s}
-.btn:hover{transform:translateY(-1px)}
-.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
-.btn.sm{height:34px;padding:0 14px;font-size:14px}
-.btn svg{width:17px;height:17px}
+/* 字号只有这几档：48 / 32 / 20 / 16 / 14 / 12 */
+h1,h2{text-wrap:balance}
+h1{font-size:48px;line-height:1.25;font-weight:600;letter-spacing:-.02em;margin:0}
+h2{font-size:32px;line-height:1.35;font-weight:600;letter-spacing:-.01em;margin:0}
+h3{font-size:20px;line-height:1.5;font-weight:600;margin:0}
+p{margin:0}
+.lead{font-size:20px;line-height:1.7;color:var(--muted)}
+.muted{color:var(--muted)}
+.small{font-size:14px;color:var(--weak)}
+
+/* 顶栏：实色背景，不用 backdrop-filter（滚动时不跟着重绘） */
+.nav{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;gap:32px;height:56px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600}
+.brand svg{width:24px;height:24px}
+.nav .links{display:flex;gap:24px;margin-left:auto;font-size:14px;color:var(--muted)}
+.nav .links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:8px;font-size:15px;font-weight:500;border:1px solid var(--line2);background:var(--bg);color:var(--ink);white-space:nowrap}
+.btn:hover{background:var(--surface)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:var(--on-blue)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn svg{width:16px;height:16px;flex:none}
+.btn.sm{height:32px;padding:0 12px;font-size:14px}
 
 /* 首屏 */
-.hero{padding:80px 0 40px;position:relative;overflow:hidden}
-.hero::before{content:'';position:absolute;inset:-200px -10% auto;height:640px;background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--blue) 18%,transparent),transparent 62%);pointer-events:none}
-.hero .wrap{position:relative;text-align:center}
-.hero h1{font-size:clamp(34px,6vw,62px);line-height:1.15;font-weight:800;max-width:900px;margin:0 auto}
-.hero h1 em{font-style:normal;background:linear-gradient(90deg,var(--blue),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p.sub{margin:22px auto 0;font-size:clamp(16px,2vw,19px);max-width:700px}
-.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:32px}
-.hero .note{font-size:13px;color:var(--weak);margin-top:14px}
-.clis{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:48px auto 0}
-.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;font-size:14px;color:var(--muted);background:var(--card)}
-.chip i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.hero{padding:96px 0 0}
+.hero h1{max-width:820px}
+.hero .lead{max-width:720px;margin-top:24px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.hero .small{margin-top:16px}
+.showcase{position:relative;max-width:1304px;margin:64px auto 0;padding:0 32px 48px}
+.showcase .win{margin-right:264px}
+.showcase .phone{position:absolute;right:32px;bottom:0;width:248px}
 
-/* 窗口模型（纯 CSS 画的界面） */
-.win{background:var(--card);border:1px solid var(--line2);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;text-align:left;font-size:13px;line-height:1.5}
-.win .tb{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--bg2)}
-.win .tb b{width:11px;height:11px;border-radius:50%;background:var(--line2)}
-.win .tb b:nth-child(1){background:#ff5f57}.win .tb b:nth-child(2){background:#febc2e}.win .tb b:nth-child(3){background:#28c840}
-.win .tb span{margin-left:10px;font-size:12px;color:var(--weak)}
-.hero .win{margin:56px auto 0;max-width:1060px}
-.app{display:grid;grid-template-columns:170px 250px 1fr;min-height:440px}
-.rail{background:var(--bg2);border-right:1px solid var(--line);padding:12px 8px}
-.rail .h{font-size:11px;color:var(--weak);padding:4px 8px;margin-top:6px}
-.rail .p{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;color:var(--muted)}
-.rail .p.on{background:var(--wash);color:var(--ink);font-weight:600}
-.rail .p em{font-style:normal;margin-left:auto;font-size:11px;color:var(--weak)}
-.av{width:18px;height:18px;border-radius:5px;flex:none;display:inline-grid;place-items:center;font-size:10px;font-weight:700;color:#fff}
-.list{border-right:1px solid var(--line);padding:10px 8px}
-.list .h{display:flex;justify-content:space-between;align-items:center;padding:2px 8px 8px;font-weight:600}
-.list .h small{font-weight:400;color:var(--weak);font-size:11px}
-.t{padding:8px;border-radius:8px;display:flex;gap:9px}
-.t.on{background:var(--wash)}
-.t .tt{min-width:0;flex:1}
-.t .tt b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t .tt small{display:block;color:var(--weak);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t .tt .sub{padding-left:10px;border-left:2px solid var(--line);margin-top:4px;color:var(--muted);font-size:11.5px}
-.dot{width:9px;height:9px;border-radius:50%;flex:none;margin-top:6px}
-.d-busy{background:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent);animation:pulse 1.6s infinite}
-.d-attn{background:var(--amber)}.d-idle{background:var(--weak)}.d-done{background:var(--green)}.d-bad{background:var(--red)}
-@keyframes pulse{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--blue) 0%,transparent)}}
-.conv{display:flex;flex-direction:column;padding:16px 20px;gap:12px;min-width:0}
-.msg.me{align-self:flex-end;background:var(--wash);padding:8px 12px;border-radius:12px 12px 4px 12px;max-width:78%}
-.msg.ai{max-width:92%;color:var(--ink)}
-.msg.ai p{margin:0 0 6px}
-.steps{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--weak)}
-.steps div{display:flex;align-items:center;gap:8px}
-.steps div.live{color:var(--ink)}
-.steps div span{margin-left:auto;font-family:var(--mono);font-size:11px}
-.ask{border:1px solid color-mix(in srgb,var(--amber) 60%,var(--line));background:color-mix(in srgb,var(--amber) 8%,var(--card));border-radius:12px;padding:12px 14px}
-.ask .q{font-weight:600;margin-bottom:8px}
-.ask .q small{color:var(--amber);font-weight:600;margin-right:6px}
-.opts{display:flex;flex-wrap:wrap;gap:6px}
-.opt{padding:4px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--card);font-size:12px}
-.opt.rec{border-color:var(--blue);color:var(--blue)}
-.composer{margin-top:auto;border:1px solid var(--line2);border-radius:12px;padding:10px 12px;background:var(--card)}
-.composer .txt{min-height:22px;color:var(--weak)}
-.composer .bar{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--muted)}
-.pill{padding:2px 8px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
-.pill.blue{border-color:color-mix(in srgb,var(--blue) 50%,var(--line));color:var(--blue)}
-.bar .sp{flex:1}
-.ic{width:26px;height:26px;border-radius:8px;display:inline-grid;place-items:center;border:1px solid var(--line);flex:none}
-.ic svg{width:14px;height:14px}
-.ic.send{background:var(--blue);border-color:var(--blue);color:#fff}
-.ctx{display:inline-flex;align-items:center;gap:5px}
-.ctx i{display:inline-block;width:26px;height:5px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
-.ctx i::after{content:'';position:absolute;inset:0 60% 0 0;background:var(--blue)}
+section{padding:128px 0}
+section.tint{background:var(--side);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.split{display:grid;grid-template-columns:5fr 7fr;gap:64px;align-items:center}
+.split.flip{grid-template-columns:7fr 5fr}
+.split.flip .text{order:2}
+.split>*{min-width:0}
+.text h2{margin-bottom:24px}
+.text p+p{margin-top:16px}
+.text p{color:var(--muted)}
+.text p b{color:var(--ink);font-weight:600}
+.stage{background:var(--stage);border-radius:16px;padding:40px;display:flex;justify-content:center;align-items:center}
+section.tint .stage{background:var(--bg);border:1px solid var(--line)}
 
-/* 功能行 */
-.feat{display:grid;grid-template-columns:1fr 1.15fr;gap:64px;align-items:center;padding:56px 0}
-.feat.rev .txt{order:2}
-.feat h3{font-size:clamp(24px,3vw,30px);line-height:1.3;font-weight:700}
-.feat .txt p{color:var(--muted);font-size:16.5px;margin:14px 0 0}
-.feat ul{margin:18px 0 0;padding:0;list-style:none;display:grid;gap:8px}
-.feat li{display:flex;gap:10px;color:var(--muted);font-size:15px}
-.feat li::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--blue);margin-top:10px;flex:none}
-.feat li b{color:var(--ink);font-weight:600}
-.stage{background:linear-gradient(160deg,color-mix(in srgb,var(--blue) 10%,var(--bg2)),var(--bg2));border:1px solid var(--line);border-radius:20px;padding:32px;min-height:300px;display:flex;align-items:center;justify-content:center}
-.stage>.win{width:100%}
-.pad{padding:16px}
+/* ---------- 界面模型：照 ADE 的真实组件画 ---------- */
+.ui{font-size:13px;line-height:1.6;color:var(--ink);text-align:left}
+.win{background:var(--bg);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.win .app{display:grid;grid-template-columns:200px 272px 1fr;height:600px}
+.rail{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 8px 8px}
+.lights{display:flex;gap:8px;height:48px;align-items:center;padding:0 8px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.rh{font-size:12px;color:var(--weak);padding:8px 8px 4px}
+.row{display:flex;align-items:center;gap:10px;height:40px;padding:0 6px;border-radius:8px;position:relative;white-space:nowrap}
+.row .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .ct{font-size:12px;color:var(--weak)}
+.row.on{background:var(--wash);color:var(--blue);font-weight:500}
+.row.on::before{content:'';position:absolute;left:-8px;top:10px;bottom:10px;width:3px;border-radius:0 2px 2px 0;background:var(--blue)}
+.row.set{height:32px;color:var(--muted)}
+.row.set svg{width:16px;height:16px;flex:none;color:var(--weak)}
+.ava{position:relative;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:11px;font-weight:600;flex:none;background:hsl(var(--h) 60% 92%);color:hsl(var(--h) 55% 34%)}
+@media (prefers-color-scheme:dark){.ava{background:hsl(var(--h) 28% 26%);color:hsl(var(--h) 70% 80%)}}
+.ava b{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;border:2px solid var(--side)}
+.row.on .ava b{border-color:var(--wash)}
+.rail .sp{flex:1}
+.items{border-right:1px solid var(--line);padding:0 8px}
+.colhead{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-weight:600}
+.colhead span{font-size:18px;font-weight:400;color:var(--weak)}
+.item{padding:8px 10px;border-radius:8px;position:relative}
+.item.on{background:var(--wash)}
+.item.on::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--blue)}
+.item .l1{display:flex;align-items:center;gap:6px}
+.item .l1 .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.item .l2{display:flex;gap:8px;font-size:12px;color:var(--weak);margin-top:2px;white-space:nowrap;overflow:hidden}
+.item .l2 time{margin-left:auto}
+.item.kid{margin-left:18px;border-left:2px solid var(--line);border-radius:0 8px 8px 0;padding-top:4px;padding-bottom:4px}
+.item.kid .l1 .t{font-weight:400;color:var(--muted);font-size:12px}
+.gh{font-size:12px;color:var(--weak);padding:16px 10px 4px}
+.pill{font-size:11px;font-weight:500;border-radius:4px;padding:1px 6px;background:var(--hover);color:var(--muted);white-space:nowrap;flex:none}
+.pill.busy{background:var(--wash);color:var(--blue)}
+.pill.idle{background:var(--green-wash);color:var(--green)}
+.pill.attn{background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--amber)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.dot.busy{background:var(--blue)}.dot.attn{background:var(--amber)}.dot.idle{background:var(--green)}.dot.off{background:var(--weak)}
+/* 正在跑的那一步：蓝点一明一暗（只动 opacity，便宜） */
+.live-dot{animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.35}}
 
-/* 状态 */
-.stlist .t{border-bottom:1px solid var(--line);border-radius:0;padding:10px 6px}
-.stlist .t:last-child{border-bottom:0}
-.tag{font-size:11px;padding:1px 7px;border-radius:5px;margin-left:6px;font-weight:500}
-.tag.a{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
-.tag.r{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
-.tag.g{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
-.tag.b{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.conv{display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+.tabs{height:48px;display:flex;align-items:center;gap:8px;padding:0 24px;border-bottom:1px solid var(--line)}
+.tabs .tt{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tabs .tag{font-size:11px;padding:1px 6px;border-radius:4px;background:var(--hover);color:var(--muted)}
+.tabs .rv{margin-left:auto;font-size:12px;padding:2px 10px;border:1px solid var(--line);border-radius:6px;color:var(--muted);white-space:nowrap}
+.msgs{flex:1;padding:20px 24px 8px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.who{font-size:12px;color:var(--weak)}
+.me{align-self:flex-end;max-width:80%;background:var(--wash);border-radius:12px;padding:8px 12px;font-size:14px;line-height:22px}
+.ai{font-size:14px;line-height:24px;max-width:96%}
+.ai p+p{margin-top:8px}
+.ai code{font-size:12px}
+.report{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 14px;font-size:13px}
+.report .rt{font-size:12px;color:var(--weak);margin-bottom:4px}
+.report ol{margin:4px 0 0;padding-left:20px;color:var(--muted)}
+.dock{padding:0 24px 16px}
+.live{border:1px solid var(--wash);background:var(--wash);border-radius:8px;padding:8px 12px;font-size:12px;line-height:1.8;margin-bottom:8px}
+.live .st{display:flex;align-items:center;gap:8px;color:var(--weak)}
+.live .st.now{color:var(--ink)}
+.live .st time{margin-left:auto;font-family:var(--mono);font-size:11px}
+.live .st.now time{color:var(--blue)}
+.live .ok{width:8px;text-align:center;font-size:10px}
+.todo{border:1px solid var(--amber-line);background:var(--side);border-radius:10px;padding:10px 14px;margin-bottom:8px}
+.todo .hd{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.todo .hd svg{width:14px;height:14px;color:var(--amber)}
+.todo .hd b{color:var(--amber);font-size:13px;font-weight:600}
+.todo .hd .x{margin-left:auto;color:var(--weak);font-size:15px}
+.todo .q{font-size:13px;margin-bottom:6px}
+.aopt{display:flex;gap:10px;align-items:flex-start;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.aopt+.aopt{margin-top:6px}
+.aopt i{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:600;color:var(--blue);background:var(--wash)}
+.aopt b{font-weight:500;font-size:13px;display:block}
+.aopt b em{font-style:normal;font-size:11px;color:var(--green);background:var(--green-wash);border-radius:4px;padding:0 5px;margin-left:6px}
+.aopt span{font-size:12px;color:var(--muted)}
+.aopt.hov{border-color:var(--blue);background:var(--wash)}
+.composer{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg)}
+.composer.focus{border-color:var(--blue)}
+.composer .tx{font-size:15px;line-height:1.7;min-height:26px;color:var(--weak)}
+.composer .tx.ink{color:var(--ink)}
+.composer .bar{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.mp{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:999px;background:var(--hover);font-size:12px;color:var(--ink)}
+.mp em{font-style:normal;color:var(--muted)}
+.mp.on{background:var(--wash);color:var(--blue)}
+.mp svg{width:13px;height:13px}
+.bar .grow{flex:1}
+.ctx{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+.ctx i{width:24px;height:4px;border-radius:2px;background:var(--line);position:relative;overflow:hidden}
+.ctx i::after{content:'';position:absolute;inset:0 58% 0 0;background:var(--blue)}
+.ib{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}
+.ib svg{width:16px;height:16px}
+.send{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:var(--on-blue);flex:none}
+.send svg{width:16px;height:16px}
+.send.stop{background:var(--ink);color:var(--bg)}
+.send.stop svg{width:10px;height:10px}
+.queued{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding:6px 4px 8px}
+.queued b{font-weight:500;color:var(--ink)}
+.queued .lk{margin-left:auto;color:var(--blue)}
 
-/* 交叉评审 */
-.rv{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;width:100%}
-.rv .box{background:var(--card);border:1px solid var(--line2);border-radius:12px;padding:14px;box-shadow:var(--shadow)}
-.rv .box h4{margin:0 0 6px;font-size:14px;display:flex;align-items:center;gap:8px}
-.rv .box p{margin:0;font-size:12.5px;color:var(--muted)}
-.rv .box .diff{font-family:var(--mono);font-size:11.5px;margin-top:8px;line-height:1.6}
-.diff .add{color:var(--green)}.diff .del{color:var(--red)}
-.arrow{width:34px;height:2px;background:var(--weak);position:relative}
-.arrow::after{content:'';position:absolute;right:-2px;top:-5px;border:6px solid transparent;border-left:8px solid var(--weak);border-right:0}
-.verdict{grid-column:1/-1;display:flex;align-items:center;gap:10px;background:var(--card);border:1px dashed var(--line2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--muted)}
+/* 单独拿出来的组件，放在 stage 里 */
+.panel{width:100%;max-width:560px}
+.panel .win{border-radius:12px}
+.panel .msgs{padding:20px 20px 8px}
+.panel .dock{padding:0 20px 20px}
 
-/* 终端 */
-.term{background:#0d1117;color:#c9d1d9;font-family:var(--mono);font-size:12px;line-height:1.6}
-.term .bars{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #222a36}
-.term .bars div{padding:6px 12px;font-family:-apple-system,"PingFang SC",sans-serif;font-size:12px;color:#8b949e;display:flex;align-items:center;gap:8px}
-.term .bars div+div{border-left:1px solid #222a36}
-.term .bars .on{color:#e6edf3}
-.term .bars .x{margin-left:auto;color:#6e7681}
-.term .panes{display:grid;grid-template-columns:1fr 1fr;min-height:180px}
-.term .panes div{padding:10px 12px;white-space:pre-wrap;word-break:break-all}
-.term .panes div+div{border-left:1px solid #222a36;background:#0b0e14}
-.g{color:#3fb950}.c{color:#79c0ff}.y{color:#d29922}.mu{color:#6e7681}
+/* 底部终端 */
+.term{width:100%;border-radius:12px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:var(--bg)}
+.term .above{padding:14px 20px;border-bottom:1px solid var(--line);font-size:13px;color:var(--weak);display:flex;align-items:center;gap:8px}
+.term .panes{display:grid;grid-template-columns:1fr 1fr;height:260px}
+.term .pane{display:flex;flex-direction:column;min-width:0}
+.term .pane+.pane{border-left:1px solid var(--line)}
+.term .dbar{height:32px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);white-space:nowrap}
+.term .shell .dbar{background:color-mix(in srgb,var(--side) 70%,var(--hover))}
+.term .cli .dbar{background:color-mix(in srgb,var(--bg) 60%,var(--hover))}
+.term .dbar b{color:var(--ink);font-weight:500}
+.term .dbar .cbtn{margin-left:auto;padding:1px 8px;border:1px solid var(--blue);color:var(--blue);border-radius:6px;background:var(--wash)}
+.term .dbar .x{margin-left:auto;color:var(--weak)}
+.term pre{margin:0;padding:10px 14px;font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-all;flex:1;overflow:hidden}
+.term .shell pre{background:var(--side)}
+.g{color:var(--green)}.b{color:var(--blue)}.a{color:var(--amber)}.w{color:var(--weak)}
+.cur{display:inline-block;width:7px;height:14px;background:var(--ink);vertical-align:-2px}
 
 /* 语音 */
-.voice{width:100%;display:flex;flex-direction:column;gap:12px}
-.cap{align-self:center;display:flex;align-items:center;gap:10px;padding:8px 16px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:13px;box-shadow:var(--shadow)}
-.wave{display:flex;gap:3px;align-items:center;height:16px}
-.wave i{width:3px;border-radius:2px;background:currentColor;animation:wv 1s ease-in-out infinite}
-.wave i:nth-child(1){height:6px}.wave i:nth-child(2){height:14px;animation-delay:.1s}.wave i:nth-child(3){height:9px;animation-delay:.2s}.wave i:nth-child(4){height:16px;animation-delay:.3s}.wave i:nth-child(5){height:7px;animation-delay:.4s}
-@keyframes wv{50%{transform:scaleY(.4)}}
-.vbox{background:var(--card);border:1.5px solid var(--blue);border-radius:14px;padding:14px 16px;box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 14%,transparent);font-size:15px;line-height:1.8}
-.vbox .fixed{background:color-mix(in srgb,var(--green) 16%,transparent);border-radius:4px;padding:0 2px}
-.vbox .live{color:var(--weak)}
-.vbox .caret{display:inline-block;width:2px;height:1.1em;background:var(--blue);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+.voice{width:100%;max-width:560px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.capsule{display:inline-flex;align-items:center;gap:10px;height:36px;padding:0 16px;border-radius:999px;background:#1b1d22;color:#f0f1f3;font-size:13px;box-shadow:var(--shadow)}
+@media (prefers-color-scheme:dark){.capsule{background:#f0f1f3;color:#1b1d22}}
+.wave{display:flex;align-items:center;gap:3px;height:16px}
+.wave i{width:3px;border-radius:2px;background:currentColor}
+.wave i:nth-child(1){height:6px}.wave i:nth-child(2){height:14px}.wave i:nth-child(3){height:9px}.wave i:nth-child(4){height:16px}.wave i:nth-child(5){height:8px}.wave i:nth-child(6){height:12px}
+.voice .composer{width:100%}
+.voice .composer .tx{color:var(--ink)}
+.fixed{border-radius:3px;background:var(--green-wash);box-shadow:0 0 0 2px var(--green-wash)}
+.hearing{color:var(--weak)}
+.caret{display:inline-block;width:2px;height:18px;background:var(--blue);vertical-align:-3px;margin-left:1px;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
-.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--weak);justify-content:center}
-.legend span{display:inline-flex;align-items:center;gap:6px}
-.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
-
-/* @ 提到 */
-.mention{width:100%;max-width:440px;margin:0 auto}
-.picker{background:var(--card);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);padding:6px;margin-bottom:10px}
-.picker .r{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;font-size:13px}
-.picker .r.on{background:var(--wash)}
-.picker .r small{margin-left:auto;color:var(--weak);font-size:11.5px}
-.picker .h{font-size:11px;color:var(--weak);padding:4px 10px}
-.mtag{color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent);border-radius:5px;padding:1px 6px}
+.notes{display:flex;gap:24px;font-size:12px;color:var(--weak)}
+.notes span{display:inline-flex;align-items:center;gap:6px}
+.notes i{width:12px;height:12px;border-radius:3px;display:inline-block}
 
 /* 手机 */
-.phones{display:flex;gap:28px;justify-content:center;align-items:flex-end;flex-wrap:wrap}
-.phone{width:230px;border-radius:34px;padding:9px;background:#0b0d12;box-shadow:var(--shadow);border:1px solid #2a2f3a}
-.phone .scr{background:var(--bg);border-radius:26px;overflow:hidden;height:440px;display:flex;flex-direction:column;font-size:12px}
-.phone .stb{display:flex;justify-content:space-between;padding:8px 18px 4px;font-size:11px;font-weight:600}
-.phone .hd{padding:6px 14px 8px;font-weight:700;font-size:15px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px}
-.phone .hd small{font-weight:400;font-size:11px;color:var(--weak);margin-left:auto}
-.phone .t{padding:9px 14px;border-radius:0;border-bottom:1px solid var(--line)}
-.phone .body{padding:10px 12px;display:flex;flex-direction:column;gap:8px;flex:1}
-.phone .ask{padding:9px 10px}
-.phone .composer{margin:0 10px 12px;padding:8px 10px}
-.notif{width:250px;align-self:center;background:var(--card);border:1px solid var(--line2);border-radius:16px;padding:10px 12px;box-shadow:var(--shadow);font-size:12.5px}
-.notif b{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--weak);font-weight:500;margin-bottom:3px}
-.notif b svg{width:16px;height:16px}
+.phone{background:#0b0d12;border-radius:40px;padding:10px;box-shadow:var(--shadow);border:1px solid #2a2f3a}
+.phone .scr{background:var(--bg);border-radius:31px;overflow:hidden;height:500px;display:flex;flex-direction:column}
+.phone .sb{display:flex;justify-content:space-between;align-items:center;padding:10px 22px 6px;font-size:12px;font-weight:600}
+.phone .sb i{width:60px;height:18px;border-radius:9px;background:#0b0d12}
+.phone .ph{display:flex;align-items:center;gap:8px;padding:6px 16px 10px;border-bottom:1px solid var(--line)}
+.phone .ph b{font-size:16px;font-weight:600}
+.phone .ph small{margin-left:auto;font-size:11px;color:var(--green)}
+.phone .proj{display:flex;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:center}
+.phone .proj .pn{font-weight:500;font-size:13px}
+.phone .proj .ps{font-size:11px;color:var(--weak)}
+.phone .proj .ps em{font-style:normal;margin-right:6px}
+.phone .item{border-radius:0;padding:10px 16px;border-bottom:1px solid var(--line)}
+.phone .msgs{padding:12px 14px;gap:10px}
+.phone .ai{font-size:13px;line-height:20px}
+.phone .me{font-size:13px;line-height:20px}
+.phone .live{font-size:11px;padding:6px 10px}
+.phone .todo{padding:8px 10px}
+.phone .aopt{padding:6px 10px}
+.phone .aopt b{font-size:12px}
+.phone .dock{padding:0 10px 12px}
+.phone .composer{padding:8px 10px}
+.phone .composer .tx{font-size:13px}
+.notif{background:var(--bg);border:1px solid var(--line2);border-radius:16px;padding:10px 14px;box-shadow:var(--shadow);font-size:13px;line-height:1.5;max-width:280px}
+.notif .nh{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--weak);margin-bottom:2px}
+.notif .nh svg{width:16px;height:16px}
+.phone-split{grid-template-columns:4fr 7fr}
+.phones{display:flex;gap:32px;align-items:flex-end;justify-content:center}
+.phone .capsule{height:28px;padding:0 12px;font-size:11px;align-self:center;margin-bottom:8px;gap:8px}
+.phone .capsule .wave{height:12px}
+.phone .dock{display:flex;flex-direction:column}
+.phones .phone{width:248px}
+.phones .col{display:flex;flex-direction:column;align-items:center;gap:16px}
+
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:32px 64px;margin-top:64px}
+.facts h3{font-size:16px;margin-bottom:4px}
+.facts p{color:var(--muted);font-size:15px}
+.get{margin-top:64px;padding:32px;border:1px solid var(--line);border-radius:16px;background:var(--bg);display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center}
+.get p{color:var(--muted);font-size:15px}
+.get h3{margin-bottom:8px}
 
 /* 两台 Mac */
-.sync{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px;width:100%}
-.mac{background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:14px;box-shadow:var(--shadow)}
-.mac h4{margin:0 0 8px;font-size:14px;display:flex;align-items:center;gap:8px}
-.mac h4 small{margin-left:auto;font-weight:500}
-.mac .row{display:flex;justify-content:space-between;font-size:12.5px;padding:5px 0;border-top:1px solid var(--line);color:var(--muted)}
-.mid{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--weak);text-align:center}
-.mid .dbl{width:56px;height:2px;background:var(--weak);position:relative}
-.mid .dbl::before,.mid .dbl::after{content:'';position:absolute;top:-5px;border:6px solid transparent}
-.mid .dbl::before{left:-2px;border-right:8px solid var(--weak);border-left:0}
-.mid .dbl::after{right:-2px;border-left:8px solid var(--weak);border-right:0}
+.macs{display:grid;grid-template-columns:1fr 64px 1fr;align-items:center;width:100%;max-width:560px}
+.mac{border:1px solid var(--line2);background:var(--bg);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.mac .mh{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px}
+.mac .mh .pill{margin-left:auto}
+.mac .mr{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:6px 0;border-top:1px solid var(--line)}
+.link{height:2px;background:var(--line2);position:relative;margin:0 8px}
+.link::before,.link::after{content:'';position:absolute;top:-4px;border:5px solid transparent}
+.link::before{left:-4px;border-right:6px solid var(--line2);border-left:0}
+.link::after{right:-4px;border-left:6px solid var(--line2);border-right:0}
 
-/* 小功能网格 */
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:44px}
-.cell{border:1px solid var(--line);border-radius:16px;padding:22px;background:var(--card)}
-.cell .gi{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--wash);color:var(--blue);margin-bottom:14px}
-.cell .gi svg{width:19px;height:19px}
-.cell h4{margin:0 0 6px;font-size:16px}
-.cell p{margin:0;color:var(--muted);font-size:14.5px}
+/* 其他 */
+.more{display:grid;grid-template-columns:repeat(3,1fr);gap:48px 48px;margin-top:64px}
+.more h3{font-size:16px;margin-bottom:8px}
+.more p{color:var(--muted);font-size:15px}
 
 /* 开始用 */
-.alt{background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-.steps-list{counter-reset:s;display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:44px}
-.steps-list>*,.grid>*,.feat>*{min-width:0}
-.step{position:relative;border:1px solid var(--line);border-radius:16px;padding:22px 22px 22px 70px;background:var(--card)}
-.step::before{counter-increment:s;content:counter(s);position:absolute;left:22px;top:22px;width:32px;height:32px;border-radius:50%;background:var(--blue);color:#fff;font-weight:700;display:grid;place-items:center;font-size:15px}
-.step h4{margin:0 0 6px;font-size:16.5px}
-.step p{margin:0;color:var(--muted);font-size:14.5px}
-.step pre{margin:10px 0 0;background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:12.5px/1.6 var(--mono);overflow-x:auto;white-space:pre}
-table.tbl{width:100%;border-collapse:collapse;font-size:14.5px;margin-top:12px}
-.tbl td,.tbl th{padding:10px 12px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
-.tbl th{color:var(--weak);font-weight:500;font-size:13px}
-.tbl td:first-child{white-space:nowrap;font-weight:600}
-.tbl td:last-child{color:var(--muted)}
-.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:0 6px 4px;margin-top:20px}
-.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:28px}
-.keys div{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:14px;color:var(--muted)}
-kbd{display:inline-block;min-width:38px;text-align:center;padding:3px 8px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:7px;color:var(--ink);background:var(--bg);font-size:12.5px;white-space:nowrap}
+.steps{margin:64px 0 0;padding:0;list-style:none;counter-reset:n;display:grid;gap:40px;max-width:820px}
+.steps li{counter-increment:n;display:grid;grid-template-columns:48px 1fr;gap:0 16px}
+.steps li::before{content:counter(n);width:32px;height:32px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;font-size:14px;font-weight:600;color:var(--blue);grid-row:span 3}
+.steps h3{font-size:18px;line-height:32px}
+.steps p{color:var(--muted);margin-top:4px}
+.steps pre{margin:12px 0 0;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;font-size:13px;line-height:1.7;overflow-x:auto}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:0 48px;margin-top:40px;max-width:900px}
+.keys div{display:flex;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
+.keys kbd{min-width:56px}
+.cmds{margin-top:40px;border-top:1px solid var(--line);max-width:900px}
+.cmds div{display:grid;grid-template-columns:minmax(0,420px) 1fr;gap:24px;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}
+.cmds code{background:none;border:0;padding:0;font-size:13px}
+.cmds span{color:var(--muted)}
 
 /* 常见问题 */
-.faq{margin-top:36px;border-top:1px solid var(--line)}
-.faq details{border-bottom:1px solid var(--line);padding:4px 0}
-.faq summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:12px;padding:16px 4px;font-size:16.5px;font-weight:600}
+.faq{margin-top:48px;max-width:860px}
+.faq details{border-top:1px solid var(--line)}
+.faq details:last-child{border-bottom:1px solid var(--line)}
+.faq summary{cursor:pointer;list-style:none;padding:20px 0;font-weight:500;display:flex;gap:16px}
 .faq summary::-webkit-details-marker{display:none}
-.faq summary::after{content:'+';margin-left:auto;font-size:22px;font-weight:300;color:var(--weak);transition:transform .2s}
-.faq details[open] summary::after{transform:rotate(45deg)}
-.faq details p{margin:0 4px 18px;color:var(--muted);font-size:15px;max-width:820px}
+.faq summary::after{content:'+';margin-left:auto;color:var(--weak);font-weight:300;font-size:20px;line-height:1}
+.faq details[open] summary::after{content:'−'}
+.faq p{color:var(--muted);padding:0 0 24px;font-size:15px}
 
-/* 结尾 */
-.end{text-align:center}
-.end h2{font-size:clamp(28px,4.5vw,44px);font-weight:800}
-footer{border-top:1px solid var(--line);padding:32px 0;font-size:13.5px;color:var(--weak)}
-footer .wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+footer{border-top:1px solid var(--line);padding:32px 0 48px;font-size:14px;color:var(--weak)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center}
+footer .r{margin-left:auto;display:flex;gap:24px}
 footer a:hover{color:var(--ink)}
-footer .r{margin-left:auto;display:flex;gap:20px}
 
-/* 进场动画 */
-.fx .rise{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}
-.fx .rise.in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){.rise{opacity:1;transform:none;transition:none}*{animation:none!important}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 
-/* 窄屏 */
-@media (max-width:980px){
-  .app{grid-template-columns:200px 1fr}.app .rail{display:none}
-  .feat{grid-template-columns:1fr;gap:28px;padding:40px 0}.feat.rev .txt{order:0}
-  .grid{grid-template-columns:1fr 1fr}.keys{grid-template-columns:1fr 1fr}
+/* 中等宽度 */
+@media (max-width:1180px){
+  .win .app{grid-template-columns:0 272px 1fr}.win .rail{display:none}
 }
-@media (max-width:640px){
-  section{padding:64px 0}.wrap{padding:0 18px}
-  nav .links{display:none}nav .wrap{gap:12px}nav .btn{margin-left:auto}
-  .hero{padding:48px 0 20px}.hero .win{margin-top:36px}
-  .app{grid-template-columns:1fr;min-height:0}.app .list{display:none}
-  .conv{padding:12px}
-  .stage{padding:16px;border-radius:16px;min-height:0}
-  .grid,.steps-list{grid-template-columns:1fr}
+@media (max-width:900px){
+  .showcase .win{margin-right:0}.phone-split{grid-template-columns:1fr}
+  .split,.split.flip{grid-template-columns:1fr;gap:40px}.split.flip .text{order:0}
+  .more{grid-template-columns:1fr 1fr}
   .keys{grid-template-columns:1fr 1fr}
-  .rv{grid-template-columns:1fr}.rv .arrow{transform:rotate(90deg);justify-self:center;margin:6px 0}
-  .sync{grid-template-columns:1fr}.mid .dbl{transform:rotate(90deg);margin:12px 0}
-  .term .bars,.term .panes{grid-template-columns:1fr}.term .bars div+div,.term .panes div+div{border-left:0;border-top:1px solid #222a36}
-  .phone{width:200px}.phone .scr{height:400px}
-  .step{padding:20px 18px 20px 62px}.step::before{left:18px}
+  .win .app{grid-template-columns:1fr;height:auto}.win .items{display:none}
+  .showcase .phone{display:none}
+}
+/* 手机宽度：首屏换成手机的样子 */
+@media (max-width:640px){
+  .wrap{padding:0 20px}
+  h1{font-size:32px}h2{font-size:26px}.lead{font-size:17px}
+  .nav .links{display:none}.nav .btn{margin-left:auto}
+  .hero{padding:48px 0 0}
+  .showcase{margin-top:40px;padding:0}
+  .showcase .win{display:none}
+  .showcase .phone{display:block;position:static;width:260px;margin:0 auto}
+  section{padding:80px 0}
+  .stage{padding:16px;border-radius:12px}
+  .term .panes{grid-template-columns:1fr;height:auto}.term .pane+.pane{border-left:0;border-top:1px solid var(--line)}
+  .term pre{height:150px}
+  .phones .col.extra{display:none}
+  .facts,.more{grid-template-columns:1fr;gap:32px}
+  .get{grid-template-columns:1fr;padding:24px}
+  .keys{grid-template-columns:1fr}
+  .cmds div{grid-template-columns:1fr;gap:4px}
+  .macs{grid-template-columns:1fr;gap:0}.link{width:2px;height:32px;margin:0 auto}.link::before,.link::after{display:none}
+  .composer .bar .hide-s{display:none}
   footer .r{margin-left:0}
-  .tbl,.tbl tbody,.tbl tr,.tbl td{display:block}.tbl tr:first-child{display:none}
-  .tbl tr{border-top:1px solid var(--line);padding:10px 6px}.tbl tr:nth-child(2){border-top:0}
-  .tbl td{border:0;padding:2px 0}.tbl td:first-child{white-space:normal}
-  .mid .dbl{display:none}.mid::before{content:'⇅';font-size:22px;color:var(--weak);order:1}.mid span:last-child{order:2}
 }
 </style>
 </head>
 <body>
 
-<svg width="0" height="0" style="position:absolute">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="logo" viewBox="0 0 64 64"><defs><linearGradient id="lg-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#151F3D"/><stop offset="1" stop-color="#090D19"/></linearGradient><linearGradient id="lg-c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#719AFF"/><stop offset="1" stop-color="#3767FF"/></linearGradient></defs><rect width="64" height="64" rx="15.3" fill="url(#lg-bg)"/><rect x=".5" y=".5" width="63" height="63" rx="14.8" fill="none" stroke="#fff" stroke-opacity=".09"/><path d="M11.5 11 L32 31.5 L52.5 11" fill="none" stroke="#F5F8FF" stroke-width="7.3" stroke-linejoin="round"/><rect x="27.35" y="36.6" width="9.3" height="16.7" rx="1" fill="url(#lg-c)"/></symbol>
   <symbol id="i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
   <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></g></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></g></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m0 0l-6 6m6-6l6 6"/></symbol>
-  <symbol id="i-chart" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 20V4m0 16h16M8 15l4-5 3 3 5-6"/></symbol>
-  <symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 16a8 8 0 1116 0"/><path d="M12 16l4-5"/></g></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
-  <symbol id="i-blocks" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></g></symbol>
-  <symbol id="i-spark" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
-  <symbol id="i-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></g></symbol>
-  <symbol id="i-slash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 8l-4 8"/></g></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></symbol>
-  <symbol id="i-queue" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6h16M4 12h10M4 18h7M17 15l3 3-3 3"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 00-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0014.3 4.9L20 16m0 4v-4h-4"/></symbol>
-  <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15zM10 20.5a2 2 0 004 0"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></g></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></g></symbol>
+  <symbol id="i-blocks" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></g></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 20V4m0 16h16M8 15l4-5 3 3 5-6"/></symbol>
+  <symbol id="i-dev" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2" y="5" width="14" height="10" rx="1.5"/><path d="M6 19h6"/><rect x="17" y="9" width="5" height="10" rx="1.2"/></g></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 0c0 1.7-2.5 2-2.5 4M12 17h.01"/></g></symbol>
 </svg>
 
-<nav>
+<header class="nav">
   <div class="wrap">
     <a class="brand" href="#top"><svg><use href="#logo"/></svg>YOLO ADE</a>
-    <div class="links">
-      <a href="#features">功能</a>
-      <a href="#mobile">手机</a>
+    <nav class="links">
+      <a href="#how">怎么用</a>
+      <a href="#phone">安卓手机 App</a>
       <a href="#start">开始用</a>
       <a href="#faq">常见问题</a>
-    </div>
+    </nav>
     <a class="btn sm" href="https://github.com/zhouxichao-auroramob/yolo-ade"><svg><use href="#i-gh"/></svg>GitHub</a>
-  </div>
-</nav>
-
-<header class="hero" id="top">
-  <div class="wrap">
-    <h1>Claude Code、Codex、Gemini<br><em>放进一个窗口里用</em></h1>
-    <p class="sub">YOLO ADE 是一个 Mac 应用。按项目开任务，每个任务就是一个官方 CLI 跑在真终端里。谁在干活、谁在等你、谁出错了，看列表就知道；它要你定的事，点一下就行。</p>
-    <div class="cta">
-      <a class="btn primary" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases"><svg><use href="#i-dl"/></svg>下载 Mac 版</a>
-      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade"><svg><use href="#i-gh"/></svg>看源码</a>
-    </div>
-    <div class="note">开源 · MIT · Apple 芯片的 Mac · 用你自己装好、登录好的 CLI</div>
-
-    <div class="win rise">
-      <div class="tb"><b></b><b></b><b></b><span>YOLO ADE</span></div>
-      <div class="app">
-        <div class="rail">
-          <div class="h">项目</div>
-          <div class="p on"><span class="av" style="background:#3767ff">W</span>web-shop<em>4</em></div>
-          <div class="p"><span class="av" style="background:#22a35a">A</span>api-server<em>2</em></div>
-          <div class="p"><span class="av" style="background:#e08a00">D</span>docs<em>1</em></div>
-          <div class="h" style="margin-top:14px">设置</div>
-          <div class="p">模型</div><div class="p">用量</div><div class="p">多设备</div><div class="p">使用说明</div>
-        </div>
-        <div class="list">
-          <div class="h">web-shop <small>⌘N 新任务</small></div>
-          <div class="t on"><i class="dot d-attn"></i><div class="tt"><b>结算页改成两步</b><small>Claude Code · 要你定 1 件</small></div></div>
-          <div class="t"><i class="dot d-busy"></i><div class="tt"><b>补订单接口的测试</b><small>Codex · 跑测试 2 分 10 秒</small><div class="sub">子代理 · 读 orders 模块</div></div></div>
-          <div class="t"><i class="dot d-idle"></i><div class="tt"><b>首页图片懒加载</b><small>Gemini · 在等你说话</small></div></div>
-          <div class="t"><i class="dot d-done"></i><div class="tt"><b>升级依赖</b><small>Claude Code · 做完了</small></div></div>
-        </div>
-        <div class="conv">
-          <div class="msg me">结算页拆成「填地址」和「付款」两步，手机上也要好用</div>
-          <div class="steps">
-            <div>✓ 读 checkout/ 下 6 个文件 <span>8s</span></div>
-            <div>✓ 改 CheckoutPage.tsx <span>21s</span></div>
-            <div class="live"><i class="dot d-busy" style="margin:0"></i> 跑 npm test <span>0:42</span></div>
-          </div>
-          <div class="ask">
-            <div class="q"><small>要你定</small>地址填完要不要先存草稿？</div>
-            <div class="opts"><span class="opt rec">A 存（建议）</span><span class="opt">B 不存</span><span class="opt">其他</span></div>
-          </div>
-          <div class="composer">
-            <div class="txt">接着跟它说…</div>
-            <div class="bar"><span class="pill blue">Opus 高</span><span class="pill">交叉评审</span><span class="sp"></span><span class="ctx"><i></i>上下文 40%</span><span class="ic"><svg><use href="#i-mic"/></svg></span><span class="ic send"><svg><use href="#i-up"/></svg></span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="clis">
-      <span class="chip"><i style="background:#d97757"></i>Claude Code</span>
-      <span class="chip"><i style="background:#10a37f"></i>Codex</span>
-      <span class="chip"><i style="background:#4285f4"></i>Gemini（Antigravity）</span>
-      <span class="chip"><i style="background:#9aa0aa"></i>Kimi</span>
-      <span class="chip"><i style="background:#9aa0aa"></i>Cursor Agent</span>
-    </div>
   </div>
 </header>
 
-<section id="features">
+<main id="top">
+<div class="hero">
   <div class="wrap">
-    <span class="eyebrow">功能</span>
-    <h2 class="sec">CLI 还是原来那个，<br>只是不用再翻十几个终端窗口</h2>
-    <p class="sub">ADE 不替换任何 CLI。它在真终端里启动官方的 claude、codex、agy，用的是你自己的登录、权限和配置；再读它们本来就写在硬盘上的对话记录，整理成看得懂的页面和状态。</p>
-
-    <div class="feat rise">
-      <div class="txt">
-        <span class="eyebrow">项目和任务</span>
-        <h3>每个任务在干什么，看列表就知道</h3>
-        <p>一个项目可以是一个或几个目录，同一个目录也能建多个项目。一个任务是一个 agent 会话，从头做到尾。</p>
-        <ul>
-          <li><span><b>五种状态</b>：在干活、要你处理、在等你说话、做完了、出错了。</span></li>
-          <li><span>ADE 自己看终端画面和对话记录：卡了几分钟、崩了会不会自动重试、是不是登录或额度出了问题，一行写清楚。</span></li>
-          <li><span>它说「我接着做」但其实已经停了，会出一个「让它接着做」的按钮。</span></li>
-          <li><span>ADE 重启后，打开着的任务接回原来的对话。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="win stlist pad">
-          <div class="t"><i class="dot d-busy"></i><div class="tt"><b>补订单接口的测试<span class="tag b">在干活</span></b><small>跑 cargo test · 3 分 02 秒</small></div></div>
-          <div class="t"><i class="dot d-attn"></i><div class="tt"><b>结算页改成两步<span class="tag a">要你处理</span></b><small>要你定：地址要不要先存草稿</small></div></div>
-          <div class="t"><i class="dot d-idle"></i><div class="tt"><b>首页图片懒加载</b><small>在等你说话 · 改了 3 个文件</small></div></div>
-          <div class="t"><i class="dot d-done"></i><div class="tt"><b>升级依赖<span class="tag g">做完了</span></b><small>测试全过，已提交</small></div></div>
-          <div class="t"><i class="dot d-bad"></i><div class="tt"><b>迁移旧数据<span class="tag r">出错了</span></b><small>额度用完，5 小时后重置；换个模型接着做</small></div></div>
-        </div>
-      </div>
+    <h1>Claude Code、Codex、Gemini 同时开着时用的 Mac 应用</h1>
+    <p class="lead">左边是项目，中间是任务，右边是对话。每个任务都是官方 CLI 跑在真终端里，用的是你自己的登录和配置。谁在干活、谁在等你回复，看列表上的颜色就知道。人不在电脑前，用安卓手机看和回。</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases"><svg><use href="#i-dl"/></svg>下载 Mac 版</a>
+      <a class="btn" href="#phone"><svg><use href="#i-phone"/></svg>安卓手机 App</a>
+      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade"><svg><use href="#i-gh"/></svg>源码</a>
     </div>
+    <p class="small">Apple 芯片的 Mac · MIT 协议 · 也支持 Kimi、Cursor Agent 的终端</p>
 
-    <div class="feat rev rise">
-      <div class="txt">
-        <span class="eyebrow">要你做的</span>
-        <h3>它要你定的事，点一下就发出去</h3>
-        <p>它停下来问你、要你确认、要你去做点什么时，输入框上面出一张卡片。A/B/C 选项变成按钮，标了「建议」的高亮；都不合适就点「其他」自己写。</p>
-        <ul>
-          <li><span>你发的话不会丢：它在干活就排队，这一步做完就收到；要它停，点 ■ 打断。</span></li>
-          <li><span>终端关了会自动重发；实在没送到，标「还没送到」，点「取回」放回输入框。</span></li>
-          <li><span>选中对话里的一段，按 <kbd>⌘L</kbd> 引用进输入框。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="voice">
-          <div class="ask" style="box-shadow:var(--shadow)">
-            <div class="q"><small>要你定 · 1/2</small>旧接口要不要保留一个版本？</div>
-            <div class="opts"><span class="opt rec">A 保留到下个月（建议）</span><span class="opt">B 直接删</span><span class="opt">其他</span></div>
+  </div>
+  <div class="showcase">
+      <div class="win ui">
+        <div class="app">
+          <aside class="rail">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="rh">项目</div>
+            <div class="row on"><span class="ava" style="--h:220">WS<b class="dot attn"></b></span><span class="nm">web-shop</span><span class="ct">4</span></div>
+            <div class="row"><span class="ava" style="--h:150">AP<b class="dot busy"></b></span><span class="nm">api-server</span><span class="ct">2</span></div>
+            <div class="row"><span class="ava" style="--h:30">DO</span><span class="nm">docs</span><span class="ct">1</span></div>
+            <div class="sp"></div>
+            <div class="row set"><svg><use href="#i-cpu"/></svg><span class="nm">模型</span></div>
+            <div class="row set"><svg><use href="#i-blocks"/></svg><span class="nm">技能</span></div>
+            <div class="row set"><svg><use href="#i-chart"/></svg><span class="nm">用量</span></div>
+            <div class="row set"><svg><use href="#i-dev"/></svg><span class="nm">多设备</span><span class="ct">手机在线</span></div>
+            <div class="row set"><svg><use href="#i-help"/></svg><span class="nm">使用说明</span></div>
+          </aside>
+          <div class="items">
+            <div class="colhead">web-shop<span>＋</span></div>
+            <div class="item on"><div class="l1"><span class="t">结算页拆成两步</span><span class="pill attn">要你处理</span></div><div class="l2"><span>Claude Code · 要你选 1 件</span><time>刚刚</time></div></div>
+            <div class="item"><div class="l1"><span class="t">补订单接口的测试</span><span class="pill busy">在干活</span></div><div class="l2"><span>Codex · 跑 cargo test</span><time>3 分钟</time></div></div>
+            <div class="item kid"><div class="l1"><span class="dot busy live-dot"></span><span class="t">子代理 · 读 orders 模块</span></div></div>
+            <div class="item"><div class="l1"><span class="t">首页图片懒加载</span><span class="pill idle">等你回复</span></div><div class="l2"><span>Gemini · 改了 3 个文件</span><time>12 分钟</time></div></div>
+            <div class="item"><div class="l1"><span class="t">升级依赖</span><span class="pill">没在跑</span></div><div class="l2"><span>Claude Code · 已提交</span><time>昨天</time></div></div>
+            <div class="gh">已归档 3</div>
           </div>
-          <div class="ask" style="box-shadow:var(--shadow);border-color:var(--line2);background:var(--card)">
-            <div class="q"><small style="color:var(--blue)">要你做</small>在 .env 里填上测试用的支付 key</div>
-            <div class="opts"><span class="opt rec">填好了</span><span class="opt">先跳过</span></div>
-          </div>
-          <div class="composer" style="box-shadow:var(--shadow)">
-            <div class="txt" style="color:var(--ink)">顺便把错误提示改成中文</div>
-            <div class="bar"><span class="pill">排队中 · 这一步做完就收到</span><span class="sp"></span><span class="ic" style="color:var(--red)">■</span><span class="ic send"><svg><use href="#i-up"/></svg></span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="feat rise">
-      <div class="txt">
-        <span class="eyebrow">交叉评审</span>
-        <h3>换一家模型，审这一轮的改动</h3>
-        <p>同一个模型写方案、写代码、再自己检查，看不出自己的盲区。点任务顶上的「交叉评审」，或在输入框下面打开开关，ADE 让另一家的模型在单独的终端里审一遍，结论交回原来的任务。</p>
-        <ul>
-          <li><span>Claude、Codex、Gemini 自己开的<b>子代理</b>挂在任务下面，标「子代理」，点开看它们各自的对话。</span></li>
-          <li><span>只想问别家一句：任务里的 agent 可以用 <code>ade call --by codex "…"</code>，拿到回答接着做。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="rv">
-          <div class="box">
-            <h4><i class="dot" style="background:#d97757;margin:0"></i>Claude Code 写的</h4>
-            <p>拆分结算页，加了地址草稿</p>
-            <div class="diff"><span class="add">+ saveDraft(address)</span><br><span class="add">+ &lt;StepPay /&gt;</span><br><span class="del">- &lt;OnePageCheckout /&gt;</span></div>
-          </div>
-          <div class="arrow"></div>
-          <div class="box">
-            <h4><i class="dot" style="background:#10a37f;margin:0"></i>Codex 来审</h4>
-            <p>单独的终端，只看这一轮的改动</p>
-            <div class="diff">① 草稿没清，退出登录后还在<br>② 手机上按钮被键盘挡住</div>
-          </div>
-          <div class="verdict"><span class="tag a" style="margin:0">要改 2 处</span>审完的结论交回原任务，它接着改</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="feat rev rise">
-      <div class="txt">
-        <span class="eyebrow">底部终端</span>
-        <h3>项目的 shell 和任务的 CLI 窗口，都在下面</h3>
-        <p>按 <kbd>⌘J</kbd> 打开底部终端，默认是这个项目目录下的 shell，跑命令、看日志都在这。要直接看 CLI 本来的界面，点 shell 栏上以 CLI 命名的按钮（比如「Claude Code」），它在旁边打开。</p>
-        <ul>
-          <li><span>CLI 窗口的 ✕ 只是收起来，按项目记住；任务照样在后台跑。</span></li>
-          <li><span>权限提示仍由 CLI 自己问你，ADE 只带上你建任务时选的权限参数。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="win term">
-          <div class="bars"><div class="on">shell · web-shop</div><div>Claude Code<span class="x">✕</span></div></div>
-          <div class="panes">
-            <div><span class="g">~/web-shop</span> $ npm test
-<span class="mu">&gt; vitest run</span>
- <span class="g">✓</span> checkout.spec.ts (12)
- <span class="g">✓</span> address.spec.ts (7)
-<span class="g">Tests  19 passed</span>
-<span class="g">~/web-shop</span> $ <span style="background:#c9d1d9">&nbsp;</span></div>
-            <div><span class="c">●</span> 改好了 CheckoutPage.tsx
-  <span class="mu">⎿ 2 files changed</span>
-<span class="c">●</span> 跑一下测试确认
-  <span class="mu">⎿ Bash(npm test)</span>
-<span class="y">✻</span> Thinking… <span class="mu">(12s)</span>
-
-<span class="mu">────────────────</span>
-❯ <span class="mu">接着跟它说…</span></div>
+          <div class="conv">
+            <div class="tabs"><span class="tt">结算页拆成两步</span><span class="tag">前端</span><span class="rv">交叉评审</span></div>
+            <div class="msgs">
+              <div class="me">结算页拆成「填地址」和「付款」两步，手机上也要好用</div>
+              <div class="ai"><div class="who">Claude Code · Opus 5.5</div><p>拆好了：<code>StepAddress.tsx</code> 和 <code>StepPay.tsx</code>，旧的 <code>OnePageCheckout</code> 删掉了。测试在跑。</p><p>有一件要你定，见下面。</p></div>
+            </div>
+            <div class="dock">
+              <div class="live">
+                <div class="st"><span class="ok">✓</span>改 CheckoutPage.tsx<time>21s</time></div>
+                <div class="st now"><span class="dot busy live-dot"></span>跑 npm test<time>0:42</time></div>
+              </div>
+              <div class="todo">
+                <div class="hd"><svg><use href="#i-alert"/></svg><b>要你选</b>点一个就发出去，也可以直接在下面写<span class="x">×</span></div>
+                <div class="aopt hov"><i>A</i><div><b>地址先存草稿<em>推荐</em></b><span>刷新页面不丢，退出登录时清掉</span></div></div>
+                <div class="aopt"><i>B</i><div><b>不存</b><span>刷新就要重填</span></div></div>
+              </div>
+              <div class="composer">
+                <div class="tx">接着跟它说…</div>
+                <div class="bar"><span class="mp">Opus 5.5 <em>高</em></span><span class="mp on">交叉评审</span><span class="grow"></span><span class="mp"><svg><use href="#i-moon"/></svg>我先睡了</span><span class="ctx"><i></i>上下文 42%</span><span class="ib"><svg><use href="#i-mic"/></svg></span><span class="send"><svg><use href="#i-up"/></svg></span></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="feat rise">
-      <div class="txt">
-        <span class="eyebrow">语音输入</span>
-        <h3>说话直接进输入框，边说边改</h3>
-        <p>点麦克风、按 <kbd>⌘⇧M</kbd>，或按住右 <kbd>⌘</kbd> 说话。字随着你说直接进输入框；一句话说定了，一个小模型马上帮你改错字、补标点，原地换掉。</p>
-        <ul>
-          <li><span>用 Mac 自带的语音识别，会带上这个任务里的项目名、文件名、英文术语，代码词更容易认对。</span></li>
-          <li><span>随时接手：在输入框里点一下或打字，就停止听写，字留着，后面的修正也不会再动它。</span></li>
-          <li><span>按 <kbd>Esc</kbd> 丢掉这次说的。手机上也能说，交给电脑转成字。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="voice">
-          <div class="cap"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span>在听 · 松开结束</div>
-          <div class="vbox">把结算页的<span class="fixed">按钮颜色</span>改成主色，<span class="fixed">再跑一遍 npm test。</span><span class="live">然后看看手机上</span><span class="caret"></span></div>
-          <div class="legend"><span><i style="background:color-mix(in srgb,var(--green) 30%,transparent)"></i>说定后改过的</span><span><i style="background:var(--line2)"></i>还在听</span></div>
+      <div class="phone ui" aria-label="安卓手机 App">
+        <div class="scr">
+          <div class="sb"><span>9:41</span><i></i><span>● ●</span></div>
+          <div class="ph"><b>任务</b><small>已连接 · 端到端加密</small></div>
+          <div class="proj"><span class="ava" style="--h:220">WS</span><div><div class="pn">web-shop</div><div class="ps"><em style="color:var(--amber)">询问 1</em><em style="color:var(--blue)">进行中 1</em><em style="color:var(--green)">等你回复 1</em></div></div></div>
+          <div class="item"><div class="l1"><span class="t">结算页拆成两步</span><span class="pill attn">要你处理</span></div><div class="l2"><span>要你选 1 件</span><time>刚刚</time></div></div>
+          <div class="item"><div class="l1"><span class="t">补订单接口的测试</span><span class="pill busy">在干活</span></div><div class="l2"><span>跑 cargo test</span><time>3 分钟</time></div></div>
+          <div class="item"><div class="l1"><span class="t">首页图片懒加载</span><span class="pill idle">等你回复</span></div><div class="l2"><span>改了 3 个文件</span><time>12 分钟</time></div></div>
+          <div class="proj"><span class="ava" style="--h:150">AP</span><div><div class="pn">api-server</div><div class="ps"><em style="color:var(--blue)">进行中 1</em><em>最近 5 分钟</em></div></div></div>
+          <div class="proj"><span class="ava" style="--h:30">DO</span><div><div class="pn">docs</div><div class="ps"><em>最近 昨天</em></div></div></div>
         </div>
       </div>
-    </div>
+  </div>
+</div>
 
-    <div class="feat rev rise">
-      <div class="txt">
-        <span class="eyebrow">任务之间</span>
-        <h3>在输入框打 @，引用另一个任务</h3>
-        <p>行首或空格后打 <kbd>@</kbd>，选一个任务：同项目的在前，也能搜别的项目。发出去后，它拿到那个任务的 id 和最近的结论。</p>
-        <ul>
-          <li><span>@ 只是引用，不会替你给那个任务发话。要看全文它自己 <code>ade read</code>，真要对方帮忙才 <code>ade send</code>。</span></li>
-          <li><span>另一台电脑上的任务只能看。</span></li>
-        </ul>
-      </div>
-      <div class="stage">
-        <div class="mention">
-          <div class="picker">
-            <div class="h">同项目</div>
-            <div class="r on"><i class="dot d-done" style="margin:0"></i>升级依赖<small>web-shop</small></div>
-            <div class="r"><i class="dot d-busy" style="margin:0"></i>补订单接口的测试<small>web-shop</small></div>
-            <div class="h">别的项目</div>
-            <div class="r"><i class="dot d-idle" style="margin:0"></i>订单字段改名<small>api-server</small></div>
+<section id="how">
+  <div class="wrap split">
+    <div class="text">
+      <h2>它做到哪了、要你定什么，都在输入框上面</h2>
+      <p><b>进度：</b>正在跑的那一步前面是蓝点，后面在计时；做完的步骤变灰、打勾。</p>
+      <p><b>要你选：</b>它在回复里给了 A/B/C，ADE 把它们变成按钮，标「推荐」的那个它自己也倾向。点一个就直接发出去；都不合适，在下面的输入框里写。</p>
+      <p><b>排队：</b>它还在干活时你发的话先排着，这一步做完它就收到。要它马上停，点 ■ 打断。</p>
+    </div>
+    <div class="stage">
+      <div class="panel ui">
+        <div class="win">
+          <div class="msgs">
+            <div class="ai"><div class="who">Codex · GPT-5.5</div><p>订单接口的测试补了 14 个，3 个没过，在看是不是时区的问题。</p></div>
           </div>
-          <div class="composer" style="box-shadow:var(--shadow)">
-            <div class="txt" style="color:var(--ink)">照 <span class="mtag">@升级依赖</span> 的做法，把 api-server 也升一下</div>
-            <div class="bar"><span class="sp"></span><span class="ic send"><svg><use href="#i-up"/></svg></span></div>
+          <div class="dock">
+            <div class="live">
+              <div class="st"><span class="ok">✓</span>读 src/orders/ 下 6 个文件<time>8s</time></div>
+              <div class="st"><span class="ok">✓</span>写 tests/orders_test.rs<time>1:12</time></div>
+              <div class="st now"><span class="dot busy live-dot"></span>跑 cargo test orders<time>0:37</time></div>
+            </div>
+            <div class="queued"><span class="dot off"></span>排着：<b>失败的用例先别删</b><span class="lk">打断，马上发</span></div>
+            <div class="composer focus">
+              <div class="tx">接着跟它说…</div>
+              <div class="bar"><span class="mp">GPT-5.5 <em>高</em></span><span class="grow"></span><span class="ctx"><i></i>上下文 42%</span><span class="send stop"><svg><use href="#i-stop"/></svg></span></div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-
-    <div class="grid">
-      <div class="cell rise"><div class="gi"><svg><use href="#i-chart"/></svg></div><h4>用量和额度</h4><p>每个账号的额度、什么时候重置，按天、按小时的 token 用量（合计、输入、输出、缓存），都读各家 CLI 存在本机的数据。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-gauge"/></svg></div><h4>上下文占了多少</h4><p>输入框底栏显示当前会话的上下文百分比，快满了变橙；点它设「用到 x% 自动压缩」。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-refresh"/></svg></div><h4>随时换模型</h4><p>每个任务单独选模型和思考档位。Claude 马上换；Codex、Gemini 这一轮做完再换，接着原来的对话。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-trash"/></svg></div><h4>回收站，7 天内能拿回来</h4><p>删掉的任务（连同它的子任务）先进回收站，7 天后自动删掉。代码和 CLI 自己的对话记录都不动。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-blocks"/></svg></div><h4>技能体检</h4><p>列出 Claude Code、Codex、agy 装的技能，让模型逐个给出保留、改进、合并或删掉的建议。删掉的进 ADE 的垃圾桶，能恢复。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-spark"/></svg></div><h4>猜你下一句</h4><p>一轮做完，快捷短语最前面出一条 ✦，按 <kbd>Tab</kbd> 填进去，不直接发。「我的习惯」每天从你说过的话里总结一次，你改过的以你写的为准。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-moon"/></svg></div><h4>我先睡了</h4><p>一键发出你常用的托付交代，让它按最佳实践自己接着做。右键改这句话。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-server"/></svg></div><h4>远程机器</h4><p>项目可以跑在另一台能 SSH 上的机器上，任务的终端开在那边。</p></div>
-      <div class="cell rise"><div class="gi"><svg><use href="#i-slash"/></svg></div><h4>斜杠命令和文件</h4><p>输入框打 <kbd>/</kbd> 列出命令、技能和插件命令。回复里的文件路径、图片、HTML 报告在侧边抽屉里打开。</p></div>
     </div>
   </div>
 </section>
 
-<section id="mobile" class="alt">
-  <div class="wrap">
-    <div class="feat" style="padding:0">
-      <div class="txt">
-        <span class="eyebrow">手机联动 · 安卓</span>
-        <h3>人不在电脑前，手机上接着管</h3>
-        <p>任务还在电脑上跑，手机只是遥控：看任务列表和对话，回它的问题，发话、发图、发视频、说语音，也能新建任务。</p>
-        <ul>
-          <li><span><b>端到端加密</b>：经中转服务器连到电脑，中转只转密文。手机「设置」和电脑「多设备」里各有一个安全码，一样才是你的电脑；扫码登录会自动核对。</span></li>
-          <li><span>离开 App 后，任务要你处理或这一轮做完了会推通知，点通知直接打开那个任务。设置里能关。</span></li>
-          <li><span>手机上说的话交给电脑转成字、改错字，录音不留。</span></li>
-        </ul>
-      </div>
-      <div class="phones">
-        <div class="phone">
-          <div class="scr">
-            <div class="stb"><span>9:41</span><span>●●●</span></div>
-            <div class="hd">web-shop <small>这台 Mac</small></div>
-            <div class="t"><i class="dot d-attn"></i><div class="tt"><b>结算页改成两步</b><small>要你定 1 件</small></div></div>
-            <div class="t"><i class="dot d-busy"></i><div class="tt"><b>补订单接口的测试</b><small>跑测试 2 分 10 秒</small></div></div>
-            <div class="t"><i class="dot d-idle"></i><div class="tt"><b>首页图片懒加载</b><small>在等你说话</small></div></div>
-            <div class="t"><i class="dot d-done"></i><div class="tt"><b>升级依赖</b><small>做完了</small></div></div>
+<section class="tint">
+  <div class="wrap split flip">
+    <div class="text">
+      <h2>改完的东西，换一家模型审</h2>
+      <p>点任务顶上的「交叉评审」，ADE 开一个单独的终端，让另一家的模型只看这一轮改了什么。Claude 写的就让 Codex 或 Gemini 来看，反过来也一样。</p>
+      <p>审完的结论作为一条消息回到原来的任务里，它看到就接着改。输入框下面的开关打开后，每一轮做完都会自动审。</p>
+      <p>Claude、Codex、Gemini 自己开的子代理挂在任务下面，点开能看它们各自说了什么。</p>
+    </div>
+    <div class="stage">
+      <div class="panel ui">
+        <div class="win">
+          <div class="msgs">
+            <div class="ai"><div class="who">Claude Code · Opus 5.5</div><p>结算页拆好了，地址草稿存在 localStorage。</p></div>
+            <div class="report">
+              <div class="rt">交叉评审 · Codex 看了这一轮的改动</div>
+              <b>要改 2 处</b>
+              <ol><li>退出登录后草稿还在，下一个人能看到上一个人的地址</li><li>手机上「下一步」按钮被键盘挡住</li></ol>
+            </div>
+            <div class="ai"><div class="who">Claude Code · Opus 5.5</div><p>两处都改了：退出时清掉草稿，按钮跟着键盘上移。</p></div>
+          </div>
+          <div class="dock">
+            <div class="composer"><div class="tx">接着跟它说…</div><div class="bar"><span class="mp">Opus 5.5 <em>高</em></span><span class="mp on">交叉评审</span><span class="grow"></span><span class="send"><svg><use href="#i-up"/></svg></span></div></div>
           </div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:14px;align-items:center">
-          <div class="notif"><b><svg><use href="#logo"/></svg>YOLO ADE · 刚刚</b>结算页改成两步：要你定「地址要不要先存草稿」</div>
-          <div class="phone">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="split" style="grid-template-columns:1fr;gap:48px">
+      <div class="text" style="max-width:760px">
+        <h2>按 ⌘J，下面是项目的 shell</h2>
+        <p>底部终端默认开在项目目录下，跑命令、看日志都在这。想看 CLI 原本的界面，点 shell 栏上的「Claude Code」（Codex、Gemini 的任务就是它们的名字），它在旁边打开。点它的 ✕ 只是收起来，任务照样在跑。权限提示还是 CLI 自己问你。</p>
+      </div>
+      <div class="term ui">
+        <div class="above"><span class="dot busy live-dot"></span>结算页拆成两步 · Claude Code 在干活</div>
+        <div class="panes">
+          <div class="pane shell">
+            <div class="dbar"><b>shell</b>~/web-shop<span class="cbtn">Claude Code</span></div>
+<pre><span class="g">~/web-shop</span> $ npm test -- checkout
+<span class="w">&gt; vitest run checkout</span>
+ <span class="g">✓</span> StepAddress.spec.ts (9)
+ <span class="g">✓</span> StepPay.spec.ts (7)
+<span class="g">Tests  16 passed</span> <span class="w">(1.8s)</span>
+<span class="g">~/web-shop</span> $ git diff --stat
+ src/checkout/StepAddress.tsx | 84 +++++
+ src/checkout/StepPay.tsx     | 61 ++++
+<span class="g">~/web-shop</span> $ <span class="cur"></span></pre>
+          </div>
+          <div class="pane cli">
+            <div class="dbar"><b>Claude Code</b>结算页拆成两步<span class="x">✕</span></div>
+<pre><span class="b">●</span> Update(src/checkout/StepPay.tsx)
+  <span class="w">⎿ Updated with 12 additions</span>
+
+<span class="b">●</span> Bash(npm test -- checkout)
+  <span class="w">⎿ Running…</span>
+
+<span class="a">✻</span> Thinking… <span class="w">(14s · esc to interrupt)</span>
+
+<span class="w">────────────────────────────</span>
+&gt; <span class="w">接着跟它说…</span></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="tint">
+  <div class="wrap split">
+    <div class="text">
+      <h2>说话，字直接进输入框</h2>
+      <p>点麦克风、按 <kbd>⌘⇧M</kbd>，或者按住右边的 <kbd>⌘</kbd> 说。说的字马上出现在输入框里；一句说完，一个小模型把这句的错字和标点改好，原地换掉。</p>
+      <p>说到一半想自己改，在输入框里点一下就行：听写停下，字留着，后面也不会再被改。<kbd>Esc</kbd> 丢掉这次说的。</p>
+      <p>识别用的是 Mac 自带的，会带上这个任务里的项目名、文件名和英文词，代码里的名字更容易认对。</p>
+    </div>
+    <div class="stage">
+      <div class="voice ui">
+        <div class="capsule"><span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i></span>在听 · 松开右 ⌘ 结束</div>
+        <div class="composer focus">
+          <div class="tx"><span class="fixed">把 StepPay 的按钮改成主色，</span><span class="fixed">再跑一遍 npm test。</span><span class="hearing">然后看看手机上</span><span class="caret"></span></div>
+          <div class="bar"><span class="mp">Opus 5.5 <em>高</em></span><span class="grow"></span><span class="ib" style="color:var(--blue)"><svg><use href="#i-mic"/></svg></span><span class="send"><svg><use href="#i-up"/></svg></span></div>
+        </div>
+        <div class="notes"><span><i style="background:var(--green-wash);border:1px solid var(--green)"></i>说完、改过的句子</span><span><i style="background:var(--line)"></i>还在听</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="phone">
+  <div class="wrap">
+    <div class="split phone-split">
+      <div class="text">
+        <h2>安卓手机 App</h2>
+        <p>任务还在 Mac 上跑，手机是另一块屏幕。出门、开会、躺着的时候，看它做到哪了，要你选的点一下，要补充的说一句。</p>
+        <p>手机和 Mac 之间端到端加密，中间的中转服务器只转密文。手机「设置」和 Mac「多设备」里各有一个安全码，两边一样才是你的电脑。</p>
+      </div>
+      <div class="phones">
+        <div class="col">
+          <div class="notif ui"><div class="nh"><svg><use href="#logo"/></svg>YOLO ADE · 刚刚</div>结算页拆成两步：要你选「地址要不要先存草稿」</div>
+          <div class="phone ui">
             <div class="scr">
-              <div class="stb"><span>9:41</span><span>●●●</span></div>
-              <div class="hd">结算页改成两步</div>
-              <div class="body">
-                <div class="msg ai" style="font-size:12px">拆成两步了，测试在跑。有一件要你定：</div>
-                <div class="ask"><div class="q" style="font-size:12px">地址填完要不要先存草稿？</div><div class="opts"><span class="opt rec">A 存</span><span class="opt">B 不存</span></div></div>
+              <div class="sb"><span>9:41</span><i></i><span>● ●</span></div>
+              <div class="ph"><b style="font-size:14px">结算页拆成两步</b><small style="color:var(--weak)">Opus 5.5 高</small></div>
+              <div class="msgs">
+                <div class="me">手机上也要好用</div>
+                <div class="ai">拆好了，测试在跑。有一件要你定：</div>
               </div>
-              <div class="composer"><div class="bar" style="margin:0"><span class="txt" style="flex:1">跟它说…</span><span class="ic"><svg><use href="#i-mic"/></svg></span><span class="ic send"><svg><use href="#i-up"/></svg></span></div></div>
+              <div class="dock">
+                <div class="live"><div class="st now"><span class="dot busy live-dot"></span>跑 npm test<time>0:42</time></div></div>
+                <div class="todo">
+                  <div class="hd"><svg><use href="#i-alert"/></svg><b>要你选</b></div>
+                  <div class="aopt hov"><i>A</i><div><b>先存草稿<em>推荐</em></b></div></div>
+                  <div class="aopt"><i>B</i><div><b>不存</b></div></div>
+                </div>
+                <div class="composer focus"><div class="tx" style="color:var(--ink)">退出登录时记得清掉<span class="caret" style="height:14px"></span></div><div class="bar"><span class="grow"></span><span class="ib" style="color:var(--blue)"><svg><use href="#i-mic"/></svg></span><span class="send"><svg><use href="#i-up"/></svg></span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col extra">
+          <div class="phone ui">
+            <div class="scr">
+              <div class="sb"><span>9:41</span><i></i><span>● ●</span></div>
+              <div class="ph"><b style="font-size:14px">补订单接口的测试</b><small style="color:var(--weak)">GPT-5.5 高</small></div>
+              <div class="msgs">
+                <div class="ai">14 个测试里 3 个没过，看起来是时区的问题，要我改成 UTC 吗？</div>
+              </div>
+              <div class="dock">
+                <div class="capsule"><span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i></span>在听 · 上滑取消</div>
+                <div class="composer focus"><div class="tx" style="color:var(--ink)"><span class="fixed">改成 UTC，</span><span class="hearing">顺便把失败的用例</span><span class="caret" style="height:14px"></span></div><div class="bar"><span class="grow"></span><span class="ib" style="color:var(--blue)"><svg><use href="#i-mic"/></svg></span><span class="send"><svg><use href="#i-up"/></svg></span></div></div>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="feat rev" style="padding-bottom:0">
-      <div class="txt">
-        <span class="eyebrow">两台 Mac</span>
-        <h3>两台电脑，项目和对话自动同步</h3>
-        <p>比如办公室一台、家里一台。项目、任务、对话记录每 2 分钟自动同步；两边改了同一处，以主电脑为准。</p>
-        <ul>
-          <li><span>各用各的：AI 登录、key、额度，每台用自己的 CLI 干活。代码走 git。</span></li>
-          <li><span>手机「设置 → 切换电脑」选连哪台，选了就一直记住，连不上会提示，不会自己换。</span></li>
-          <li><span>任务正在另一台上跑时会标出来，避免两边同时发、对话分叉。</span></li>
-        </ul>
+    <div class="facts">
+      <div><h3>任务和对话</h3><p>任务按项目分组，每个项目写着询问几个、进行中几个、等你回复几个。点进去是完整对话、正在跑的那一步、上下文用了多少。</p></div>
+      <div><h3>要你选、打断</h3><p>「要你选」的按钮在手机上一样能点。在干活时发的话照样排队；要它停，点打断。</p></div>
+      <div><h3>语音输入</h3><p>按住麦克风说，字边说边进输入框，松手结束，往上滑取消。手机没有能用的语音识别时，录音交给 Mac 转成字，录音不留。</p></div>
+      <div><h3>图片、视频、新任务</h3><p>文字、图片、视频都能发，也能 @ 别的任务、新建任务、换模型和思考档位、看用量。</p></div>
+      <div><h3>通知</h3><p>App 不在前台时，任务要你处理或者这一轮做完了，会推一条通知，点开就是那个任务。设置里能关。</p></div>
+      <div><h3>切换电脑</h3><p>同一个账号下有两台在线的 Mac，在手机「设置 → 切换电脑」里选。选了哪台就一直连哪台，连不上会提示，不会自己换。</p></div>
+    </div>
+
+    <div class="get">
+      <div>
+        <h3>怎么装</h3>
+        <p>现在是体验版，安装包还没有放到 GitHub Releases，后面正式发布会放在那里。装好以后，在 Mac 的「设置 → 多设备」里点「生成登录二维码」，手机上点「扫码登录」。二维码 90 秒内有效，只能用一次。</p>
       </div>
-      <div class="stage">
-        <div class="sync">
-          <div class="mac">
-            <h4>这台 Mac <small class="tag b">主</small></h4>
-            <div class="row"><span>项目</span><span>3</span></div>
-            <div class="row"><span>任务</span><span>12</span></div>
-            <div class="row"><span>登录、额度</span><span>自己的</span></div>
-          </div>
-          <div class="mid"><span>项目 · 任务 · 对话</span><span class="dbl"></span><span>每 2 分钟</span></div>
-          <div class="mac">
-            <h4>家里 Mac <small class="tag g">已同步</small></h4>
-            <div class="row"><span>项目</span><span>3</span></div>
-            <div class="row"><span>任务</span><span>12</span></div>
-            <div class="row"><span>登录、额度</span><span>自己的</span></div>
-          </div>
-        </div>
+      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">看 Releases</a>
+    </div>
+  </div>
+</section>
+
+<section class="tint">
+  <div class="wrap split flip">
+    <div class="text">
+      <h2>两台 Mac 同步项目和对话</h2>
+      <p>比如办公室一台、家里一台。项目、任务、对话记录每 2 分钟同步一次；两边改了同一处，以这台（主）为准。</p>
+      <p>AI 的登录、key 和额度各用各的，每台用自己的 CLI 干活，代码走 git。一个任务正在另一台上跑时，列表上会标出来，免得两边同时发、对话分叉。</p>
+    </div>
+    <div class="stage">
+      <div class="macs ui">
+        <div class="mac"><div class="mh">这台 Mac<span class="pill busy">主</span></div><div class="mr"><span>项目</span><span>3</span></div><div class="mr"><span>任务</span><span>12</span></div><div class="mr"><span>登录和额度</span><span>自己的</span></div></div>
+        <div class="link"></div>
+        <div class="mac"><div class="mh">家里 Mac<span class="pill idle">已同步</span></div><div class="mr"><span>项目</span><span>3</span></div><div class="mr"><span>任务</span><span>12</span></div><div class="mr"><span>登录和额度</span><span>自己的</span></div></div>
       </div>
     </div>
   </div>
 </section>
 
-<section id="start">
+<section>
   <div class="wrap">
-    <span class="eyebrow">开始用</span>
-    <h2 class="sec">从下载到第一个任务</h2>
-    <p class="sub">ADE 不自带任何 agent，用的是你已经装好的 CLI。先确认它们在你自己的终端里能正常跑。</p>
-    <div class="steps-list">
-      <div class="step rise"><h4>下载安装</h4><p>从 GitHub Releases 下载 <code>.dmg</code>，拖进「应用程序」。安装包没有 Apple 开发者签名，第一次打开要在应用上右键 → 打开，或者运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div>
-      <div class="step rise"><h4>装好并登录 CLI</h4><p>想用哪家就装哪家：<code>claude</code>（Claude Code）、<code>codex</code>（<code>npm i -g @openai/codex</code>）、<code>agy</code>（Antigravity CLI），可选 <code>kimi</code>、<code>cursor-agent</code>。ADE 通过你的登录 shell 启动它们，<code>.zshrc</code> 里的代理和 PATH 都生效。</p></div>
-      <div class="step rise"><h4>添加项目</h4><p>左栏「添加项目」，选一个或几个目录。加进来的目录各家 CLI 都会预先记成信任。</p></div>
-      <div class="step rise"><h4>开一个任务</h4><p>项目里点 ＋ 或按 <kbd>⌘N</kbd>，选模型和思考档位，写清要做什么。之后看列表状态，有卡片就点，要看终端按 <kbd>⌘J</kbd>。</p></div>
-      <div class="step rise"><h4>（可选）连手机、连第二台 Mac</h4><p>设置 →「多设备」：上面是手机，在电脑上生成登录二维码，手机扫码登录；下面是另一台电脑的同步。</p></div>
-      <div class="step rise"><h4>从源码构建</h4><p>需要 Apple 芯片的 Mac、Rust 和 Node.js 18+。</p><pre>git clone https://github.com/zhouxichao-auroramob/yolo-ade.git
-cd yolo-ade/app && npm install
-npx tauri build --bundles app dmg</pre></div>
+    <h2>其他</h2>
+    <div class="more">
+      <div><h3>@ 别的任务</h3><p>输入框里打 <kbd>@</kbd> 选一个任务，它会拿到那个任务的 id 和最近的结论。只是引用，不会替你给那个任务发话。</p></div>
+      <div><h3>用量和额度</h3><p>每个账号的额度和重置时间，按天、按小时的 token 用量（合计、输入、输出、缓存）。数据从各家 CLI 存在本机的文件里读。</p></div>
+      <div><h3>上下文 %</h3><p>输入框右下角，快满了变橙。点它可以设「用到 x% 自动压缩」。</p></div>
+      <div><h3>换模型</h3><p>每个任务单独选模型和思考档位。Claude 马上换；Codex、Gemini 等这一轮做完再换，接着原来的对话。</p></div>
+      <div><h3>回收站</h3><p>删掉的任务连同它的子任务先放 7 天，能恢复。代码和 CLI 自己的对话记录不动。</p></div>
+      <div><h3>技能</h3><p>列出 Claude Code、Codex、agy 装的技能，让模型逐个给建议：保留、改进、合并还是删掉。删掉的能恢复。</p></div>
+      <div><h3>猜下一句</h3><p>一轮做完，快捷短语最前面出一条带 ✦ 的，按 <kbd>Tab</kbd> 填进输入框，不会直接发。参考的是设置里的「我的习惯」，你改过的以你写的为准。</p></div>
+      <div><h3>我先睡了</h3><p>输入框底栏的按钮，点一下把你常用的那段托付发出去，让它自己接着做。右键改这段话。</p></div>
+      <div><h3>远程机器</h3><p>项目可以放在另一台能 SSH 上的机器上，任务的终端开在那台。</p></div>
     </div>
+  </div>
+</section>
 
-    <h3 style="font-size:22px;margin-top:64px">常用快捷键</h3>
+<section id="start" class="tint">
+  <div class="wrap">
+    <h2>开始用</h2>
+    <ol class="steps">
+      <li><h3>下载安装</h3><p>从 GitHub Releases 下载 <code>.dmg</code>，把 App 拖进「应用程序」。安装包没有 Apple 开发者签名，第一次打开要右键 → 打开，或者在终端运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></li>
+      <li><h3>装好要用的 CLI，并登录</h3><p>ADE 不自带 agent，用的是你装好的：<code>claude</code>（Claude Code）、<code>codex</code>（<code>npm i -g @openai/codex</code>）、<code>agy</code>（Antigravity CLI），可选 <code>kimi</code>、<code>cursor-agent</code>。先确认它们在你自己的终端里能跑。ADE 用你的登录 shell 启动它们，<code>.zshrc</code> 里的代理和 PATH 都生效。</p></li>
+      <li><h3>添加项目，开第一个任务</h3><p>左栏「添加项目」，选一个或几个目录。项目里点 ＋ 或按 <kbd>⌘N</kbd>，选模型和档位，写要做什么。</p></li>
+      <li><h3>想从源码构建</h3><p>需要 Rust 和 Node.js 18+。</p><pre>git clone https://github.com/zhouxichao-auroramob/yolo-ade.git
+cd yolo-ade/app &amp;&amp; npm install
+npx tauri build --bundles app dmg</pre></li>
+    </ol>
+
+    <h3 style="margin-top:96px">快捷键</h3>
     <div class="keys">
       <div><kbd>⌘N</kbd>新任务</div>
       <div><kbd>⌘J</kbd>底部终端</div>
       <div><kbd>⌘⇧M</kbd>语音输入</div>
       <div><kbd>右 ⌘</kbd>按住说话</div>
-      <div><kbd>⌘S</kbd>暂存输入框</div>
+      <div><kbd>Esc</kbd>丢掉这次说的</div>
       <div><kbd>⌘L</kbd>引用选中的话</div>
+      <div><kbd>⌘S</kbd>暂存输入框</div>
       <div><kbd>↑ ↓</kbd>找回说过的话</div>
       <div><kbd>Tab</kbd>填入猜的下一句</div>
       <div><kbd>@</kbd>提到别的任务</div>
-      <div><kbd>/</kbd>斜杠命令</div>
+      <div><kbd>/</kbd>斜杠命令和技能</div>
       <div><kbd>⌘\</kbd>专注模式</div>
-      <div><kbd>Esc</kbd>关抽屉、丢掉语音</div>
     </div>
 
-    <h3 style="font-size:22px;margin-top:64px">给 agent 用的 <code style="font-size:.8em">ade</code> 命令</h3>
-    <p class="sub" style="font-size:15px">ADE 启动时写一个小脚本到 <code>~/.yolo/ade/bin/ade</code>，放进它开的每个终端的 PATH。只连 <code>127.0.0.1</code>，每次启动换一个 token。</p>
-    <div class="tblwrap">
-      <table class="tbl">
-        <tr><th>命令</th><th>做什么</th></tr>
-        <tr><td><code>ade call --by claude|codex|gemini "问题"</code></td><td>问另一家模型一句，拿回答接着做</td></tr>
-        <tr><td><code>ade read &lt;id&gt; [行数]</code></td><td>看另一个任务最近说了什么</td></tr>
-        <tr><td><code>ade send &lt;id&gt; "话"</code></td><td>给另一个任务发话，对方知道是谁发的</td></tr>
-        <tr><td><code>ade review &lt;id&gt; "重点" --by …</code></td><td>请另一家模型审一份产出</td></tr>
-      </table>
+    <h3 style="margin-top:96px">任务里的 agent 能用的 <code>ade</code> 命令</h3>
+    <p class="muted" style="margin-top:8px;max-width:760px">ADE 启动时把一个小脚本放进它开的每个终端的 PATH。只连 127.0.0.1，每次启动换一个 token。</p>
+    <div class="cmds">
+      <div><code>ade call --by claude|codex|gemini "问题"</code><span>问另一家模型一句，拿到回答接着做</span></div>
+      <div><code>ade read &lt;id&gt; [行数]</code><span>看另一个任务最近说了什么</span></div>
+      <div><code>ade send &lt;id&gt; "话"</code><span>给另一个任务发话，对方知道是谁发的</span></div>
+      <div><code>ade review &lt;id&gt; "重点" --by codex</code><span>请另一家模型审一份产出</span></div>
     </div>
   </div>
 </section>
 
-<section id="faq" class="alt">
+<section id="faq">
   <div class="wrap">
-    <span class="eyebrow">常见问题</span>
-    <h2 class="sec">常见问题</h2>
+    <h2>常见问题</h2>
     <div class="faq">
-      <details open><summary>我的代码和对话会被传到哪里去吗？</summary><p>ADE 自己不上传。任务、项目、设置存在本机 <code>~/Library/Application Support/YOLO ADE/yade.db</code>（SQLite）；技能、报告、交接说明在 <code>~/.yolo/ade/</code>。额度从各家 CLI 存在本机的数据读。对外的请求只有：检查各家官方地址能不能连上的空请求、各 CLI 自己的更新命令；开了手机联动时，经中转服务器转发加密后的内容。模型调用由 CLI 用你自己的账号发出。</p></details>
-      <details><summary>它和直接在终端里用 CLI 有什么不同？</summary><p>CLI 还是同一个，在真终端里跑，登录、权限、配置都是你的，随时 <kbd>⌘J</kbd> 进去直接打字。ADE 多做的是：读对话记录整理成页面、判断状态、把要你定的事变成按钮、在任务之间传话、换一家模型来审。</p></details>
-      <details><summary>权限提示谁来处理？</summary><p>CLI 自己问你。ADE 只在你建任务时带上你选的权限参数，不替你点同意。</p></details>
-      <details><summary>支持哪些电脑？</summary><p>目前只支持 Apple 芯片的 Mac，终端和进程管理用到了 macOS 的接口。手机端是安卓。</p></details>
-      <details><summary>要花钱吗？</summary><p>ADE 开源，MIT 协议，免费。模型的费用照各家 CLI 的账号算，ADE 不额外收费；用量面板能看到每家用了多少。</p></details>
-      <details><summary>Kimi、Cursor Agent 能看对话页面吗？</summary><p>还不能，它们的对话记录还没解析，在底部终端里看。Gemini（Antigravity）的记录格式没有公开文档，CLI 升级后可能要跟着改。</p></details>
-      <details><summary>每次重装 App，macOS 都重新要权限？</summary><p>默认是临时签名，系统把每次构建当成新 App。可以在钥匙串里建一个自签名的代码签名证书，按 README 里「Code signing」一节配置，之后权限就能保留。</p></details>
+      <details open><summary>代码和对话会传到别处吗</summary><p>ADE 自己不上传。任务、项目和设置存在本机 <code>~/Library/Application Support/YOLO ADE/yade.db</code>，技能、报告和交接说明在 <code>~/.yolo/ade/</code>。额度从各家 CLI 存在本机的文件里读。ADE 发出的请求只有两种：检查各家官方地址能不能连上的空请求，和各 CLI 自己的更新命令。开了手机联动后，手机和 Mac 之间的内容经中转服务器转发，是加密的。调模型的请求由 CLI 用你自己的账号发出。</p></details>
+      <details><summary>和直接在终端里开 CLI 有什么区别</summary><p>CLI 还是同一个，在真终端里跑，登录、权限、配置都是你的，按 <kbd>⌘J</kbd> 随时进去打字。ADE 多做的是：把对话记录整理成能读的页面，判断每个任务的状态，把要你选的变成按钮，在任务之间传话，换一家模型来审。</p></details>
+      <details><summary>权限提示谁来点</summary><p>CLI 自己问你。ADE 只在建任务时带上你选的权限参数，不会替你点同意。</p></details>
+      <details><summary>支持哪些电脑和手机</summary><p>电脑只支持 Apple 芯片的 Mac，终端和进程管理用到了 macOS 的接口。手机目前只有安卓。</p></details>
+      <details><summary>收费吗</summary><p>ADE 是 MIT 协议的开源软件，不收费。模型的费用照各家 CLI 的账号算，用量面板里能看到每家用了多少。</p></details>
+      <details><summary>Kimi、Cursor Agent 能看对话页面吗</summary><p>还不能，它们的对话记录还没解析，在底部终端里看。Gemini（Antigravity）的记录格式没有公开文档，CLI 升级后可能要跟着改。</p></details>
+      <details><summary>每次更新 App，macOS 都重新要权限</summary><p>默认是临时签名，系统把每次构建当成新 App。在钥匙串里建一个自签名的代码签名证书，按 README 里「Code signing」一节配好，之后权限就能保留。</p></details>
     </div>
   </div>
 </section>
-
-<section class="end">
-  <div class="wrap">
-    <h2>把几个 agent 放在一起干活</h2>
-    <p class="sub" style="margin:16px auto 0">下载装好，加一个项目，开第一个任务。</p>
-    <div class="cta">
-      <a class="btn primary" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases"><svg><use href="#i-dl"/></svg>下载 Mac 版</a>
-      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade"><svg><use href="#i-gh"/></svg>GitHub</a>
-    </div>
-  </div>
-</section>
+</main>
 
 <footer>
   <div class="wrap">
@@ -714,16 +743,5 @@ npx tauri build --bundles app dmg</pre></div>
     </div>
   </div>
 </footer>
-
-<script>
-// 滚到才淡入；不支持 IntersectionObserver 就直接显示
-(() => {
-  if (!('IntersectionObserver' in window) || /[?&]static\b/.test(location.search)) return;
-  document.documentElement.classList.add('fx');
-  const els = document.querySelectorAll('.rise');
-  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), {rootMargin: '0px 0px -8% 0px'});
-  els.forEach(e => io.observe(e));
-})();
-</script>
 </body>
 </html>
