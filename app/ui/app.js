@@ -4927,7 +4927,7 @@ setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 4
 
 // ---------- 临时：记下对话区附近哪一块变了高度、滚动被谁挪了（查页面跳），存 localStorage['jumplog']，最多 300 条 ----------
 {
-  const log = [], push = x => { log.push({t: Date.now() % 1e7, ...x}); if (log.length > 300) log.shift(); try { localStorage.setItem('jumplog', JSON.stringify(log)); } catch {} };
+  const push = x => { try { const l = JSON.parse(localStorage.getItem('jumplog') || '[]'); l.push({t: Date.now() % 1e7, ...x}); localStorage.setItem('jumplog', JSON.stringify(l.slice(-300))); } catch {} };
   const name = el => el.id ? '#' + el.id : (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ').slice(0, 2).join('.') : el.tagName) + (el.parentElement?.id ? '<#' + el.parentElement.id : '');
   const hs = new WeakMap();
   const ro = new ResizeObserver(es => { for (const e of es) { const h = Math.round(e.target.getBoundingClientRect().height), o = hs.get(e.target); if (o != null && Math.abs(h - o) >= 6) push({k: 'h', el: name(e.target), from: o, to: h}); hs.set(e.target, h); } });
@@ -4939,4 +4939,15 @@ setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 4
   setInterval(watch, 300);
   let lastTop = null;
   document.addEventListener('scroll', e => { if (e.target.id !== 'body') return; const b = e.target, t = Math.round(b.scrollTop); if (lastTop != null && Math.abs(t - lastTop) >= 6) push({k: 's', from: lastTop, to: t, gap: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), stick}); lastTop = t; }, true);
+}
+// 临时：谁在挪对话区的滚动（带调用栈）
+{
+  const push = x => { try { const l = JSON.parse(localStorage.getItem('jumplog') || '[]'); l.push({t: Date.now() % 1e7, ...x}); localStorage.setItem('jumplog', JSON.stringify(l.slice(-300))); } catch {} };
+  const st = () => (new Error().stack || '').split('\n').slice(2, 7).map(s => s.replace(/tauri:\/\/localhost\//, '').trim()).join(' | ');
+  const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(Element.prototype, 'scrollTop', {get() { return d.get.call(this); }, set(v) { if (this.id === 'body') { const before = d.get.call(this); d.set.call(this, v); const after = d.get.call(this); if (Math.abs(after - before) >= 6 && this.scrollHeight - after - this.clientHeight > 1) push({k: 'set', from: Math.round(before), to: Math.round(after), stack: st()}); } else d.set.call(this, v); }, configurable: true});
+  const sv = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...a) { if (this.closest?.('#body')) push({k: 'siv', el: this.id || this.className, stack: st()}); return sv.apply(this, a); };
+  const fo = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (o) { if (this.closest?.('#body') && !o?.preventScroll) push({k: 'focus', el: this.id || this.className, stack: st()}); return fo.call(this, o); };
 }
