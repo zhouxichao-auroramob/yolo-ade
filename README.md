@@ -4,6 +4,8 @@ A macOS desktop app for running **Claude Code, Codex and Gemini (Antigravity CLI
 
 > ADE = Agent Development Environment. Built with Rust (Tauri 2) and plain JavaScript — no frontend framework, no build step.
 
+Product page and usage guide (Chinese): open [`site/index.html`](site/index.html) in a browser.
+
 ## Why
 
 Running several coding agents at once tends to go like this:
