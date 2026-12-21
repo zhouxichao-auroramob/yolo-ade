@@ -5122,7 +5122,10 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const btns = [...document.querySelectorAll('#todocard button, #menucard button, #qprompts button, .aopt')].filter(b => b.offsetParent && !b.closest('#voicecap')).map(b => b.textContent.replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 40);
     const p = S.project, tasks = (S.overview?.conversations ?? []).filter(c => c.project === p && !c.parent && !c.archived && c.id !== r.id).map(c => niceTitle(c.title)).slice(0, 30);
     const t = ta();
-    return {buttons: [...new Set(btns)], tasks, box: t ? t.value : '', people: !!S.bridge};
+    // 最近几条对话：它要靠这个认出说的是哪个产品、哪个文件（识别器常把英文名听错）
+    const msgs = (S.detail?.conversation?.id === r.id ? S.detail.messages ?? [] : []).filter(m => m.role === 'user' || m.role === 'assistant').slice(-4);
+    const recent = msgs.map(m => `${m.role === 'user' ? '用户' : 'agent'}：${m.text.slice(-600)}`).join('\n');
+    return {buttons: [...new Set(btns)], tasks, box: t ? t.value : '', people: !!S.bridge, recent};
   };
   function queueRead(r, sentence) {
     r.chain = (r.chain ?? Promise.resolve()).then(async () => {
@@ -5220,11 +5223,16 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       rec.sent ??= 0;
       while (rec.sent < parts.length && prev[rec.sent] === parts[rec.sent]) queueRead(rec, parts[rec.sent++]);
       rec.prev = parts;
+      // 没标点的最后一截：停顿 1.2 秒没变也算说完了（「我说的是 wake」这种纠正不会有句号）
+      clearTimeout(rec.tailTimer);
+      const r0 = rec, tail = rec.said.slice(parts.join('').length);
+      if (tail.trim()) r0.tailTimer = setTimeout(() => { if (rec === r0 && !r0.edited && r0.said.endsWith(tail) && r0.tailDone !== tail) { r0.tailDone = tail; queueRead(r0, tail); } }, 1200);
       render(rec);
     }
     if (p.final != null) {
       const r = rec, said = p.final.slice(r.skip ?? 0), parts = sentencesOf(said);
-      if (!r.edited) parts.slice(r.sent ?? 0).forEach(x => queueRead(r, x));
+      clearTimeout(r.tailTimer);
+      if (!r.edited) parts.slice(r.sent ?? 0).filter(x => x !== r.tailDone).forEach(x => queueRead(r, x));
       finish(said);
     }
     if (p.end && rec && !rec.done) finish(rec.said);

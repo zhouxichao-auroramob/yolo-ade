@@ -85,12 +85,32 @@ fn hints(app: &Shared, id: &str) -> Vec<String> {
             text.push('\n');
         }
     }
+    for p in app.store.projects() {
+        text += &p.name;
+        text.push('\n');
+    }
     let mut count: std::collections::HashMap<String, usize> = Default::default();
-    for w in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c))) {
+    let mut add = |w: &str, n: usize| {
         let w = w.trim_matches(|c: char| ".-_".contains(c));
         if w.len() >= 3 && w.len() <= 40 && w.chars().any(|c| c.is_ascii_alphabetic()) && !w.chars().all(|c| c.is_ascii_digit()) {
-            *count.entry(w.to_string()).or_default() += 1;
+            *count.entry(w.to_string()).or_default() += n;
         }
+    };
+    for w in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c))) {
+        add(w, 1);
+        // ArrowTapWiggle、promotion_revenue：拆开的每一段也算（说话时多半只说其中一个词）
+        let mut part = String::new();
+        let chars: Vec<char> = w.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            let upper_start = c.is_ascii_uppercase() && i > 0 && (chars[i - 1].is_ascii_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()));
+            if "_-.".contains(c) || upper_start {
+                if part != w { add(&part, 2); }
+                part.clear();
+                if "_-.".contains(c) { continue; }
+            }
+            part.push(c);
+        }
+        if !part.is_empty() && part != w { add(&part, 2); }
     }
     let mut v: Vec<(String, usize)> = count.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -162,7 +182,8 @@ struct Fixer {
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
 
 const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住麦克风对着一个编程 agent 的输入框说话，识别器每定下一句就交给你，你判断这句要做什么。
-每次会给你：原文（语音识别出来的，可能有错字）、这个任务里常见的术语、输入框里现在的字、屏幕上能点的按钮、这个项目里别的任务的名字、能不能给同事发消息。
+每次会给你：原文（语音识别出来的，可能有错字）、这个任务里最近的对话（用户和 agent 在聊什么、提到过哪些产品名 / 项目名 / 文件名）、常见的术语、输入框里现在的字、屏幕上能点的按钮、这个项目里别的任务的名字、能不能给同事发消息。
+认名词时一定对照最近的对话和术语：识别器常把英文名、产品名听成发音相近的字母或词（比如把 Wiggle 听成 VG、wake），对话里提到过的名字优先。
 
 你能调用的系统能力（只能用这些）：
 1. type：这句是要打进输入框、发给 agent 的内容（最常见）。text 写改好的句子：改同音错字、听错的英文术语和代码名（对照术语表）、补标点、去掉口头禅（嗯、那个、就是）和说重复的；不改意思、不增删内容。
@@ -171,6 +192,7 @@ const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住
 4. clear：清掉这次说进输入框的字（「清空」「全删了」「重新说」）。
 5. undo：去掉刚才说的上一句（「上一句不要」「刚才那句删掉」）。
 6. replace：改输入框里的字（「把 A 改成 B」「不是 X 是 Y」）。old 写输入框里要改的那段原字，new 写改成什么。
+   用户在纠正自己刚才说的（「我说的是 X」「是 X 不是…」「不对，是 X」「X，我说的是 X」）也是 replace：old 写输入框里被听错的那个词（对照上下文判断是哪个），new 写 X；这句纠正本身不打进输入框。
 7. click：点屏幕上的一个按钮（「选 A」「第一个」「用推荐的」「同意」「点继续」）。arg 写按钮列表里那个按钮的原字，必须是列表里有的。
 8. mention：把话转给本项目另一个任务（「跟登录那个任务说…」「问一下 xx 任务…」）。task 写任务列表里那个任务的原名，text 写要转的话。
 9. message：给同事发一条消息（「跟张三说…」「告诉张三…」「把这个发给张三」）。只有「能给同事发消息：是」时才可以用。to 写人名，text 写要发的话；要发的就是输入框里的字时 text 写 "@box"。不会马上发出去，会放进输入框等用户说发送。
@@ -260,8 +282,9 @@ fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_j
     let list = |k: &str, max: usize| ctx[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).take(max).map(|x| format!("「{x}」")).collect::<Vec<_>>().join(" ")).unwrap_or_default();
     let boxed: String = { let b: Vec<char> = ctx["box"].as_str().unwrap_or("").chars().collect(); b[b.len().saturating_sub(300)..].iter().collect() };
     let msg = format!(
-        "术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n原文：{t}",
-        hints.iter().take(30).cloned().collect::<Vec<_>>().join("、"),
+        "最近的对话：\n{}\n术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n原文：{t}",
+        { let r: Vec<char> = ctx["recent"].as_str().unwrap_or("").chars().collect(); r[r.len().saturating_sub(1500)..].iter().collect::<String>() },
+        hints.iter().take(40).cloned().collect::<Vec<_>>().join("、"),
         if boxed.trim().is_empty() { "（空）".into() } else { boxed },
         list("buttons", 24),
         list("tasks", 30),
