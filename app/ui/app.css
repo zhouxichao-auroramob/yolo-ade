@@ -2178,3 +2178,7 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 
 /* 你发的视频：消息下面就地播放 */
 .uimgs .uvid{max-width:360px;max-height:280px;border-radius:10px;border:1px solid var(--line);background:#000}
+/* 代码块：只让里面的代码横着滚，右上角的「!」和复制固定不动、不压字（右边留出它们的位置） */
+.bubble pre.code{overflow:visible;padding-right:78px}
+.bubble pre.code > code{display:block;overflow-x:auto;white-space:pre}
+pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
