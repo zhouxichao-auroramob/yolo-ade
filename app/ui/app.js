@@ -2982,7 +2982,13 @@ function showNewBtn() {
   window.addEventListener('pointerup', () => { if (holding) { holding = false; mark(); } }, {passive: true});
   // 上一次看到的离底距离：下面的状态框 / 卡片 / 输入框变高把对话区挤矮之前，人是不是在最底下
   let lastGap = 0;
-  b.addEventListener('scroll', () => { if (holding || Date.now() - touched < 800) stick = gapOf(b) <= 40; lastGap = gapOf(b); showNewBtn(); });
+  // 不是人在滚、人又停在最底下：不管是谁把它挪开了（内容一缩一涨、尺寸通知晚一拍），这一帧就拉回去，不等下面的兜底（晚了就看得见一跳）
+  b.addEventListener('scroll', () => {
+    const own = holding || Date.now() - touched < 800;
+    if (own) stick = gapOf(b) <= 40;
+    else if (stick && gapOf(b) > 4) toBottom(b);
+    lastGap = gapOf(b); showNewBtn();
+  });
   // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
   setInterval(() => { if (stick && !holding && Date.now() - touched > 1000 && gapOf(b) > 4) toBottom(b); }, 500);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
@@ -4915,3 +4921,19 @@ function atHl(ta) {
 document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') atHl(e.target); });
 // 选了 @、发出去清空：这些是代码改的值，没有 input 事件，隔一会儿对一下
 setInterval(() => document.querySelectorAll('textarea.athl-on').forEach(atHl), 400);
+
+// ---------- 临时：记下对话区附近哪一块变了高度、滚动被谁挪了（查页面跳），存 localStorage['jumplog']，最多 300 条 ----------
+{
+  const log = [], push = x => { log.push({t: Date.now() % 1e7, ...x}); if (log.length > 300) log.shift(); try { localStorage.setItem('jumplog', JSON.stringify(log)); } catch {} };
+  const name = el => el.id ? '#' + el.id : (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ').slice(0, 2).join('.') : el.tagName) + (el.parentElement?.id ? '<#' + el.parentElement.id : '');
+  const hs = new WeakMap();
+  const ro = new ResizeObserver(es => { for (const e of es) { const h = Math.round(e.target.getBoundingClientRect().height), o = hs.get(e.target); if (o != null && Math.abs(h - o) >= 6) push({k: 'h', el: name(e.target), from: o, to: h}); hs.set(e.target, h); } });
+  const seen = new WeakSet();
+  const watch = () => {
+    const els = [$('#body'), $('#live'), $('#resume'), $('#body .page'), ...($('#body .page')?.children ?? []), ...[...($('#msgs')?.children ?? [])].slice(-3), ...($('#resume .rbox')?.children ?? [])].filter(Boolean);
+    for (const el of els) if (!seen.has(el)) { seen.add(el); hs.set(el, Math.round(el.getBoundingClientRect().height)); ro.observe(el); }
+  };
+  setInterval(watch, 300);
+  let lastTop = null;
+  document.addEventListener('scroll', e => { if (e.target.id !== 'body') return; const b = e.target, t = Math.round(b.scrollTop); if (lastTop != null && Math.abs(t - lastTop) >= 6) push({k: 's', from: lastTop, to: t, gap: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), stick}); lastTop = t; }, true);
+}
