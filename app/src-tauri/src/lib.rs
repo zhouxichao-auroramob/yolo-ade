@@ -867,7 +867,8 @@ fn quick_model(prompt: &str) -> Option<String> {
     let dir = yade_core::store::workspace_root().join("run/quick");
     std::fs::create_dir_all(&dir).ok()?;
     let mut child = std::process::Command::new("/bin/zsh")
-        .args(["-l", "-i", "-c", "claude -p --model haiku \"$YADE_Q\""])
+        // 只做文本：不给工具、不加载 MCP 和技能，系统提示也换掉（不然它会当成任务去查，回一大段，名字就取不到）
+        .args(["-l", "-i", "-c", r#"claude -p --model haiku --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#])
         .env("YADE_Q", prompt)
         .current_dir(&dir)
         .stdin(std::process::Stdio::null())
@@ -889,7 +890,9 @@ fn quick_model(prompt: &str) -> Option<String> {
     }
     let mut out = String::new();
     child.stdout.take()?.read_to_string(&mut out).ok()?;
-    let t = out.lines().map(str::trim).rfind(|l| !l.is_empty())?.trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」' | '《' | '》' | '*' | '`')).trim().to_string();
+    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let line = line.split_once(['：', ':']).filter(|(k, _)| k.chars().count() <= 4).map_or(line, |(_, v)| v.trim());
+    let t = line.trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」' | '《' | '》' | '*' | '`')).trim().to_string();
     (!t.is_empty() && t.chars().count() <= 40).then_some(t)
 }
 
@@ -2443,7 +2446,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             let ask = if english(&app2) {
                 format!("Name this task from the user's first message: 3-8 English words saying what is being asked (object + action). Output only the name, no quotes or ending punctuation.\n\n{ask_src}")
             } else {
-                format!("根据用户给任务的第一句话，给这个任务起个名字：10~20 个字的简体中文，说清楚要做什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{ask_src}")
+                format!("根据用户给任务的第一句话，给这个任务起个名字：10~20 个字的简体中文，说清楚要做什么（对象 + 事），比如「排查上线后仍有报警的原因」。不要引号、不要句号，只输出名字。\n\n<任务的第一句话>\n{ask_src}\n</任务的第一句话>")
             };
             if let Some(name) = quick_model(&ask) {
                 if app2.store.setting(&format!("named:{id2}")).is_none() && app2.store.rename_task(&id2, &name).is_ok() {
