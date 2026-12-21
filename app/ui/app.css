@@ -2127,3 +2127,11 @@ button.skh-chip.ai.on { border-color: currentColor; }
 .athl { position: absolute; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; border-color: transparent; border-style: solid; }
 .athl mark { color: transparent; background: color-mix(in srgb, var(--blue) 22%, transparent); border-radius: 4px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent); }
 textarea.athl-on { position: relative; z-index: 1; background: transparent !important; }
+/* 输入框底下那一行永远一行：右边按钮（我先睡了 / 上下文 / 暂存 / 发送）不缩；左边的选项挤不下就从后往前缩成省略号，不换行（换行会让输入框变高，把对话挤得一跳） */
+.composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
+.composer .bar .lp{flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.composer .bar .lp > *{flex-shrink:1;min-width:24px;overflow:hidden}
+.composer .bar .lp > #tpick{flex-shrink:.3}
+.composer .bar .lp > #rvpick,.composer .bar .lp > #kpick{flex-shrink:3}
+.composer .bar .lp > * > *{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer .bar .rp{flex:none}

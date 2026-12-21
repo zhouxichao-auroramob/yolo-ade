@@ -2990,7 +2990,10 @@ function showNewBtn() {
     lastGap = gapOf(b); showNewBtn();
   });
   // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
-  setInterval(() => { if (stick && !holding && Date.now() - touched > 1000 && gapOf(b) > 4) toBottom(b); }, 500);
+  // 每一帧画之前看一眼：人停在最底下、没在自己滚，就贴回底。内容整段重画时一删一加、下面的状态框变高把对话区挤矮，
+  // 浏览器会先把滚动位置截短；等滚动事件 / 尺寸通知再拉回去就晚了一帧，看得见一跳、还会被输入框盖住最后几行
+  const pin = () => { if (stick && !holding && !document.hidden && Date.now() - touched > 800 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
+  requestAnimationFrame(pin);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
   const ro = new ResizeObserver(() => { if (stick || lastGap <= 40) { stick = true; toBottom(b); } lastGap = gapOf(b); });
