@@ -139,7 +139,8 @@ function cliUpdHead(host) {
 function choicesOf(text) {
   const out = [];
   for (const l of text.split('\n')) {
-    const m = l.match(/^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:方案|选项)?\s*([A-F])\s*([（(]推荐[)）])?\s*[.、．:：)）]\s*(.+)$/);
+    // 「A（推荐）：」「A（建议）：」「A (recommended):」都算
+    const m = l.match(/^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:方案|选项)?\s*([A-F])\s*([（(]\s*(?:推荐|建议|[Rr]ecommended)\s*[)）])?\s*(?:\*\*)?\s*[.、．:：)）]\s*(.+)$/);
     if (!m) continue;
     const letter = m[1], rest = (m[2] ? '（推荐）' : '') + m[3];
     if (letter.charCodeAt(0) - 65 !== out.length) { if (letter === 'A') out.length = 0; else continue; }
