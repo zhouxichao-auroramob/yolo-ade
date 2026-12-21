@@ -625,7 +625,7 @@ function when(ms) {
 }
 
 // ---------- 简单 Markdown：代码块、标题、列表、行内代码、加粗 ----------
-const inline = s => esc(s).replace(/`([^`]+)`/g, (m, c) => { const r = runBtn(c); return r ? `<span class="runwrap"><code>${c}</code>${r}</span>` : `<code>${c}</code>`; }).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+const inline = s => esc(s).replace(/`([^`]+)`/g, (m, c) => { const r = runBtn(c, true); return r ? `<span class="runwrap"><code>${c}</code>${r}</span>` : `<code>${c}</code>`; }).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
   .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="#" data-url="$2" data-tip="$2">$1</a>')
   .replace(/(^|[\s（(：:，,、])(https?:\/\/[^\s<>"）)，。、]+)/g, '$1<a href="#" data-url="$2">$2</a>')
   // [文字](<带空格的路径>)：尖括号是 Markdown 的写法，不是路径的一部分（esc 之后是 &lt; &gt;）
@@ -674,7 +674,9 @@ const isCmd = t => {
   if (['bash', 'sh', 'zsh', 'source'].includes(w[0])) return /^-c$|\/|\.(sh|bash|zsh)$/.test(w[1]);
   return true;
 };
-const runBtn = h => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return isCmd(t) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
+// 句子里夹着的命令（`swift test`、`bash .../start.sh`）多半是在说它，不是让你跑：行内的要带路径 / 参数、不能有省略号才给「!」
+const isInlineCmd = t => isCmd(t) && !/\.\.\.|…/.test(t) && /\s(-{1,2}\w|\.{0,2}\/|~\/)/.test(t);
+const runBtn = (h, inline) => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return (inline ? isInlineCmd(t) : isCmd(t)) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
 function md(text) {
   const out = [];
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {

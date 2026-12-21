@@ -2145,7 +2145,7 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 #feedbox{white-space:nowrap;overflow:hidden}
 /* 命令后面的小「!」：点了在任务终端里直接跑 */
 .runwrap{display:inline-flex;align-items:center;gap:5px;vertical-align:baseline;max-width:100%}
-.runwrap > code{min-width:0;overflow-wrap:anywhere}
+.runwrap > code{flex:0 1 auto;min-width:auto;overflow-wrap:anywhere}
 .runbang{flex:none;position:static;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
 .runbang:hover{background:var(--blue);color:#fff}
 pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;margin:0}
@@ -2153,3 +2153,5 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 #todocard .trow .tt{flex:1 1 calc(100% - 40px)}
 #todocard .trow > .tbtns{flex:1 0 100%;margin:6px 0 0;padding-left:30px;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px}
 #todocard .trow.sub > .tbtns{padding-left:0}
+/* 命令和后面的「!」：代码不缩、不截断（#resume 里的 code 默认一行截断，放在「要你做的」卡里会被按钮盖住尾巴） */
+.runwrap > code, #resume .runwrap > code{flex:0 1 auto;min-width:auto;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
