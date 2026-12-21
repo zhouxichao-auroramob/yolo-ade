@@ -5180,7 +5180,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
         // 整理好的是到这句为止的全文：记下它对应的原文，之后新说的接在后面
         if (res.text) { r.clean = {basis: res.basis, text: res.text}; refresh(r); }
         // 它看内容和语气觉得你说完了：停顿下来 2 秒就发；这 2 秒里接着说、点输入框、按任意键都不发
-        if (res.ready) armSend(r); else disarmSend();
+        // 模型觉得说完了就马上转圈；觉得没说完不取消——停 2 秒没说话本身就是说完了（取消只看你接着说、点了、按了键）
+        if (res.ready && !sendTimer) armSend(r);
         break;
       case 'send':
         drop(r, sentence); stopListening(r);
@@ -5268,6 +5269,9 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
         const tail = snap.slice(ps.join('').length);
         if (tail.trim() && r0.tailDone !== tail) { r0.tailDone = tail; queueRead(r0, tail); }
       }, 600);
+      // 2 秒没有新字、输入框里有东西：当你说完了，开始转圈（模型先判断说完了的话会更早转）
+      clearTimeout(rec.quietTimer);
+      r0.quietTimer = setTimeout(() => { if (rec === r0 && !r0.edited && r0.said === snap && snap.trim() && !sendTimer) armSend(r0); }, 2000);
       render(rec);
     }
     if (p.final != null) {
