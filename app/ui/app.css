@@ -1954,7 +1954,7 @@ body.rail-min #app{--rail:52px}
 .composer:focus-within{border-color:var(--blue)}
 .composer textarea{font-size:14px;line-height:22px;min-height:52px;max-height:200px;color:var(--ink)}
 .composer textarea::placeholder{color:var(--weak)}
-.composer .bar{height:32px;gap:8px;margin-top:6px}
+.composer .bar{min-height:32px;gap:8px;margin-top:6px}
 .composer .bar .lp,.composer .bar .rp{display:flex;align-items:center;gap:4px;min-width:0}
 /* 模型、权限、评审这些：普通文字按钮，悬停才有底色；开着的评审是淡蓝 */
 .composer .mpill{height:28px;padding:0 8px;border-radius:var(--r-btn);background:transparent;font-size:13px;color:var(--muted);gap:5px}
