@@ -41,6 +41,13 @@ fn refresh_local_variants(handle: &tauri::AppHandle, app: &Shared) {
     }
     if changed {
         let _ = app.store.save_models(None, &list);
+        // 推给页面的跟 local_models 一样：本机 agy 没选型号时补上它自己的默认型号和档位（不然模型按钮上的「高」没了）
+        for m in list.iter_mut().filter(|m| m.id == "agy") {
+            if let Some((v, e)) = models::agy_default(&m.variants) {
+                m.default_variant.get_or_insert(v);
+                m.default_effort.get_or_insert(e);
+            }
+        }
         let _ = handle.emit("models-progress", serde_json::json!({"host": null, "models": list, "trying": []}));
     }
 }

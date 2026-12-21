@@ -1857,7 +1857,8 @@ function specInfo(s) {
   // 自己填的型号不在列表里：档位按同一个 CLI 的第一项来
   const efforts = v?.efforts ?? (vid && variants[0]?.efforts) ?? (variants.length === 1 ? variants[0].efforts : []);
   const eff = s.effort ?? m?.default_effort ?? null;
-  const name = (v?.id ? v.name : null) || (vid ? prettyModel(vid) : modelName(s.cli));
+  // Gemini 的型号名前面不再写「Gemini」（跟 Claude 只写「Opus 5.5」一样；是哪家看图标和分组）
+  const name = ((v?.id ? v.name : null) || (vid ? prettyModel(vid) : modelName(s.cli))).replace(/^Gemini\s+(?=\S)/, s.cli === 'agy' && (v?.id || vid) ? '' : 'Gemini ');
   return {variants, efforts, eff, name};
 }
 // 「Opus 5.5 高」：只写模型和档位，不写厂商、CLI 名
