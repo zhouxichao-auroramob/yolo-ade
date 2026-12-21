@@ -2144,6 +2144,8 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 /* 状态头不换行 */
 #feedbox{white-space:nowrap;overflow:hidden}
 /* 命令后面的小「!」：点了在任务终端里直接跑 */
-.runbang{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:3px;vertical-align:middle;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
+.runwrap{display:inline-flex;align-items:center;gap:5px;vertical-align:baseline;max-width:100%}
+.runwrap > code{min-width:0;overflow-wrap:anywhere}
+.runbang{flex:none;position:static;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
 .runbang:hover{background:var(--blue);color:#fff}
 pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;margin:0}

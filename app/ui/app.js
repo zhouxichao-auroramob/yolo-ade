@@ -623,7 +623,7 @@ function when(ms) {
 }
 
 // ---------- 简单 Markdown：代码块、标题、列表、行内代码、加粗 ----------
-const inline = s => esc(s).replace(/`([^`]+)`/g, (m, c) => `<code>${c}</code>${runBtn(c)}`).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+const inline = s => esc(s).replace(/`([^`]+)`/g, (m, c) => { const r = runBtn(c); return r ? `<span class="runwrap"><code>${c}</code>${r}</span>` : `<code>${c}</code>`; }).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
   .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="#" data-url="$2" data-tip="$2">$1</a>')
   .replace(/(^|[\s（(：:，,、])(https?:\/\/[^\s<>"）)，。、]+)/g, '$1<a href="#" data-url="$2">$2</a>')
   // [文字](<带空格的路径>)：尖括号是 Markdown 的写法，不是路径的一部分（esc 之后是 &lt; &gt;）
@@ -661,8 +661,18 @@ function linkIds(html) {
   });
 }
 // 看着像一条 shell 命令（一行、常见命令开头）：后面放个小「!」，点了用 ! 在这个任务的终端里直接跑，输出它也看得到
-const CMD_RE = /^(?:(?:bash|sh|zsh|source|cd|npm|npx|pnpm|yarn|bun|node|deno|python3?|pip3?|uv|git|gh|brew|open|make|cargo|go|swift|xcodebuild|xcrun|chmod|ls|cat|tail|head|grep|rg|curl|docker|kubectl|adb|flutter|gradle|mvn|java|ssh|scp|rsync|tar|unzip|mkdir|cp|mv|lsof|kill|pkill|ps|env|export|ade)\s|(?:\.{0,2}|~)\/\S)/;
-const runBtn = h => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return t.length < 400 && !t.includes('\n') && CMD_RE.test(t) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
+const CMD_WORDS = new Set('bash sh zsh source cd npm npx pnpm yarn bun node deno python python3 pip pip3 uv git gh brew open make cargo go swift xcodebuild xcrun chmod cat tail head grep rg curl docker kubectl adb flutter gradle mvn java ssh scp rsync tar unzip mkdir cp mv lsof kill pkill env export ade codex claude agy gemini'.split(' '));
+// 只认真正能跑的一行：常见命令 + 至少一个参数（「bash 3.2」「/bin/bash」「git」这种提到名字的不算）；./xxx 也算
+const isCmd = t => {
+  if (t.length > 400 || t.includes('\n')) return false;
+  if (/^\.\/\S/.test(t)) return true;
+  const w = t.split(/\s+/);
+  if (w.length < 2 || !CMD_WORDS.has(w[0])) return false;
+  if (/^v?\d+(\.\d+)*[a-z]?$/i.test(w[1])) return false;                  // bash 3.2、node 18
+  if (['bash', 'sh', 'zsh', 'source'].includes(w[0])) return /^-c$|\/|\.(sh|bash|zsh)$/.test(w[1]);
+  return true;
+};
+const runBtn = h => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return isCmd(t) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
 function md(text) {
   const out = [];
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
