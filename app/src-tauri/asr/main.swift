@@ -75,11 +75,28 @@ engine.prepare()
 do { try engine.start() } catch { fail("麦克风打不开：\(error.localizedDescription)") }
 emit("ready", true)
 
+// 识别器停顿一下就重新开始一段（结果从头来、前面的字没了）：前面几段攒在 said 里，接在一起往外报
+var said = ""
+var cur = ""
 var last = ""
 var done = false
+func joined() -> String { said + cur }
+// 新结果是不是另起了一段：比上一次短一截、开头也对不上（同一段里改字是开头相同、长度差不多）
+func restarted(_ old: String, _ new: String) -> Bool {
+    guard old.count >= 3, !new.isEmpty else { return false }
+    if new.count >= old.count - 1 { return false }
+    let head = min(2, new.count)
+    return !old.hasPrefix(String(new.prefix(head)))
+}
 let task = rec.recognitionTask(with: req) { result, error in
     if let r = result {
-        last = r.bestTranscription.formattedString
+        let t = r.bestTranscription.formattedString
+        if restarted(cur, t) {
+            said += cur
+            if let c = said.last, !"。？！，,.!?".contains(c) { said += "，" }
+        }
+        cur = t
+        last = joined()
         if r.isFinal { emit("final", last); done = true; exit(0) }
         emit("partial", last)
     }

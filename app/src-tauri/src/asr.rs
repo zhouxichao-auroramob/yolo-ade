@@ -29,55 +29,11 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
         .map_err(|e| format!("语音识别起不来：{e}"))?;
     let out = child.stdout.take().ok_or("语音识别没有输出")?;
     *CHILD.lock().unwrap() = Some(child);
-    // 一句话在两次中间结果里都一样，就算定下来了，送去改；改好的推给页面（{"fix":{"orig","text"}}），页面原地换掉
-    // 说完（final）：剩下没送的（包括最后没标点的那截）一起送；都改完推 {"fixdone":true}
-    let (jobs, todo) = std::sync::mpsc::channel::<Option<String>>();
-    {
-        let (handle, words) = (handle.clone(), words.clone());
-        std::thread::spawn(move || {
-            for job in todo {
-                match job {
-                    Some(orig) => {
-                        if let Some(text) = fix(&orig, &words).filter(|t| t.trim() != orig.trim()) {
-                            let _ = handle.emit("asr", serde_json::json!({"fix": {"orig": orig.trim(), "text": text}}));
-                        }
-                    }
-                    None => {
-                        let _ = handle.emit("asr", serde_json::json!({"fixdone": true}));
-                        break;
-                    }
-                }
-            }
-        });
-    }
     std::thread::spawn(move || {
-        let (mut prev, mut sent) = (Vec::<String>::new(), 0usize);
-        let mut finished = false;
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                if let Some(p) = v["partial"].as_str() {
-                    let (done, _) = sentences(p);
-                    while sent < done.len() && prev.get(sent) == done.get(sent) {
-                        let _ = jobs.send(Some(done[sent].clone()));
-                        sent += 1;
-                    }
-                    prev = done;
-                }
-                if let Some(f) = v["final"].as_str() {
-                    let (done, tail) = sentences(f);
-                    // 前面送过的句子最后又被识别器改了：按最后的结果重送
-                    let rest: String = done.iter().enumerate().filter(|(i, d)| *i >= sent || prev.get(*i) != Some(d)).map(|(_, d)| d.as_str()).collect::<String>() + &tail;
-                    if !rest.trim().is_empty() {
-                        let _ = jobs.send(Some(rest));
-                    }
-                    let _ = jobs.send(None);
-                    finished = true;
-                }
                 let _ = handle.emit("asr", v);
             }
-        }
-        if !finished {
-            let _ = jobs.send(None);
         }
         // 小工具退出了（正常结束、出错、被取消）：收掉进程
         if let Some(mut c) = CHILD.lock().unwrap().take() {
@@ -205,7 +161,28 @@ struct Fixer {
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
 
-const FIX_SYSTEM: &str = "你是语音转写纠错工具。每次收到一句语音识别的原文（可能附带这个任务里常见的术语），只输出改好的这一句：改同音错字、听错的英文术语和代码名、补标点、去掉口头禅（嗯、那个、就是）和说重复的；不改意思、不增删内容、不回答、不解释，不加引号。";
+const FIX_SYSTEM: &str = r#"你是 YOLO ADE 语音输入的大脑。用户按住麦克风对着一个编程 agent 的输入框说话，识别器每定下一句就交给你，你判断这句要做什么。
+每次会给你：原文（语音识别出来的，可能有错字）、这个任务里常见的术语、输入框里现在的字、屏幕上能点的按钮、这个项目里别的任务的名字、能不能给同事发消息。
+
+你能调用的系统能力（只能用这些）：
+1. type：这句是要打进输入框、发给 agent 的内容（最常见）。text 写改好的句子：改同音错字、听错的英文术语和代码名（对照术语表）、补标点、去掉口头禅（嗯、那个、就是）和说重复的；不改意思、不增删内容。
+2. send：把输入框里的字发给 agent（「发送」「发吧」「就这样发」「发出去」）。
+3. interrupt：打断 agent 手上正在做的（「打断」「先停下」「别做了」）。
+4. clear：清掉这次说进输入框的字（「清空」「全删了」「重新说」）。
+5. undo：去掉刚才说的上一句（「上一句不要」「刚才那句删掉」）。
+6. replace：改输入框里的字（「把 A 改成 B」「不是 X 是 Y」）。old 写输入框里要改的那段原字，new 写改成什么。
+7. click：点屏幕上的一个按钮（「选 A」「第一个」「用推荐的」「同意」「点继续」）。arg 写按钮列表里那个按钮的原字，必须是列表里有的。
+8. mention：把话转给本项目另一个任务（「跟登录那个任务说…」「问一下 xx 任务…」）。task 写任务列表里那个任务的原名，text 写要转的话。
+9. message：给同事发一条消息（「跟张三说…」「告诉张三…」「把这个发给张三」）。只有「能给同事发消息：是」时才可以用。to 写人名，text 写要发的话；要发的就是输入框里的字时 text 写 "@box"。不会马上发出去，会放进输入框等用户说发送。
+10. open：打开本项目另一个任务（「去看 xx 任务」「切到 xx」）。task 写任务原名。
+11. terminal：打开底部终端（「打开终端」「看一下终端」）。
+
+规则：拿不准就用 type。一句话里同时有内容和指令（「帮我看下日志，发送」），先 type 内容，再给指令：用 then 写第二个动作。
+只输出一行 JSON，不要别的，例如：
+{"do":"type","text":"把这个提交推到 test 分支，然后跑一下单元测试。"}
+{"do":"click","arg":"1A（推荐）"}
+{"do":"type","text":"帮我看下日志。","then":{"do":"send"}}
+{"do":"message","to":"张三","text":"第三项明天给你。"}"#;
 
 fn spawn_fixer() -> Option<Fixer> {
     let dir = yade_core::store::workspace_root().join("run/quick");
@@ -261,11 +238,54 @@ pub fn warm() {
 
 /// 手机来改一句：先用一直开着的那个（快），不行再现起一个（慢）
 pub fn fix_for(app: &Shared, id: &str, text: &str) -> Option<String> {
-    fix(text, &hints(app, id)).or_else(|| polish(app, id, text))
+    let v = read(text, &hints(app, id), &serde_json::json!({}));
+    match v {
+        Some(v) if v["do"] == "type" && v["then"].is_null() => v["text"].as_str().map(str::to_string).filter(|t| t.trim() != text.trim()),
+        Some(_) => None,
+        None => polish(app, id, text),
+    }
 }
 
-/// 改一句（或一小段）。改不了、超时、改得太多（像是在回答）都返回 None，用原文
-pub fn fix(text: &str, hints: &[String]) -> Option<String> {
+/// 页面问一句：屏幕上能点的按钮、输入框里已有的字一起给它，它说这句是要打的字（改好的）、指令、还是给谁发消息
+pub fn read_for(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<serde_json::Value> {
+    read(text, &hints(app, id), ctx)
+}
+
+/// 能做的动作（跟页面上执行的一一对应）；别的一律当成要打的字
+const ACTS: [&str; 11] = ["type", "send", "interrupt", "clear", "undo", "replace", "click", "mention", "message", "open", "terminal"];
+
+fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_json::Value> {
+    let t = text.trim();
+    let n = t.chars().count() as f64;
+    let list = |k: &str, max: usize| ctx[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).take(max).map(|x| format!("「{x}」")).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    let boxed: String = { let b: Vec<char> = ctx["box"].as_str().unwrap_or("").chars().collect(); b[b.len().saturating_sub(300)..].iter().collect() };
+    let msg = format!(
+        "术语：{}\n输入框里现在的字：{}\n按钮：{}\n别的任务：{}\n能给同事发消息：{}\n原文：{t}",
+        hints.iter().take(30).cloned().collect::<Vec<_>>().join("、"),
+        if boxed.trim().is_empty() { "（空）".into() } else { boxed },
+        list("buttons", 24),
+        list("tasks", 30),
+        if ctx["people"].as_bool().unwrap_or(false) { "是" } else { "否" }
+    );
+    let out = fix(&msg, &[])?;
+    let line = out.lines().map(str::trim).find(|l| l.starts_with('{'))?;
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let ok = |v: &serde_json::Value| v["do"].as_str().is_some_and(|d| ACTS.contains(&d));
+    if !ok(&v) || (!v["then"].is_null() && !ok(&v["then"])) {
+        return None;
+    }
+    // 改字改出一大段（像是在回答问题）：不要
+    if v["do"] == "type" {
+        let m = v["text"].as_str()?.chars().count() as f64;
+        if !(m > 0.0 && m < n * 1.6 + 10.0) {
+            return None;
+        }
+    }
+    Some(v)
+}
+
+/// 问一句（原样发给它，原样拿回来）
+fn fix(text: &str, _hints: &[String]) -> Option<String> {
     let t = text.trim();
     if t.chars().count() < 2 {
         return None;
@@ -281,8 +301,7 @@ pub fn fix(text: &str, hints: &[String]) -> Option<String> {
     }
     let f = g.as_mut()?;
     while f.rx.try_recv().is_ok() {}
-    let terms = hints.iter().take(30).cloned().collect::<Vec<_>>().join("、");
-    let msg = if terms.is_empty() { format!("原文：{t}") } else { format!("术语：{terms}\n原文：{t}") };
+    let msg = t.to_string();
     let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": msg}}).to_string();
     writeln!(f.stdin, "{line}").ok()?;
     f.stdin.flush().ok()?;
@@ -300,12 +319,12 @@ pub fn fix(text: &str, hints: &[String]) -> Option<String> {
         return None;
     }
     let out = out.ok()?;
-    let out = out.trim().trim_start_matches("原文：").trim().trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」')).trim().to_string();
-    let (n, m) = (t.chars().count() as f64, out.chars().count() as f64);
-    (m > 0.0 && m < n * 1.6 + 10.0 && !out.contains('\n')).then_some(out)
+    let out = out.trim().to_string();
+    (!out.is_empty()).then_some(out)
 }
 
 /// 句子：到句号、问号、叹号（和换行）为止算一句；最后没说完的那截单独算
+#[allow(dead_code)]
 pub fn sentences(t: &str) -> (Vec<String>, String) {
     let mut done = vec![];
     let mut cur = String::new();

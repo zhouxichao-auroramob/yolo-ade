@@ -4237,6 +4237,12 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
 fn asr_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     asr::start(handle, app.inner(), &id)
 }
+/// 说完一句：它判断是要打的字（改好的）、指令（发送 / 打断 / 清空 / 点某个按钮）、还是给谁发消息
+#[tauri::command]
+async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+    let app = app.inner().clone();
+    blocking(move || Ok(asr::read_for(&app, &id, &text, &ctx))).await?
+}
 #[tauri::command]
 fn asr_stop() {
     asr::stop()
@@ -4510,7 +4516,7 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
