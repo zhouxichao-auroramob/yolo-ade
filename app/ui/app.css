@@ -2149,3 +2149,7 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 .runbang{flex:none;position:static;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
 .runbang:hover{background:var(--blue);color:#fff}
 pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;margin:0}
+/* 要你做的：问题文字占满一行，选项一律放在下面一行、和文字左对齐（放旁边会把问题挤成窄窄一条） */
+#todocard .trow .tt{flex:1 1 calc(100% - 40px)}
+#todocard .trow > .tbtns{flex:1 0 100%;margin:6px 0 0;padding-left:30px;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px}
+#todocard .trow.sub > .tbtns{padding-left:0}
