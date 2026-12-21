@@ -603,7 +603,7 @@ async function goAttention(id) {
   // 先找能直接点的：确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
   const card = [$('#menucard'), $('#todocard')].find(x => x && !x.hidden);
   if (card) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
-  else if (convOf(id)?.terminal) await toggleDrawer(true);
+  else if (convOf(id)?.terminal) { const p = projectOf(S.project); if (p) setCliShown(p.path, true); await toggleDrawer(true); }  // 要去它自己的窗口里点
   else toast(_t('它的终端没开着：在输入框里接着跟它说就行'));
 }
 // 一个任务连同它派出去的人里，要你处理的
@@ -2711,14 +2711,16 @@ function restoreDrawer() {
   else if (!want && !dr.hidden) { dr.hidden = true; renderTabs(); }
   else if (!dr.hidden) followDrawer();
 }
-// 项目 shell 默认不出来（只看任务自己的窗口）；点「shell」才开，每个项目记住
-const shellShownMap = () => { try { return JSON.parse(localStorage.getItem('shell-shown') || '{}'); } catch { return {}; } };
-const shellShown = path => !!shellShownMap()[path];
-function setShellShown(path, on) {
-  const m = shellShownMap(); if (on) m[path] = 1; else delete m[path];
-  try { localStorage.setItem('shell-shown', JSON.stringify(m)); } catch {}
+// 底部终端默认就是项目目录的 shell；任务自己的 AI CLI 窗口点「Claude Code」之类的按钮才在旁边打开，每个项目记住
+// （远程项目开不了 shell，就直接是任务的窗口）
+const cliShownMap = () => { try { return JSON.parse(localStorage.getItem('cli-shown') || '{}'); } catch { return {}; } };
+const cliShown = path => !!cliShownMap()[path];
+function setCliShown(path, on) {
+  const m = cliShownMap(); if (on) m[path] = 1; else delete m[path];
+  try { localStorage.setItem('cli-shown', JSON.stringify(m)); } catch {}
 }
-const showShellPane = (p, c) => !p.host && (!c || shellShown(p.path));
+const showShellPane = p => !p.host;
+const showCliPane = (p, c) => !!c && (!!p.host || cliShown(p.path));
 async function toggleDrawer(show = $('#drawer').hidden, restoring) {
   const dr = $('#drawer'); applyDock();
   if (!restoring) { drawerFor = drawerKey(); saveDrawerOpen(show); }
@@ -2743,27 +2745,29 @@ S.drawerOn = {};
 const shellPick = p => { const tabs = shellTabs(p.path), on = S.drawerOn[p.path]; return tabs.includes(on) ? on : tabs[0]; };
 let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
-  const tabs = p.host ? [] : shellTabs(p.path), sh = showShellPane(p, c);
-  $('#dpa').hidden = !c; $('#dvg').hidden = !c || !sh; $('#dps').hidden = !sh;
-  $('#dxa').hidden = sh; $('#dpa [data-dock]').hidden = sh;
-  $('#dsh').hidden = sh || !!p.host || !c;
+  const tabs = p.host ? [] : shellTabs(p.path), sh = showShellPane(p), cl = showCliPane(p, c);
+  $('#dpa').hidden = !cl; $('#dvg').hidden = !cl || !sh; $('#dps').hidden = !sh;
+  $('#dpa [data-dock]').hidden = sh;
+  $('#dxa').dataset.tip = sh ? _t('收起这个窗口，只留 shell') : _t('收起');
+  const btn = $('#dcli'); btn.hidden = !c || cl || !sh;
+  if (c) { btn.textContent = modelName(c.cli || 'claude'); btn.dataset.tip = `${_t('在旁边打开这个任务里')} ${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`; }
   if (c) { $('#dta').textContent = c.title; $('#dsa').textContent = `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`; }
   setHtml($('#dtabs'), tabs.map((n, i) => `<button class="dtab${on === n ? ' on' : ''}" data-dtab="${n}" data-tip="${esc(p.path_display)}"><span>${tabs.length > 1 ? `shell ${i + 1}` : 'shell'}</span>${tabs.length > 1 ? `<i data-dtab-close="${n}">×</i>` : ''}</button>`).join('')
     + (p.host ? '' : `<button class="dtab add" data-dtab-new data-tip="${_t('再开一个 shell')}">+</button>`));
   $('#dsub').textContent = p.path_display;
 }
 async function mountDrawer(p, fresh, focusShell) {
-  const c = drawerTask(), on = showShellPane(p, c) ? shellPick(p) : null;
+  const c = drawerTask(), on = showShellPane(p) ? shellPick(p) : null, cl = showCliPane(p, c);
   try {
     renderDtabs(p, c, on);
-    if (c) { const was = drawerA; if (drawerA !== c.id) { $('#dha').innerHTML = ''; drawerA = c.id; } mountTerm(c.id, $('#dha'), focusShell || was === c.id); }
+    if (cl) { const was = drawerA; if (drawerA !== c.id) { $('#dha').innerHTML = ''; drawerA = c.id; } mountTerm(c.id, $('#dha'), focusShell || was === c.id); }
     else { $('#dha').innerHTML = ''; drawerA = null; }
     if (on != null) {
       const sid = shellId(p.path, on);
       if (fresh) { terms.get(sid)?.term.dispose(); terms.delete(sid); await invoke('close_shell', {id: sid}).catch(() => {}); }
       const id = await invoke('open_shell', {project: p.path, n: on});
       if (drawerS !== id || fresh) { $('#dhs').innerHTML = ''; drawerS = id; }
-      mountTerm(id, $('#dhs'), !!c && !focusShell && !fresh);
+      mountTerm(id, $('#dhs'), cl && !focusShell && !fresh);
     } else { $('#dhs').innerHTML = ''; drawerS = null; }
   } catch (e) { toast(_t('打不开终端：') + e); }
 }
@@ -2772,8 +2776,8 @@ function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
   if (p.host && !c) { $('#drawer').hidden = true; return; }
-  const on = showShellPane(p, c) ? shellPick(p) : null;
-  if (drawerA !== (c?.id ?? null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
+  const on = showShellPane(p) ? shellPick(p) : null;
+  if (drawerA !== (showCliPane(p, c) ? c.id : null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
 }
 // 拖中间的竖条调左右宽度
 document.addEventListener('mousedown', e => {
@@ -5051,12 +5055,12 @@ document.addEventListener('click', e => {
   toast(_t('在它的终端里跑了：') + b.dataset.bang.slice(0, 60));
 }, true);
 
-// 抽屉里开 / 收项目 shell：任务窗口旁边的「shell」打开；shell 那边的 ✕ 在有任务窗口时只收起 shell
+// 抽屉里开 / 收任务自己的 AI CLI 窗口：shell 那栏的「Claude Code」按钮打开；那个窗口的 ✕ 只收起它，shell 还在
 document.addEventListener('click', e => {
   const p = projectOf(S.project); if (!p) return;
-  if (e.target.closest?.('#dsh')) { e.preventDefault(); setShellShown(p.path, true); mountDrawer(p, false, true); return; }
-  const x = e.target.closest?.('#dps [data-drawer]');
-  if (x && drawerTask()) { e.preventDefault(); e.stopPropagation(); setShellShown(p.path, false); mountDrawer(p); }
+  if (e.target.closest?.('#dcli')) { e.preventDefault(); setCliShown(p.path, true); mountDrawer(p); return; }
+  const x = e.target.closest?.('#dxa');
+  if (x && showShellPane(p)) { e.preventDefault(); e.stopPropagation(); setCliShown(p.path, false); mountDrawer(p, false, true); }
 }, true);
 
 
