@@ -5115,6 +5115,32 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     writing = false;
   };
   const render = r => put(r, applyFixes(r, r.said));
+  // 语音口令（不经过模型，马上响应）：单独说一句「发送」就发；「打断」打断它；「清空」清掉这次说的；
+  // 说的正好是屏幕上某个按钮的字（要你做的选项、常用的话、确认框的选项）就点它
+  const norm = t => (t || '').replace(/[，。！？、,.!?；;：:\s「」"'“”]/g, '').toLowerCase();
+  const CMDS = [[/^(发送|发出去|发吧|发了|发过去|send)$/, 'send'], [/^(打断|停下|停一下|别做了)$/, 'interrupt'], [/^(清空|全删了|全部删掉|重说)$/, 'clear']];
+  function screenButton(said) {
+    const want = norm(said); if (!want || want.length > 24) return null;
+    const btns = [...document.querySelectorAll('#todocard button, #menucard button, #qprompts button, .aopt')].filter(b => b.offsetParent);
+    return btns.find(b => norm(b.textContent) === want) ?? btns.find(b => { const t = norm(b.textContent); return t.length >= 2 && (want === '选' + t || want === t + '吧'); }) ?? null;
+  }
+  // 一句话是不是口令：是就执行，返回 true（这句不写进输入框）
+  function runCommand(r, sentence) {
+    const k = norm(sentence), hit = CMDS.find(([re]) => re.test(k))?.[1], btn = hit ? null : screenButton(sentence);
+    if (!hit && !btn) return false;
+    r.said = r.said.replace(sentence, ''); render(r);
+    r.edited = true; invoke('asr_cancel').catch(() => {});
+    r.done = true; if (rec === r) rec = null; late = null; paint();
+    const t = ta();
+    if (hit === 'send') { if (t && t.value.trim()) { saveDraft(r.id, t.value); $('#sendbtn')?.click(); } else toast(_t('输入框是空的，没东西可发')); }
+    else if (hit === 'interrupt') { const b = $('#stopbtn:not([hidden])'); if (b) b.click(); else { toast(_t('它现在没在干活')); return true; } }
+    else if (hit === 'clear') { if (t) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); } }
+    else btn.click();
+    toast(hit === 'send' ? _t('发了') : hit === 'interrupt' ? _t('打断了') : hit === 'clear' ? _t('清掉了') : `${_t('点了')}「${btn.textContent.trim().slice(0, 20)}」`);
+    return true;
+  }
+  // 定下来的最后一句（后面有标点）、或者说完的那一截，是口令就执行
+  const lastSentence = (t, final) => { const parts = t.split(/(?<=[。？！?!])/).filter(x => x.trim()); const last = parts.at(-1) ?? ''; return final || /[。？！?!]\s*$/.test(last) ? last : ''; };
   async function start(hold) {
     const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
@@ -5163,8 +5189,8 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (!rec || rec.done) return;
     if (p.error) { toast(p.error); rec = null; paint(); return; }
     if (p.level != null) level(p.level);
-    if (p.partial != null) { rec.said = p.partial; showText(p.partial); if (!rec.edited) render(rec); }
-    if (p.final != null) finish(p.final);
+    if (p.partial != null) { rec.said = p.partial; showText(p.partial); if (rec.edited) return; const l = lastSentence(p.partial, false); if (l && runCommand(rec, l)) return; render(rec); }
+    if (p.final != null) { const l = lastSentence(p.final, true); if (!rec.edited && l) { rec.said = p.final; if (runCommand(rec, l)) return; } finish(p.final); }
     if (p.end && rec && !rec.done) finish(rec.said);
   });
   // 在输入框里点一下、打字：就是你要接手了
