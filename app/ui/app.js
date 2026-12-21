@@ -3871,7 +3871,8 @@ function attsHtml(key) {
   const list = S.atts[key] ?? [];
   return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}${a.tag ? `<b class="atag">${esc(a.tag.slice(1, -1))}</b>` : ''}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
 }
-function renderAtts() { document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
+function renderAtts() {
+  setTimeout(() => window.syncTokens?.($('#reply')), 0); document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
 // 你发的话里带的附件（ADE 发出去时写成「[图1：/路径]」）：气泡里只留「[图1]」，图在气泡下面摆缩略图（点开看大图）；
 // Claude 的记录里另有这张图（user-image）时不重复摆
 const ATT_RE = /\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
@@ -4931,7 +4932,7 @@ document.addEventListener('change', e => {
   document.addEventListener('scroll', e => { if (ids(e.target)) { const l = e.target.previousElementSibling; if (l?.classList.contains('tokhl')) l.scrollTop = e.target.scrollTop; } }, true);
   addEventListener('resize', () => { syncTokens($('#reply')); syncTokens($('#prompt')); });
   // 发出去、换任务时代码直接改了输入框（不触发 input）：对不上就重画
-  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta.previousElementSibling; const shown = l?.classList.contains('tokhl') ? l.textContent.slice(0, -1) : ''; if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && shown !== ta.value) syncTokens(ta); } }, 400);
+  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta.previousElementSibling; const shown = l?.classList.contains('tokhl') ? l.textContent.slice(0, -1) : ''; const moved = l?.classList.contains('tokhl') && (l.style.top !== ta.offsetTop + 'px' || l.style.left !== ta.offsetLeft + 'px' || l.style.width !== ta.offsetWidth + 'px' || l.style.height !== ta.offsetHeight + 'px'); if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && (shown !== ta.value || moved)) syncTokens(ta); } }, 150);
   // 退格紧挨着一块、或 Delete 紧挨着一块：整块删掉，对应的附件也拿掉
   document.addEventListener('keydown', e => {
     const ta = e.target;
