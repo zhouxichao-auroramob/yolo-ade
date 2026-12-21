@@ -42,6 +42,32 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
     Ok(())
 }
 
+/// 手机传来的一段录音转成字（手机自己没有能用的语音识别时）：同一个小工具的 --file 模式。
+/// 先把原文还给手机（快），改错字另外走 voice_polish，跟电脑上一样
+pub fn transcribe_file(app: &Shared, id: &str, audio: &std::path::Path) -> Result<String, String> {
+    let exe = helper().ok_or("电脑上的 ADE 没带语音识别的小工具，重新装一下 ADE")?;
+    let out = std::process::Command::new(exe)
+        .arg("--file")
+        .arg(audio)
+        .arg("zh-CN")
+        .args(hints(app, id))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("语音识别起不来：{e}"))?;
+    let mut text = None;
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if let Some(e) = v["error"].as_str() {
+            return Err(e.to_string());
+        }
+        if let Some(f) = v["final"].as_str() {
+            text = Some(f.trim().to_string());
+        }
+    }
+    text.ok_or_else(|| "电脑没认出来，再说一次".to_string())
+}
+
 /// 这个任务里的专有名词：标题、项目名、最近几条话里的英文词 / 代码名 / 文件名（出现越多越靠前，最多 100 个）
 fn hints(app: &Shared, id: &str) -> Vec<String> {
     let mut text = String::new();

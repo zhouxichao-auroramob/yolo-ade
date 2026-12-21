@@ -11,7 +11,10 @@ func emit(_ k: String, _ v: Any) {
 }
 func fail(_ msg: String) -> Never { emit("error", msg); exit(1) }
 
-let args = Array(CommandLine.arguments.dropFirst())
+var args = Array(CommandLine.arguments.dropFirst())
+// --file <音频>：不录麦克风，把一段录好的音频（手机传来的）转成字，只出一行 final 或 error
+var audioFile: String? = nil
+if args.first == "--file", args.count > 1 { audioFile = args[1]; args = Array(args.dropFirst(2)) }
 let locale = args.first ?? "zh-CN"
 // 后面的参数是这个任务里常出现的词（文件名、函数名、产品名），交给识别器当提示，专有名词认得更准
 let hints = Array(args.dropFirst().prefix(100))
@@ -20,6 +23,25 @@ var speechOK = false
 SFSpeechRecognizer.requestAuthorization { st in speechOK = st == .authorized; sem.signal() }
 sem.wait()
 if !speechOK { fail("没有语音识别权限：系统设置 → 隐私与安全性 → 语音识别 里打开 YOLO ADE") }
+if let f = audioFile {
+    guard let fr = SFSpeechRecognizer(locale: Locale(identifier: locale)), fr.isAvailable else { fail("这台电脑的语音识别现在用不了") }
+    let freq = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: f))
+    freq.shouldReportPartialResults = false
+    if fr.supportsOnDeviceRecognition { freq.requiresOnDeviceRecognition = true }
+    if #available(macOS 13, *) { freq.addsPunctuation = true }
+    if !hints.isEmpty { freq.contextualStrings = hints }
+    var heard = ""
+    let ftask = fr.recognitionTask(with: freq) { result, error in
+        if let r = result {
+            heard = r.bestTranscription.formattedString
+            if r.isFinal { emit("final", heard); exit(0) }
+        }
+        // 没说话也会报错：有字就当结果，没字就是空
+        if error != nil { emit("final", heard); exit(0) }
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90) { ftask.cancel(); emit("final", heard); exit(0) }
+    RunLoop.main.run()
+}
 var micOK = false
 AVCaptureDevice.requestAccess(for: .audio) { ok in micOK = ok; sem.signal() }
 sem.wait()

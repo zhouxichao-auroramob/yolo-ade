@@ -797,6 +797,24 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         return Ok(json!({"kind": "html", "name": "使用说明",
             "text": format!("<!doctype html><html data-theme=\"dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{CSS}</style></head><body style=\"background:var(--bg);margin:0;padding:14px\"><div class=\"pop-body guide\">{GUIDE}</div></body></html>")}));
     }
+    // 手机录的一段话（手机没有能用的语音识别）：电脑转成字还回去，录音不留
+    if action == "transcribe" {
+        let data = base64::engine::general_purpose::STANDARD.decode(req["data"].as_str().unwrap_or("").as_bytes()).map_err(|_| "录音读不出来".to_string())?;
+        if data.is_empty() || data.len() > 8 << 20 {
+            return Err("录音太长了，分几次说".into());
+        }
+        let dir = yade_core::store::workspace_root().join("run/voice");
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let path = dir.join(format!("{}.m4a", Uuid::new_v4()));
+        std::fs::write(&path, &data).map_err(err)?;
+        let r = crate::asr::transcribe_file(app, id, &path);
+        let _ = std::fs::remove_file(&path);
+        return r.map(|t| json!({"text": t}));
+    }
+    // 手机语音转出来的字：用这个任务那一家最便宜的模型改错字、补标点（改不了就是 null，手机保留原文）
+    if action == "voice_polish" {
+        return Ok(json!({"text": crate::asr::polish(app, id, req["text"].as_str().unwrap_or(""))}));
+    }
     if action == "file" {
         return file_for(app, id, req["path"].as_str().unwrap_or(""));
     }
