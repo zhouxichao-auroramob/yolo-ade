@@ -279,6 +279,12 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             }
         }
     }
+    // 接待不开终端：在听就算「后台在跑」，不写「没在跑」
+    for c in ov.conversations.iter_mut().filter(|c| c.role.as_deref() == Some(reception::ROLE)) {
+        if reception::running(&c.id) {
+            c.status = "bgrun".into();
+        }
+    }
     // 终端已经关了、命令还在跑的（ADE 重启前开的）
     for (id, j) in jobs {
         if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == id) {
@@ -4288,6 +4294,11 @@ async fn bridge_people(q: String) -> Result<Vec<serde_json::Value>, String> {
 }
 /// 接待子任务
 #[tauri::command]
+async fn reception_reply(app: State<'_, Shared>, sub: String, message_id: String, text: String) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || reception::reply(&app, &sub, &message_id, &text)).await?
+}
+#[tauri::command]
 async fn reception_bots() -> Result<Vec<String>, String> {
     blocking(reception::bots).await
 }
@@ -4499,7 +4510,8 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            reception_reply, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

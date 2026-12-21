@@ -732,3 +732,4 @@ Object.assign(EN, { [`正在做这一步`]: `Working on this step` });
 Object.assign(EN, { [`收起这个窗口，只留 shell`]: `Hide this window, keep the shell`, [`在旁边打开这个任务里`]: `Open, next to the shell, this task's` });
 Object.assign(EN, { [`接待替你处理的消息`]: `Messages your reception handled`, [`看全部`]: `See all`, [`收起，有新的再出来`]: `Hide until something new`, [`已回复`]: `Replied` });
 Object.assign(EN, { [`同事`]: `Colleague`, [`先回了`]: `First reply`, [`接待回复`]: `Reception replied`, [`交给这个任务处理`]: `Hand to this task`, [`看接待`]: `Open reception`, [`同事发来的消息`]: `Message from a colleague`, [`接待已经回了`]: `The reception already replied`, [`把这条消息和接待的回复放进输入框，你补一句要它做什么再发`]: `Put this message and the reply in the input; add what you want and send`, [`看接待那边的全部消息和设置`]: `See all reception messages and settings` });
+Object.assign(EN, { [`处理了消息`]: `handled a message`, [`你亲自回一句（以机器人身份发给对方），⌘↩ 发送`]: `Reply yourself (sent as the bot), ⌘↩ to send`, [`回复`]: `Reply`, [`回过去了`]: `Sent` });

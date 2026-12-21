@@ -1705,7 +1705,6 @@ function renderBody() {
   maybeSuggest(c);
   setHtml($('#pendbox'), pendHtml(c.id));
   renderAttn(c);
-  loadRcStrip(c);
 
   resume.hidden = false;
   // 本机的任务底下一直有输入框：在跑就打进它的终端，停了就接上之前的对话再说；它在终端里问选项时，选项出在输入框上面
@@ -2007,45 +2006,7 @@ function taskReceptPill(c) {
     : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-open-recept]'); if (b) open(b.dataset.openRecept); });
-// 接待替你处理的消息插进主任务的对话里（按收到的时间）：同事说了什么、接待回了什么；只给你看，不发给 agent
-S.rcFeed = {};
-const rcAt = {};
-async function loadRcStrip(c, force) {
-  const r = S.bridge && !c.host && !c.parent && (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
-  if (!r) { if (S.rcFeed[c.id]) { delete S.rcFeed[c.id]; if (S.detail?.conversation.id === c.id) renderMsgs(S.detail, c); } return; }
-  if (!force && Date.now() - (rcAt[c.id] ?? 0) < 10000) return;
-  rcAt[c.id] = Date.now();
-  const feed = await invoke('reception_feed', {sub: r.id}).catch(() => null);
-  if (!feed) return;
-  const list = feed.filter(x => !x.from_owner).map(x => ({...x, sub: r.id}));
-  const sig = JSON.stringify(list.map(x => [x.id, x.state, x.replies.length, x.approvals.length]));
-  if (S.rcFeed[c.id]?.sig === sig) return;
-  S.rcFeed[c.id] = {sig, list};
-  if (S.detail?.conversation.id === c.id) renderMsgs(S.detail, c);
-}
-setInterval(() => { const c = S.detail?.conversation; if (c && !document.hidden) loadRcStrip(c); }, 5000);
-function rcCardHtml(x) {
-  const who = x.sender || _t('同事'), bot = S.bridge?.name ? `${esc(S.bridge.name)} · ` : '';
-  const done = x.replies.filter(y => !y.pending), pend = x.replies.filter(y => y.pending);
-  const st = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : done.length ? `<span class="rc-bs ok">${_t('已回复')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-  return `<div class="msg rcmsg"><div class="rcm-card">
-    <div class="rcm-h"><span class="rcm-av">${esc([...who][0])}</span><b>${esc(who)}</b><span class="rcm-meta">${bot}${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time data-at="${+x.at}">${when(+x.at)}</time>${st}</div>
-    <div class="rcm-q">${x.texts.map(t => esc(t)).join('<br><br>')}</div>
-    ${pend.map(r => `<div class="rcm-r pend"><span class="rcm-rl">${_t('先回了')}</span>${esc(r.text)}</div>`).join('')}
-    ${done.map(r => `<div class="rcm-r"><span class="rcm-rl">${_t('接待回复')}</span>${esc(r.text)}</div>`).join('')}
-    ${x.approvals.map(a => `<div class="rcm-r warn"><span class="rcm-rl">${_t('等你批')}</span>${esc(a)}</div>`).join('')}
-    <div class="rcm-act"><button class="ghost sm" data-rc-take="${esc(x.id)}" data-tip="${_t('把这条消息和接待的回复放进输入框，你补一句要它做什么再发')}">${_t('交给这个任务处理')}</button><button class="ghost sm" data-open-recept="${x.sub}" data-tip="${_t('看接待那边的全部消息和设置')}">${_t('看接待')}</button></div>
-  </div></div>`;
-}
-document.addEventListener('click', e => {
-  const b = e.target.closest?.('[data-rc-take]'); if (!b) return;
-  const c = S.detail?.conversation, x = S.rcFeed[c?.id]?.list.find(y => y.id === b.dataset.rcTake); if (!x) return;
-  const reply = x.replies.filter(y => !y.pending).at(-1)?.text;
-  const quote = `${_t('同事发来的消息')}：\n${x.texts.join('\n')}${reply ? `\n\n${_t('接待已经回了')}：\n${reply}` : ''}\n\n`;
-  const ta = $('#reply'); if (!ta) return;
-  ta.value = quote + ta.value; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
-  ta.dispatchEvent(new Event('input', {bubbles: true}));
-});
+
 function kidPill(id) {
   // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
   if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
@@ -3243,7 +3204,7 @@ function ownWords(t) {
 // ADE 转给主 agent 的子任务进展里，每条是谁、什么事：「8 位 id「研发」 交回了：…」，老格式「「研发」（8 位 id）阶段进展」
 function noteWho(t) {
   const body = t.replace(/^\[ADE · [^\]]*\]\s*/, ''), out = [];
-  const re = /([0-9a-f]{8})「([^」]*)」\s*(阶段进展|交回了|在问|停下来了|的终端关了|在等用户确认|等的确认用户已经处理了)|「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*(阶段进展)/g;
+  const re = /([0-9a-f]{8})「([^」]*)」\s*(阶段进展|交回了|处理了消息|在问|停下来了|的终端关了|在等用户确认|等的确认用户已经处理了)|「([^」]*)」[（(]([0-9a-f]{8})[）)]\s*(阶段进展)/g;
   const ms = [...body.matchAll(re)];
   ms.forEach((m, i) => {
     const short = m[1] ?? m[5], role = m[2] ?? m[4], what = m[3] ?? m[6];
@@ -3256,13 +3217,6 @@ function noteWho(t) {
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
-  // 接待处理的消息按时间插进来（只插这段对话开头之后的）
-  const rc = !c.parent && S.rcFeed[c.id]?.list;
-  if (rc?.length) {
-    const from = d.messages[0]?.at ?? 0;
-    const add = rc.filter(x => +x.at >= from).map(x => ({role: 'rc', at: +x.at, text: `${x.id}:${x.state}:${x.replies.length}:${x.approvals.length}`, rc: x}));
-    if (add.length) d = {...d, messages: [...d.messages, ...add].sort((a, b) => a.at - b.at)};
-  }
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
   const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40);
   const groups = [];
@@ -3321,7 +3275,6 @@ function renderMsgs(d, c, fresh) {
     // 用户自己贴的图：跟在用户那句话下面、靠右
     if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
     if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
-    if (g.role === 'rc') return rcCardHtml(g.parts[0].rc);
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(_tb(g.parts[0].text))}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
@@ -3329,7 +3282,7 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'note' && !c.parent) {
       const who = noteWho(text);
       if (!who.length) return `<div class="msg note gone" hidden></div>`;
-      const st = w => w === '交回了' ? 'handed' : w === '在问' || w === '在等用户确认' ? 'asking' : w === '阶段进展' || w.startsWith('等的确认') ? 'busy' : 'ended';
+      const st = w => w === '交回了' || w === '处理了消息' ? 'handed' : w === '在问' || w === '在等用户确认' ? 'asking' : w === '阶段进展' || w.startsWith('等的确认') ? 'busy' : 'ended';
       const label = w => w.startsWith('等的确认') ? _t('你处理了它的确认') : _t(w);
       const chips = who.slice(0, 5).map(w => `<button class="fromchip" data-report="${w.short}" data-tip="${esc(w.text)}">${stIcon(st(w.what))}<b>${esc(w.role)}</b>${esc(label(w.what))}</button>`).join('');
       return `<div class="msg from"><span class="fl">${_t('收到')}</span>${chips}${who.length > 5 ? `<span class="fl">${_t('等')} ${who.length} ${_t('条')}</span>` : ''}<time data-at="${g.at}">${when(g.at)}</time></div>`;
@@ -5272,11 +5225,26 @@ async function renderReception(c) {
     return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || (x.from_owner ? _t('你') : _t('有人')))}</b>${x.from_owner && x.sender ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
       ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
       ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
-      ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}</div>`;
+      ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}
+      ${x.from_owner ? '' : `<div class="rc-reply"><textarea rows="1" data-rc-reply-text="${esc(x.id)}" placeholder="${_t('你亲自回一句（以机器人身份发给对方），⌘↩ 发送')}">${esc(rcDrafts[x.id] ?? '')}</textarea><button class="ghost sm" data-rc-reply="${esc(x.id)}" data-sub="${c.id}">${_t('回复')}</button></div>`}</div>`;
   }).join('') : `<div class="empty">${_t('还没有消息。')}</div>`);
   clearTimeout(receptTimer);
-  receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
+  // 正在回复框里打字：先不刷新（刷新会把框重画、光标丢了）
+  receptTimer = setTimeout(function again() { if (S.sel !== c.id) return; if (document.activeElement?.matches?.('[data-rc-reply-text]')) receptTimer = setTimeout(again, 3000); else renderReception(c); }, 5000);
 }
+const rcDrafts = {};
+document.addEventListener('input', e => { const t = e.target.closest?.('[data-rc-reply-text]'); if (t) rcDrafts[t.dataset.rcReplyText] = t.value; });
+async function rcSendReply(id, sub) {
+  const ta = document.querySelector(`[data-rc-reply-text="${CSS.escape(id)}"]`), text = ta?.value.trim(); if (!text) return;
+  ta.disabled = true;
+  try { await invoke('reception_reply', {sub, messageId: id, text}); delete rcDrafts[id]; toast(_t('回过去了')); ta.blur(); const c = convOf(sub); if (c) renderReception(c); }
+  catch (err) { toast(String(err)); ta.disabled = false; }
+}
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-rc-reply]'); if (b) rcSendReply(b.dataset.rcReply, b.dataset.sub); });
+document.addEventListener('keydown', e => {
+  const t = e.target.closest?.('[data-rc-reply-text]'); if (!t || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault(); const b = t.parentElement.querySelector('[data-rc-reply]'); rcSendReply(b.dataset.rcReply, b.dataset.sub);
+});
 document.addEventListener('change', async e => {
   const t = e.target.closest?.('[data-rc-duty]'); if (!t) return;
   try { await invoke('reception_update', {sub: t.dataset.rcDuty, patch: {duty: t.value}}); toast(_t('改好了')); } catch (err) { toast(String(err)); }

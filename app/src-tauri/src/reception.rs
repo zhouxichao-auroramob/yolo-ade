@@ -287,6 +287,54 @@ pub fn send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, S
     Ok(format!("已发给 {to}"))
 }
 
+/// 你在接待页亲自回一条消息（以机器人身份）
+pub fn reply(app: &Shared, sub: &str, message_id: &str, text: &str) -> Result<(), String> {
+    get(app, sub).ok_or("找不到这个接待")?;
+    if !message_id.starts_with("om_") || text.trim().is_empty() {
+        return Err("要回哪条、回什么".into());
+    }
+    call(&["reply", sub, message_id, text.trim()]).map(|_| ())
+}
+
+/// 接待处理完一批消息：告诉主 agent 一声（谁问了什么、回了什么），主 agent 知道外面发生了什么、要不要跟进。
+/// 第一次看（刚开这个功能、ADE 重启后头一回）只记下已有的，不补发旧的
+fn tell_main(app: &Shared, c: &Conf) {
+    let key = format!("reception-told:{}", c.sub);
+    let first = app.store.setting(&key).is_none();
+    let mut told: Vec<String> = app.store.setting(&key).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let feed = feed(app, &c.sub);
+    let Some(list) = feed.as_array() else { return };
+    let mut notes = vec![];
+    for b in list {
+        let id = b["id"].as_str().unwrap_or_default().to_string();
+        let replies: Vec<&str> = b["replies"].as_array().map(|r| r.iter().filter(|x| !x["pending"].as_bool().unwrap_or(false)).filter_map(|x| x["text"].as_str()).collect()).unwrap_or_default();
+        let waiting = b["approvals"].as_array().is_some_and(|a| !a.is_empty());
+        if id.is_empty() || told.contains(&id) || b["from_owner"].as_bool().unwrap_or(false) || (b["state"] != "done" && !waiting) {
+            continue;
+        }
+        told.push(id);
+        if first {
+            continue;
+        }
+        let cut = |t: &str, n: usize| { let t: String = t.split_whitespace().collect::<Vec<_>>().join(" "); if t.chars().count() > n { format!("{}…", t.chars().take(n).collect::<String>()) } else { t } };
+        let q = b["texts"].as_array().map(|t| t.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let who = b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事");
+        let place = if b["chat_type"] == "group" { "在群里" } else { "私聊" };
+        let did = match replies.last() {
+            Some(r) => format!("已回复「{}」", cut(r, 220)),
+            None => "在等用户批一步操作，批了才继续".into(),
+        };
+        notes.push(format!("{}「{ROLE}」处理了消息：{who}{place}问「{}」；{did}", c.sub.chars().take(8).collect::<String>(), cut(&q, 160)));
+    }
+    let n = told.len();
+    let told = &told[n.saturating_sub(300)..];
+    let _ = app.store.set_setting(&key, &serde_json::to_string(told).unwrap_or_default());
+    if !notes.is_empty() {
+        let main = c.main.clone();
+        crate::progress::tell(&main, None, format!("{}（只是让你知道外面来了什么、接待怎么回的；需要你这边改代码或要用户定的，跟用户说，别自己去回对方）", notes.join("；")));
+    }
+}
+
 /// ADE 起来时把该接待的接上；之后每 15 秒看一眼：进程没了就按退出码处理（取消 / 凭证失效 / 没权限：不再起，标原因；
 /// 别的算异常断开，自动接上，越断越久才重试）
 pub fn supervise(app: Shared) {
@@ -322,7 +370,10 @@ pub fn supervise(app: Shared) {
                             None => Some(Some(-1)),
                         }
                     };
-                    let Some(code) = exit else { continue };
+                    let Some(code) = exit else {
+                        tell_main(&app, &c);
+                        continue;
+                    };
                     let reason = match code {
                         Some(0) => Some("在消息渠道那边取消了接待"),
                         Some(2) => Some("凭证失效了：重新登录后再开"),
