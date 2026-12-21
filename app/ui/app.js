@@ -179,10 +179,30 @@ function replyOpts(text) {
   const plain = text.replace(/`/g, '');
   // 「要抽查回「1A」，直接提测回「1B」」这种分开写的也都算：每一处「回「…」」都收进来
   const qs = [];
-  for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^」”"\n]{1,60}[」”"]\s*(?:或者|或是|或|、|\/|，|,|or)?\s*)+)/gi)) {
+  // 引号里还套着引号（「2B 试试「选中改写」和「右 Option」」）：按层数配对，取最外面那一层
+  const quoted = (str, i) => {
+    const out = [];
+    const SEP = /^\s*(?:或者|或是|或|、|\/|，|,|or)?\s*/i;
+    while (i < str.length) {
+      const open = str[i], close = {'「': '」', '“': '”', '"': '"'}[open];
+      if (!close) break;
+      let depth = 0, j = i;
+      for (; j < str.length && str[j] !== '\n'; j++) {
+        if (str[j] === open && (open !== '"' || j === i)) depth++;
+        else if (str[j] === close) { depth--; if (depth === 0) break; }
+      }
+      if (depth !== 0) break;
+      const inner = str.slice(i + 1, j).trim();
+      if (inner && inner.length <= 80) out.push(inner);
+      i = j + 1;
+      i += str.slice(i).match(SEP)[0].length;
+    }
+    return out;
+  };
+  for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*(?=[「“"])/gi)) {
     // 「不要回复「同意」」「别回『好』」：是叫你别这么回，不是按钮
     if (/(不要|别|不用|无需|don'?t|do not)\s*$/i.test(plain.slice(Math.max(0, m.index - 6), m.index))) continue;
-    for (const x of m[1].matchAll(/[「“"]([^」”"\n]{1,60})[」”"]/g)) if (x[1].trim() && !qs.includes(x[1].trim())) qs.push(x[1].trim());
+    for (const x of quoted(plain, m.index + m[0].length)) if (!qs.includes(x)) qs.push(x);
   }
   // 「选「A」（…）还是「B」（…）」：选 + 两个短的引号选项，中间用「还是 / 或」连着
   if (!qs.length) {
@@ -604,7 +624,7 @@ function attnBanner(c) {
   const DECIDE = /^要你定|^\d+ decisions? for you|^Decisions? for you/i;
   // 刚在卡片上点了确认：后台状态要过几秒才更新，这几秒里横条别再喊同一个确认
   const justPicked = x => S.menuPicked?.[x.id] && Date.now() - S.menuPicked[x.id] < 8000;
-  const list = attnOf(c).filter(x => !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || answered(x)))); if (!list.length) return '';
+  const list = attnOf(c).filter(x => !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
