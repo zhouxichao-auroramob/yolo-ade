@@ -814,6 +814,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "set_compact_at"
             | "take_back"
             | "upload"
+            | "upload_part"
             | "rename"
             | "pin"
             | "set_order"
@@ -1041,6 +1042,33 @@ fn mutate(
         let name = req["name"].as_str().unwrap_or("手机的图片.jpg").to_string();
         let data = req["data"].as_str().ok_or("没有图")?.to_string();
         let path = crate::save_paste(name, data)?;
+        return Ok(json!({"id": id, "path": path}));
+    }
+    // 大文件（视频）分段传：每段写到临时目录，最后一段到了按顺序拼起来，存进 uploads
+    if action == "upload_part" {
+        use base64::Engine;
+        let up = req["upload"].as_str().filter(|u| !u.is_empty() && u.len() <= 64 && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or("分段编号不对")?;
+        let index = req["index"].as_u64().ok_or("缺少第几段")? as usize;
+        let total = req["total"].as_u64().filter(|t| *t >= 1 && *t <= 200).ok_or("段数不对")? as usize;
+        let data = base64::engine::general_purpose::STANDARD.decode(req["data"].as_str().unwrap_or("").as_bytes()).map_err(|_| "这一段读不出来".to_string())?;
+        let dir = yade_core::store::workspace_root().join("run/upload-parts").join(up);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("{index:04}")), &data).map_err(|e| e.to_string())?;
+        if index + 1 < total {
+            return Ok(json!({"id": id, "got": index}));
+        }
+        let mut all = Vec::new();
+        for i in 0..total {
+            let part = std::fs::read(dir.join(format!("{i:04}"))).map_err(|_| format!("第 {} 段没收到，重新发一次", i + 1))?;
+            all.extend_from_slice(&part);
+            if all.len() > 300 << 20 {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("文件太大（超过 300MB）".into());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let name = req["name"].as_str().unwrap_or("手机的视频.mp4").to_string();
+        let path = crate::save_paste_bytes(name, all)?;
         return Ok(json!({"id": id, "path": path}));
     }
     // 「还没送到 · 取回」：不再重试，把那句话还给手机放回输入框

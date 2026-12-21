@@ -3898,23 +3898,26 @@ function renderAtts() {
   setTimeout(() => window.syncTokens?.($('#reply')), 0); document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
 // 你发的话里带的附件（ADE 发出去时写成「[图1：/路径]」）：气泡里只留「[图1]」，图在气泡下面摆缩略图（点开看大图）；
 // Claude 的记录里另有这张图（user-image）时不重复摆
-const ATT_RE = /\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
+const ATT_RE = /\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
 const isImgPath = p => /\.(png|jpe?g|gif|webp|heic)$/i.test(p.trim());
+const isVidPath = p => /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(p.trim());
 function userBubble(text) {
-  return esc(text).replace(/@「([^」\n]{1,60})」/g, '<span class="atref">@$1</span>').replace(/\[(图|文件|Image|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
+  return esc(text).replace(/@「([^」\n]{1,60})」/g, '<span class="atref">@$1</span>').replace(/\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g, (m, k, n, p) => `<span class="attref" data-tip="${p}">[${k}${n}]</span>`);
 }
 function userImgs(text, next) {
-  const paths = [...String(text).matchAll(ATT_RE)].map(m => m[3].trim()).filter(isImgPath);
+  const all = [...String(text).matchAll(ATT_RE)].map(m => m[3].trim()), paths = all.filter(isImgPath), vids = all.filter(isVidPath);
   const shown = new Set(next?.role === 'user-image' ? next.parts.map(p => p.text) : []);
   const list = paths.filter(p => !shown.has(p));
-  return list.length ? `<div class="uimgs">${list.map(p => `<a class="imgcard" href="#" data-file="${esc(p)}" data-tip="${esc(p)}"><img loading="lazy" src="adefile://localhost${encodeURI(p)}" alt=""></a>`).join('')}</div>` : '';
+  // 视频：就地能播（手机拍的发过来，电脑上直接看）
+  const v = vids.map(p => `<video class="uvid" controls preload="metadata" src="adefile://localhost${encodeURI(p)}" data-tip="${esc(p)}"></video>`).join('');
+  return list.length || v ? `<div class="uimgs">${list.map(p => `<a class="imgcard" href="#" data-file="${esc(p)}" data-tip="${esc(p)}"><img loading="lazy" src="adefile://localhost${encodeURI(p)}" alt=""></a>`).join('')}${v}</div>` : '';
 }
 // 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
 function addAtt(path, name) {
   const list = (S.atts[attKey()] ??= []);
   const img = /\.(png|jpe?g|gif|webp|heic)$/i.test(name || path);
   // 编号取没用过的最小的那个（删了图1 再加，不会出现两个图2）
-  const kind = img ? _t('图') : _t('文件'), used = new Set(list.map(a => a.tag));
+  const kind = img ? _t('图') : isVidPath(name || path) ? _t('视频') : _t('文件'), used = new Set(list.map(a => a.tag));
   let n = 1; while (used.has(`[${kind}${n}]`)) n++;
   const tag = `[${kind}${n}]`;
   list.push({path, name: name || path.split('/').pop(), tag, img});
@@ -4935,8 +4938,8 @@ document.addEventListener('change', e => {
 
 // ---------- 输入框里的「[图1]」：看着是一块（背后垫一层画出底色），删的时候整块删，附件跟着删 ----------
 {
-  const TOKEN = /\[(?:图|文件|Image|File)\s*\d+\]|@「[^」\n]{1,60}」/g;
-  const hasToken = v => /\[(?:图|文件|Image|File)\s*\d+\]|@「[^」\n]{1,60}」/.test(v);
+  const TOKEN = /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@「[^」\n]{1,60}」/g;
+  const hasToken = v => /\[(?:图|视频|文件|Image|Video|File)\s*\d+\]|@「[^」\n]{1,60}」/.test(v);
   const layerOf = ta => {
     let l = ta.previousElementSibling;
     if (!l?.classList.contains('tokhl')) { l = Object.assign(document.createElement('div'), {className: 'tokhl'}); ta.before(l); ta.parentElement.classList.add('has-tokhl'); }

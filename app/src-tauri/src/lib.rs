@@ -539,6 +539,11 @@ fn save_paste(name: String, data: String) -> Result<String, String> {
     if bytes.len() > 50 * 1024 * 1024 {
         return Err("文件太大（超过 50MB）".into());
     }
+    save_paste_bytes(name, bytes)
+}
+
+/// 存到 uploads/<天>/ 下，名字只留安全的字符；同名的加时间
+pub(crate) fn save_paste_bytes(name: String, bytes: Vec<u8>) -> Result<String, String> {
     // 名字只留安全的字符；同名的加时间
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
     let clean = if clean.trim_matches(['.', '_']).is_empty() { "粘贴的文件".to_string() } else { clean };
@@ -597,12 +602,37 @@ fn serve_local_file(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respons
         Some("webp") => "image/webp",
         Some("csv" | "txt" | "md") => "text/plain; charset=utf-8",
         Some("woff2") => "font/woff2",
-        Some("mp4") => "video/mp4",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
         Some("webm") => "video/webm",
         _ => "application/octet-stream",
     };
+    // 视频要按段取（WebKit 播放器先要前几个字节、再跳着要）：带 Range 就回 206 那一段
+    if let Some(range) = req.headers().get("range").and_then(|v| v.to_str().ok()).and_then(|r| r.strip_prefix("bytes=")) {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(&real) else { return resp(404, "text/plain; charset=utf-8", "读不了这个文件".as_bytes().to_vec()) };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let (a, b) = range.split_once('-').unwrap_or((range, ""));
+        let start: u64 = a.trim().parse().unwrap_or(0);
+        let end: u64 = b.trim().parse().unwrap_or(len.saturating_sub(1)).min(len.saturating_sub(1)).min(start + (8 << 20) - 1);
+        if len == 0 || start >= len || end < start {
+            return tauri::http::Response::builder().status(416).header("Content-Range", format!("bytes */{len}")).body(Vec::new()).unwrap();
+        }
+        let mut buf = vec![0u8; (end - start + 1) as usize];
+        if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut buf).is_err() {
+            return resp(500, "text/plain; charset=utf-8", "读不了这个文件".as_bytes().to_vec());
+        }
+        return tauri::http::Response::builder()
+            .status(206)
+            .header("Content-Type", mime)
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+            .header("Content-Length", buf.len().to_string())
+            .body(buf)
+            .unwrap();
+    }
     match std::fs::read(&real) {
-        Ok(body) => resp(200, mime, body),
+        Ok(body) => tauri::http::Response::builder().status(200).header("Content-Type", mime).header("Accept-Ranges", "bytes").body(body).unwrap(),
         Err(_) => resp(404, "text/plain; charset=utf-8", "读不了这个文件".as_bytes().to_vec()),
     }
 }

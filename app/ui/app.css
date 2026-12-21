@@ -2175,3 +2175,6 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 #voicecap.fixing .vwave i{height:4px!important;opacity:.4}
 @keyframes vc-in{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
 @keyframes vc-dot{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* 你发的视频：消息下面就地播放 */
+.uimgs .uvid{max-width:360px;max-height:280px;border-radius:10px;border:1px solid var(--line);background:#000}
