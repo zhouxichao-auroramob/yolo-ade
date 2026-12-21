@@ -304,6 +304,37 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center}
 footer .r{margin-left:auto;display:flex;gap:24px}
 footer a:hover{color:var(--ink)}
 
+
+/* 流程图、概念图（内联 SVG，颜色跟着页面变量） */
+.dg{display:block;width:100%;max-width:460px;height:auto;margin:0 auto;overflow:visible}
+.dg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;dominant-baseline:central}
+.dg .n{fill:var(--bg);stroke:var(--line2);stroke-width:1.2}
+.dg .n.hl{fill:var(--wash);stroke:var(--blue)}
+.dg .n.am{fill:color-mix(in srgb,var(--amber) 10%,var(--bg));stroke:var(--amber)}
+.dg .n.gr{fill:var(--green-wash);stroke:var(--green)}
+.dg .n.box{fill:none;stroke:var(--line2);stroke-dasharray:5 4}
+.dg .t{fill:var(--ink);font-size:14px;font-weight:500}
+.dg .s{fill:var(--weak);font-size:12px}
+.dg .l{fill:var(--muted);font-size:12px}
+.dg .lbl-b{fill:var(--blue)}
+.dg .lb{fill:var(--stage)}
+section.tint .dg .lb{fill:var(--bg)}
+.dg .e{fill:none;stroke:var(--weak);stroke-width:1.4}
+.dg .e.d{stroke-dasharray:5 4}
+.dg .e.b{stroke:var(--blue)}
+.dg .mk{fill:var(--weak)}.dg .mk.b{fill:var(--blue)}
+.idea{display:grid;grid-template-columns:5fr 6fr;gap:64px;align-items:center;padding:64px 0;border-top:1px solid var(--line)}
+.intro+.idea{border-top:0}
+.idea>*{min-width:0}
+.idea.flip .text{order:2}
+.idea .text p{color:var(--muted)}
+.idea .text p+p{margin-top:16px}
+.idea .num{font-size:14px;font-weight:600;color:var(--blue);margin-bottom:8px}
+.idea h3{font-size:24px;line-height:1.45;margin-bottom:16px;text-wrap:balance}
+.idea .stage{padding:32px}
+.intro{max-width:760px}
+.intro p{color:var(--muted);margin-top:16px}
+
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 
 /* 中等宽度 */
@@ -311,6 +342,7 @@ footer a:hover{color:var(--ink)}
   .win .app{grid-template-columns:0 272px 1fr}.win .rail{display:none}
 }
 @media (max-width:900px){
+  .idea,.idea.flip{grid-template-columns:1fr;gap:32px}.idea.flip .text{order:0}
   .showcase .win{margin-right:0}.phone-split{grid-template-columns:1fr}
   .split,.split.flip{grid-template-columns:1fr;gap:40px}.split.flip .text{order:0}
   .more{grid-template-columns:1fr 1fr}
@@ -328,7 +360,9 @@ footer a:hover{color:var(--ink)}
   .showcase .win{display:none}
   .showcase .phone{display:block;position:static;width:260px;margin:0 auto}
   section{padding:80px 0}
-  .stage{padding:16px;border-radius:12px}
+  .stage,.idea .stage{padding:16px;border-radius:12px}
+  .idea{padding:48px 0}.idea h3{font-size:20px}
+  .idea .stage,#arch .stage{margin:0 -12px;padding:8px}
   .term .panes{grid-template-columns:1fr;height:auto}.term .pane+.pane{border-left:0;border-top:1px solid var(--line)}
   .term pre{height:150px}
   .phones .col.extra{display:none}
@@ -365,7 +399,8 @@ footer a:hover{color:var(--ink)}
   <div class="wrap">
     <a class="brand" href="#top"><svg><use href="#logo"/></svg>YOLO ADE</a>
     <nav class="links">
-      <a href="#how">怎么用</a>
+      <a href="#ideas">设计理念</a>
+      <a href="#how">界面</a>
       <a href="#phone">安卓手机 App</a>
       <a href="#start">开始用</a>
       <a href="#faq">常见问题</a>
@@ -452,6 +487,52 @@ footer a:hover{color:var(--ink)}
   </div>
 </div>
 
+<section id="ideas">
+  <div class="wrap">
+    <div class="intro">
+      <h2>设计理念</h2>
+      <p>ADE 是给同时开着几个 AI 编程 CLI 的人用的。下面六条决定了它做什么、不做什么。</p>
+    </div>
+    <div class="idea">
+      <div class="text"><div class="num">01</div><h3>工具，不是平台</h3><p>ADE 不自带 agent，也不改 CLI 的行为。它把你本机已经装好、登录好的 Claude Code、Codex、Gemini 放进一个窗口里跑：每个任务就是一个真的 CLI 终端，用你自己的账号、配置和技能。</p><p>ADE 读的是 CLI 本来就写在硬盘上的对话记录。关掉 ADE，这些 CLI 和会话照样能在你自己的终端里接着用。权限提示也由 CLI 自己问你，ADE 只在启动时带上你建任务时选的权限参数。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 440 420" role="img" aria-label="ADE 窗口里跑的是你本机的 CLI"><defs><marker id="d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d1-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d1-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d1-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n box" x="10" y="10" width="420" height="178" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="99.0"></text><text class="t" x="26" y="34" text-anchor="start">YOLO ADE 窗口</text><rect class="n hl" x="26" y="54" width="120" height="64" rx="10"/><text class="t" text-anchor="middle" x="86.0" y="77.0">Claude Code</text><text class="s" text-anchor="middle" x="86.0" y="97.0">真终端 · claude</text><rect class="n hl" x="160" y="54" width="120" height="64" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="77.0">Codex</text><text class="s" text-anchor="middle" x="220.0" y="97.0">真终端 · codex</text><rect class="n hl" x="294" y="54" width="120" height="64" rx="10"/><text class="t" text-anchor="middle" x="354.0" y="77.0">Gemini</text><text class="s" text-anchor="middle" x="354.0" y="97.0">真终端 · agy</text><rect class="n am" x="26" y="134" width="388" height="38" rx="8"/><text class="t" text-anchor="middle" x="220.0" y="153.0">权限提示还是 CLI 自己问你</text><rect class="n " x="26" y="250" width="120" height="56" rx="10"/><text class="t" text-anchor="middle" x="86.0" y="269.0">~/.claude</text><text class="s" text-anchor="middle" x="86.0" y="289.0">对话记录</text><path class="e " d="M86 188 L86 248" marker-end="url(#d1-a)"/><rect class="n " x="160" y="250" width="120" height="56" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="269.0">~/.codex</text><text class="s" text-anchor="middle" x="220.0" y="289.0">对话记录</text><path class="e " d="M220 188 L220 248" marker-end="url(#d1-a)"/><rect class="n " x="294" y="250" width="120" height="56" rx="10"/><text class="t" text-anchor="middle" x="354.0" y="269.0">~/.gemini</text><text class="s" text-anchor="middle" x="354.0" y="289.0">对话记录</text><path class="e " d="M354 188 L354 248" marker-end="url(#d1-a)"/><rect class="lb" x="168.5" y="210" width="103" height="20" rx="4"/><text class="l" x="220" y="220" text-anchor="middle">CLI 照常自己写</text><rect class="n gr" x="26" y="350" width="388" height="56" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="369.0">ADE 只读这些文件</text><text class="s" text-anchor="middle" x="220.0" y="389.0">整理成对话页面和状态</text><path class="e d" d="M86 306 L86 348" marker-end="url(#d1-a)"/><path class="e d" d="M220 306 L220 348" marker-end="url(#d1-a)"/><path class="e d" d="M354 306 L354 348" marker-end="url(#d1-a)"/></svg></div>
+    </div>
+    <div class="idea flip">
+      <div class="text"><div class="num">02</div><h3>一个任务一个 agent loop</h3><p>不按岗位拆给一群 agent。一个任务里，主 agent 从头做到尾，要读大代码库、并行调研时开它自己的子代理。</p><p>在任务上打开交叉评审后，一轮做完，如果改动够大（3 个提交、300 行或 8 个文件以上），ADE 叫另一家的模型在单独的终端里审一遍，意见回给主 agent，它接着改。剩下要你定的事，变成「要你做的」卡片。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 460 600" role="img" aria-label="一个任务从开始到做完"><defs><marker id="d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d2-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d2-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d2-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="150" y="10" width="140" height="44" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="32.0">你说一句</text><rect class="n " x="120" y="92" width="200" height="62" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="114.0">主 agent</text><text class="s" text-anchor="middle" x="220.0" y="134.0">一个 agent loop，自己干活</text><rect class="n " x="120" y="192" width="200" height="62" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="214.0">改代码、跑测试</text><text class="s" text-anchor="middle" x="220.0" y="234.0">需要时开它自己的子代理</text><path class="n am" d="M220 272.0 L340.0 320 L220 368.0 L100.0 320 Z"/><text class="t" text-anchor="middle" x="220" y="312">这一轮改得多？</text><text class="s" text-anchor="middle" x="220" y="331">3 个提交 / 300 行 / 8 个文件</text><rect class="n hl" x="346" y="280" width="108" height="80" rx="10"/><text class="t" text-anchor="middle" x="400.0" y="302.0">交叉评审</text><text class="s" text-anchor="middle" x="400.0" y="322.0">另一家的模型</text><text class="s" text-anchor="middle" x="400.0" y="339.0">单独的终端</text><path class="n am" d="M220 410.0 L320.0 450 L220 490.0 L120.0 450 Z"/><text class="t" text-anchor="middle" x="220" y="450">有要你定的？</text><rect class="n am" x="130" y="530" width="180" height="56" rx="10"/><text class="t" text-anchor="middle" x="220.0" y="549.0">「要你做的」卡片</text><text class="s" text-anchor="middle" x="220.0" y="569.0">选项变成按钮</text><rect class="n gr" x="340" y="428" width="112" height="44" rx="10"/><text class="t" text-anchor="middle" x="396.0" y="450.0">等你回复</text><path class="e " d="M220 54 L220 90" marker-end="url(#d2-a)"/><path class="e " d="M220 154 L220 190" marker-end="url(#d2-a)"/><path class="e " d="M220 254 L220 272" marker-end="url(#d2-a)"/><path class="e " d="M340 320 L344 320" marker-end="url(#d2-a)"/><rect class="lb" x="330.5" y="290" width="23" height="20" rx="4"/><text class="l" x="342" y="300" text-anchor="middle">是</text><path class="e b" d="M400 280 L400 123 L322 123" marker-end="url(#d2-ab)"/><rect class="lb" x="348.0" y="190" width="104" height="20" rx="4"/><text class="l" x="400" y="200" text-anchor="middle">意见回主 agent</text><path class="e " d="M220 368 L220 408" marker-end="url(#d2-a)"/><rect class="lb" x="230.5" y="378" width="23" height="20" rx="4"/><text class="l" x="242" y="388" text-anchor="middle">否</text><path class="e " d="M320 450 L338 450" marker-end="url(#d2-a)"/><rect class="lb" x="318.5" y="424" width="23" height="20" rx="4"/><text class="l" x="330" y="434" text-anchor="middle">否</text><path class="e " d="M220 490 L220 528" marker-end="url(#d2-a)"/><rect class="lb" x="228.5" y="500" width="23" height="20" rx="4"/><text class="l" x="240" y="510" text-anchor="middle">是</text><path class="e b" d="M130 558 L40 558 L40 32 L148 32" marker-end="url(#d2-ab)"/><rect class="lb" x="9.0" y="290" width="62" height="20" rx="4"/><text class="l" x="40" y="300" text-anchor="middle">你点一下</text></svg></div>
+    </div>
+    <div class="idea">
+      <div class="text"><div class="num">03</div><h3>状态一眼看清，需要你的才打扰你</h3><p>每个任务只有几种状态：在干活、等你回复、要你处理、没在跑。ADE 读终端画面和对话记录自己判断，列表上的颜色就是状态。</p><p>只有「要你处理」才会推通知、弹提示。它在干活、或者只是告诉你一声的事，不打扰你。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 460 380" role="img" aria-label="任务的状态"><defs><marker id="d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d3-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d3-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d3-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="160" y="16" width="140" height="48" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="40.0">在干活</text><rect class="n am" x="310" y="160" width="140" height="48" rx="10"/><text class="t" text-anchor="middle" x="380.0" y="184.0">要你处理</text><rect class="n gr" x="10" y="160" width="140" height="48" rx="10"/><text class="t" text-anchor="middle" x="80.0" y="184.0">等你回复</text><rect class="n " x="160" y="304" width="140" height="48" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="328.0">没在跑</text><path class="e " d="M300 52 Q370 70 380 158" marker-end="url(#d3-a)"/><rect class="lb" x="334.5" y="86" width="75" height="20" rx="4"/><text class="l" x="372" y="96" text-anchor="middle">停下来问你</text><path class="e " d="M340 160 Q330 100 300 64" marker-end="url(#d3-a)"/><rect class="lb" x="262.5" y="114" width="75" height="20" rx="4"/><text class="l" x="300" y="124" text-anchor="middle">你点了按钮</text><path class="e " d="M160 52 Q90 70 80 158" marker-end="url(#d3-a)"/><rect class="lb" x="50.5" y="86" width="75" height="20" rx="4"/><text class="l" x="88" y="96" text-anchor="middle">这一轮做完</text><path class="e " d="M120 160 Q130 100 160 64" marker-end="url(#d3-a)"/><rect class="lb" x="139.5" y="114" width="49" height="20" rx="4"/><text class="l" x="164" y="124" text-anchor="middle">你发话</text><path class="e " d="M80 208 Q90 300 158 322" marker-end="url(#d3-a)"/><rect class="lb" x="49.0" y="262" width="62" height="20" rx="4"/><text class="l" x="80" y="272" text-anchor="middle">终端关了</text><path class="e d" d="M230 302 L230 66" marker-end="url(#d3-a)"/><rect class="lb" x="159.0" y="220" width="142" height="20" rx="4"/><text class="l" x="230" y="230" text-anchor="middle">你发话，ADE 重开终端</text><text class="l" x="230" y="250" text-anchor="middle">接回原来的对话</text><text class="l" x="380" y="236" text-anchor="middle">只有这个状态</text><text class="l" x="380" y="254" text-anchor="middle">会推通知、弹提示</text></svg></div>
+    </div>
+    <div class="idea flip">
+      <div class="text"><div class="num">04</div><h3>速度优先</h3><p>ADE 自己要用模型的地方都是小事：给任务起名字、猜你下一句、语音改错字和听指令。这些用最便宜的那档模型，一直开着一个会话，一句话一秒左右回来。</p><p>真正干活的部分，读代码、改代码、跑测试、交叉评审，用你给这个任务选的模型和思考档位。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 460 330" role="img" aria-label="快的事用便宜模型"><defs><marker id="d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d4-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d4-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d4-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="150" y="10" width="160" height="44" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="32.0">要做的一件事</text><rect class="n gr" x="10" y="100" width="210" height="214" rx="10"/><text class="t" text-anchor="middle" x="115.0" y="207.0"></text><text class="t" x="115" y="126" text-anchor="middle">最便宜的模型</text><text class="s" x="115" y="146" text-anchor="middle">一直开着一个会话，约 1 秒回</text><rect class="n " x="26" y="166" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="115.0" y="184.0">给任务起名字</text><rect class="n " x="26" y="212" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="115.0" y="230.0">猜你下一句</text><rect class="n " x="26" y="258" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="115.0" y="276.0">语音改错字、听指令</text><rect class="n hl" x="240" y="100" width="210" height="214" rx="10"/><text class="t" text-anchor="middle" x="345.0" y="207.0"></text><text class="t" x="345" y="126" text-anchor="middle">你给任务选的模型</text><text class="s" x="345" y="146" text-anchor="middle">思考档位也是你选的</text><rect class="n " x="256" y="166" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="345.0" y="184.0">读代码、改代码</text><rect class="n " x="256" y="212" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="345.0" y="230.0">跑测试、修问题</text><rect class="n " x="256" y="258" width="178" height="36" rx="8"/><text class="t" text-anchor="middle" x="345.0" y="276.0">交叉评审</text><path class="e " d="M200 54 Q140 70 120 98" marker-end="url(#d4-a)"/><rect class="lb" x="138.5" y="68" width="23" height="20" rx="4"/><text class="l" x="150" y="78" text-anchor="middle">轻</text><path class="e " d="M260 54 Q320 70 340 98" marker-end="url(#d4-a)"/><rect class="lb" x="298.5" y="68" width="23" height="20" rx="4"/><text class="l" x="310" y="78" text-anchor="middle">重</text></svg></div>
+    </div>
+    <div class="idea">
+      <div class="text"><div class="num">05</div><h3>人不在电脑前，也能接着管</h3><p>任务一直在你的 Mac 上跑。安卓手机 App 经中转服务器连回这台 Mac，手机和 Mac 之间端到端加密，中转只转密文。</p><p>有两台 Mac 时，项目、任务和对话记录每 2 分钟经 SSH 同步一次；AI 登录和额度各用各的，代码走 git。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 460 470" role="img" aria-label="手机、中转和两台 Mac"><defs><marker id="d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d5-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d5-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d5-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="150" y="10" width="160" height="62" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="32.0">安卓手机</text><text class="s" text-anchor="middle" x="230.0" y="52.0">看、回、说、发</text><rect class="n " x="150" y="120" width="160" height="62" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="142.0">中转服务器</text><text class="s" text-anchor="middle" x="230.0" y="162.0">只转密文</text><rect class="n box" x="10" y="236" width="270" height="176" rx="10"/><text class="t" text-anchor="middle" x="145.0" y="324.0"></text><text class="t" x="26" y="260" text-anchor="start">你的 Mac（主）</text><text class="s" x="26" y="280" text-anchor="start">ADE + 数据都在这台</text><rect class="n " x="26" y="300" width="74" height="40" rx="8"/><text class="t" text-anchor="middle" x="63.0" y="320.0">claude</text><rect class="n " x="108" y="300" width="74" height="40" rx="8"/><text class="t" text-anchor="middle" x="145.0" y="320.0">codex</text><rect class="n " x="190" y="300" width="74" height="40" rx="8"/><text class="t" text-anchor="middle" x="227.0" y="320.0">agy</text><rect class="n " x="26" y="352" width="238" height="44" rx="8"/><text class="t" text-anchor="middle" x="145.0" y="374.0">代码、任务、对话记录</text><rect class="n " x="320" y="260" width="130" height="110" rx="10"/><text class="t" text-anchor="middle" x="385.0" y="297.0">另一台 Mac</text><text class="s" text-anchor="middle" x="385.0" y="317.0">自己的登录和额度</text><text class="s" text-anchor="middle" x="385.0" y="334.0">自己的 CLI</text><path class="e " d="M230 72 L230 118" marker-end="url(#d5-a)" marker-start="url(#d5-s)"/><path class="e " d="M230 182 L230 234" marker-end="url(#d5-a)" marker-start="url(#d5-s)"/><path class="e " d="M282 315 L318 315" marker-end="url(#d5-a)" marker-start="url(#d5-s)"/><text class="l" x="385" y="396" text-anchor="middle">SSH，每 2 分钟</text><text class="l" x="385" y="414" text-anchor="middle">同步项目、任务、对话</text><path class="e b d" d="M326 40 Q420 40 420 150 Q420 220 290 250" /><rect class="lb" x="382.5" y="140" width="75" height="20" rx="4"/><text class="l lbl-b" x="420" y="150" text-anchor="middle">端到端加密</text><text class="l" x="140" y="450" text-anchor="middle">代码走 git；手机选了哪台就一直连哪台</text></svg></div>
+    </div>
+    <div class="idea flip">
+      <div class="text"><div class="num">06</div><h3>语音直接接管输入框</h3><p>说的字实时进输入框。一句说定了，交给快模型判断：是要打的字，就改好错字和标点原地换掉；是指令，比如「发送」「打断」、点屏幕上的某个按钮、@ 某个任务，就直接去做。</p><p>判断时它同时看屏幕上有哪些按钮、输入框里写了什么、最近几条对话，所以识别器听错的项目名、英文名，能照着上下文改回来。</p></div>
+      <div class="stage"><svg class="dg" viewBox="0 0 460 560" role="img" aria-label="语音的流程"><defs><marker id="d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d6-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d6-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d6-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="150" y="10" width="160" height="44" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="32.0">你说话</text><rect class="n " x="120" y="90" width="220" height="62" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="112.0">Mac 自带的语音识别</text><text class="s" text-anchor="middle" x="230.0" y="132.0">带上项目名、文件名</text><rect class="n " x="120" y="188" width="220" height="44" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="210.0">字马上进输入框</text><rect class="n " x="120" y="268" width="220" height="62" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="290.0">一句说定了</text><text class="s" text-anchor="middle" x="230.0" y="310.0">或停顿 1.2 秒</text><rect class="n hl" x="70" y="368" width="320" height="82" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="391.0">快模型读这一句</text><text class="s" text-anchor="middle" x="230.0" y="411.0">同时看：屏幕上的按钮、输入框里的字、</text><text class="s" text-anchor="middle" x="230.0" y="428.0">最近几条对话（认对专有名词）</text><rect class="n gr" x="10" y="492" width="200" height="56" rx="10"/><text class="t" text-anchor="middle" x="110.0" y="511.0">是要打的字</text><text class="s" text-anchor="middle" x="110.0" y="531.0">改错字、补标点，原地换掉</text><rect class="n am" x="250" y="492" width="200" height="56" rx="10"/><text class="t" text-anchor="middle" x="350.0" y="511.0">是指令</text><text class="s" text-anchor="middle" x="350.0" y="531.0">发送、打断、点按钮、@ 任务</text><path class="e " d="M230 54 L230 88" marker-end="url(#d6-a)"/><path class="e " d="M230 152 L230 186" marker-end="url(#d6-a)"/><path class="e " d="M230 232 L230 266" marker-end="url(#d6-a)"/><path class="e " d="M230 330 L230 366" marker-end="url(#d6-a)"/><path class="e " d="M180 450 L130 490" marker-end="url(#d6-a)"/><path class="e " d="M280 450 L330 490" marker-end="url(#d6-a)"/><path class="e d" d="M340 210 L420 210 L420 300 L392 300" marker-end="url(#d6-a)"/><rect class="lb" x="395.5" y="244" width="49" height="20" rx="4"/><text class="l" x="420" y="254" text-anchor="middle">接着说</text></svg></div>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="arch">
+  <div class="wrap split">
+    <div class="text">
+      <h2>它是怎么搭起来的</h2>
+      <p><b>界面</b>是原生 JavaScript，没有前端框架。终端用 xterm.js。</p>
+      <p><b>Rust 后台</b>（Tauri 2）给每个任务开一个伪终端，通过你的登录 shell 启动 CLI；live 模块看终端画面和对话记录判断状态，结果用事件推给界面，界面不轮询。</p>
+      <p><b>yade-core</b> 把三家 CLI 各自的对话记录解析成同一种格式：消息、这一轮的步骤、上下文和 token 用量。大文件从尾部读，几百 MB 的记录也不慢。任务、项目和设置存在本机的 SQLite 里。</p>
+      <p>任务里的 agent 通过一个只连 127.0.0.1 的 <code>ade</code> 命令和 ADE 说话，比如请另一家模型评审、看另一个任务说了什么。</p>
+    </div>
+    <div class="stage"><svg class="dg" viewBox="0 0 460 520" role="img" aria-label="ADE 的结构"><defs><marker id="d7-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d7-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M0 1 L9 5 L0 9 z"/></marker><marker id="d7-s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk" d="M10 1 L1 5 L10 9 z"/></marker><marker id="d7-sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk b" d="M10 1 L1 5 L10 9 z"/></marker></defs><rect class="n hl" x="10" y="10" width="440" height="70" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="27.0">界面</text><text class="s" text-anchor="middle" x="230.0" y="47.0">app/ui · 原生 JavaScript，不用框架</text><text class="s" text-anchor="middle" x="230.0" y="64.0">任务列表、对话页、卡片、xterm.js 终端</text><rect class="n box" x="10" y="130" width="440" height="196" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="228.0"></text><text class="t" x="26" y="154" text-anchor="start">Rust 后台（Tauri 2）</text><rect class="n " x="26" y="170" width="128" height="56" rx="8"/><text class="t" text-anchor="middle" x="90.0" y="189.0">pty</text><text class="s" text-anchor="middle" x="90.0" y="209.0">真终端</text><rect class="n " x="166" y="170" width="128" height="56" rx="8"/><text class="t" text-anchor="middle" x="230.0" y="189.0">live</text><text class="s" text-anchor="middle" x="230.0" y="209.0">判断状态</text><rect class="n " x="306" y="170" width="128" height="56" rx="8"/><text class="t" text-anchor="middle" x="370.0" y="189.0">api</text><text class="s" text-anchor="middle" x="370.0" y="209.0">127.0.0.1</text><rect class="n " x="26" y="236" width="268" height="34" rx="8"/><text class="t" text-anchor="middle" x="160.0" y="253.0">yade-core · 读各家对话记录</text><rect class="n " x="306" y="236" width="128" height="34" rx="8"/><text class="t" text-anchor="middle" x="370.0" y="253.0">SQLite</text><rect class="n " x="26" y="280" width="198" height="34" rx="8"/><text class="t" text-anchor="middle" x="125.0" y="297.0">连手机（经中转）</text><rect class="n " x="236" y="280" width="198" height="34" rx="8"/><text class="t" text-anchor="middle" x="335.0" y="297.0">同步另一台 Mac（SSH）</text><rect class="n box" x="10" y="376" width="440" height="76" rx="10"/><text class="t" text-anchor="middle" x="230.0" y="414.0"></text><text class="t" x="26" y="398" text-anchor="start">真终端里跑的 CLI</text><rect class="n " x="26" y="410" width="128" height="32" rx="8"/><text class="t" text-anchor="middle" x="90.0" y="426.0">claude</text><rect class="n " x="166" y="410" width="128" height="32" rx="8"/><text class="t" text-anchor="middle" x="230.0" y="426.0">codex</text><rect class="n " x="306" y="410" width="128" height="32" rx="8"/><text class="t" text-anchor="middle" x="370.0" y="426.0">agy</text><rect class="n " x="16" y="466" width="434" height="48" rx="10"/><text class="t" text-anchor="middle" x="233.0" y="481.0">各 CLI 自己的对话记录</text><text class="s" text-anchor="middle" x="233.0" y="501.0">CLI 照常写，yade-core 只读</text><path class="e d" d="M16 490 L5 490 L5 253 L24 253" marker-end="url(#d7-a)"/><path class="e " d="M230 80 L230 128" marker-end="url(#d7-a)" marker-start="url(#d7-s)"/><rect class="lb" x="188.5" y="94" width="83" height="20" rx="4"/><text class="l" x="230" y="104" text-anchor="middle">命令 / 事件</text><path class="e " d="M230 326 L230 408" marker-end="url(#d7-a)"/><rect class="lb" x="192.5" y="346" width="75" height="20" rx="4"/><text class="l" x="230" y="356" text-anchor="middle">按键、输出</text><path class="e d" d="M370 408 L370 328" marker-end="url(#d7-a)"/><rect class="lb" x="338.0" y="346" width="64" height="20" rx="4"/><text class="l" x="370" y="356" text-anchor="middle">ade 命令</text></svg></div>
+  </div>
+</section>
+
 <section id="how">
   <div class="wrap split">
     <div class="text">
@@ -477,35 +558,6 @@ footer a:hover{color:var(--ink)}
               <div class="tx">接着跟它说…</div>
               <div class="bar"><span class="mp">GPT-5.5 <em>高</em></span><span class="grow"></span><span class="ctx"><i></i>上下文 42%</span><span class="send stop"><svg><use href="#i-stop"/></svg></span></div>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="tint">
-  <div class="wrap split flip">
-    <div class="text">
-      <h2>改完的东西，换一家模型审</h2>
-      <p>点任务顶上的「交叉评审」，ADE 开一个单独的终端，让另一家的模型只看这一轮改了什么。Claude 写的就让 Codex 或 Gemini 来看，反过来也一样。</p>
-      <p>审完的结论作为一条消息回到原来的任务里，它看到就接着改。输入框下面的开关打开后，每一轮做完都会自动审。</p>
-      <p>Claude、Codex、Gemini 自己开的子代理挂在任务下面，点开能看它们各自说了什么。</p>
-    </div>
-    <div class="stage">
-      <div class="panel ui">
-        <div class="win">
-          <div class="msgs">
-            <div class="ai"><div class="who">Claude Code · Opus 5.5</div><p>结算页拆好了，地址草稿存在 localStorage。</p></div>
-            <div class="report">
-              <div class="rt">交叉评审 · Codex 看了这一轮的改动</div>
-              <b>要改 2 处</b>
-              <ol><li>退出登录后草稿还在，下一个人能看到上一个人的地址</li><li>手机上「下一步」按钮被键盘挡住</li></ol>
-            </div>
-            <div class="ai"><div class="who">Claude Code · Opus 5.5</div><p>两处都改了：退出时清掉草稿，按钮跟着键盘上移。</p></div>
-          </div>
-          <div class="dock">
-            <div class="composer"><div class="tx">接着跟它说…</div><div class="bar"><span class="mp">Opus 5.5 <em>高</em></span><span class="mp on">交叉评审</span><span class="grow"></span><span class="send"><svg><use href="#i-up"/></svg></span></div></div>
           </div>
         </div>
       </div>
@@ -639,23 +691,6 @@ footer a:hover{color:var(--ink)}
         <p>现在是体验版，安装包还没有放到 GitHub Releases，后面正式发布会放在那里。装好以后，在 Mac 的「设置 → 多设备」里点「生成登录二维码」，手机上点「扫码登录」。二维码 90 秒内有效，只能用一次。</p>
       </div>
       <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">看 Releases</a>
-    </div>
-  </div>
-</section>
-
-<section class="tint">
-  <div class="wrap split flip">
-    <div class="text">
-      <h2>两台 Mac 同步项目和对话</h2>
-      <p>比如办公室一台、家里一台。项目、任务、对话记录每 2 分钟同步一次；两边改了同一处，以这台（主）为准。</p>
-      <p>AI 的登录、key 和额度各用各的，每台用自己的 CLI 干活，代码走 git。一个任务正在另一台上跑时，列表上会标出来，免得两边同时发、对话分叉。</p>
-    </div>
-    <div class="stage">
-      <div class="macs ui">
-        <div class="mac"><div class="mh">这台 Mac<span class="pill busy">主</span></div><div class="mr"><span>项目</span><span>3</span></div><div class="mr"><span>任务</span><span>12</span></div><div class="mr"><span>登录和额度</span><span>自己的</span></div></div>
-        <div class="link"></div>
-        <div class="mac"><div class="mh">家里 Mac<span class="pill idle">已同步</span></div><div class="mr"><span>项目</span><span>3</span></div><div class="mr"><span>任务</span><span>12</span></div><div class="mr"><span>登录和额度</span><span>自己的</span></div></div>
-      </div>
     </div>
   </div>
 </section>
