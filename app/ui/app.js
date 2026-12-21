@@ -1707,7 +1707,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -1744,7 +1744,10 @@ function handoffButton(c, p) {
     : !g.repo ? _t('这个项目不是 git 仓库，交接要靠 git 同步代码，交不了')
     : !g.remote ? _t('这个仓库没配远端（origin），代码推不上去，交不了')
     : (c.cli || 'claude') !== 'claude' ? _t('目前只有 Claude 的任务能交接（交接说明得由它来写）') : '';
-  return `<button class="ghost sm hbtn" ${why ? `disabled data-tip="${esc(why)}"` : 'data-pop="handoff"'}>${icon('send')}<span class="hl">${_t(`交给`)}${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : _t('其他机器')}</span></button>`;
+  // 用不了就不放（一个点不了的图标看不懂是干啥的）；能用时提示说清楚是做什么
+  if (why) return '';
+  const to = S.hosts.length === 1 ? S.hosts[0].name : _t('其他机器');
+  return `<button class="ghost sm hbtn" data-pop="handoff" data-tip="${_t('交给')} ${esc(to)} ${_t('接着做')}" data-tip-sub="${_t('代码推上去，那台机器接着跑，随时能收回')}">${icon('send')}<span class="hl">${_t(`交给`)}${S.hosts.length === 1 ? ' ' + esc(S.hosts[0].name) : _t('其他机器')}</span></button>`;
 }
 
 // 远程机器上这个仓库的交接状态条
@@ -1990,6 +1993,14 @@ function tgtMenu(el, id) {
   });
   setTimeout(() => addEventListener('click', ev => { if (!m.contains(ev.target)) m.remove(); }, {once: true}), 0);
 }
+// 任务底栏的「接待」：本机装了消息桥才有。没开过点了就开一个；开过的点了进它的页面
+function taskReceptPill(c) {
+  if (!S.bridge || c.host) return '';
+  const r = (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
+  return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
+    : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
+}
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-open-recept]'); if (b) open(b.dataset.openRecept); });
 function kidPill(id) {
   // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
   if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
@@ -5169,7 +5180,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
 const RECEPT_ROLE = '接待';
 S.newRecept ??= {on: false, name: '', bot: ''};
 S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
-invoke('bridge_info').then(v => { S.bridge = v; }).catch(() => {});
+invoke('bridge_info').then(v => { S.bridge = v; const c = S.detail?.conversation; if (v && c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c)); }).catch(() => {});
 const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
