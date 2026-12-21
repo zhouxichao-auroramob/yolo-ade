@@ -59,7 +59,7 @@ pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
     let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
     let pick = |k: &str| vars.iter().find(|v| v.to_lowercase().contains(k)).cloned();
     Some(match cli {
-        "claude" => r#"claude -p "$YADE_Q" --model haiku --no-session-persistence --tools """#.to_string(),
+        "claude" => r#"claude -p --model haiku --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#.to_string(),
         "codex" => match pick("mini") {
             Some(m) => format!(r#"codex exec --skip-git-repo-check --ephemeral -s read-only -m {m} -c model_reasoning_effort="low" "$YADE_Q""#),
             None => r#"codex exec --skip-git-repo-check --ephemeral -s read-only -c model_reasoning_effort="low" "$YADE_Q""#.to_string(),
@@ -82,6 +82,10 @@ fn own(t: &str) -> String {
 
 /// 给这个任务猜下一句；没有就 None
 pub fn next_for(app: &Shared, id: &str) -> Option<String> {
+    // CLI 自己猜了下一句（终端输入框里的灰字）：用它的，跟终端里看到的一样，也不用再跑一次模型
+    if let Some(g) = app.terminals.ghost(id) {
+        return Some(g);
+    }
     let d = app.scanner.detail_n(&app.store, id, 40)?;
     let cli = d.conversation.cli.clone();
     let last = d.messages.iter().rev().find(|m| m.role == "assistant")?;
@@ -106,16 +110,33 @@ pub fn next_for(app: &Shared, id: &str) -> Option<String> {
     let out = cheap_cmd(app, &cli).and_then(|cmd| run(&cmd, &prompt, std::time::Duration::from_secs(25)));
     let s = out.and_then(|o| {
         let l = o.lines().map(str::trim).rfind(|l| !l.is_empty())?.trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」' | '*' | '`')).trim().to_string();
+        let l = strip_label(&l);
         (!l.is_empty() && l != "无" && l.chars().count() <= 30).then_some(l)
     });
     NEXT.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (key, s.clone()));
     s
 }
 
+/// 模型有时在前面加个说明，如「催进度的一句：怎么样了」「下一句：继续」：只留后面那句
+fn strip_label(l: &str) -> String {
+    if let Some((head, rest)) = l.split_once(['：', ':']) {
+        let h = head.trim();
+        if !rest.trim().is_empty() && h.chars().count() <= 10 && ["一句", "下一句", "建议", "猜", "回复", "用户", "输入"].iter().any(|k| h.contains(k)) {
+            return rest.trim().trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」')).trim().to_string();
+        }
+    }
+    l.to_string()
+}
+
 static INFLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 
 /// 手机来看这个任务时用：算过就直接给；没算过、这轮做完了，就在后台开始算（下一次推送带上），这次先不给
 pub fn peek_or_start(app: &Shared, id: &str, busy: bool, last_key: &str) -> Option<String> {
+    if !busy {
+        if let Some(g) = app.terminals.ghost(id) {
+            return Some(g);
+        }
+    }
     if let Some((k, v)) = NEXT.lock().unwrap().get_or_insert_with(HashMap::new).get(id) {
         if k == last_key {
             return v.clone();
@@ -310,5 +331,16 @@ mod tests {
         for t in ["继续", "推", "弄完给我说下哈", "先给我方案，写成完整的html", "B 方案不行"] {
             assert!(!super::is_option_answer(t), "{t}");
         }
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn strips_explanation_labels_only() {
+        assert_eq!(super::strip_label("催进度的一句：怎么样了，好了没"), "怎么样了，好了没");
+        assert_eq!(super::strip_label("下一句: 继续"), "继续");
+        assert_eq!(super::strip_label("推：test 分支"), "推：test 分支");
+        assert_eq!(super::strip_label("先看日志：哪里报错"), "先看日志：哪里报错");
     }
 }

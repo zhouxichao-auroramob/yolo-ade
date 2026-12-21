@@ -245,6 +245,14 @@ impl Terminals {
         Some(lines[lines.len().saturating_sub(n)..].join("\n"))
     }
 
+    /// CLI 自己在输入框里放的灰字提示（Claude Code 一轮做完会猜你下一句，灰色显示在 ❯ 后面，按 Tab 填进去）。
+    /// 只认两条横线中间那个输入框：❯ 后面全是暗色字（第一个字上可能压着光标）；你打了字（亮色）就没有
+    pub fn ghost(&self, id: &str) -> Option<String> {
+        let map = self.sessions.lock().unwrap();
+        let sc = map.get(id)?.scroll.lock().unwrap();
+        ghost_of(sc.screen.as_ref()?.screen())
+    }
+
     pub fn started(&self, id: &str) -> Option<i64> {
         Some(self.sessions.lock().unwrap().get(id)?.started)
     }
@@ -398,5 +406,62 @@ mod tests {
         carry.extend_from_slice(&bytes[4..]);
         assert_eq!(take_utf8(&mut carry), "文");
         assert!(carry.is_empty());
+    }
+}
+
+/// 见 Terminals::ghost
+fn ghost_of(scr: &vt100::Screen) -> Option<String> {
+        let (rows, cols) = scr.size();
+        let (rows, cols): (u16, u16) = (rows.into(), cols.into());
+
+        let row_text = |r: u16| (0..cols).filter_map(|c| scr.cell(r, c)).filter(|c| !c.is_wide_continuation()).map(|c| if c.has_contents() { c.contents() } else { " " }).collect::<String>();
+        for r in (1..rows).rev() {
+            let t = row_text(r);
+            if !t.trim_start().starts_with('❯') {
+                continue;
+            }
+            let above = (0..r).rev().map(row_text).find(|l| !l.trim().is_empty()).unwrap_or_default();
+            if !(above.trim().chars().count() > 10 && above.trim().chars().all(|c| c == '─')) {
+                return None;
+            }
+            // ❯ 后面的格子
+            let start = (0..cols).find(|&c| scr.cell(r, c).is_some_and(|x| x.contents() == "❯"))? + 1;
+            let cells: Vec<&vt100::Cell> = (start..cols).filter_map(|c| scr.cell(r, c)).filter(|c| !c.is_wide_continuation()).collect();
+            let filled: Vec<&&vt100::Cell> = cells.iter().filter(|c| c.has_contents() && !c.contents().trim().is_empty()).collect();
+            if filled.len() < 2 || !filled.iter().skip(1).all(|c| c.dim()) || !(filled[0].dim() || filled[0].inverse()) {
+                return None;
+            }
+            let text: String = cells.iter().map(|c| if c.has_contents() { c.contents() } else { " " }).collect();
+            let text = text.trim().to_string();
+            return (!text.is_empty() && text.chars().count() <= 80).then_some(text);
+        }
+        None
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    fn screen(bytes: &[u8]) -> vt100::Parser {
+        let mut p = vt100::Parser::new(super::size(40), super::size(120), 0);
+        p.process(bytes);
+        p
+    }
+    #[test]
+    fn reads_dim_suggestion_not_typed_text() {
+        let rule = "─".repeat(60);
+        let ghost = format!("hello\r\n{rule}\r\n❯\u{a0}\x1b[2m看一下第二段写的是什么\x1b[m\r\n{rule}\r\n");
+        assert_eq!(super::ghost_of(screen(ghost.as_bytes()).screen()).as_deref(), Some("看一下第二段写的是什么"));
+        let typed = format!("hello\r\n{rule}\r\n❯ 我自己打的字\r\n{rule}\r\n");
+        assert_eq!(super::ghost_of(screen(typed.as_bytes()).screen()), None);
+        let empty = format!("hello\r\n{rule}\r\n❯\u{a0}\r\n{rule}\r\n");
+        assert_eq!(super::ghost_of(screen(empty.as_bytes()).screen()), None);
+    }
+    /// 真 Claude Code 终端录下来的输出：YADE_GHOST_RAW=<文件> cargo test ghost_real -- --ignored
+    #[test]
+    #[ignore]
+    fn ghost_real() {
+        let raw = std::fs::read(std::env::var("YADE_GHOST_RAW").unwrap()).unwrap();
+        let g = super::ghost_of(screen(&raw).screen());
+        println!("ghost = {g:?}");
+        assert!(g.is_some());
     }
 }
