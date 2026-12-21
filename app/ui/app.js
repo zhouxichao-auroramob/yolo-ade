@@ -554,21 +554,24 @@ function jobsHtml(c) {
   if (!jobs.length) return '';
   return `<div class="jobbar">${icon('terminal')}<div class="jl"><b>${_t(`后台在跑`)} ${jobs.length} ${_t(`条命令`)}</b>${jobs.map(j => `<div class="jr"><code title="${esc(j.cmd)}">${esc(j.cmd)}</code><span>${_t(`已跑`)} ${dur(j.secs * 1000)}</span></div>`).join('')}</div><button class="ghost sm" data-drawer>${_t(`看终端`)}</button></div>`;
 }
-// 要你处理的：新冒出来的弹一下（同一件事只弹一次）
-const attnSeen = new Map();
-// 同一件事只提醒一次：按「哪个任务 + 什么事」认，里面的数字（「屏幕 3 分钟没动」）变了不算新事
+// 要你处理的：新冒出来的弹一下（同一件事只弹一次）。记在本机（ADE 重启不再弹一遍）；
+// 它干活时这一条会暂时没了，又回来的不算新事（消失 30 分钟以后再冒出来才算）；正开着的那个任务不弹（输入框上面已经有横条）
+const attnSeen = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem('attn-seen') || '{}'))); } catch { return new Map(); } })();
 const attnKind = a => String(a).replace(/\d+/g, '#');
 function noticeAttention(convs) {
-  const fresh = [];
+  const fresh = [], now = Date.now(), open = S.detail?.conversation?.id;
   for (const c of convs.filter(c => c.attention && !c.archived)) {
-    if (attnSeen.get(c.id) === attnKind(c.attention)) continue;
-    attnSeen.set(c.id, attnKind(c.attention));
+    const k = attnKind(c.attention), seen = attnSeen.get(c.id);
+    attnSeen.set(c.id, {k, at: now});
+    if (seen?.k === k) continue;
+    if (c.id === open || c.parent === open) continue;
     const who = c.parent ? `「${c.role || _t('子任务')}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
     fresh.push(`${who} ${_t(`要你处理：`)}${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
   }
   // 一次冒出好几个：合成一条，不然只看得到最后一个
   if (fresh.length) toast(fresh.length === 1 ? fresh[0] : `${fresh.length} ${_t('个任务要你处理')}：${fresh.join('；')}`);
-  for (const id of [...attnSeen.keys()]) if (!convs.some(c => c.id === id && c.attention && !c.archived)) attnSeen.delete(id);
+  for (const [id, v] of attnSeen) if (now - (v?.at ?? 0) > 30 * 60e3) attnSeen.delete(id);
+  try { localStorage.setItem('attn-seen', JSON.stringify(Object.fromEntries(attnSeen))); } catch {}
 }
 // 「去处理」：到那个任务，页面上认得出的确认就在输入框上面闪一下；认不出的直接打开它的终端去点
 async function goAttention(id) {
@@ -4170,7 +4173,10 @@ function toastEl(text, cls, err) {
   const bad = err === true || text instanceof Error || TOAST_BAD.test(String(text)), t = Object.assign(document.createElement('div'), {className: `toast ${cls ?? ''} ${bad ? 'bad' : ''}`});
   t.innerHTML = `<span class="ti">${icon(bad ? 'alert' : 'check')}</span>`;
   t.append(Object.assign(document.createElement('span'), {className: 'tt', textContent: String(text)}));
-  document.body.append(t); requestAnimationFrame(() => t.classList.add('in'));
+  document.body.append(t);
+  // 摆在右边对话区的正中，不压到左边的列表
+  const w = $('#work')?.getBoundingClientRect(); if (w?.width) t.style.left = (w.left + w.width / 2) + 'px';
+  requestAnimationFrame(() => t.classList.add('in'));
   return t;
 }
 const toastOut = (t, ms) => setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 200); }, ms);
