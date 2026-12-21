@@ -2236,3 +2236,10 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-q,.rc-r{white-space:pre-wrap;word-break:break-word}
 #voicecap.arming{border-color:color-mix(in srgb,var(--blue) 70%,transparent)}
 #voicecap.arming .vhint{color:var(--blue)}
+#voicecap .vring{width:22px;height:22px;flex:none;transform:rotate(-90deg)}
+#voicecap .vring circle{fill:none;stroke-width:3}
+#voicecap .vring .bg{stroke:color-mix(in srgb,var(--blue) 22%,transparent)}
+#voicecap .vring .fg{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:62.83;stroke-dashoffset:0;animation:vring 2.5s linear forwards}
+@keyframes vring{to{stroke-dashoffset:62.83}}
+#voicecap.arming .vwave,#voicecap.arming .vdot{display:none}
+

@@ -5153,18 +5153,24 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     render(r); saveDraft(r.id, t.value);
   }
   let sendTimer = null;
-  function disarmSend() { if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; $('#voicecap')?.classList.remove('arming'); const h = $('#voicecap .vhint'); if (h && rec) h.textContent = rec.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改'); } }
+  function disarmSend() { if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; if (!rec) setTimeout(() => { if (!rec && !sendTimer) { late = null; paint(); } }, 0); $('#voicecap .vring')?.remove(); $('#voicecap')?.classList.remove('arming'); const h = $('#voicecap .vhint'); if (h && rec) h.textContent = rec.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改'); } }
   function armSend(r) {
     disarmSend();
     const said = r.said, c = $('#voicecap');
-    if (c) { c.classList.add('arming'); c.querySelector('.vhint').textContent = _t('像是说完了，2 秒后发送 · 接着说或点一下就不发'); }
+    if (c) {
+      c.classList.add('arming'); c.querySelector('.vhint').textContent = _t('说完了？转完一圈就发 · 接着说或点一下就不发');
+      // 一圈倒计时：转到 0 就发
+      c.querySelector('.vring')?.remove();
+      c.insertAdjacentHTML('afterbegin', `<svg class="vring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
+    }
     sendTimer = setTimeout(() => {
       sendTimer = null;
       // 这 2 秒里又说了、你动了输入框、换了任务：不发
-      if (r.said !== said || r.edited || S.detail?.conversation?.id !== r.id) return;
-      const t = ta(); if (!t || !t.value.trim()) return;
+      const quit = () => { $('#voicecap .vring')?.remove(); if (!rec) { late = null; paint(); } };
+      if (r.said !== said || r.edited || S.detail?.conversation?.id !== r.id) return quit();
+      const t = ta(); if (!t || !t.value.trim()) return quit();
       stopListening(r); saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('说完了，发了'));
-    }, 2000);
+    }, 2500);
   }
   function stopListening(r) { r.edited = true; if (!r.done) { invoke('asr_cancel').catch(() => {}); r.done = true; } if (rec === r) rec = null; late = null; paint(); }
   async function act(r, sentence, res) {
@@ -5238,7 +5244,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     // 最后一截还在改：小胶囊写「在改错字…」，改好或者 8 秒还没回来就收起
     late = r; paint('fixing');
     clearTimeout(r.timer); r.timer = setTimeout(() => { if (late === r) { late = null; paint(); } }, 12000);
-    (r.chain ?? Promise.resolve()).then(() => { if (late === r) { clearTimeout(r.timer); late = null; if (!rec) paint(); } });
+    (r.chain ?? Promise.resolve()).then(() => { if (late === r && !sendTimer) { clearTimeout(r.timer); late = null; if (!rec) paint(); } });
   }
   T.event.listen('asr', ({payload: p}) => {
     if (!rec || rec.done) return;
@@ -5252,10 +5258,16 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       rec.sent ??= 0;
       while (rec.sent < parts.length && prev[rec.sent] === parts[rec.sent]) queueRead(rec, parts[rec.sent++]);
       rec.prev = parts;
-      // 没标点的最后一截：停顿 1.2 秒没变也算说完了（「我说的是 wake」这种纠正不会有句号）
+      // 停顿 0.6 秒没新字：把还没读的（定下来的句子、没标点的最后一截）马上交给它读，判断要及时
       clearTimeout(rec.tailTimer);
-      const r0 = rec, tail = rec.said.slice(parts.join('').length);
-      if (tail.trim()) r0.tailTimer = setTimeout(() => { if (rec === r0 && !r0.edited && r0.said.endsWith(tail) && r0.tailDone !== tail) { r0.tailDone = tail; queueRead(r0, tail); } }, 1200);
+      const r0 = rec, snap = rec.said;
+      r0.tailTimer = setTimeout(() => {
+        if (rec !== r0 || r0.edited || r0.said !== snap) return;
+        const ps = sentencesOf(snap).filter(x => /[。？！?!]\s*$/.test(x));
+        while ((r0.sent ?? 0) < ps.length) queueRead(r0, ps[r0.sent++]);
+        const tail = snap.slice(ps.join('').length);
+        if (tail.trim() && r0.tailDone !== tail) { r0.tailDone = tail; queueRead(r0, tail); }
+      }, 600);
       render(rec);
     }
     if (p.final != null) {
