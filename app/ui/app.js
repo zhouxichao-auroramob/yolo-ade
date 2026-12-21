@@ -1653,7 +1653,7 @@ function renderBody() {
 
   const c = d.conversation;
   const key = c.id;
-  if (!$('#drawer').hidden) followDrawer();
+  restoreDrawer();
 
   // 只改变了的地方：换任务才整页重画；同一个任务里消息只往后加，标题、进展有变化才换，页面不跳
   const firstOpen = b.dataset.key !== key;
@@ -2643,8 +2643,36 @@ document.addEventListener('click', e => {
   applyDock();
 });
 try { const w = localStorage.getItem('drawer-w'); if (w) document.documentElement.style.setProperty('--drawerw', w + 'px'); } catch {}
-async function toggleDrawer(show = $('#drawer').hidden) {
+// 终端开没开：每个任务（没开任务时每个项目）各记各的，切回来照原样；默认不开
+const drawerKey = () => S.sel && S.sel !== 'new' ? 't:' + S.sel : 'p:' + S.project;
+const drawerMap = () => { try { return JSON.parse(localStorage.getItem('drawer-open') || '{}'); } catch { return {}; } };
+function saveDrawerOpen(on) {
+  const m = drawerMap(), k = drawerKey();
+  if (on) m[k] = 1; else delete m[k];
+  try { localStorage.setItem('drawer-open', JSON.stringify(m)); } catch {}
+}
+let drawerFor = null;
+// 换了任务 / 项目：照它上次的样子开或关；没换就只让开着的抽屉跟着内容走
+function restoreDrawer() {
+  const k = drawerKey(), dr = $('#drawer'); if (!dr) return;
+  if (k === drawerFor) { if (!dr.hidden) followDrawer(); return; }
+  drawerFor = k;
+  const want = !!drawerMap()[k], p = projectOf(S.project);
+  if (want && p && (!p.host || drawerTask())) { if (dr.hidden) toggleDrawer(true, true); else followDrawer(); }
+  else if (!want && !dr.hidden) { dr.hidden = true; renderTabs(); }
+  else if (!dr.hidden) followDrawer();
+}
+// 项目 shell 默认不出来（只看任务自己的窗口）；点「shell」才开，每个项目记住
+const shellShownMap = () => { try { return JSON.parse(localStorage.getItem('shell-shown') || '{}'); } catch { return {}; } };
+const shellShown = path => !!shellShownMap()[path];
+function setShellShown(path, on) {
+  const m = shellShownMap(); if (on) m[path] = 1; else delete m[path];
+  try { localStorage.setItem('shell-shown', JSON.stringify(m)); } catch {}
+}
+const showShellPane = (p, c) => !p.host && (!c || shellShown(p.path));
+async function toggleDrawer(show = $('#drawer').hidden, restoring) {
   const dr = $('#drawer'); applyDock();
+  if (!restoring) { drawerFor = drawerKey(); saveDrawerOpen(show); }
   if (!show) { dr.hidden = true; renderTabs(); return; }
   const p = projectOf(S.project);
   if (!p) { dr.hidden = true; return toast(_t('先建一个项目')); }
@@ -2666,16 +2694,17 @@ S.drawerOn = {};
 const shellPick = p => { const tabs = shellTabs(p.path), on = S.drawerOn[p.path]; return tabs.includes(on) ? on : tabs[0]; };
 let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
-  const tabs = p.host ? [] : shellTabs(p.path);
-  $('#dpa').hidden = $('#dvg').hidden = !c; $('#dps').hidden = !!p.host;
-  $('#dxa').hidden = !p.host; $('#dpa [data-dock]').hidden = !p.host;
+  const tabs = p.host ? [] : shellTabs(p.path), sh = showShellPane(p, c);
+  $('#dpa').hidden = !c; $('#dvg').hidden = !c || !sh; $('#dps').hidden = !sh;
+  $('#dxa').hidden = sh; $('#dpa [data-dock]').hidden = sh;
+  $('#dsh').hidden = sh || !!p.host || !c;
   if (c) { $('#dta').textContent = c.title; $('#dsa').textContent = `${modelName(c.cli || 'claude')} ${_t('自己的窗口')}`; }
   setHtml($('#dtabs'), tabs.map((n, i) => `<button class="dtab${on === n ? ' on' : ''}" data-dtab="${n}" data-tip="${esc(p.path_display)}"><span>${tabs.length > 1 ? `shell ${i + 1}` : 'shell'}</span>${tabs.length > 1 ? `<i data-dtab-close="${n}">×</i>` : ''}</button>`).join('')
     + (p.host ? '' : `<button class="dtab add" data-dtab-new data-tip="${_t('再开一个 shell')}">+</button>`));
   $('#dsub').textContent = p.path_display;
 }
 async function mountDrawer(p, fresh, focusShell) {
-  const c = drawerTask(), on = p.host ? null : shellPick(p);
+  const c = drawerTask(), on = showShellPane(p, c) ? shellPick(p) : null;
   try {
     renderDtabs(p, c, on);
     if (c) { const was = drawerA; if (drawerA !== c.id) { $('#dha').innerHTML = ''; drawerA = c.id; } mountTerm(c.id, $('#dha'), focusShell || was === c.id); }
@@ -2694,7 +2723,7 @@ function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
   if (p.host && !c) { $('#drawer').hidden = true; return; }
-  const on = p.host ? null : shellPick(p);
+  const on = showShellPane(p, c) ? shellPick(p) : null;
   if (drawerA !== (c?.id ?? null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
 }
 // 拖中间的竖条调左右宽度
@@ -4972,4 +5001,12 @@ document.addEventListener('click', e => {
   const id = S.detail?.conversation?.id; if (!id) return;
   sendReply(id, '!' + b.dataset.bang);
   toast(_t('在它的终端里跑了：') + b.dataset.bang.slice(0, 60));
+}, true);
+
+// 抽屉里开 / 收项目 shell：任务窗口旁边的「shell」打开；shell 那边的 ✕ 在有任务窗口时只收起 shell
+document.addEventListener('click', e => {
+  const p = projectOf(S.project); if (!p) return;
+  if (e.target.closest?.('#dsh')) { e.preventDefault(); setShellShown(p.path, true); mountDrawer(p, false, true); return; }
+  const x = e.target.closest?.('#dps [data-drawer]');
+  if (x && drawerTask()) { e.preventDefault(); e.stopPropagation(); setShellShown(p.path, false); mountDrawer(p); }
 }, true);
