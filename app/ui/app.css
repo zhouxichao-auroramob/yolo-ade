@@ -2182,3 +2182,5 @@ pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;ma
 .bubble pre.code{overflow:visible;padding-right:78px}
 .bubble pre.code > code{display:block;overflow-x:auto;white-space:pre}
 pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
+/* 对话区宽度跟着窗口走：大屏上放宽（以前最多 760px，2K / 4K 屏两边空一大片），小窗口不变 */
+#work *{--readw:clamp(600px,80cqw,1040px)}
