@@ -4274,10 +4274,10 @@ pub fn run() {
             update_cli,
             set_cli_autoupdate,
             set_compact_at,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, sync_status, sync_set_peer, sync_now,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
-            habits_get,
+            habits_get, habits_page, habits_refresh,
             habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
