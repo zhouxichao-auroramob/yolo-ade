@@ -557,7 +557,7 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     save_asks(app, sub, &list)?;
     if !text.is_empty() && tell {
         let told = if a.from.is_empty() { "" } else { "，这个决定已经回给对方了" };
-        crate::progress::tell(&c.main, None, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
+        crate::progress::tell_now(&c.main, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
     }
     Ok(match (text.is_empty(), a.from.is_empty()) { (true, _) => "好", (_, true) => "记下了", _ => "已经回给对方了" }.into())
 }

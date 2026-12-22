@@ -1,5 +1,6 @@
 //! 子任务的进展推给派活的主 agent（照 Relay 的「主 agent 提醒」）：子任务交回、提问、停下、关掉、等确认时，
-//! 攒几秒合成一条「[ADE · 子任务进展] …」，等主 agent 的终端闲下来打进它的输入框。主 agent 派完活就结束这一轮，不用轮询干等。
+//! 攒几秒合成一条「[ADE · 子任务进展] …」，打进主 agent 的输入框。交回、提问、用户定的事：它在忙也马上送
+//! （Claude、Codex 干活时收得到，手上这步做完就看见）；停下、关掉这类只是知会的，等它闲下来再送。主 agent 派完活就结束这一轮，不用轮询干等。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -21,8 +22,10 @@ const IDLE_MS: i64 = 45_000;
 const KEEP_MS: i64 = 30 * 60_000;
 const MAX_CHARS: usize = 1500;
 
-/// (主 agent 的任务 id, 什么时候, 一句进展, 哪个子任务交回 / 提问的——送到了要记下来)
-static QUEUE: Mutex<Vec<(String, i64, String, Option<String>)>> = Mutex::new(Vec::new());
+/// (主 agent 的任务 id, 什么时候, 一句进展, 哪个子任务交回 / 提问的——送到了要记下来, 要紧：它在忙也送、不过期)
+static QUEUE: Mutex<Vec<(String, i64, String, Option<String>, bool)>> = Mutex::new(Vec::new());
+/// 正往这些主 agent 里送（贴进去了、还没回车）：先不送下一条
+static SENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// 记一条要告诉主 agent 的进展
 /// 交给负责人的新活：原话，不加「子任务进展」的头，等它闲下来再打进去
@@ -32,7 +35,17 @@ pub fn hand(target: &str, text: String) {
 }
 
 pub fn tell(parent: &str, report_of: Option<&str>, note: impl AsRef<str>) {
-    QUEUE.lock().unwrap().push((parent.to_string(), now_ms(), one_line(note.as_ref()), report_of.map(str::to_string)));
+    QUEUE.lock().unwrap().push((parent.to_string(), now_ms(), one_line(note.as_ref()), report_of.map(str::to_string), report_of.is_some()));
+}
+
+/// 不是交回、但也要马上知道的（用户定了一件事）
+pub fn tell_now(parent: &str, note: impl AsRef<str>) {
+    QUEUE.lock().unwrap().push((parent.to_string(), now_ms(), one_line(note.as_ref()), None, true));
+}
+
+/// 主 agent 正在干活时能不能送：屏幕上有它自己的「在干活」提示、没停在确认框上，而且这家 CLI 干活时收得到新的话
+fn takes_while_busy(cli: &str, screen: &str) -> bool {
+    matches!(cli, "claude" | "codex") && crate::live::working_on_screen(screen) && !crate::menu_on_screen(screen)
 }
 
 /// 打进终端只能是一行：换行会提前提交
@@ -159,19 +172,34 @@ fn deliver(app: &Shared) {
     for (p, text) in hands {
         crate::submit(app, &p, &text);
     }
-    let mut ready: Vec<(String, Vec<String>, Vec<String>)> = vec![];
+    let mut ready: Vec<(String, Vec<String>, Vec<String>, bool)> = vec![];
+    if QUEUE.lock().unwrap().is_empty() {
+        return;
+    }
+    let tasks = app.store.tasks();
     {
         let mut q = QUEUE.lock().unwrap();
-        q.retain(|(_, at, _, _)| now - at < KEEP_MS);
-        let mut parents: Vec<String> = q.iter().filter(|(_, at, _, _)| now - at >= BATCH_MS).map(|(p, _, _, _)| p.clone()).collect();
+        // 要紧的不过期：以前主 agent 连着干半小时，交回就从这里丢了，重启 ADE 才会再送
+        q.retain(|(_, at, _, _, urgent)| *urgent || now - at < KEEP_MS);
+        let mut parents: Vec<String> = q.iter().filter(|(_, at, _, _, _)| now - at >= BATCH_MS).map(|(p, ..)| p.clone()).collect();
         parents.dedup();
         for p in parents {
+            if SENDING.lock().unwrap().contains(&p) {
+                continue;
+            }
             let act = app.terminals.activity(&p);
             let quiet = act.is_some_and(|(alive, last)| alive && now - last >= QUIET_MS);
             let typing = app.terminals.last_input(&p).is_some_and(|t| now - t < TYPING_MS) || app.terminals.has_draft(&p);
             let menu = crate::in_menu(app, &p);
             let idle = quiet && !typing && !menu;
-            if !idle {
+            // 在忙：要紧的照送
+            let busy = !idle
+                && !typing
+                && !menu
+                && act.is_some_and(|(alive, _)| alive)
+                && q.iter().any(|(x, _, _, _, urgent)| *x == p && *urgent)
+                && tasks.iter().find(|t| t.id == p).is_some_and(|t| takes_while_busy(&t.cli, &app.terminals.tail(&p, 14).unwrap_or_default()));
+            if !idle && !busy {
                 // 送不进去的原因记一笔（~/.yolo/ade/run/progress.log），排查用
                 let why = match act {
                     None => "终端没开".to_string(),
@@ -182,13 +210,13 @@ fn deliver(app: &Shared) {
                 };
                 log_wait(&p, &why);
             }
-            if idle && !ready.iter().any(|(r, _, _)| *r == p) {
+            if (idle || busy) && !ready.iter().any(|(r, ..)| *r == p) {
                 // 一次最多 MAX_CHARS 个字：装得下的这次送，装不下的留到下一次（不截断，不然后面几个交回的话主 agent 看不到却记成送到了）
                 let mut notes: Vec<String> = vec![];
                 let mut reports: Vec<String> = vec![];
                 let mut len = 0;
-                q.retain(|(x, _, n, c)| {
-                    if *x != p {
+                q.retain(|(x, _, n, c, urgent)| {
+                    if *x != p || (busy && !urgent) {
                         return true;
                     }
                     let n_len = n.chars().count() + 1;
@@ -200,12 +228,25 @@ fn deliver(app: &Shared) {
                     reports.extend(c.clone());
                     false
                 });
-                ready.push((p, notes, reports));
+                ready.push((p, notes, reports, busy));
             }
         }
     }
-    for (p, notes, reports) in ready {
+    for (p, notes, reports, busy) in ready {
         let text = format!("[ADE · 子任务进展，ADE 自动发的，不是用户的话] {}", notes.join("；"));
+        if busy {
+            SENDING.lock().unwrap().push(p.clone());
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if crate::submit_clear_of_menu(&app, &p, &text) {
+                    for c in reports {
+                        crate::mark_delivered(&app, &c);
+                    }
+                }
+                SENDING.lock().unwrap().retain(|x| *x != p);
+            });
+            continue;
+        }
         // 整段粘贴进去再回车（Claude、Codex 都认括号粘贴，不会被当成一个个按键）
         if crate::submit(app, &p, &text) {
             for c in reports {
@@ -218,6 +259,15 @@ fn deliver(app: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_backs_reach_a_busy_main_agent() {
+        let busy = "✻ Pondering… (3m · ↓ 1.2k tokens · esc to interrupt)\n\n❯ \n";
+        assert!(takes_while_busy("claude", busy) && takes_while_busy("codex", "• Working (3s • esc to interrupt)\n"));
+        assert!(!takes_while_busy("agy", busy));
+        assert!(!takes_while_busy("claude", "✻ Running… (3s · esc to interrupt)\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend\n"));
+        assert!(!takes_while_busy("claude", "zsh $ \n"));
+    }
 
     #[test]
     fn keeps_notes_on_one_line() {

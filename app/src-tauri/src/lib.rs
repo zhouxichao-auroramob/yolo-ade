@@ -2974,6 +2974,37 @@ pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     ok
 }
 
+/// 对方在干活时送话：贴进去以后刚好弹出确认框的话，这时回车等于替用户点了同意——等确认框没了再回车
+pub(crate) fn submit_clear_of_menu(app: &App, id: &str, text: &str) -> bool {
+    {
+        let lock = submit_lock(id);
+        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if app.terminals.write(id, &format!("\x1b[200~{text}\x1b[201~")).is_err() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        if !in_menu(app, id) {
+            let ok = app.terminals.write(id, "\r").is_ok();
+            if ok {
+                note_sent(id, text, 45_000);
+            }
+            return ok;
+        }
+    }
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
+            return false;
+        }
+        if !in_menu(app, id) {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if !in_menu(app, id) {
+                return app.terminals.write(id, "\r").is_ok();
+            }
+        }
+    }
+}
+
 /// 一键导入：在登录 shell 里查本机每个模型怎么启动、走什么代理，装了的存下来。
 #[tauri::command]
 async fn import_models(handle: tauri::AppHandle, app: State<'_, Shared>, host: Option<String>) -> Result<Vec<LocalModel>, String> {
