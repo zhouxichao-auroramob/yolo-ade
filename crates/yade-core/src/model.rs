@@ -119,6 +119,9 @@ pub struct Step {
     pub files: Vec<crate::edits::Edited>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// 这一段步骤的一句话总结，放在这段的第一步上
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sum: Option<String>,
 }
 
 /// 眼下在做的那一步：最近发的、还没出结果的；都有结果了就是最后一步

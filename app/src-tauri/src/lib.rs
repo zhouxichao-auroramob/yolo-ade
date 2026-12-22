@@ -7,6 +7,7 @@ mod schedules;
 mod asr;
 mod mobile;
 mod twomac;
+mod stepsum;
 mod suggest;
 mod skill_review;
 mod codex_account;
@@ -1549,7 +1550,7 @@ fn habits_refresh(handle: tauri::AppHandle, app: State<'_, Shared>) {
 }
 
 #[tauri::command]
-async fn conversation(app: State<'_, Shared>, id: String, limit: Option<usize>) -> Result<Option<ConversationDetail>, String> {
+async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, limit: Option<usize>) -> Result<Option<ConversationDetail>, String> {
     let app = app.inner().clone();
     blocking(move || {
         let mut d = app.scanner.detail_n(&app.store, &id, limit.unwrap_or(60))?;
@@ -1557,6 +1558,10 @@ async fn conversation(app: State<'_, Shared>, id: String, limit: Option<usize>) 
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
             let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));
             terminal_status(&mut d.conversation, t.alive, quiet, &app.store.tasks(), app.terminals.started(&t.id), idle_screen);
+        }
+        // 只是取最后几条看一眼的，不总结
+        if limit.is_none_or(|n| n >= 60) {
+            stepsum::attach(&app, &handle, &mut d);
         }
         Some(d)
     })

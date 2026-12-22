@@ -1980,9 +1980,10 @@ body.rail-min #app{--rail:52px}
 .ran{margin:6px 0 10px;font-size:13px}
 .ranhead{display:flex;align-items:center;gap:6px;max-width:100%;padding:2px 6px;margin-left:-6px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;cursor:pointer;text-align:left}
 .ranhead:hover{background:var(--hover);color:var(--ink)}
-.ranhead b{font-weight:500;flex:none}
-.ranhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
+.ranhead b{font-weight:400;flex:none;font-size:12px;color:var(--weak)}
+.ranhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ranhead svg{width:13px;height:13px;flex:none}
+.ran.open .ranhead span{white-space:normal}
 .ranlist{margin:4px 0 0 2px;padding-left:10px;border-left:1px solid var(--line)}
 .ranlist .dstep{display:flex;align-items:center;gap:8px;min-height:24px}
 .ranlist .dstep i{display:none}

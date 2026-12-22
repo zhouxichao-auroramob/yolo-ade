@@ -783,7 +783,8 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     if action == "detail" {
         let limit = req["limit"].as_u64().map(|n| (n as usize).clamp(60, 600)).unwrap_or(60);
-        let d = app.scanner.detail_n(&app.store, id, limit).ok_or("没有找到任务")?;
+        let mut d = app.scanner.detail_n(&app.store, id, limit).ok_or("没有找到任务")?;
+        crate::stepsum::attach(app, handle, &mut d);
         let (asking, term_menu) = active_prompt_for(app, id, d.conversation.parent.is_none());
         let menu = in_menu(app, id) || asking_now(app, id).is_some();
         let slash = cached_slash_commands(&d.conversation.cli, &d.conversation.cwd);

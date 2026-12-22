@@ -3386,7 +3386,7 @@ function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
-  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}` : '');
+  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
@@ -4453,12 +4453,13 @@ function stepHtml(st, cur, end) {
   return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${editsHtml([st])}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
-// 对话里：两段话之间做过的步骤收成一行，点开看每一步和原命令
+// 对话里：做过的步骤收成一行，写一句总结（ADE 用便宜模型写的），点开看每一步和原命令；总结还没写好先列每步的说明
 function ranHtml(ran) {
   if (!ran?.length) return '';
   const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
   (S.ranSets ??= new Map()).set(key, ran);
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
+  const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')))].slice(0, 6).join('、');
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');
@@ -5195,6 +5196,8 @@ refreshUsage(); setInterval(refreshUsage, 60000);
 // 用量窗口开着：Codex 服务端的额度 2 分钟重读一次（后台 2 分钟内读过就直接用）
 setInterval(() => { if (S.pop?.kind === 'usage' && !document.hidden) loadCodexResets(); }, 120000);
 invoke('get_coordinator').then(c => { S.coord = c; refreshPick(); }).catch(() => {});
+// 步骤的总结写好了，正看着的就是它：重新取一次
+T.event.listen('step-notes', ({payload: id}) => { if (S.sel === id) refreshDetail(); });
 T.event.listen('tasks-changed', () => {
   lastOverview = ''; refreshOverview();
   const c = S.detail?.conversation; if (c) loadThreads(c.parent ?? c.id, true);

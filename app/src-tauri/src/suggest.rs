@@ -59,7 +59,7 @@ pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
     let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
     let pick = |k: &str| vars.iter().find(|v| v.to_lowercase().contains(k)).cloned();
     Some(match cli {
-        "claude" => r#"claude -p --model haiku --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#.to_string(),
+        "claude" => r#"claude -p --model haiku --settings '{"disableAllHooks":true}' --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#.to_string(),
         "codex" => match pick("mini") {
             Some(m) => format!(r#"codex exec --skip-git-repo-check --ephemeral -s read-only -m {m} -c model_reasoning_effort="low" "$YADE_Q""#),
             None => r#"codex exec --skip-git-repo-check --ephemeral -s read-only -c model_reasoning_effort="low" "$YADE_Q""#.to_string(),
