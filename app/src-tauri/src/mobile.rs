@@ -716,6 +716,13 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         }));
     }
     // 用量统计：跟电脑上「用量」面板同一份；tz 是手机时区比 UTC 快多少毫秒
+    // 手机 App 的新版：手机自己连不上下载地址时，由这台电脑告诉它、代下
+    if action == "update_info" {
+        return Ok(json!({"android": crate::selfup::phone_info()}));
+    }
+    if action == "update_part" {
+        return crate::selfup::phone_part(req["offset"].as_u64().unwrap_or(0));
+    }
     if action == "stats" {
         let tz = req["tz"].as_i64().unwrap_or(8 * 3_600_000);
         return serde_json::to_value(crate::stats_of(app, tz)).map_err(err);

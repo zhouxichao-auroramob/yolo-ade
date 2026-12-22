@@ -905,7 +905,8 @@ const THEMES = [['dark', _t('深色')], ['light', _t('浅色')], ['system', _t('
 
 function settingsList() {
   const c = S.catalog;
-  const rows = [
+  const up = S.upd, rows = [
+    ...(up?.next ? [['update', 'download', up.phase === 'downloading' ? _t('正在下载') : up.phase === 'installing' ? _t('正在安装') : `${_t('有新版')} ${up.next}`, up.phase === 'downloading' ? up.pct + '%' : up.phase === 'installing' ? '' : up.phase === 'failed' ? _t('没更新成') : _t('更新')]] : []),
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
@@ -915,11 +916,41 @@ function settingsList() {
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
-    ['guide', 'help', _t('使用说明'), ''],
+    ['guide', 'help', _t('使用说明'), S.upd?.now ? 'v' + S.upd.now : ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
 }
+// ---------- ADE 自己的新版：左栏最上面多一行，点开看改了什么、点一下就更新 ----------
+async function loadUpdate() {
+  try { S.upd = await invoke('ade_update'); } catch { return; }
+  renderSettings();
+  if (S.pop?.kind === 'update' || S.pop?.kind === 'guide') renderPop();
+  // 每个新版只弹一次
+  let seen; try { seen = localStorage.getItem('updSeen'); } catch {}
+  if (S.upd?.next && seen !== S.upd.next) { try { localStorage.setItem('updSeen', S.upd.next); } catch {} toast(`${_t('YOLO ADE 有新版')} ${S.upd.next}${_t('，点左下角的「更新」')}`); }
+}
+T.event.listen('ade-update', loadUpdate);
+setTimeout(loadUpdate, 1500);
+function updateHtml() {
+  const u = S.upd ?? {}, busy = u.phase === 'downloading' || u.phase === 'installing';
+  if (!u.next) return `<div class="pop-title">${_t('更新')}</div><div class="pop-body"><div class="empty">${_t('已经是最新的')} v${esc(u.now ?? '')}</div></div>`;
+  const notes = (LANG === 'en' ? u.notes?.en : u.notes?.zh) ?? [];
+  const run = (S.overview?.conversations ?? []).filter(c => !c.host && working(c)).length;
+  return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('现在是')} ${esc(u.now)}</span></div><div class="pop-body updbox">
+    ${notes.length ? `<ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    ${busy ? `<div class="updbar"><i style="width:${u.phase === 'installing' ? 100 : u.pct}%"></i></div><p class="hint">${u.phase === 'installing' ? _t('正在安装，马上重开') : `${_t('正在下载')} ${u.pct}%`}</p>`
+      : `${u.phase === 'failed' ? `<p class="bad">${esc(_tb(u.error))}</p>` : ''}<p class="hint">${run ? `${_t('有')} ${run} ${_t('个任务在干活：更新时会停一下，重开后接着做')}` : _t('更新完自动重开，任务都还在')}</p>
+      <div class="acts"><button class="primary" data-upd-go>${u.phase === 'failed' ? _t('再试一次') : _t('更新并重开')}</button><button class="ghost" data-url="https://github.com/zhouxichao-auroramob/yolo-ade/releases">${_t('到网页下载')}</button></div>`}</div>`;
+}
+document.addEventListener('click', async e => {
+  if (e.target.closest?.('[data-upd-go]')) { e.stopPropagation(); return invoke('ade_update_install').catch(err => toast(String(err), true)); }
+  const w = e.target.closest?.('.updbox [data-url]'); if (w) { e.stopPropagation(); return invoke('open_link', {url: w.dataset.url}).catch(() => {}); }
+  const k = e.target.closest?.('[data-upd-check]'); if (!k) return;
+  e.stopPropagation(); k.disabled = true;
+  try { const u = await invoke('ade_update_check'); S.upd = u; renderSettings(); if (u.next) { S.pop = {...S.pop, kind: 'update'}; renderPop(); } else toast(_t('已经是最新的')); }
+  catch (err) { toast(String(err), true); } finally { k.disabled = false; }
+}, true);
 const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
 function syncSum() {
   const sy = S.sync; if (!sy?.peer) return '';
@@ -1182,10 +1213,11 @@ function popHtml(kind) {
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
   if (kind === 'twomac') return twomacHtml();
   if (kind === 'habits') return habitsHtml();
+  if (kind === 'update') return updateHtml();
 
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
-    return `<div class="pop-title">${_t('使用说明')}</div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
@@ -5141,6 +5173,7 @@ document.addEventListener('click', e => {
 
 // ---------- 语音输入（照 Typeless 的样子）：按住右 ⌘ 说话、松开结束；或者点麦克风开始、再点结束；Esc 不要了。右 ⌥ 留给 Typeless ----------
 // 说的时候输入框上面浮一个胶囊：跟着声音跳的波形 + 说到现在的字。说完先把原话放进光标处，再用这一家最便宜的模型去口癖、改错字、补标点，换上整理好的
+ICONS.download ??= '<path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" />';
 ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" />';
 {
   // 语音直接接管输入框：说的字实时写进去，最便宜的模型整理全文、听指令、判断发不发。

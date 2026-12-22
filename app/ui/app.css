@@ -2306,3 +2306,15 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .nimg > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nimg button{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:3px;border:0;background:none;color:var(--weak)}
 .nimg button svg{width:12px;height:12px}
+/* ADE 自己的新版 */
+.row.set[data-pop="update"]{color:var(--blue)}
+.row.set[data-pop="update"] .ic,.row.set[data-pop="update"] .sum{color:var(--blue)}
+.pop-title .hint{font-size:12px;font-weight:400;color:var(--weak);margin-left:8px}
+.pop-title [data-upd-check]{font-size:12px;font-weight:400;margin-left:10px}
+.updbox{padding:4px 18px 18px}
+.updbox ul{margin:0 0 12px;padding-left:18px;line-height:1.8;font-size:13.5px}
+.updbox .hint{color:var(--muted);font-size:12.5px;margin:8px 0}
+.updbox .bad{color:var(--red);font-size:13px}
+.updbox .acts{display:flex;gap:8px;margin-top:12px}
+.updbar{height:6px;border-radius:3px;background:var(--wash);overflow:hidden}
+.updbar i{display:block;height:100%;background:var(--blue);transition:width .3s}

@@ -12,6 +12,7 @@ mod codex_account;
 mod progress;
 mod live;
 mod updater;
+mod selfup;
 mod pty;
 
 use std::sync::{Arc, Mutex};
@@ -4896,6 +4897,7 @@ pub fn run() {
             start_retitler(app.state::<Shared>().inner().clone(), app.handle().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
+            selfup::start(app.handle().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
             watch_main_reviews(app.handle().clone(), app.state::<Shared>().inner().clone());
             // 语音用的快模型先在后台起好（第一句不用等七八秒）
@@ -4919,7 +4921,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

@@ -1,0 +1,377 @@
+//! ADE 自己的更新：定时看官网上的版本说明，有新的就在左栏提示，点了下载、校验、换掉、重开。
+//!
+//! - 版本说明带签名（私钥只在发布的人手里）：网站或中间线路被改了也装不进别的东西；包再按说明里的 sha256 核对。
+//! - 只有公开发的安装包才换自己；自己从源码装的（标识不同、签名是自己的）不提示。
+//! - 手机连不上下载地址时，由这台电脑代下，一段一段传过去。
+
+use base64::Engine;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::Emitter;
+
+const PUBKEY: &str = "PpsJ25DZMO/76rejfHbcLRxHemnT02nOh1zd0AL3wBo=";
+const FEEDS: [&str; 2] = [
+    "https://zhouxichao-auroramob.github.io/yolo-ade/latest.json",
+    "https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/latest.json",
+];
+const PUBLIC_ID: &str = "dev.yoloade.app";
+
+#[derive(Default)]
+struct State {
+    /// 核对过签名的版本说明
+    feed: Option<Value>,
+    /// 空 = 没在更新 | downloading | installing | failed
+    phase: &'static str,
+    pct: u32,
+    error: String,
+}
+static STATE: Mutex<State> = Mutex::new(State { feed: None, phase: "", pct: 0, error: String::new() });
+
+fn dir() -> PathBuf {
+    let d = yade_core::store::workspace_root().join("update");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn nums(v: &str) -> Vec<u64> {
+    v.trim_start_matches('v').split('.').map(|x| x.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect()
+}
+
+fn newer(a: &str, than: &str) -> bool {
+    nums(a) > nums(than)
+}
+
+fn open_feed(raw: &str, pubkey: &[u8]) -> Option<Value> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let payload = v["payload"].as_str()?;
+    let sig = base64::engine::general_purpose::STANDARD.decode(v["sig"].as_str()?).ok()?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pubkey).verify(payload.as_bytes(), &sig).ok()?;
+    serde_json::from_str(payload).ok()
+}
+
+/// 直连、系统代理、终端里的代理，挨个试（国内直连 GitHub 经常不通）
+fn routes() -> Vec<(&'static str, Option<String>)> {
+    let sys = Command::new("/usr/sbin/scutil").arg("--proxy").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let mut out = vec![];
+    if let Some(p) = system_proxy(&sys) {
+        out.push(("proxy", Some(p)));
+    }
+    out.push(("direct", None));
+    out.push(("shell", None));
+    out
+}
+
+fn system_proxy(text: &str) -> Option<String> {
+    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k)?.trim().strip_prefix(':').map(|v| v.trim().to_string()));
+    (get("HTTPSEnable")? == "1").then(|| Some(format!("http://{}:{}", get("HTTPSProxy")?, get("HTTPSPort")?)))?
+}
+
+fn curl(route: &(&str, Option<String>), url: &str, to: &Path, secs: u32) -> Option<std::process::Child> {
+    // 太慢的线路（30 秒里平均不到 20KB/s）就换下一条
+    let args = ["-fsSL", "--proto", "=https", "--connect-timeout", "10", "--speed-limit", "20000", "--speed-time", "30", "--max-time"];
+    let mut c = if route.0 == "shell" {
+        let mut c = Command::new("/bin/zsh");
+        c.args(["-l", "-i", "-c", r#"exec /usr/bin/curl "$@""#, "curl"]);
+        c
+    } else {
+        let mut c = Command::new("/usr/bin/curl");
+        for k in ["http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] {
+            c.env_remove(k);
+        }
+        if let Some(p) = &route.1 {
+            c.args(["-x", p]);
+        }
+        c
+    };
+    use std::process::Stdio;
+    c.args(args).arg(secs.to_string()).arg("-o").arg(to).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
+}
+
+fn check() -> Result<(), String> {
+    let key = base64::engine::general_purpose::STANDARD.decode(PUBKEY).map_err(|e| e.to_string())?;
+    let tmp = dir().join("latest.json.part");
+    for r in routes() {
+        for url in FEEDS {
+            let _ = std::fs::remove_file(&tmp);
+            let ok = curl(&r, url, &tmp, 25).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success());
+            if let Some(v) = ok.then(|| std::fs::read_to_string(&tmp).ok()).flatten().and_then(|t| open_feed(&t, &key)) {
+                STATE.lock().unwrap().feed = Some(v);
+                return Ok(());
+            }
+        }
+    }
+    Err("没连上更新地址，稍后会再试".into())
+}
+
+fn sha256(p: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut c = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        c.update(&buf[..n]);
+    }
+    Some(c.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 下好、核对过的文件。已经下过的直接用
+fn fetch(part: &Value, name: &str, progress: impl Fn(u32)) -> Result<PathBuf, String> {
+    let (url, sum, size) = (part["url"].as_str().unwrap_or(""), part["sha256"].as_str().unwrap_or(""), part["size"].as_u64().unwrap_or(0));
+    if !url.starts_with("https://") || sum.len() != 64 {
+        return Err("更新说明不完整".into());
+    }
+    let out = dir().join(name);
+    if sha256(&out).as_deref() == Some(sum) {
+        return Ok(out);
+    }
+    let tmp = dir().join(format!("{name}.part"));
+    for r in routes() {
+        let _ = std::fs::remove_file(&tmp);
+        let Some(mut c) = curl(&r, url, &tmp, 1200) else { continue };
+        let ok = loop {
+            match c.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) => {
+                    let got = tmp.metadata().map(|m| m.len()).unwrap_or(0);
+                    progress((got * 100 / size.max(1)).min(99) as u32);
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+                Err(_) => break false,
+            }
+        };
+        if ok && sha256(&tmp).as_deref() == Some(sum) {
+            std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+            return Ok(out);
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err("没下载下来：网络不通，或者文件不完整".into())
+}
+
+/// 正在跑的这个 .app
+fn bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let b = exe.parent()?.parent()?.parent()?.to_path_buf();
+    b.extension().is_some_and(|e| e == "app").then_some(b)
+}
+
+fn ok(c: &mut Command) -> bool {
+    c.output().is_ok_and(|o| o.status.success())
+}
+
+fn plist(app: &Path, key: &str) -> String {
+    Command::new("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(app.join("Contents/Info.plist")).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+/// 从安装包里取出新的 App，核对是同一个 App、版本对、没坏，放到旧的旁边等着换
+fn unpack(dmg: &Path, app: &Path, version: &str) -> Result<PathBuf, String> {
+    let mnt = dir().join("mnt");
+    let _ = ok(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mnt));
+    std::fs::create_dir_all(&mnt).map_err(|e| e.to_string())?;
+    if !ok(Command::new("/usr/bin/hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mnt).arg(dmg)) {
+        return Err("安装包打不开".into());
+    }
+    let from = mnt.join("YOLO ADE.app");
+    let next = app.with_file_name(".YOLO ADE.next.app");
+    let _ = std::fs::remove_dir_all(&next);
+    let copied = ok(Command::new("/usr/bin/ditto").arg(&from).arg(&next));
+    let _ = ok(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mnt));
+    let good = copied && plist(&next, "CFBundleIdentifier") == PUBLIC_ID && plist(&next, "CFBundleShortVersionString") == version && ok(Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--deep"]).arg(&next));
+    if !good {
+        let _ = std::fs::remove_dir_all(&next);
+        return Err(if copied { "安装包核对不过，没有装".into() } else { "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去".into() });
+    }
+    Ok(next)
+}
+
+/// 等 ADE 退干净再换；换不成就把旧的放回去。最后都重新打开
+const SWAP: &str = r#"
+i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+kill -0 "$1" 2>/dev/null && exit 1
+old="$(dirname "$2")/.YOLO ADE.old.app"; rm -rf "$old"
+if mv "$2" "$old"; then
+  if mv "$3" "$2"; then rm -rf "$old"; else mv "$old" "$2"; fi
+fi
+exec /usr/bin/open "$2"
+"#;
+
+fn install(h: &tauri::AppHandle) -> Result<(), String> {
+    let app = bundle().ok_or("找不到 ADE 自己在哪")?;
+    if app.starts_with("/Volumes") || app.to_string_lossy().contains("/AppTranslocation/") {
+        return Err("先把 ADE 拖进「应用程序」再更新".into());
+    }
+    let feed = STATE.lock().unwrap().feed.clone().ok_or("还没有新版")?;
+    let version = feed["version"].as_str().unwrap_or("").to_string();
+    let step = |phase: &'static str, pct: u32| {
+        {
+            let mut s = STATE.lock().unwrap();
+            (s.phase, s.pct) = (phase, pct);
+        }
+        let _ = h.emit("ade-update", ());
+    };
+    let dmg = fetch(&feed["mac"], "YOLO-ADE.dmg", |p| step("downloading", p))?;
+    step("installing", 100);
+    let next = unpack(&dmg, &app, &version)?;
+    let _ = std::fs::remove_file(&dmg);
+    let mut c = Command::new("/bin/sh");
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    c.env_clear().env("HOME", env("HOME")).env("USER", env("USER")).env("LOGNAME", env("LOGNAME")).env("LANG", "zh_CN.UTF-8").env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    use std::os::unix::process::CommandExt;
+    c.args(["-c", SWAP, "ade-update"]).arg(std::process::id().to_string()).arg(&app).arg(&next).process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.spawn().map_err(|e| e.to_string())?;
+    // 正常退出：会记下在跑的任务，重开后接上
+    h.exit(0);
+    Ok(())
+}
+
+fn offered(h: &tauri::AppHandle) -> bool {
+    h.config().identifier == PUBLIC_ID
+}
+
+pub fn start(h: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(if option_env!("YADE_TEST_UPDATE").is_some() { 3 } else { 40 }));
+        loop {
+            let got = check().is_ok();
+            let _ = h.emit("ade-update", ());
+            // 只在验证「旧版能不能自己换成新版」时编进去
+            if option_env!("YADE_TEST_UPDATE").is_some() {
+                eprintln!("更新自测：{got} {:?}", install(&h));
+            }
+            std::thread::sleep(Duration::from_secs(if got { 6 * 3600 } else { 1800 }));
+        }
+    });
+}
+
+#[tauri::command]
+pub fn ade_update(app: tauri::AppHandle) -> Value {
+    let s = STATE.lock().unwrap();
+    let now = app.package_info().version.to_string();
+    let next = s.feed.as_ref().and_then(|f| f["version"].as_str()).filter(|v| offered(&app) && newer(v, &now));
+    json!({"now": now, "next": next, "notes": s.feed.as_ref().filter(|_| next.is_some()).map(|f| json!({"zh": f["notes"], "en": f["notes_en"]})), "phase": s.phase, "pct": s.pct, "error": s.error})
+}
+
+#[tauri::command]
+pub async fn ade_update_check(app: tauri::AppHandle) -> Result<Value, String> {
+    crate::blocking(check).await??;
+    let _ = app.emit("ade-update", ());
+    Ok(ade_update(app))
+}
+
+#[tauri::command]
+pub fn ade_update_install(app: tauri::AppHandle) -> Result<(), String> {
+    if !offered(&app) {
+        return Err("这是自己从源码装的 ADE，重新构建安装就行".into());
+    }
+    {
+        let mut s = STATE.lock().unwrap();
+        if matches!(s.phase, "downloading" | "installing") {
+            return Ok(());
+        }
+        (s.phase, s.pct, s.error) = ("downloading", 0, String::new());
+    }
+    let _ = app.emit("ade-update", ());
+    std::thread::spawn(move || {
+        if let Err(e) = install(&app) {
+            let mut s = STATE.lock().unwrap();
+            (s.phase, s.error) = ("failed", e);
+            drop(s);
+            let _ = app.emit("ade-update", ());
+        }
+    });
+    Ok(())
+}
+
+/// 手机问：现在最新的安卓包是哪个
+pub fn phone_info() -> Value {
+    STATE.lock().unwrap().feed.as_ref().map(|f| f["android"].clone()).unwrap_or(Value::Null)
+}
+
+/// 手机直连下不动：这台电脑代下，一段一段给。还没下好时回 wait
+pub fn phone_part(offset: u64) -> Result<Value, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    static BUSY: Mutex<Option<Result<PathBuf, String>>> = Mutex::new(None);
+    static RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    let part = phone_info();
+    if part.is_null() {
+        return Err("电脑也没连上更新地址".into());
+    }
+    let done = BUSY.lock().unwrap().clone();
+    // 换过新版、上次没下成：从头来（只在手机从头要的时候）
+    let file = match done {
+        Some(Ok(p)) if offset > 0 || sha256(&p).as_deref() == part["sha256"].as_str() => p,
+        Some(Err(e)) if !RUN.load(SeqCst) => {
+            *BUSY.lock().unwrap() = None;
+            return Err(e);
+        }
+        _ => {
+            if !RUN.swap(true, SeqCst) {
+                std::thread::spawn(move || {
+                    let r = fetch(&part, "YOLO-ADE.apk", |_| {});
+                    *BUSY.lock().unwrap() = Some(r);
+                    RUN.store(false, SeqCst);
+                });
+            }
+            return Ok(json!({"wait": true}));
+        }
+    };
+    let mut f = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut buf = vec![];
+    f.take(1 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(json!({"data": base64::engine::general_purpose::STANDARD.encode(buf)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn only_a_signed_feed_with_a_higher_version_counts() {
+        assert!(newer("0.2.1", "0.2.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.0"));
+        assert!(!newer("0.2.0", "0.2.0") && !newer("0.1.9", "0.2.0"));
+        let k = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let p = r#"{"version":"9.0.0"}"#;
+        let sig = base64::engine::general_purpose::STANDARD.encode(k.sign(p.as_bytes()));
+        let key = k.public_key().as_ref();
+        assert_eq!(open_feed(&json!({"payload": p, "sig": sig}).to_string(), key).unwrap()["version"], "9.0.0");
+        // 内容被改过、换了别人的钥匙：不认
+        assert!(open_feed(&json!({"payload": p.replace('9', "8"), "sig": sig}).to_string(), key).is_none());
+        assert!(open_feed(&json!({"payload": p, "sig": sig}).to_string(), &[1; 32]).is_none());
+    }
+
+    #[test]
+    fn reads_the_system_proxy() {
+        let t = "<dictionary> {\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n}";
+        assert_eq!(system_proxy(t).as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(system_proxy(&t.replace("Enable : 1", "Enable : 0")), None);
+        assert_eq!(system_proxy(""), None);
+    }
+
+    #[test]
+    fn swap_puts_the_new_app_in_place_and_keeps_the_old_one_on_failure() {
+        let d = std::env::temp_dir().join(format!("ade-swap-{}", uuid::Uuid::new_v4()));
+        let sh = SWAP.replace("exec /usr/bin/open", "exec /usr/bin/true");
+        let (app, next) = (d.join("YOLO ADE.app"), d.join(".YOLO ADE.next.app"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&next).unwrap();
+        std::fs::write(app.join("v"), "old").unwrap();
+        std::fs::write(next.join("v"), "new").unwrap();
+        let run = || ok(Command::new("/bin/sh").args(["-c", &sh, "t", "999999"]).arg(&app).arg(&next));
+        assert!(run());
+        assert_eq!(std::fs::read_to_string(app.join("v")).unwrap(), "new");
+        // 新的不见了：旧的放回去
+        assert!(run());
+        assert_eq!(std::fs::read_to_string(app.join("v")).unwrap(), "new");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
