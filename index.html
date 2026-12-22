@@ -97,12 +97,17 @@ footer span{margin-right:auto}
   .hero .shot{width:100%;border-radius:0;overflow-x:auto}.hero .shot img{width:900px;max-width:none}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.btn.alt{background:none;color:inherit;box-shadow:inset 0 0 0 1px currentColor}
+.onphone .btn.alt{background:var(--blue);color:var(--on-blue);box-shadow:none;order:-1}
+.onphone #dl-mac{background:none;color:inherit;box-shadow:inset 0 0 0 1px currentColor}
+#wx{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.86);color:#fff;padding:28px 24px;text-align:right;font-size:19px;line-height:1.7}
+#wx[hidden]{display:none}
 </style>
 </head>
 <body>
 <header class="wrap top">
   <a class="brand" href="#"><img src="img/logo.svg" width="28" height="28" alt="">YOLO ADE</a>
-  <a class="hide" href="#idea">设计理念</a><a class="hide" href="#phone">手机</a><a href="#start">安装</a><a class="hide" href="#faq">常见问题</a><a href="https://github.com/zhouxichao-auroramob/yolo-ade">GitHub</a>
+  <a class="hide" href="#idea">设计理念</a><a href="#phone">手机</a><a href="#start">安装</a><a class="hide" href="#faq">常见问题</a><a href="https://github.com/zhouxichao-auroramob/yolo-ade">GitHub</a>
 </header>
 
 <main>
@@ -111,9 +116,10 @@ footer span{margin-right:auto}
     <h1>同时开着几个 agent，<br>先看哪个？</h1>
     <p>YOLO ADE 把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。哪个在等你、哪个还在干、哪个做完了，列表上直接写着。</p>
     <div class="acts">
-      <a class="btn" href="dl/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
+      <a class="btn" id="dl-mac" href="dl/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
+      <a class="btn alt" id="dl-apk" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a>
       <a href="https://github.com/zhouxichao-auroramob/yolo-ade">看源码</a>
-      <small>0.2.7，12 月 22 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
+      <small>0.2.8，12 月 22 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
     </div>
   </div>
   <div class="shot"><picture><source srcset="img/window-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/window.webp" width="2480" height="1600" alt="YOLO ADE 主窗口：左边是项目，中间是按状态分组的任务，右边是对话，输入框上面有一张要你选的卡片"></picture></div>
@@ -190,6 +196,8 @@ footer span{margin-right:auto}
   <div class="wrap">
     <h2>出门了，用手机接着管</h2>
     <p class="lead">任务一直在你的 Mac 上跑，安卓手机连回来看和回。手机和 Mac 之间端到端加密，中转服务器只转发密文。</p>
+    <p><a class="btn" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a></p>
+    <p class="small">先在 Mac 上装好 ADE，在「多设备」里生成二维码，手机装好后扫码登录。目前只有安卓。</p>
     <div class="phones">
       <figure><img src="img/phone-home.webp" width="720" height="1560" loading="lazy" alt="手机上的任务列表"><figcaption>所有项目在一页，哪个在问你、哪个在跑，都标着。</figcaption></figure>
       <figure><img src="img/phone-pay.webp" width="720" height="1560" loading="lazy" alt="手机上的要你选卡片"><figcaption>Mac 上要你选的，手机上也能直接点。</figcaption></figure>
@@ -232,7 +240,7 @@ footer span{margin-right:auto}
     <details><summary>代码和对话会传到别处吗</summary><p>ADE 不上传代码和对话，项目、任务和设置都存在你的 Mac 上。调模型的请求由各家 CLI 用你自己的账号发出。开了手机联动后，内容会经过中转服务器，但是加密的，服务器看不到。</p></details>
     <details><summary>和直接在终端里开 CLI 有什么区别</summary><p>跑的是同一个 CLI。ADE 多做的是把对话整理成好读的页面、标出每个任务的状态、把要你选的变成按钮，再帮你叫另一家的模型来审。</p></details>
     <details><summary>交叉评审什么时候会跑</summary><p>你在任务上打开以后才会跑。一轮做完，改动到了 3 个提交、300 行或 8 个文件，就请另一家的模型审一遍。小改动不审。</p></details>
-    <details><summary>手机 App 在哪下载</summary><p><a href="dl/YOLO-ADE-android.apk">下载安卓版 .apk</a>，还是体验版，目前只有安卓，<a href="https://github.com/zhouxichao-auroramob/yolo-ade-android">代码在 GitHub</a>。装好后在电脑的「多设备」里生成二维码，手机扫码登录。</p></details>
+    <details><summary>手机 App 在哪下载</summary><p><a href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版 .apk</a>，还是体验版，目前只有安卓，<a href="https://github.com/zhouxichao-auroramob/yolo-ade-android">代码在 GitHub</a>。装好后在电脑的「多设备」里生成二维码，手机扫码登录。</p></details>
     <details><summary>怎么更新</summary><p>有新版时，Mac 在左下角、手机在首页会提示，点「更新」就行。0.2.0 和更早的 Mac 版没有这个提示，要重新下载装一次。</p></details>
     <details><summary>要花钱吗</summary><p>ADE 免费。模型的费用按你在各家的账号算。</p></details>
     <details><summary>用什么写的</summary><p>后台是 Rust（Tauri 2），界面是原生 JavaScript，终端用 xterm.js。从源码构建的方法在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade#readme">README</a> 里。</p></details>
@@ -241,5 +249,14 @@ footer span{margin-right:auto}
 </main>
 
 <footer><div class="wrap"><span>YOLO ADE，MIT 协议</span><a href="https://github.com/zhouxichao-auroramob/yolo-ade">源码</a><a href="https://github.com/zhouxichao-auroramob/yolo-ade/issues">反馈问题</a></div></footer>
+<div id="wx" hidden>↗<br>微信里下载不了安装包<br>点右上角「···」<br>选「在浏览器打开」再点下载</div>
+<script>
+if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('onphone');
+var wx = document.getElementById('wx');
+wx.onclick = function () { wx.hidden = true; };
+document.querySelectorAll('[data-apk]').forEach(function (a) {
+  a.addEventListener('click', function (e) { if (/MicroMessenger/i.test(navigator.userAgent)) { e.preventDefault(); wx.hidden = false; } });
+});
+</script>
 </body>
 </html>
