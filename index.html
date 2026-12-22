@@ -111,9 +111,9 @@ footer span{margin-right:auto}
     <h1>同时开着几个 agent，<br>先看哪个？</h1>
     <p>YOLO ADE 把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。哪个在等你、哪个还在干、哪个做完了，列表上直接写着。</p>
     <div class="acts">
-      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">下载 Mac 版</a>
+      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
       <a href="https://github.com/zhouxichao-auroramob/yolo-ade">看源码</a>
-      <small>需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
+      <small>0.2.0，12 月 21 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
     </div>
   </div>
   <div class="shot"><picture><source srcset="img/window-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/window.webp" width="2480" height="1600" alt="YOLO ADE 主窗口：左边是项目，中间是按状态分组的任务，右边是对话，输入框上面有一张要你选的卡片"></picture></div>
@@ -216,7 +216,7 @@ footer span{margin-right:auto}
 <section class="sec wrap" id="start">
   <h2>安装</h2>
   <ol class="steps">
-    <li><div><h3>下载，拖进「应用程序」</h3><p>从 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a> 下载 .dmg。安装包没有苹果开发者签名，第一次打不开的话，在终端里运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
+    <li><div><h3>下载，拖进「应用程序」</h3><p><a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/YOLO-ADE-arm64.dmg">下载 .dmg</a>（旧版本在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a>）。安装包没有苹果开发者签名，第一次打不开的话，在终端里运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
     <li><div><h3>装好要用的 CLI，登录</h3><p>支持 Claude Code、Codex 和 Antigravity（Gemini）。先确认它们在你自己的终端里能跑，代理和 PATH 会跟着你的 shell 设置走。Kimi 和 Cursor Agent 也能开，目前只能在终端里看。</p></div></li>
     <li><div><h3>添加项目，说要做什么</h3><p>选一个目录，按 <kbd>⌘N</kbd> 新建任务，选好模型，写第一句话。</p></div></li>
   </ol>
