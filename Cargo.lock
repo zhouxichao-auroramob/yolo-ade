@@ -4458,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "yade-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -4502,7 +4502,7 @@ dependencies = [
 
 [[package]]
 name = "yolo-ade"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
