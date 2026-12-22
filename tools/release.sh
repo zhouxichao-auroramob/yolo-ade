@@ -46,7 +46,7 @@ git add site/latest.json; ci "Version feed for $v"; git push -q origin HEAD:main
 gh release create "v$v" "$tmp/out/YOLO-ADE-arm64.dmg" "$tmp/out/YOLO-ADE-android.apk" site/latest.json --target "$(git rev-parse HEAD)" --title "YOLO ADE $v" --notes-file "$tmp/notes.md"
 tools/publish-site.sh "$tmp/out"
 for _ in $(seq 40); do
-  curl -fsS -m 10 "$web/latest.json" 2>/dev/null | cmp -s - site/latest.json && curl -fsSL -m 120 "$web/dl/YOLO-ADE-arm64.dmg" | cmp -s - "$tmp/out/YOLO-ADE-arm64.dmg" && { echo "官网已经是 $v，下载回来核对一致"; exit 0; }
+  curl -fsS -m 10 "$web/latest.json" 2>/dev/null | cmp -s - site/latest.json && curl -fsSL -m 120 "$web/dl/YOLO-ADE-arm64.dmg" | cmp -s - "$tmp/out/YOLO-ADE-arm64.dmg" && { echo "官网已经是 ${v}，下载回来核对一致"; exit 0; }
   sleep 6
 done
 echo "官网还没更新过来，过几分钟再看"; exit 1

@@ -264,7 +264,7 @@ fn screen_line(tail: &str) -> Option<String> {
         .find(|l| {
             let low = l.to_lowercase();
             // 底栏（「Gemini 4 Neon (High) | Ctx剩余: 88% | 用量剩余…」）不算
-            l.chars().count() >= 4 && l.matches(" | ").count() < 2 && !low.contains("ctx") && !low.contains("shortcuts") && !low.contains("esc to") && !low.contains("ctrl+") && !low.starts_with("? for") && !low.contains("type your message")
+            l.chars().count() >= 4 && l.matches(" | ").count() < 2 && !low.contains("ctx") && !low.contains("shortcuts") && !low.contains("esc to") && !low.contains("ctrl+") && !low.contains("shift+tab") && !low.starts_with("? for") && !low.contains("type your message")
         })
         .map(|l| yade_core::transcript::shorten(l, 80))
 }

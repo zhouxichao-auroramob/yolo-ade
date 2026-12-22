@@ -309,6 +309,21 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
     turn
 }
 
+/// Claude 的记录里最后一次真有动静的时间：你的话、它的话、排队的话。
+/// 重开时它会往文件末尾补几行杂项（标题、权限模式…）和「后台命令停了」的通知，那些不算——以前当成有动静，丢了的话就没人补送
+pub fn last_real_activity(path: &Path) -> Option<i64> {
+    tail_lines(path, 400_000).iter().rev().find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let real = match v.get("type").and_then(Value::as_str)? {
+            "assistant" | "system" => true,
+            "user" => v.pointer("/origin/kind").and_then(Value::as_str) != Some("task-notification"),
+            "queue-operation" => v.get("content").and_then(Value::as_str).is_some_and(|c| !c.trim_start().starts_with("<task-notification>")),
+            _ => false,
+        };
+        real.then(|| v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms))?
+    })
+}
+
 /// 去掉开头「你是……。」这句身份说明（主 agent 派活时常这么写），剩下的才是要做的事
 pub fn strip_brief(t: &str) -> &str {
     match t.trim_start().strip_prefix("你是").and_then(|r| r.split_once('。')) {
@@ -641,6 +656,25 @@ mod tests {
     fn parses_utc_timestamp() {
         assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:01.500Z"), Some(1500));
         assert_eq!(parse_rfc3339_ms("2026-12-15T02:48:55.141Z"), Some(1_797_302_935_141));
+    }
+
+    /// 重开后只写了杂项和「后台命令停了」的通知：不算动静，丢了的话要补送
+    #[test]
+    fn bookkeeping_is_not_activity() {
+        let p = std::env::temp_dir().join(format!("yade-activity-{}.jsonl", std::process::id()));
+        let old = r#"{"type":"assistant","timestamp":"2026-12-22T08:36:36Z","message":{"content":[]}}"#;
+        let noise = [
+            r#"{"type":"user","origin":{"kind":"task-notification"},"timestamp":"2026-12-22T08:37:01Z","message":{"content":"<task-notification>"}}"#,
+            r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-22T08:37:00Z","content":"<task-notification>\n"}"#,
+            r#"{"type":"attachment","timestamp":"2026-12-22T08:37:02Z"}"#,
+            r#"{"type":"permission-mode","permissionMode":"auto"}"#,
+        ];
+        std::fs::write(&p, format!("{old}\n{}\n", noise.join("\n"))).unwrap();
+        assert_eq!(last_real_activity(&p), parse_rfc3339_ms("2026-12-22T08:36:36Z"));
+        let said = r#"{"type":"user","origin":{"kind":"human"},"timestamp":"2026-12-22T08:38:00Z","message":{"content":"接着做"}}"#;
+        std::fs::write(&p, format!("{old}\n{}\n{said}\n", noise.join("\n"))).unwrap();
+        assert_eq!(last_real_activity(&p), parse_rfc3339_ms("2026-12-22T08:38:00Z"));
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

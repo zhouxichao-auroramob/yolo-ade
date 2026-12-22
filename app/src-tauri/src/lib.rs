@@ -1754,6 +1754,10 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     let tries = m.get(id).map_or(0, |r| r.tries);
     let now = yade_core::now_ms();
     let first = m.get(id).filter(|r| r.prompt == prompt).map_or(now, |r| r.first);
+    // 带着话重开的也盯着：Claude 偶尔起来了却把这句丢了，停在空输入框上（ADE 重启后让它接着做的那句就这么没过）
+    if let Some(p) = &prompt {
+        note_sent(id, p, 90_000);
+    }
     m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries, why: None, hung: false });
     Ok(out)
 }
@@ -1806,17 +1810,19 @@ struct Sent {
     texts: Vec<String>,
     /// 第一句是几点送的
     at: i64,
+    /// 多久没动静才算丢了：打进开着的终端 45 秒；重开的还要读旧对话，90 秒
+    wait: i64,
 }
 static SENT: std::sync::Mutex<Option<std::collections::HashMap<String, Sent>>> = std::sync::Mutex::new(None);
 
 /// 记下刚送进终端的话。斜杠命令、! 命令不进对话，不管
-fn note_sent(id: &str, text: &str) {
+fn note_sent(id: &str, text: &str, wait: i64) {
     let t = text.trim();
     if t.is_empty() || t.starts_with(['/', '!']) {
         return;
     }
     let mut m = SENT.lock().unwrap();
-    let e = m.get_or_insert_with(Default::default).entry(id.to_string()).or_insert_with(|| Sent { texts: vec![], at: yade_core::now_ms() });
+    let e = m.get_or_insert_with(Default::default).entry(id.to_string()).or_insert_with(|| Sent { texts: vec![], at: yade_core::now_ms(), wait });
     if !e.texts.iter().any(|x| x == t) {
         e.texts.push(t.to_string());
     }
@@ -1831,7 +1837,7 @@ fn hung(now: i64, sent: i64, last_message: i64, working: bool, menu: bool, typed
 fn revive_hung(handle: &tauri::AppHandle, app: &App) {
     static LAST: std::sync::Mutex<Option<std::collections::HashMap<String, i64>>> = std::sync::Mutex::new(None);
     let now = yade_core::now_ms();
-    let waiting: Vec<(String, String, i64)> = SENT.lock().unwrap().iter().flatten().map(|(id, s)| (id.clone(), s.texts.join("\n\n"), s.at)).collect();
+    let waiting: Vec<(String, String, i64, i64)> = SENT.lock().unwrap().iter().flatten().map(|(id, s)| (id.clone(), s.texts.join("\n\n"), s.at, s.wait)).collect();
     if waiting.is_empty() {
         return;
     }
@@ -1842,7 +1848,7 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
     };
     let tasks = app.store.tasks();
     let jobs = terminal_jobs(app);
-    for (id, text, at) in waiting {
+    for (id, text, at, wait) in waiting {
         if now - at < 15_000 {
             continue;
         }
@@ -1855,7 +1861,8 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         };
         let last = app.scanner.detail(&app.store, &id).and_then(|d| d.messages.last().map(|m| m.at)).unwrap_or(0);
         // 找不到它的对话文件：没法判断，不动它
-        let Some(touched) = record_mtime(app, t) else { continue };
+        let touched = if t.cli == "claude" { transcript_of(&id).map(|p| yade_core::transcript::last_real_activity(&p).unwrap_or(0)) } else { record_mtime(app, t) };
+        let Some(touched) = touched else { continue };
         // 对话里有了新内容，或者文件有写入（这一轮可能没有文字）。Gemini 的库会被读的人碰到，只看内容
         if last >= at - 2_000 || (t.cli != "agy" && touched >= at - 2_000) {
             forget(&id);
@@ -1867,7 +1874,7 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         let _ = app.store.set_setting(&key, &serde_json::json!({"cwd": cwd, "prompt": text, "at": at}).to_string());
         let working = app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
         let typed = app.terminals.last_input(&id).unwrap_or(0);
-        if !hung(now, at, last, working, in_menu(app, &id), typed, jobs.get(&id).is_some_and(|j| !j.is_empty())) {
+        if now - at < wait || !hung(now, at, last, working, in_menu(app, &id), typed, jobs.get(&id).is_some_and(|j| !j.is_empty())) {
             continue;
         }
         // 同一个任务 10 分钟内只重开一次，免得一直开开关关
@@ -2864,7 +2871,7 @@ pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     std::thread::sleep(std::time::Duration::from_millis(400));
     let ok = app.terminals.write(id, "\r").is_ok();
     if ok && !shell {
-        note_sent(id, text);
+        note_sent(id, text, 45_000);
     }
     ok
 }
