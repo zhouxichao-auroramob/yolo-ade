@@ -6,8 +6,10 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 v=$1 pem=$2 notes=$3 repo=https://github.com/zhouxichao-auroramob/yolo-ade web=https://zhouxichao-auroramob.github.io/yolo-ade
 [ -z "$(git status --porcelain)" ] || { echo "有没提交的改动，先提交"; exit 1; }
+# 网络断了隔几秒再试；断在半路重新跑同一条命令就能接着发
+again() { for i in 1 2 3 4 5; do "$@" && return; sleep 5; done; return 1; }
 tmp=$(mktemp -d); trap 'git worktree remove --force "$tmp/src" 2>/dev/null || true' EXIT
-mail=$(git log -1 --format=%ae); ci() { git -c user.email="$mail" commit -q -m "$1" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"; }
+mail=$(git log -1 --format=%ae); ci() { git diff --cached --quiet || git -c user.email="$mail" commit -q -m "$1" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"; }
 python3 -I - "$v" <<'PY'
 import re, sys, datetime
 v = sys.argv[1]; d = datetime.date.today()
@@ -28,7 +30,7 @@ export CARGO_TARGET_DIR="$PWD/target/public"
 app="$CARGO_TARGET_DIR/release/bundle/macos/YOLO ADE.app"
 if strings -a "$app/Contents/MacOS/yolo-ade" | grep -iE "$(id -un)|/Users/[a-z]+/code"; then echo "包里有本机信息，没有发"; exit 1; fi
 mkdir "$tmp/out"; cp "$CARGO_TARGET_DIR/release/bundle/dmg/YOLO ADE_${v}_aarch64.dmg" "$tmp/out/YOLO-ADE-arm64.dmg"
-curl -fsSL -o "$tmp/out/YOLO-ADE-android.apk" "$web/dl/YOLO-ADE-android.apk"
+curl -fsSL --retry 6 --retry-all-errors --retry-delay 3 -m 180 -o "$tmp/out/YOLO-ADE-android.apk" "$web/dl/YOLO-ADE-android.apk"
 python3 -I - "$v" "$tmp" "$notes" "$repo" "$web" <<'PY'
 import json, sys, datetime, hashlib
 v, tmp, notes, repo, web = sys.argv[1:]
@@ -42,9 +44,9 @@ json.dump({'version': v, 'date': str(datetime.date.today()), 'notes': n['notes']
 open(f'{tmp}/notes.md', 'w').write('\n'.join('- ' + x for x in n['notes']))
 PY
 node tools/release.mjs "$tmp/spec.json" "$pem" >/dev/null
-git add site/latest.json; ci "Version feed for $v"; git push -q origin HEAD:main
-gh release create "v$v" "$tmp/out/YOLO-ADE-arm64.dmg" "$tmp/out/YOLO-ADE-android.apk" site/latest.json --target "$(git rev-parse HEAD)" --title "YOLO ADE $v" --notes-file "$tmp/notes.md"
-tools/publish-site.sh "$tmp/out"
+git add site/latest.json; ci "Version feed for $v"; again git push -q origin HEAD:main
+gh release view "v$v" >/dev/null 2>&1 || again gh release create "v$v" "$tmp/out/YOLO-ADE-arm64.dmg" "$tmp/out/YOLO-ADE-android.apk" site/latest.json --target "$(git rev-parse HEAD)" --title "YOLO ADE $v" --notes-file "$tmp/notes.md"
+again tools/publish-site.sh "$tmp/out"
 for _ in $(seq 40); do
   curl -fsS -m 10 "$web/latest.json" 2>/dev/null | cmp -s - site/latest.json && curl -fsSL -m 120 "$web/dl/YOLO-ADE-arm64.dmg" | cmp -s - "$tmp/out/YOLO-ADE-arm64.dmg" && { echo "官网已经是 ${v}，下载回来核对一致"; exit 0; }
   sleep 6
