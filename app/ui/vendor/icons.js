@@ -41,6 +41,7 @@ window.ICONS = {
  "up": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />",
  "st-busy": "<path class=\"bub\" d=\"M5 4.5h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6.5l-4.5 3.5v-3.5H5a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3z\" /> <circle class=\"d1\" cx=\"7.5\" cy=\"11\" r=\"1.7\" /> <circle class=\"d2\" cx=\"12\" cy=\"11\" r=\"1.7\" /> <circle class=\"d3\" cx=\"16.5\" cy=\"11\" r=\"1.7\" />",
  "st-wait": "<circle cx=\"6\" cy=\"6\" r=\"2.6\" /> <circle cx=\"18\" cy=\"6\" r=\"2.6\" /> <circle cx=\"12\" cy=\"18.5\" r=\"2.6\" /> <path d=\"M6 8.6v1.4a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V8.6M12 13v2.9\" />",
+ "st-listen": "<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\" />",
  "st-idle": "<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\" />",
  "st-ended": "<circle cx=\"12\" cy=\"12\" r=\"6\" />",
  "st-handed": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m16 9-5.5 5.5L8 12\" />",

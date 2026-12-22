@@ -160,6 +160,7 @@ impl Scanner {
                     created_at: t.created_at,
                     lead: false,
                     attention: None,
+                    note: None,
                     jobs: vec![],
                     // Claude 开的子代理：最近 6 小时有动静的任务才看（Codex、agy 的在 ADE 那边按它们的记录补）
                     subs: match file {

@@ -169,14 +169,15 @@ pub fn polish(app: &Shared, id: &str, text: &str) -> Option<String> {
 
 // ---------- 边说边纠错：一个一直开着的最便宜模型（Claude haiku，不带工具 / MCP / 技能 / 钩子），一句定下来就送去改 ----------
 // 每次现起一个 CLI 要 3～8 秒（大头是起进程和用户的钩子）；一直开着、关掉钩子，一句不到 1～1.5 秒。
-// 说了 30 句或者 10 分钟没用就关掉重开（对话越攒越长会变慢）
+// 问了 15 次以上，这次说完后在旁边起一个新的换上（对话越攒越长会变慢）
 
 struct Fixer {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     rx: std::sync::mpsc::Receiver<String>,
     turns: u32,
-    used: std::time::Instant,
+    /// 起好后先问的那句热身还没回来
+    priming: bool,
 }
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
@@ -218,34 +219,61 @@ fn spawn_fixer() -> Option<Fixer> {
             }
         }
     });
-    Some(Fixer { child, stdin, rx, turns: 0, used: std::time::Instant::now() })
+    let mut f = Fixer { child, stdin, rx, turns: 0, priming: false };
+    // 第一次问要 3～6 秒（光起着进程不够，得真问过一句），之后都不到 1 秒：起好马上自己先问一句，别让你说的第一句去等
+    f.priming = f.ask("<trigger>pause</trigger>\n\n<timeline>\n[0.0s] [NEW] 你好\n</timeline>");
+    Some(f)
 }
 
-/// 一次说话结束：换一个新的（同一个会话攒着前面的口述，会拖慢、也会被前面的判断带偏），在后台起好等下一次
+impl Fixer {
+    fn ask(&mut self, text: &str) -> bool {
+        let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": text}}).to_string();
+        writeln!(self.stdin, "{line}").and_then(|_| self.stdin.flush()).is_ok()
+    }
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+    /// 等热身那句回来（已经回来过就不等）
+    fn ready(&mut self) -> bool {
+        if self.priming {
+            if self.rx.recv_timeout(std::time::Duration::from_secs(20)).is_err() {
+                return false;
+            }
+            self.priming = false;
+        }
+        true
+    }
+}
+
+impl Drop for Fixer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// 一次说话结束：问得多了（对话攒长会变慢）才换新的。新的在旁边起好、热好身再换上，紧接着又说话也不用等
 pub fn session_end() {
+    static SWAP: Mutex<()> = Mutex::new(());
     std::thread::spawn(|| {
-        let mut g = FIXER.lock().unwrap();
-        if g.as_ref().is_some_and(|f| f.turns == 0) {
+        let Ok(_one) = SWAP.try_lock() else { return };
+        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15) {
             return;
         }
-        if let Some(mut f) = g.take() {
-            let _ = f.child.kill();
-            let _ = f.child.wait();
+        if let Some(mut n) = spawn_fixer() {
+            if n.ready() {
+                let old = FIXER.lock().unwrap().replace(n);
+                drop(old);
+            }
         }
-        *g = spawn_fixer();
     });
 }
 
-/// 按下麦克风就先把它起好（第一句要等它起来，七八秒）
+/// 按下麦克风 / ADE 启动：没起就先起好
 pub fn warm() {
     std::thread::spawn(|| {
         let mut g = FIXER.lock().unwrap();
-        let stale = g.as_mut().is_none_or(|f| !matches!(f.child.try_wait(), Ok(None)) || f.turns >= 30);
-        if stale {
-            if let Some(mut f) = g.take() {
-                let _ = f.child.kill();
-                let _ = f.child.wait();
-            }
+        if !g.as_mut().is_some_and(|f| f.alive()) {
             *g = spawn_fixer();
         }
     });
@@ -316,34 +344,17 @@ fn fix(text: &str, _hints: &[String]) -> Option<String> {
         return None;
     }
     let mut g = FIXER.lock().unwrap();
-    let ok = g.as_mut().is_some_and(|f| matches!(f.child.try_wait(), Ok(None)) && f.turns < 30);
-    if !ok {
-        if let Some(mut f) = g.take() {
-            let _ = f.child.kill();
-            let _ = f.child.wait();
-        }
+    if !g.as_mut().is_some_and(|f| f.alive()) {
         *g = spawn_fixer();
     }
     let f = g.as_mut()?;
-    while f.rx.try_recv().is_ok() {}
-    let msg = t.to_string();
-    let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": msg}}).to_string();
-    writeln!(f.stdin, "{line}").ok()?;
-    f.stdin.flush().ok()?;
     f.turns += 1;
-    f.used = std::time::Instant::now();
-    // 第一句要等它起来
-    let wait = if f.turns == 1 { 20 } else { 6 };
-    let out = f.rx.recv_timeout(std::time::Duration::from_secs(wait));
-    if out.is_err() {
-        // 卡住了：关掉，下次重开
-        if let Some(mut f) = g.take() {
-            let _ = f.child.kill();
-            let _ = f.child.wait();
-        }
+    let out = if f.ready() && f.ask(t) { f.rx.recv_timeout(std::time::Duration::from_secs(6)).ok() } else { None };
+    let Some(out) = out else {
+        // 卡住了：关掉，马上起个新的等下一次
+        *g = spawn_fixer();
         return None;
-    }
-    let out = out.ok()?;
+    };
     let out = out.trim().to_string();
     (!out.is_empty()).then_some(out)
 }

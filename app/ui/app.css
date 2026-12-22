@@ -2260,3 +2260,5 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .md-conf p{margin:0;font-size:12px;line-height:1.6;color:var(--muted)}
 .md-ct{display:block;width:100%;text-align:left;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 0;background:none;border:0;cursor:pointer}
 .md-ct:hover{color:var(--blue)}
+/* 接待在等消息：常态，安静的灰 */
+.st.listen{color:var(--weak)}

@@ -42,6 +42,9 @@ pub struct Conversation {
     /// 要用户本人处理的事（在等确认、要登录授权），没有就是 None
     #[serde(default)]
     pub attention: Option<String>,
+    /// 状态那几个字换成更具体的一句（接待：正在处理谁的消息 / 在等消息 / 为什么停了）
+    #[serde(default)]
+    pub note: Option<String>,
     /// 它在后台跑着的命令（模型那一轮已经说完了，命令还在跑）
     #[serde(default)]
     pub jobs: Vec<Job>,

@@ -290,17 +290,23 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             }
         }
     }
-    // 接待不开终端：在听就算「后台在跑」，不写「没在跑」
+    // 接待不开终端：写它眼下在做什么（在等消息 / 正在处理谁的消息 / 等你批），一直开着的监听本身不算在忙
     for c in ov.conversations.iter_mut().filter(|c| c.role.as_deref() == Some(reception::ROLE)) {
-        if reception::running(&c.id) {
-            c.status = "bgrun".into();
+        let (status, note, approve) = reception::now_of(app, &c.id);
+        c.status = status;
+        if approve {
+            c.attention = Some(note.clone());
         }
+        c.note = Some(note);
     }
     // 终端已经关了、命令还在跑的（ADE 重启前开的）
     for (id, j) in jobs {
         if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == id) {
             c.jobs = j;
         }
+    }
+    for c in ov.conversations.iter_mut().filter(|c| !c.jobs.is_empty()) {
+        c.jobs.retain(|j| !reception::is_listener(&j.cmd));
     }
     // Codex、agy 自己开的子代理（Claude 的在 core 里补过了）：最近 6 小时有动静的任务才看
     for c in ov.conversations.iter_mut().filter(|c| !c.archived && c.host.is_none() && yade_core::now_ms() - c.last_at < 6 * 3_600_000) {
@@ -3420,7 +3426,13 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
     let sys = match task.as_ref().and_then(|t| t.parent.as_ref()) {
         Some(_) => format!("{}\n\n{}", localize(app, if is_lead(app, &id) { lead_brief(&id) } else { worker_brief(&id) }), role_style()),
-        None => with_style(app, Some(localize(app, main_brief(app, &id)))),
+        None => {
+            let b = with_style(app, Some(localize(app, main_brief(app, &id))));
+            match reception::brief_for(app, &id) {
+                Some(r) => format!("{b}\n\n{r}"),
+                None => b,
+            }
+        }
     };
     app.terminals
         .start(
@@ -4602,6 +4614,8 @@ pub fn run() {
             }
             // 子任务的进展推给主 agent；任务的实时进展推给页面
             progress::start(app.state::<Shared>().inner().clone());
+            let h = app.handle().clone();
+            reception::watch_now(app.state::<Shared>().inner().clone(), move || { let _ = h.emit("tasks-changed", ()); });
             start_reaper(app.handle().clone(), app.state::<Shared>().inner().clone());
             // ADE 重启前没送到主 agent 的交回 / 提问，再排上
             requeue_reports(app.state::<Shared>().inner());

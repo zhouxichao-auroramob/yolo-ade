@@ -11,7 +11,52 @@ func emit(_ k: String, _ v: Any) {
 }
 func fail(_ msg: String) -> Never { emit("error", msg); exit(1) }
 
+/// 识别器停顿一下就重新开始一段（结果从头来、前面的字没了）：前面几段攒着，接在一起
+struct Stitcher {
+    var said = "", cur = ""
+    var all: String { said + cur }
+    // 新结果是不是另起了一段：比上一次短一截、开头也对不上（同一段里改字是开头相同、长度差不多）
+    static func restarted(_ old: String, _ new: String) -> Bool {
+        guard old.count >= 3, !new.isEmpty, new.count < old.count - 1 else { return false }
+        return !old.hasPrefix(String(new.prefix(min(2, new.count))))
+    }
+    mutating func add(_ t: String) {
+        // 收尾时偶尔给一个空结果：不能把已经听到的抹掉
+        if t.isEmpty { return }
+        if Stitcher.restarted(cur, t) {
+            said += cur
+            if let c = said.last, !"。？！，,.!?".contains(c) { said += "，" }
+        }
+        cur = t
+    }
+}
+
+/// 在不在说话：底噪跟着环境走（安静马上降、变吵慢慢升），比底噪高出一截才算人声。写死一条线的话，屋里吵就永远「在说」，声音小就永远「没说」
+struct VoiceGate {
+    var floor: Float = -50, on = false
+    var loud: Double = 0, quiet: Double = 0
+    /// 返回 true / false 表示刚变成在说 / 停了，nil 是没变
+    mutating func feed(db: Float, dt: Double) -> Bool? {
+        let above = db - floor
+        if above < 0 { floor += above * Float(min(1, dt / 0.08)) } else { floor += Float(dt) * (on ? 1.5 : 4) }
+        floor = max(-75, min(-22, floor))
+        if above > (on ? 6 : 10) && db > -58 { loud += dt; quiet = 0 } else { quiet += dt; if quiet > 0.05 { loud = 0 } }
+        if !on && loud >= 0.09 { on = true; return true }
+        if on && quiet >= 0.3 { on = false; return false }
+        return nil
+    }
+}
+func decibels(_ buf: AVAudioPCMBuffer) -> Float {
+    guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return -120 }
+    var sum: Float = 0
+    for i in 0..<Int(buf.frameLength) { sum += ch[i] * ch[i] }
+    return 20 * log10(max(sqrt(sum / Float(buf.frameLength)), 1e-6))
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
+// --replay <音频>：按真实速度把一段录音当麦克风放进来，测整条流程用
+var replayFile: String? = nil
+if args.first == "--replay", args.count > 1 { replayFile = args[1]; args = Array(args.dropFirst(2)) }
 // --file <音频>：不录麦克风，把一段录好的音频（手机传来的）转成字，只出一行 final 或 error
 var audioFile: String? = nil
 if args.first == "--file", args.count > 1 { audioFile = args[1]; args = Array(args.dropFirst(2)) }
@@ -26,25 +71,27 @@ if !speechOK { fail("没有语音识别权限：系统设置 → 隐私与安全
 if let f = audioFile {
     guard let fr = SFSpeechRecognizer(locale: Locale(identifier: locale)), fr.isAvailable else { fail("这台电脑的语音识别现在用不了") }
     let freq = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: f))
-    freq.shouldReportPartialResults = false
+    freq.shouldReportPartialResults = true   // 停顿会另起一段，最后结果只有最后一段，得边听边接
     if fr.supportsOnDeviceRecognition { freq.requiresOnDeviceRecognition = true }
     if #available(macOS 13, *) { freq.addsPunctuation = true }
     if !hints.isEmpty { freq.contextualStrings = hints }
-    var heard = ""
+    var heard = Stitcher()
     let ftask = fr.recognitionTask(with: freq) { result, error in
         if let r = result {
-            heard = r.bestTranscription.formattedString
-            if r.isFinal { emit("final", heard); exit(0) }
+            heard.add(r.bestTranscription.formattedString)
+            if r.isFinal { emit("final", heard.all); exit(0) }
         }
         // 没说话也会报错：有字就当结果，没字就是空
-        if error != nil { emit("final", heard); exit(0) }
+        if error != nil { emit("final", heard.all); exit(0) }
     }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 90) { ftask.cancel(); emit("final", heard); exit(0) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90) { ftask.cancel(); emit("final", heard.all); exit(0) }
     RunLoop.main.run()
 }
-var micOK = false
-AVCaptureDevice.requestAccess(for: .audio) { ok in micOK = ok; sem.signal() }
-sem.wait()
+var micOK = replayFile != nil
+if !micOK {
+    AVCaptureDevice.requestAccess(for: .audio) { ok in micOK = ok; sem.signal() }
+    sem.wait()
+}
 if !micOK { fail("没有麦克风权限：系统设置 → 隐私与安全性 → 麦克风 里打开 YOLO ADE") }
 
 guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { fail("这台电脑的语音识别现在用不了") }
@@ -54,49 +101,47 @@ if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
 if #available(macOS 13, *) { req.addsPunctuation = true }
 if !hints.isEmpty { req.contextualStrings = hints }
 
-let engine = AVAudioEngine()
-let input = engine.inputNode
-let fmt = input.outputFormat(forBus: 0)
-if fmt.sampleRate == 0 { fail("找不到麦克风") }
-// 音量（给页面画波形）：每 60 毫秒报一次 0~1
+// 音量（给页面画波形，每 60 毫秒一次 0~1）和「开始说 / 停了」（马上报）
 var lastLevel = Date.distantPast
-input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in
+var gate = VoiceGate()
+func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
     req.append(buf)
-    guard Date().timeIntervalSince(lastLevel) > 0.06, let ch = buf.floatChannelData?[0] else { return }
+    let db = decibels(buf)
+    if let v = gate.feed(db: db, dt: Double(buf.frameLength) / rate) { emit("voice", v) }
+    guard Date().timeIntervalSince(lastLevel) > 0.06 else { return }
     lastLevel = Date()
-    let n = Int(buf.frameLength)
-    var sum: Float = 0
-    for i in 0..<n { sum += ch[i] * ch[i] }
-    let rms = n > 0 ? sqrt(sum / Float(n)) : 0
-    let db = 20 * log10(max(rms, 1e-6))          // 大约 -60（安静）到 0（很响）
     emit("level", Double(max(0, min(1, (db + 55) / 45))))
 }
-engine.prepare()
-do { try engine.start() } catch { fail("麦克风打不开：\(error.localizedDescription)") }
-emit("ready", true)
-
-// 识别器停顿一下就重新开始一段（结果从头来、前面的字没了）：前面几段攒在 said 里，接在一起往外报
-var said = ""
-var cur = ""
-var last = ""
-var done = false
-func joined() -> String { said + cur }
-// 新结果是不是另起了一段：比上一次短一截、开头也对不上（同一段里改字是开头相同、长度差不多）
-func restarted(_ old: String, _ new: String) -> Bool {
-    guard old.count >= 3, !new.isEmpty else { return false }
-    if new.count >= old.count - 1 { return false }
-    let head = min(2, new.count)
-    return !old.hasPrefix(String(new.prefix(head)))
+let engine = AVAudioEngine()
+var stopInput: () -> Void = {}
+if let f = replayFile {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: f)) else { fail("录音打不开") }
+    let rate = file.processingFormat.sampleRate, n = AVAudioFrameCount(rate * 0.021)
+    var stopped = false
+    stopInput = { stopped = true }
+    emit("ready", true)
+    DispatchQueue.global().async {
+        while !stopped, let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: n), (try? file.read(into: b, frameCount: n)) != nil, b.frameLength > 0 {
+            feed(b, rate); usleep(21000)
+        }
+    }
+} else {
+    let input = engine.inputNode
+    let fmt = input.outputFormat(forBus: 0)
+    if fmt.sampleRate == 0 { fail("找不到麦克风") }
+    input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in feed(buf, fmt.sampleRate) }
+    stopInput = { engine.stop(); input.removeTap(onBus: 0) }
+    engine.prepare()
+    do { try engine.start() } catch { fail("麦克风打不开：\(error.localizedDescription)") }
+    emit("ready", true)
 }
+
+var heard = Stitcher()
+var last: String { heard.all }
+var done = false
 let task = rec.recognitionTask(with: req) { result, error in
     if let r = result {
-        let t = r.bestTranscription.formattedString
-        if restarted(cur, t) {
-            said += cur
-            if let c = said.last, !"。？！，,.!?".contains(c) { said += "，" }
-        }
-        cur = t
-        last = joined()
+        heard.add(r.bestTranscription.formattedString)
         if r.isFinal { emit("final", last); done = true; exit(0) }
         emit("partial", last)
     }
@@ -113,9 +158,9 @@ DispatchQueue.global().async {
         if t == "cancel" { task.cancel(); exit(0) }
         if t == "stop" { break }
     }
-    engine.stop(); input.removeTap(onBus: 0); req.endAudio()
+    stopInput(); req.endAudio()
     DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); exit(0) }
 }
 // 一次最多录 3 分钟
-DispatchQueue.global().asyncAfter(deadline: .now() + 180) { engine.stop(); req.endAudio() }
+DispatchQueue.global().asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio() }
 RunLoop.main.run()

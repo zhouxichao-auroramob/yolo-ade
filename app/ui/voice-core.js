@@ -1,0 +1,128 @@
+// 语音输入的「什么时候读、什么时候发」（不碰页面，tools/voice_replay.mjs 拿录音直接测它）。
+// 进来的：识别出的全文 text()、在说 / 停了 voice()、每 0.1 秒 tick()；出去的：框里该显示的字、让模型读一次、转圈、发、做事。
+// 比对一律只看字、不看标点：识别器停顿后会补个问号、改个逗号，那不是你又说话了。
+(function (root) {
+  const isWord = c => /[\p{L}\p{N}]/u.test(c);
+  const norm = s => [...s].filter(isWord).join('').toLowerCase();
+  // 从第 n 个字后面切开（标点不算字）
+  function cut(s, n) {
+    if (n <= 0) return [0, s];
+    let k = 0, i = 0;
+    for (const c of s) { i += c.length; if (isWord(c) && ++k === n) return [i, s.slice(i)]; }
+    return [s.length, ''];
+  }
+  const PUNCT = /^[\s，。？！、,.!?；;：:]+/;
+  const NEED = {now: 0, countdown: 1100, slow: 2200};
+  const RING = 2500;
+
+  class VoiceCore {
+    constructor(h, now = () => performance.now()) {
+      this.h = h; this.now = now; const t = now();
+      Object.assign(this, {raw: '', key: '', skip: 0, clean: null, seen: 0, lines: [], t0: t, on: false, onAt: t, offAt: t, textAt: t,
+        busy: false, readKey: null, fails: 0, decision: null, ringAt: 0, done: false, over: false, status: ''});
+    }
+    // ---- 进 ----
+    text(full) {
+      if (this.over) return;
+      const s = cut(full, this.skip)[1].replace(this.skip ? PUNCT : /^\s+/, ''), k = norm(s), t = this.now();
+      if (!k && this.key) return;               // 收尾时偶尔来个空的：不能把字抹掉
+      if (k !== this.key) {
+        // 停过再出的字另起一行，模型看得到停顿
+        if (this.gap && this.key) { this.lines.push({at: this.key.length, t: this.onAt - this.t0, pause: this.gap}); }
+        this.gap = 0; this.textAt = t; this.fails = 0;
+        this.decision = null; this.unring();
+      }
+      this.raw = s; this.key = k; this.h.show(this.shown());
+    }
+    voice(on) {
+      if (this.over || on === this.on) return;
+      const t = this.now(); this.on = on;
+      if (on) { if (t - this.offAt >= 400) this.gap = t - this.offAt; this.onAt = t; this.unring(); }   // 一开口就停下倒计时；没出新字（咳嗽、关门声）停了会接着转
+      else this.offAt = t - 300;                // 停了 0.3 秒才报的
+    }
+    finish(full) { if (this.done || this.over) return; if (full != null) this.text(full); this.done = true; this.doneAt = this.now(); if (!this.key) return this.end(); this.tick(); }
+    end() { if (this.over) return; this.unring(); this.over = true; this.h.end?.(); }
+
+    // ---- 停了多久。一直有杂音时音量说「在说」，但 2 秒没出新字，也当停了 ----
+    silence() {
+      if (this.done) return 1e9;
+      const t = this.now();
+      if (this.on) return t - Math.max(this.textAt, this.onAt) >= 2000 ? t - this.textAt : 0;
+      return t - Math.max(this.offAt, this.textAt - 300);
+    }
+    tick() {
+      if (this.over) return;
+      const t = this.now(), quiet = this.silence();
+      if (this.ringAt) { if (t - this.ringAt >= RING) { this.ringAt = 0; this.send(); } return; }
+      if (!this.key) return;
+      if (!this.busy && this.key !== this.readKey && this.fails < 2) {
+        if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
+        else if (this.key.length - (this.readKey ?? '').length >= 40) this.read('speaking');   // 一口气说很长：边说边整理
+      }
+      const d = this.decision;
+      if (!d) {
+        if (this.done && !this.busy && (this.fails >= 2 || t - this.doneAt > 9000)) { this.say('failed'); return this.end(); }
+        return this.say(this.busy && quiet >= 350 ? 'judging' : 'listening');
+      }
+      if (d.send === 'wait') { this.say('wait'); if (this.done) this.end(); return; }
+      if (quiet < NEED[d.send]) return;
+      if (d.send === 'now') return this.send();
+      if (!this.h.canSend()) { if (this.done) this.end(); return; }
+      this.ringAt = t; this.say('ring'); this.h.ring(true, RING);
+    }
+    say(s) { if (s !== this.status) { this.status = s; this.h.status?.(s); } }
+    unring() { if (this.ringAt) { this.ringAt = 0; this.h.ring(false); this.say('listening'); } }
+    // 你点了「先别发」：这次的判断作废，接着说会重新判断
+    hold() { this.unring(); this.decision = {send: 'wait'}; }
+    send() { if (this.over) return; this.h.send(); this.end(); }
+
+    // ---- 读 ----
+    async read(trigger) {
+      const key = this.key, raw = this.raw, seen = this.seen;
+      this.busy = true; this.readKey = key;
+      let res = null;
+      try { res = await this.h.read({text: cut(raw, seen)[1], dictated: raw, timeline: this.timeline(), prev_clean: this.clean?.text ?? '', trigger}); } catch { }
+      this.busy = false;
+      if (this.over) return;
+      if (!res) { this.fails++; if (this.key === key) this.readKey = null; return this.tick(); }
+      this.fails = 0;
+      const fresh = this.key === key;
+      if (fresh || this.key.startsWith(key)) { this.clean = {n: key.length, tail: key.slice(-4), text: res.clean}; this.h.show(this.shown()); }
+      if (!fresh || trigger === 'speaking') { if (fresh) this.readKey = null; return this.tick(); }
+      // 指令、「发了」必须真是刚说的原话，防止把正文当指令
+      const said = src => !!src && !!norm(src) && key.slice(seen).includes(norm(src));
+      if (res.act) {
+        if (said(res.act.src)) { this.seen = key.length; this.h.act(res.act); }
+        if (!this.over) this.decision = {send: 'wait'};
+        return this.tick();
+      }
+      this.decision = {send: res.send === 'now' && !said(res.sendSrc) ? 'slow' : res.send};
+      this.tick();
+    }
+    timeline() {
+      const out = [], sec = ms => (ms / 1000).toFixed(1), marks = [{at: 0, t: 0, pause: 0}, ...this.lines.filter(l => l.at < this.key.length)];
+      marks.forEach((l, i) => {
+        const from = cut(this.raw, l.at)[0], to = marks[i + 1] ? cut(this.raw, marks[i + 1].at)[0] : this.raw.length;
+        const text = this.raw.slice(from, to).replace(PUNCT, '').trim(); if (!text) return;
+        if (l.pause) out.push(`[${sec(l.t - l.pause)}s] (停顿 ${sec(l.pause)} 秒)`);
+        out.push(`[${sec(l.t)}s]${(marks[i + 1]?.at ?? this.key.length) > this.seen ? ' [NEW]' : ''} ${text}`);
+      });
+      const q = this.done ? this.now() - this.offAt : this.silence();
+      if (q > 0) out.push(`[${sec(this.now() - this.t0)}s] (停顿中，已 ${sec(q)} 秒)`);
+      return out.join('\n');
+    }
+    // ---- 框里显示的：整理好的 + 之后新说的。识别器回头改了前面一两个字也不退回原文，免得跳 ----
+    shown() {
+      const c = this.clean; if (!c) return this.raw;
+      let n = c.n;
+      if (this.key.slice(Math.max(0, n - 4), n) !== c.tail) { const i = this.key.indexOf(c.tail, Math.max(0, n - 10)); if (i >= 0 && i <= n + 6) n = i + c.tail.length; }
+      const tail = cut(this.raw, n)[1];
+      if (!norm(tail)) return c.text;
+      const rest = tail.replace(PUNCT, ''), glue = /[。？！，、；：,.!?;:]$/.test(c.text) || !c.text ? '' : (tail.match(PUNCT)?.[0].trim() ?? '');
+      return c.text + glue + rest;
+    }
+    setText(text) { this.clean = {n: this.key.length, tail: this.key.slice(-4), text}; this.h.show(this.shown()); }
+    clear() { this.skip += this.key.length; Object.assign(this, {raw: '', key: '', clean: null, seen: 0, lines: [], readKey: null, decision: null}); this.h.show(''); }
+  }
+  root.VoiceCore = VoiceCore; root.VoiceCore.norm = norm;
+})(typeof window === 'undefined' ? globalThis : window);

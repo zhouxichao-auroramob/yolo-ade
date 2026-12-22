@@ -85,11 +85,11 @@ fn key(sub: &str) -> String {
     format!("reception:{sub}")
 }
 
-pub fn get(app: &Shared, sub: &str) -> Option<Conf> {
+pub fn get(app: &crate::App, sub: &str) -> Option<Conf> {
     app.store.setting(&key(sub)).and_then(|v| serde_json::from_str(&v).ok())
 }
 
-pub fn all(app: &Shared) -> Vec<Conf> {
+pub fn all(app: &crate::App) -> Vec<Conf> {
     app.store.settings_with_prefix("reception:").into_iter().filter_map(|(_, v)| serde_json::from_str(&v).ok()).collect()
 }
 
@@ -97,14 +97,24 @@ fn save(app: &Shared, c: &Conf) {
     let _ = app.store.set_setting(&key(&c.sub), &serde_json::to_string(c).unwrap_or_default());
 }
 
-pub fn of_main(app: &Shared, main: &str) -> Option<Conf> {
+pub fn of_main(app: &crate::App, main: &str) -> Option<Conf> {
     let tasks = app.store.tasks();
     all(app).into_iter().find(|c| c.main == main && tasks.iter().any(|t| t.id == c.sub && !t.archived))
 }
 
+/// 给主 agent 的说明：这个任务的消息已经有接待在收、在回。不说的话它会自己再去起一个监听，还来问用户用哪个机器人
+pub fn brief_for(app: &crate::App, main: &str) -> Option<String> {
+    let c = of_main(app, main).filter(|c| c.on)?;
+    Some(format!(
+        "这个任务已经由 ADE 开好了接待「{}」（机器人 {}）：外面发来的消息由它收、由它回，每处理完一批会告诉你。\
+        你不用、也不要再自己启动监听或运行监听类的技能，不要问用户用哪个机器人；等它转告，需要改代码、出方案的你来做。",
+        c.name, c.bot
+    ))
+}
+
 static PROCS: Mutex<Option<HashMap<String, Child>>> = Mutex::new(None);
 
-fn project_dir(app: &Shared, main: &str) -> Option<String> {
+fn project_dir(app: &crate::App, main: &str) -> Option<String> {
     let t = app.store.tasks().into_iter().find(|t| t.id == main)?;
     let p = app.store.project(&t.project)?;
     Some(app.store.project_dirs(&p.id).into_iter().next().unwrap_or(p.path))
@@ -203,6 +213,9 @@ pub fn create(app: &Shared, main: &str, name: &str, bot: &str, duty: &str) -> Re
     let c = Conf { sub, main: main.into(), name, bot, duty: if duty.trim().is_empty() { m.title.clone() } else { duty.trim().into() }, on: true, ..Default::default() };
     save(app, &c);
     start(app, &c.sub)?;
+    if let Some(b) = brief_for(app, main) {
+        crate::progress::tell(main, None, format!("{b}（知道就行，不用回复）"));
+    }
     Ok(get(app, &c.sub).unwrap_or(c))
 }
 
@@ -426,9 +439,75 @@ pub fn running(sub: &str) -> bool {
 }
 
 /// 每批的经过（桥给出：谁、哪、原话、回复、等批的操作、状态）
-pub fn feed(app: &Shared, sub: &str) -> serde_json::Value {
+pub fn feed(app: &crate::App, sub: &str) -> serde_json::Value {
     let cwd = get(app, sub).and_then(|c| project_dir(app, &c.main)).unwrap_or_default();
     call_json(&["feed", sub, &cwd]).unwrap_or(serde_json::json!([]))
+}
+
+/// 接待眼下在做什么：(状态, 那句话, 要你批的)。在听着没事是 listen，处理着消息是 busy
+static NOW: Mutex<Option<HashMap<String, (String, String, bool)>>> = Mutex::new(None);
+
+pub fn now_of(app: &crate::App, sub: &str) -> (String, String, bool) {
+    let c = get(app, sub).unwrap_or_default();
+    if !c.on {
+        return ("ended".into(), match c.err.as_deref() { Some(e) if e != "你停了" => format!("没在接待：{e}"), _ => "没在接待".into() }, false);
+    }
+    if !running(sub) {
+        return ("ended".into(), "正在接上…".into(), false);
+    }
+    NOW.lock().unwrap().as_ref().and_then(|m| m.get(sub).cloned()).unwrap_or(("listen".into(), "在等消息".into(), false))
+}
+
+/// 从每批的经过看眼下：太久没动静的不算（处理它的进程可能中途没了，不能一直转圈）
+fn state_of(feed: &serde_json::Value, now: i64) -> (String, String, bool) {
+    let list = feed.as_array().cloned().unwrap_or_default();
+    let age = |b: &serde_json::Value| now - b["at"].as_i64().unwrap_or(0);
+    let who = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string();
+    if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| !a.is_empty())) {
+        return ("listen".into(), format!("{}的消息等你批一步操作", who(b)), true);
+    }
+    if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 30 * 60_000) {
+        return ("busy".into(), format!("正在处理{}的消息", who(b)), false);
+    }
+    ("listen".into(), "在等消息".into(), false)
+}
+
+/// 每 4 秒看一眼各个接待在忙什么，变了就让页面刷新
+pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || loop {
+        if bridge().is_some() {
+            let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| { let s = state_of(&feed(&app, &c.sub), yade_core::now_ms()); (c.sub, s) }).collect();
+            let mut g = NOW.lock().unwrap();
+            if g.as_ref() != Some(&next) {
+                *g = Some(next);
+                drop(g);
+                changed();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(4));
+    });
+}
+
+/// 是不是监听进程（桥在 info 的 listen 里给出命令里的特征）：它一直开着是常态，不算任务的「后台命令」
+pub fn is_listener(cmd: &str) -> bool {
+    info().and_then(|i| i["listen"].as_str().map(|p| !p.is_empty() && cmd.contains(p))).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_of;
+    use serde_json::json;
+
+    #[test]
+    fn says_what_reception_is_doing() {
+        let now = 100_000_000;
+        assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), now).0, "listen");
+        let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), now);
+        assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
+        assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), now).2);
+        // 处理到一半进程没了：半小时后不再算在忙
+        assert_eq!(state_of(&json!([{"state": "handling", "at": now - 3_600_000, "approvals": []}]), now).0, "listen");
+    }
 }
 
 /// 能用的机器人（默认的排第一）
