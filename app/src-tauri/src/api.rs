@@ -36,10 +36,10 @@ case "$1" in
   ask) [ -n "$2" ] || { echo '用法：ade ask "<问题>"'; exit 1; }
     call ask --data-urlencode "text=$2" ;;
   # 接待的处理进程请用户拍板 / 告诉用户一声：先在 ADE 里显示。没递到就报错退出，让它改走原来的渠道
-  owner) shift; pos=(); options=; from=; who=; fyi=
-    while [ $# -gt 0 ]; do case "$1" in --options) options=$2; shift 2 ;; --from) from=$2; shift 2 ;; --who) who=$2; shift 2 ;; --fyi) fyi=1; shift ;; *) pos+=("$1"); shift ;; esac; done
-    [ -n "${pos[0]:-}" ] || { echo '用法：ade owner "<话>" [--options "同意|不同意"] [--from <消息编号>] [--who <谁问的>] [--fyi]'; exit 1; }
-    r=$(YADE_TASK="${YADE_RECEPTION:-}" call owner --data-urlencode "text=${pos[0]}" --data-urlencode "options=$options" --data-urlencode "from=$from" --data-urlencode "who=$who" --data-urlencode "fyi=$fyi")
+  owner) shift; pos=(); options=; why=; from=; who=; fyi=
+    while [ $# -gt 0 ]; do case "$1" in --options) options=$2; shift 2 ;; --why) why=$2; shift 2 ;; --from) from=$2; shift 2 ;; --who) who=$2; shift 2 ;; --fyi) fyi=1; shift ;; -*) pos=(); break ;; *) pos+=("$1"); shift ;; esac; done
+    [ -n "${pos[0]:-}" ] || { echo '用法：ade owner "<要主人定的一个问题>" --options "<推荐的选项>=<选了会怎样>|<另一个>=<选了会怎样>" [--why "<背景>"] [--from <消息编号>] [--who <提问人真名>]；只是说一声：ade owner "<话>" --fyi'; exit 1; }
+    r=$(YADE_TASK="${YADE_RECEPTION:-}" call owner --data-urlencode "text=${pos[0]}" --data-urlencode "options=$options" --data-urlencode "why=$why" --data-urlencode "from=$from" --data-urlencode "who=$who" --data-urlencode "fyi=$fyi")
     echo "$r"; case "$r" in 已交给*) ;; *) exit 1 ;; esac ;;
   msg) [ $# -ge 3 ] || { echo '用法：ade msg <人> "<话>"'; exit 1; }
     call msg --data-urlencode "to=$2" --data-urlencode "text=$3" ;;

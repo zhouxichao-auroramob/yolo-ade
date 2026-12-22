@@ -178,9 +178,12 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
 /// 要用户定的事先递到 ADE（写在给处理方的上下文里；递不到它就走原来的渠道，不会丢）
 const ASK_RULE: &str = "\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
 主人在用 ADE 看这个接待，凡是要「私聊主人 / 发卡片给主人」的，一律改用这条命令，不要再用你说明里那条直接发给主人的命令（两边都发会让主人看到重复的）：\n\
-`ade owner \"<事情>\" --options \"同意|不同意\" --from <提问人那条的 message_id> --who <提问人名字>`\n\
-- 事情写三行以内：谁要什么；你查到的关键事实；要主人定什么、定了会发生什么。不写消息编号、命令。\n\
-- 有明确选项就写 --options（2–4 项）；没有就不写，主人会自己写一句。\n\
+`ade owner \"<一个问题>\" --options \"<推荐的>=<选了会怎样>|<另一个>=<选了会怎样>\" --why \"<背景>\" --from <提问人那条的 message_id> --who <提问人真名>`\n\
+例：`ade owner \"没有展示时间时，用收到回调的时间代替吗？\" --options \"先不代替=这两路收入暂不参与调额，等上游补齐|代替=马上能调额，回调延迟时可能算错时段\" --why \"对方复验时提的；设计文档写明不能代替，上游的展示时间已在测试环境\" …`\n\
+- 主人没看过原消息，只看这一条就要能定。一次只问一件事，问题是一句话（40 字以内）、能直接选；几件事就分几次问。\n\
+- 必须给 2–4 个选项，每项 12 字以内，第一个放你推荐的，= 后面写选了会怎样。要排期、要先后顺序的，你先拟出具体方案当选项，不要让主人从零写。\n\
+- 背景两三句：谁提的、你查到的关键事实、为什么推荐第一个。少用缩写和内部代号，不写消息编号、命令。\n\
+- 能自己查清、照已定的结论就能答的，直接答，不要问。已经给对方回了结论的，不要再来问主人；主人不定你就没法往下答的才问。知道提问人真名才写 --who，不写「同事」这类。\n\
 - 只是说一声、不用主人答的加 --fyi；没有新信息就不要发。\n\
 - 主人定了，ADE 会直接把决定回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
 - 这条命令报错（退出码不是 0）时，才用原来的办法。\n";
@@ -308,7 +311,8 @@ pub fn send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, S
         Some(c) => c.bot,
         None => bots().into_iter().next().ok_or("没有能用的机器人")?,
     };
-    call(&["send", &bot, to, text])?;
+    let sub = of_main(app, &main).map(|c| c.sub).unwrap_or_default();
+    call(&["send", &bot, to, text, &sub])?;
     Ok(format!("已发给 {to}"))
 }
 
@@ -330,6 +334,12 @@ pub struct Ask {
     pub text: String,
     #[serde(default)]
     pub options: Vec<String>,
+    /// 和选项一一对应：选了会怎样
+    #[serde(default)]
+    pub effects: Vec<String>,
+    /// 背景
+    #[serde(default)]
+    pub why: String,
     /// 提问人那条消息；空 = 没有可回的
     #[serde(default)]
     pub from: String,
@@ -352,7 +362,9 @@ const ASK_WAIT: i64 = 10 * 60_000;
 static ASKS: Mutex<()> = Mutex::new(());
 
 pub fn asks(app: &crate::App, sub: &str) -> Vec<Ask> {
-    app.store.setting(&format!("reception-asks:{sub}")).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+    let mut l: Vec<Ask> = app.store.setting(&format!("reception-asks:{sub}")).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    l.retain(|a| !a.text.starts_with("--")); // 敲错命令变成的「请示」
+    l
 }
 
 fn save_asks(app: &crate::App, sub: &str, list: &[Ask]) -> Result<(), String> {
@@ -360,18 +372,45 @@ fn save_asks(app: &crate::App, sub: &str, list: &[Ask]) -> Result<(), String> {
     app.store.set_setting(&format!("reception-asks:{sub}"), &serde_json::to_string(keep).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
-pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, from: &str, who: &str, fyi: bool) -> Result<String, String> {
-    get(app, sub).ok_or("这不是接待")?;
-    let options: Vec<String> = options.split('|').map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
-    if options.len() == 1 || options.len() > 4 {
-        return Err("选项要 2–4 个，用 | 分隔".into());
+/// 「选项=选了会怎样|…」拆开；让人看了没法定的退回去重写：没选项、问题太长、一次问几件事
+fn parse_ask(text: &str, options: &str, fyi: bool) -> Result<(Vec<String>, Vec<String>), String> {
+    if text.trim().is_empty() || text.trim_start().starts_with('-') {
+        return Err("要写一句话：想让主人定什么".into());
     }
+    if fyi {
+        return Ok((vec![], vec![]));
+    }
+    let (labels, effects): (Vec<String>, Vec<String>) = options.split('|').map(str::trim).filter(|o| !o.is_empty()).map(|o| {
+        let (l, e) = o.split_once(['=', '＝']).unwrap_or((o, ""));
+        (l.trim().to_string(), e.trim().to_string())
+    }).unzip();
+    if !(2..=4).contains(&labels.len()) {
+        return Err("要给 2–4 个选项（用 | 分隔，第一个放你推荐的）；要排期、排先后的，先拟出具体方案当选项。几件事就分几次问".into());
+    }
+    if let Some(l) = labels.iter().find(|l| l.is_empty() || l.chars().count() > 12) {
+        return Err(format!("选项「{l}」要 1–12 个字，说明写在 = 后面"));
+    }
+    if effects.iter().any(|e| e.is_empty()) {
+        return Err("每个选项都要写 =<选了会怎样>".into());
+    }
+    if text.trim().contains('\n') || text.chars().count() > 60 {
+        return Err("问题写成一句话（40 字以内），背景放到 --why".into());
+    }
+    Ok((labels, effects))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: &str, who: &str, fyi: bool) -> Result<String, String> {
+    get(app, sub).ok_or("这不是接待")?;
+    let text = text.replace("\\n", "\n");
+    let (options, effects) = parse_ask(&text, options, fyi)?;
+    let why = why.replace("\\n", "\n");
+    let who = if ["同事", "有人", "对方", "提问人"].iter().any(|g| who.contains(g)) { "" } else { who };
     let _g = ASKS.lock().unwrap();
     let mut list = asks(app, sub);
-    let text = text.replace("\\n", "\n");
     // 同一件事重试了一遍：不重复显示
     if !list.iter().any(|a| a.text == text && a.from == from && a.state != "done") {
-        list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, from: from.into(), who: who.into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
+        list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, effects, why, from: from.into(), who: who.into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
         save_asks(app, sub, &list)?;
         let c = get(app, sub).unwrap_or_default();
         if let Some(a) = list.last_mut().filter(|a| a.state == "open" && !a.options.is_empty() && can_sync(sub)) {
@@ -390,7 +429,14 @@ fn can_sync(sub: &str) -> bool {
 }
 
 fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
-    let r = call(&["owner", &c.sub, &c.bot, &a.text, &a.options.join("|"), &a.from])?;
+    let mut text = a.text.clone();
+    if !a.why.is_empty() {
+        text += &format!("\n{}", a.why);
+    }
+    for (o, e) in a.options.iter().zip(&a.effects) {
+        text += &format!("\n· {o}：{e}");
+    }
+    let r = call(&["owner", &c.sub, &c.bot, &text, &a.options.join("|"), &a.from])?;
     Ok(serde_json::from_str::<serde_json::Value>(&r).ok().and_then(|v| v["id"].as_str().map(str::to_string)).unwrap_or_default())
 }
 
@@ -625,7 +671,8 @@ pub fn now_of(app: &crate::App, sub: &str) -> (String, String, bool) {
 /// 从每批的经过看眼下：太久没动静的不算（处理它的进程可能中途没了，不能一直转圈）
 fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String, bool) {
     if let Some(a) = asks.iter().rev().find(|a| a.state == "open") {
-        return ("listen".into(), if a.who.is_empty() { "有件事等你定".into() } else { format!("{}的事等你定", a.who) }, true);
+        let q: String = a.text.lines().next().unwrap_or_default().chars().take(40).collect();
+        return ("listen".into(), if a.who.is_empty() { format!("要你定：{q}") } else { format!("{}的事要你定：{q}", a.who) }, true);
     }
     let list = feed.as_array().cloned().unwrap_or_default();
     let age = |b: &serde_json::Value| now - b["at"].as_i64().unwrap_or(0);
@@ -667,7 +714,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, state_of, Ask};
+    use super::{choice_for, parse_ask, state_of, Ask};
     use serde_json::json;
 
     #[test]
@@ -682,10 +729,21 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_must_be_answerable_at_a_glance() {
+        let (l, e) = parse_ask("用回调时间代替吗？", "先不代替=等上游补齐|代替＝可能算错时段", false).unwrap();
+        assert_eq!((l[0].as_str(), e[1].as_str()), ("先不代替", "可能算错时段"));
+        assert!(parse_ask("--help", "", false).is_err());
+        assert!(parse_ask("请给排期，另外请定先后", "", false).is_err());
+        assert!(parse_ask("行吗？", "行|不行", false).is_err());
+        assert!(parse_ask("第一件\n第二件", "行=做|不行=不做", false).is_err());
+        assert!(parse_ask("方案已经发给他了", "", true).is_ok());
+    }
+
+    #[test]
     fn an_ask_waits_in_one_place() {
-        let mut a = Ask { from: "m1".into(), who: "小王".into(), at: 100, state: "open".into(), ..Default::default() };
+        let mut a = Ask { from: "m1".into(), who: "小王".into(), at: 100, text: "开吗？".into(), state: "open".into(), ..Default::default() };
         let s = state_of(&json!([]), &[a.clone()], 200);
-        assert_eq!((s.1.as_str(), s.2), ("小王的事等你定", true));
+        assert_eq!((s.1.as_str(), s.2), ("小王的事要你定：开吗？", true));
         // 转到消息渠道以后：这边不再催；那边答的认得出来，问之前的旧选择、别的消息的选择不算
         a.state = "sent".into();
         assert!(!state_of(&json!([]), &[a.clone()], 200).2);
@@ -703,10 +761,7 @@ pub fn bots() -> Vec<String> {
     call_json(&["bots"]).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
-/// 按名字找人（桥不支持就是空的）
+/// 按名字找人；没写名字就是常联系的（桥不支持就是空的）
 pub fn people(q: &str) -> Vec<serde_json::Value> {
-    if q.trim().is_empty() {
-        return vec![];
-    }
     call_json(&["people", q.trim()]).and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }

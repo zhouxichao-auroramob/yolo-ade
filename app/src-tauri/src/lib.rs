@@ -2966,7 +2966,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         }
         // 接待的处理进程请用户拍板 / 说一声
         if path == "owner" {
-            let r = reception::ask(&app, &me.id, &get("text").ok_or("要写什么事")?, &get("options").unwrap_or_default(), &get("from").unwrap_or_default(), &get("who").unwrap_or_default(), get("fyi").is_some())?;
+            let r = reception::ask(&app, &me.id, &get("text").ok_or("要写什么事")?, &get("options").unwrap_or_default(), &get("why").unwrap_or_default(), &get("from").unwrap_or_default(), &get("who").unwrap_or_default(), get("fyi").is_some())?;
             let _ = handle.emit("tasks-changed", ());
             return Ok(r);
         }
@@ -4468,9 +4468,28 @@ async fn open_approval(handle: tauri::AppHandle, url: String) -> Result<(), Stri
     let u: tauri::Url = url.parse().map_err(|_| "审批页地址不对")?;
     if let Some(w) = handle.get_webview_window("approval") {
         let _ = w.navigate(u);
+        let _ = w.unminimize();
         return w.set_focus().map_err(err);
     }
-    tauri::WebviewWindowBuilder::new(&handle, "approval", tauri::WebviewUrl::External(u)).title("审批").inner_size(1080.0, 780.0).center().build().map(|_| ()).map_err(err)
+    let (w, h) = (1080.0, 780.0);
+    let mut b = tauri::WebviewWindowBuilder::new(&handle, "approval", tauri::WebviewUrl::External(u)).title("审批").inner_size(w, h);
+    // 盖在主窗口正中：多块屏幕时按「屏幕居中」会开到另一块屏上，看起来像点了没反应
+    if let Some(m) = handle.get_webview_window("main") {
+        let f = m.scale_factor().unwrap_or(1.0);
+        if let (Ok(p), Ok(s)) = (m.outer_position(), m.outer_size()) {
+            let (p, s) = (p.to_logical::<f64>(f), s.to_logical::<f64>(f));
+            b = b.position(p.x + (s.width - w) / 2.0, p.y + ((s.height - h) / 2.0).max(0.0));
+        }
+        b = b.parent(&m).map_err(err)?;
+    }
+    b.build().map(|_| ()).map_err(err)
+}
+/// 批完了（这件事不再等你批）：收起小窗
+#[tauri::command]
+fn close_approval(handle: tauri::AppHandle) {
+    if let Some(w) = handle.get_webview_window("approval") {
+        let _ = w.close();
+    }
 }
 #[tauri::command]
 async fn reception_bots() -> Result<Vec<String>, String> {
@@ -4690,7 +4709,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_answer, open_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_answer, open_approval, close_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
