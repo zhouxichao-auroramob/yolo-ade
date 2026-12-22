@@ -1756,7 +1756,7 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     let first = m.get(id).filter(|r| r.prompt == prompt).map_or(now, |r| r.first);
     // 带着话重开的也盯着：Claude 偶尔起来了却把这句丢了，停在空输入框上（ADE 重启后让它接着做的那句就这么没过）
     if let Some(p) = &prompt {
-        note_sent(id, p, 90_000);
+        note_sent(id, p, REOPENED);
     }
     m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries, why: None, hung: false });
     Ok(out)
@@ -1814,6 +1814,9 @@ struct Sent {
     wait: i64,
 }
 static SENT: std::sync::Mutex<Option<std::collections::HashMap<String, Sent>>> = std::sync::Mutex::new(None);
+
+/// 带着话重开的：等多久（毫秒）没动静才算卡死
+const REOPENED: i64 = 90_000;
 
 /// 记下刚送进终端的话。斜杠命令、! 命令不进对话，不管
 fn note_sent(id: &str, text: &str, wait: i64) {
@@ -1874,6 +1877,17 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         let _ = app.store.set_setting(&key, &serde_json::json!({"cwd": cwd, "prompt": text, "at": at}).to_string());
         let working = app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
         let typed = app.terminals.last_input(&id).unwrap_or(0);
+        // 带着话重开、话却丢了，正停在空输入框上：直接打进去，跟你手打一样（再重开一次还会照样丢）。
+        // 打进去的按 45 秒接着盯，还没动静才重开
+        if wait == REOPENED && now - at >= 25_000 && typed < at && !working && !in_menu(app, &id) && app.terminals.tail(&id, 14).is_some_and(|s| status_idle_prompt(&s)) {
+            forget(&id);
+            let ok = submit(app, &id, &text);
+            if !ok {
+                note_sent(&id, &text, REOPENED);
+            }
+            log_retry(&id, 1, &format!("重开时带的话没进去，直接打进输入框{}", if ok { "" } else { "（没打进去）" }));
+            continue;
+        }
         if now - at < wait || !hung(now, at, last, working, in_menu(app, &id), typed, jobs.get(&id).is_some_and(|j| !j.is_empty())) {
             continue;
         }
