@@ -810,3 +810,4 @@ Object.assign(EN, {
   "没下载下来：网络不通，或者文件不完整": "Download failed: no connection, or the file is incomplete", "安装包打不开": "The package can't be opened", "安装包核对不过，没有装": "The package didn't pass verification and wasn't installed",
   "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去": "No permission to replace ADE in Applications. Download it from the website and drag it in", "先把 ADE 拖进「应用程序」再更新": "Drag ADE into Applications first, then update", "没连上更新地址，稍后会再试": "Can't reach the update address; ADE will try again later",
 });
+EN["怎么申请机器人、配权限"] = "How to get a bot and set its permissions";

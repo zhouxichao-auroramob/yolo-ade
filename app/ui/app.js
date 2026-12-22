@@ -5351,6 +5351,8 @@ const RECEPT_ROLE = '接待';
 S.newRecept ??= {on: false, name: '', bot: ''};
 S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
 invoke('bridge_info').then(v => { S.bridge = v; const c = S.detail?.conversation; if (v && c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c)); }).catch(() => {});
+// 消息桥自带的说明页：怎么申请机器人、配权限
+const rcGuide = () => S.bridge?.setup ? `<button class="link rc-guide" data-rc-guide>${_t('怎么申请机器人、配权限')}</button>` : '';
 const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
@@ -5364,6 +5366,7 @@ async function receptDialog(main, forNew) {
     <div class="pop-note">${`${esc(S.bridge?.name ?? '')} ${_t('收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。')}`}</div>
     <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
     <label class="fl">${_t('机器人')}<select id="rc-bot">${bots.map(b => `<option ${b === last ? 'selected' : ''}>${esc(b)}</option>`).join('') || `<option value="">${_t('没有能用的机器人')}</option>`}</select></label>
+    ${rcGuide()}
     ${forNew ? '' : `<label class="fl">${_t('负责什么（按这个分派消息）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
     <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
   $('#modal [data-rc-ok]').onclick = async () => {
@@ -5378,6 +5381,7 @@ async function receptDialog(main, forNew) {
 document.addEventListener('click', e => {
   const a = e.target.closest?.('[data-recept-add]');
   if (a) { document.querySelector('.menu')?.remove(); receptDialog(a.dataset.receptAdd, false); return; }
+  if (e.target.closest?.('[data-rc-guide]')) { closeModal(); openHtml(S.bridge.setup); return; }
   if (e.target.closest?.('[data-recept-new]')) { receptDialog(null, true); }
 });
 
@@ -5411,7 +5415,7 @@ async function renderReception(c) {
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
   if (!document.activeElement?.closest?.('#rc-head')) {
     const open = $('#rc-head')?.querySelector?.('details')?.open;
-    setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span style="flex:1"></span>
+    setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span style="flex:1"></span>${rcGuide()}
       ${f.on ? `<button class="ghost sm" data-rc-stop="${c.id}">${_t('停止接待')}</button>` : `<button class="primary sm" data-rc-start="${c.id}">${_t('开始接待')}</button>`}</div>
     <details class="rc-ctx" ${open ? 'open' : ''}><summary>${_t('别人找')} ${esc(f.bot)} ${_t('问这方面的事，它查完替你回：')}${esc(f.duty)}</summary>
       <input class="rc-duty" data-rc-duty="${c.id}" value="${esc(f.duty)}" placeholder="${_t('比如：风控规则、拦截记录')}"><div class="rc-what">${_t('它能看到什么')}</div><pre>${esc(info.context)}</pre></details>

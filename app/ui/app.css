@@ -2318,3 +2318,6 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .updbox .acts{display:flex;gap:8px;margin-top:12px}
 .updbar{height:6px;border-radius:3px;background:var(--wash);overflow:hidden}
 .updbar i{display:block;height:100%;background:var(--blue);transition:width .3s}
+.rc-guide{font-size:12.5px;padding:0}
+#modal .rc-guide{display:block;margin:6px 0 2px}
+.rc-top .rc-guide{margin-right:12px}
