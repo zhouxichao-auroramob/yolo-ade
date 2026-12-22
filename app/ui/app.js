@@ -5310,21 +5310,61 @@ async function renderReception(c) {
     <div class="rc-what">${_t('别人找')} <b>${esc(f.bot)}</b> ${_t('问这方面的事，会分到这里，它自动查完替你回复：')}</div>
     <input class="rc-duty" data-rc-duty="${c.id}" value="${esc(f.duty)}" placeholder="${_t('比如：风控规则、拦截记录')}">
     ${f.err && f.on ? `<div class="pop-note">${esc(f.err)}</div>` : ''}
-    <details class="rc-ctx"><summary>${_t('它能看到什么')}</summary><pre>${esc(info.context)}</pre></details>`);
+    ${rcAsks(info.asks ?? [], c.id)}<details class="rc-ctx"><summary>${_t('它能看到什么')}</summary><pre>${esc(info.context)}</pre></details>`);
   const when2 = ms => ms ? when(ms) : '';
-  setHtml($('#rc-feed'), feed.length ? feed.slice().reverse().map(x => {
+  // 你在卡片上选的那一条不单独摆一块：并到它回答的那条消息里
+  const asks = info.asks ?? [], who = {}, chose = {};
+  for (const a of asks) if (a.from) { if (a.who) who[a.from] = a.who; if (a.state === 'done' && a.answer) chose[a.from] = a.answer; }
+  for (const x of feed) if (x.choice?.from) chose[x.choice.from] = x.choice.answer;
+  const shown = feed.filter(x => !(x.choice && !x.approvals.length && feed.some(y => y.id === x.choice.from)));
+  setHtml($('#rc-feed'), shown.length ? shown.reverse().map(x => {
     const stx = x.approvals.length ? `<span class="rc-bs warn">${_t('等你批')}</span>` : x.state === 'done' ? `<span class="rc-bs ok">${_t('已结案')}</span>` : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-    return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || (x.from_owner ? _t('你') : _t('有人')))}</b>${x.from_owner && x.sender ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
+    return `<div class="rc-b ${x.from_owner ? 'own' : ''}"><div class="rc-bh"><b>${esc(x.sender || who[x.id] || (x.from_owner ? _t('你') : _t('有人')))}</b>${x.from_owner && x.sender ? `<span class="rc-tag">${_t('你')}</span>` : ''}<span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when2(x.at)}</time>${stx}</div>
       ${x.texts.map(t => `<div class="rc-q">${esc(t)}</div>`).join('')}
       ${x.replies.map(r => `<div class="rc-r ${r.pending ? 'pend' : ''}"><span class="rc-rl">${r.pending ? _t('先回') : _t('回复')}</span>${esc(r.text)}</div>`).join('')}
-      ${x.approvals.map(a => `<div class="rc-a">${_t('等你批：')}${esc(a)}</div>`).join('')}
-      ${x.from_owner ? '' : `<div class="rc-reply"><textarea rows="1" data-rc-reply-text="${esc(x.id)}" placeholder="${_t('你亲自回一句（以机器人身份发给对方），⌘↩ 发送')}">${esc(rcDrafts[x.id] ?? '')}</textarea><button class="ghost sm" data-rc-reply="${esc(x.id)}" data-sub="${c.id}">${_t('回复')}</button></div>`}</div>`;
+      ${chose[x.id] ? `<div class="rc-r mine"><span class="rc-rl">${_t('你定了')}</span>${esc(chose[x.id])}</div>` : ''}
+      ${x.approvals.map(a => `<div class="rc-a"><div class="rc-at">${_t('处理这条消息时有一步要你同意才能做')}${a.level ? `${_t('：')}${esc(a.level)}` : ''}</div><pre>${esc(a.text)}</pre>
+        <div class="rc-ab">${a.url ? `<button class="primary sm" data-rc-approve="${esc(a.url)}">${_t('去批')}</button>` : ''}<span>${a.url ? _t('在小窗里点同意或拒绝，第一次要登录。消息里那张卡片也能批，批一处就行。') : _t('到消息里那张卡片上点同意或拒绝。')}</span></div></div>`).join('')}
+      ${x.from_owner ? '' : x.replies.length && !rcOpen.has(x.id) && !rcDrafts[x.id] ? `<button class="rc-more" data-rc-more="${esc(x.id)}">${_t('再补一句')}</button>` : `<div class="rc-reply"><textarea rows="1" data-rc-reply-text="${esc(x.id)}" placeholder="${_t('你亲自回一句（以机器人身份发给对方），⌘↩ 发送')}">${esc(rcDrafts[x.id] ?? '')}</textarea><button class="ghost sm" data-rc-reply="${esc(x.id)}" data-sub="${c.id}">${_t('回复')}</button></div>`}</div>`;
   }).join('') : `<div class="empty">${_t('还没有消息。')}</div>`);
   clearTimeout(receptTimer);
   // 正在回复框里打字：先不刷新（刷新会把框重画、光标丢了）
-  receptTimer = setTimeout(function again() { if (S.sel !== c.id) return; if (document.activeElement?.matches?.('[data-rc-reply-text]')) receptTimer = setTimeout(again, 3000); else renderReception(c); }, 5000);
+  receptTimer = setTimeout(function again() { if (S.sel !== c.id) return; if (document.activeElement?.matches?.('[data-rc-reply-text],[data-rc-ask-text]')) receptTimer = setTimeout(again, 3000); else renderReception(c); }, 5000);
 }
-const rcDrafts = {};
+const rcDrafts = {}, rcOpen = new Set();
+// 等你定的事：摆在最上面，写清谁要什么、点了会怎样
+function rcAsks(asks, sub) {
+  const L = asks.filter(a => a.state !== 'done').reverse().sort((a, b) => (a.state === 'fyi') - (b.state === 'fyi'));
+  if (!L.length) return '';
+  return `<div class="rc-asks">${L.map(a => {
+    const fyi = a.state === 'fyi', sent = a.state === 'sent';
+    const tip = sent ? _t('你没来得及看，已经转到消息里，去那边答。答完这里会跟着收起。') : fyi ? '' : a.from ? _t('定了就直接回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边答都行，另一边会跟着变成已答。') : '') : _t('定了会转告主任务。');
+    return `<div class="rc-ask ${fyi ? 'fyi' : ''}"><div class="rc-bh"><b>${fyi ? _t('告诉你一声') : _t('等你定')}</b>${a.who ? `<span>${esc(a.who)}</span>` : ''}<time>${when(a.at)}</time></div>
+      <div class="rc-q">${esc(a.text)}</div>
+      ${sent ? '' : fyi ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div>` : `<div class="rc-ab">${a.options.map((o, i) => `<button class="${i ? 'ghost' : 'primary'} sm" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}">${esc(o)}</button>`).join('')}</div>
+      <div class="rc-reply"><textarea rows="1" data-rc-ask-text="${a.id}" placeholder="${a.options.length ? _t('都不合适就自己写一句，⌘↩ 发送') : _t('写你的决定，⌘↩ 发送')}">${esc(rcDrafts[a.id] ?? '')}</textarea><button class="ghost sm" data-rc-ans-text="${a.id}" data-sub="${sub}">${_t('发送')}</button></div>`}
+      ${tip ? `<div class="rc-tip">${tip}</div>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+async function rcAnswer(sub, id, answer, btn) {
+  btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try { toast(_tb(await invoke('reception_answer', {sub, id, answer}))); delete rcDrafts[id]; document.activeElement?.blur?.(); }
+  catch (e) { toast(String(e)); }
+  const c = convOf(sub); if (c && S.sel === sub) renderReception(c);
+}
+document.addEventListener('click', e => {
+  const o = e.target.closest?.('[data-rc-ans]'); if (o) return rcAnswer(o.dataset.sub, o.dataset.ask, o.dataset.rcAns, o);
+  const w = e.target.closest?.('[data-rc-ans-text]');
+  if (w) { const v = (rcDrafts[w.dataset.rcAnsText] ?? '').trim(); return v ? rcAnswer(w.dataset.sub, w.dataset.rcAnsText, v, w) : document.querySelector(`[data-rc-ask-text="${w.dataset.rcAnsText}"]`)?.focus(); }
+  const p = e.target.closest?.('[data-rc-approve]'); if (p) return invoke('open_approval', {url: p.dataset.rcApprove}).catch(x => toast(String(x)));
+  const m = e.target.closest?.('[data-rc-more]');
+  if (m) { rcOpen.add(m.dataset.rcMore); const c = convOf(S.sel); if (c) renderReception(c).then(() => document.querySelector(`[data-rc-reply-text="${CSS.escape(m.dataset.rcMore)}"]`)?.focus()); }
+});
+document.addEventListener('input', e => { const t = e.target.closest?.('[data-rc-ask-text]'); if (t) rcDrafts[t.dataset.rcAskText] = t.value; });
+document.addEventListener('keydown', e => {
+  const t = e.target.closest?.('[data-rc-ask-text]'); if (!t || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault(); document.querySelector(`[data-rc-ans-text="${t.dataset.rcAskText}"]`)?.click();
+});
 document.addEventListener('input', e => { const t = e.target.closest?.('[data-rc-reply-text]'); if (t) rcDrafts[t.dataset.rcReplyText] = t.value; });
 async function rcSendReply(id, sub) {
   const ta = document.querySelector(`[data-rc-reply-text="${CSS.escape(id)}"]`), text = ta?.value.trim(); if (!text) return;

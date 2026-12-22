@@ -2262,3 +2262,14 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .md-ct:hover{color:var(--blue)}
 /* 接待在等消息：常态，安静的灰 */
 .st.listen{color:var(--weak)}
+/* 接待：等你定的事 */
+.rc-asks{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.rc-ask{border:1px solid color-mix(in srgb,var(--amber,#d4a72c) 45%,var(--line));border-radius:10px;padding:12px 14px}
+.rc-ask.fyi{border-color:var(--line)}
+.rc-ab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.rc-tip{margin-top:8px;font-size:12.5px;color:var(--muted)}
+.rc-a{border:1px solid color-mix(in srgb,var(--amber,#d4a72c) 45%,var(--line));border-radius:8px;padding:10px 12px;color:var(--ink)}
+.rc-a pre{margin:8px 0 0;max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:var(--code);padding:8px 10px;border-radius:7px}
+.rc-r.mine{border-left-color:var(--blue)}
+.rc-more{margin-top:8px;padding:0;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer}
+.rc-more:hover{color:var(--blue)}

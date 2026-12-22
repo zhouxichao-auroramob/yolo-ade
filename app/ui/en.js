@@ -743,3 +743,23 @@ Object.assign(EN, { [`还没查过那台电脑上的 AI`]: `Haven't checked the 
 Object.assign(EN, { [`编辑`]: `Edit`, [`保存`]: `Save`, [`改好了`]: `Saved`, [`双击编辑名字和地址`]: `Double-click to edit name and address` });
 Object.assign(EN, { [`在看你说完没有…`]: `Checking if you're done…`, [`还没说完？接着说；要发就说「发了」或按回车`]: `Not done? Keep talking. To send, say "send it" or press Enter` });
 Object.assign(EN, { [`在等消息`]: `Waiting for messages` });
+Object.assign(EN, {
+  [`你定了`]: `You decided`,
+  [`处理这条消息时有一步要你同意才能做`]: `One step for this message needs your approval`,
+  [`：`]: `: `,
+  [`去批`]: `Review`,
+  [`在小窗里点同意或拒绝，第一次要登录。消息里那张卡片也能批，批一处就行。`]: `Approve or reject in the window (sign in the first time). The card in the chat app works too; either one is enough.`,
+  [`到消息里那张卡片上点同意或拒绝。`]: `Approve or reject on the card in the chat app.`,
+  [`再补一句`]: `Add a reply`,
+  [`你没来得及看，已经转到消息里，去那边答。答完这里会跟着收起。`]: `Moved to the chat app because it was waiting; answer there and this will close.`,
+  [`定了就直接回给对方。`]: `Your decision is sent straight to them. `,
+  [`消息里也有这张卡片，在哪边答都行，另一边会跟着变成已答。`]: `The same card is in the chat app; answer in either place and the other follows.`,
+  [`定了会转告主任务。`]: `Your decision is passed to the main task.`,
+  [`告诉你一声`]: `For your information`,
+  [`等你定`]: `Needs your decision`,
+  [`都不合适就自己写一句，⌘↩ 发送`]: `Or write your own answer, ⌘↩ to send`,
+  [`写你的决定，⌘↩ 发送`]: `Write your decision, ⌘↩ to send`,
+  [`已经回给对方了`]: `Sent to them`,
+  [`记下了`]: `Noted`,
+  [`好`]: `OK`
+});

@@ -9,6 +9,7 @@
 //!
 //! 桥的协议：info | bots | listen <sid> <bot> <name> <focus>（常驻；退出码 0 取消 / 2 凭证失效 / 3 没权限 / 4 已在监听）
 //! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <bot> <to> <text> | people <关键字>（[{name}]）
+//! | owner <sid> <bot> <text> <选项，| 分隔，可空> <原消息，可空>（在渠道里请用户定，输出 {id}）| can-sync <sid>（{sync}：渠道里的卡片能不能跟着这边变成已答）| close-card <sid> <id> <决定>（{answer, changed}）| answer <sid> <原消息> <决定>（把用户的决定回给提问的人）
 
 use crate::Shared;
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ pub fn bridge() -> Option<PathBuf> {
 fn cmd(args: &[&str]) -> Option<Command> {
     let b = bridge()?;
     let mut c = Command::new("/bin/zsh");
-    c.args(["-l", "-c", r#"exec "$YADE_BRIDGE" "$@""#, "bridge"]).args(args).env("YADE_BRIDGE", b).stdin(Stdio::null());
+    c.args(["-l", "-c", r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; exec "$YADE_BRIDGE" "$@""#, "bridge"]).args(args).env("YADE_BRIDGE", b).stdin(Stdio::null());
     Some(c)
 }
 
@@ -162,7 +163,7 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
     let log = if dir.is_empty() { String::new() } else { git(&["log", "-5", "--format=- %h %s（%cr）"]) };
     let or_none = |s: &str| if s.trim().is_empty() { "无".to_string() } else { s.trim().to_string() };
     format!(
-        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「需要主人处理」，不替主人定）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n",
+        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「需要主人处理」，不替主人定）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n{ASK_RULE}",
         main_title,
         or_none(&c.duty),
         or_none(&c.now),
@@ -173,6 +174,16 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
         if log.is_empty() { String::new() } else { format!("- 最近提交：\n{log}") },
     )
 }
+
+/// 要用户定的事先递到 ADE（写在给处理方的上下文里；递不到它就走原来的渠道，不会丢）
+const ASK_RULE: &str = "\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
+主人在用 ADE 看这个接待，凡是要「私聊主人 / 发卡片给主人」的，一律改用这条命令，不要再用你说明里那条直接发给主人的命令（两边都发会让主人看到重复的）：\n\
+`ade owner \"<事情>\" --options \"同意|不同意\" --from <提问人那条的 message_id> --who <提问人名字>`\n\
+- 事情写三行以内：谁要什么；你查到的关键事实；要主人定什么、定了会发生什么。不写消息编号、命令。\n\
+- 有明确选项就写 --options（2–4 项）；没有就不写，主人会自己写一句。\n\
+- 只是说一声、不用主人答的加 --fyi；没有新信息就不要发。\n\
+- 主人定了，ADE 会直接把决定回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
+- 这条命令报错（退出码不是 0）时，才用原来的办法。\n";
 
 fn write_context(app: &Shared, c: &Conf) {
     let Some(mut ch) = cmd(&["context", &c.sub]).and_then(|mut x| x.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()) else { return };
@@ -241,6 +252,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
     let child = cmd(&["listen", sub, &c.bot, &name, &f])
         .ok_or("没有装消息桥")?
         .current_dir(&dir)
+        .env("YADE_RECEPTION", sub)
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log)
         .spawn()
@@ -307,6 +319,158 @@ pub fn reply(app: &Shared, sub: &str, message_id: &str, text: &str) -> Result<()
         return Err("要回哪条、回什么".into());
     }
     call(&["reply", sub, message_id, text.trim()]).map(|_| ())
+}
+
+/// 接待请用户定的一件事。渠道支持同步时两边都能答，一边答了另一边跟着变成已答；
+/// 不支持时同一时间只在一处能答：先在 ADE（open），放久了没答转到消息渠道（sent），那边答了这边跟着收起
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Ask {
+    pub id: String,
+    pub at: i64,
+    pub text: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// 提问人那条消息；空 = 没有可回的
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub who: String,
+    /// open 在 ADE 等你 | sent 转到消息渠道等你 | done 定了 | fyi 只是说一声
+    pub state: String,
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub done_at: i64,
+    /// 消息渠道里那张卡片的编号；空 = 没发，或那边的卡片同步不了
+    #[serde(default)]
+    pub card: String,
+}
+
+/// 在 ADE 里放多久没人答就转到消息渠道
+const ASK_WAIT: i64 = 10 * 60_000;
+/// 读 → 改 → 写要一口气做完：你点答案和「到点转走」撞上时，不能两边都发
+static ASKS: Mutex<()> = Mutex::new(());
+
+pub fn asks(app: &crate::App, sub: &str) -> Vec<Ask> {
+    app.store.setting(&format!("reception-asks:{sub}")).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+fn save_asks(app: &crate::App, sub: &str, list: &[Ask]) -> Result<(), String> {
+    let keep = &list[list.len().saturating_sub(100)..];
+    app.store.set_setting(&format!("reception-asks:{sub}"), &serde_json::to_string(keep).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, from: &str, who: &str, fyi: bool) -> Result<String, String> {
+    get(app, sub).ok_or("这不是接待")?;
+    let options: Vec<String> = options.split('|').map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
+    if options.len() == 1 || options.len() > 4 {
+        return Err("选项要 2–4 个，用 | 分隔".into());
+    }
+    let _g = ASKS.lock().unwrap();
+    let mut list = asks(app, sub);
+    let text = text.replace("\\n", "\n");
+    // 同一件事重试了一遍：不重复显示
+    if !list.iter().any(|a| a.text == text && a.from == from && a.state != "done") {
+        list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, from: from.into(), who: who.into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
+        save_asks(app, sub, &list)?;
+        let c = get(app, sub).unwrap_or_default();
+        if let Some(a) = list.last_mut().filter(|a| a.state == "open" && !a.options.is_empty() && can_sync(sub)) {
+            // 发不出去也没关系：ADE 里照样能答，过一会儿还会再转
+            if let Ok(id) = send_card(&c, a) {
+                a.card = id;
+                save_asks(app, sub, &list)?;
+            }
+        }
+    }
+    Ok("已交给主人（在 ADE 里显示），不用再发到别处".into())
+}
+
+fn can_sync(sub: &str) -> bool {
+    call_json(&["can-sync", sub]).is_some_and(|v| v["sync"] == true)
+}
+
+fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
+    let r = call(&["owner", &c.sub, &c.bot, &a.text, &a.options.join("|"), &a.from])?;
+    Ok(serde_json::from_str::<serde_json::Value>(&r).ok().and_then(|v| v["id"].as_str().map(str::to_string)).unwrap_or_default())
+}
+
+/// 你在 ADE 里定了：把决定回给提问的人，再告诉主 agent（要接着做事的由它做）。返回给你看的一句话
+pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, String> {
+    let c = get(app, sub).ok_or("找不到这个接待")?;
+    let text = text.trim();
+    let _g = ASKS.lock().unwrap();
+    let mut list = asks(app, sub);
+    let i = list.iter().position(|a| a.id == id).ok_or("找不到这件事")?;
+    if !text.is_empty() && !list[i].card.is_empty() && list[i].state == "open" {
+        // 先记下自己的答案再去收卡片：收完了、回复没发出去时，再点一次知道是自己收的，接着回
+        let mine = list[i].answer == text;
+        list[i].answer = text.into();
+        save_asks(app, sub, &list)?;
+        let r: serde_json::Value = serde_json::from_str(&call(&["close-card", sub, &list[i].card, text])?).unwrap_or_default();
+        if r["changed"] != true && !(mine && r["answer"] == text) {
+            // 消息渠道那边先答了：以那边的为准，处理方会照它办
+            let theirs = r["answer"].as_str().unwrap_or_default().to_string();
+            let a = &mut list[i];
+            a.state = "done".into();
+            a.answer = theirs.clone();
+            a.done_at = yade_core::now_ms();
+            save_asks(app, sub, &list)?;
+            return Ok(format!("那边已经选过「{theirs}」，按那个办"));
+        }
+    }
+    let a = &mut list[i];
+    match a.state.as_str() {
+        "done" => return Err("这件事已经定过了".into()),
+        "sent" => return Err("已经转到消息渠道了，在那边答".into()),
+        _ => {}
+    }
+    if !text.is_empty() && !a.from.is_empty() {
+        call(&["answer", sub, &a.from, text])?;
+    }
+    a.state = "done".into();
+    a.answer = text.into();
+    a.done_at = yade_core::now_ms();
+    let a = a.clone();
+    save_asks(app, sub, &list)?;
+    if !text.is_empty() {
+        let told = if a.from.is_empty() { "" } else { "，这个决定已经回给对方了" };
+        crate::progress::tell(&c.main, None, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
+    }
+    Ok(match (text.is_empty(), a.from.is_empty()) { (true, _) => "好", (_, true) => "记下了", _ => "已经回给对方了" }.into())
+}
+
+/// 放久了没答的转到消息渠道；已经转过去、在那边答了的，这边收起
+fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
+    let _g = ASKS.lock().unwrap();
+    let mut list = asks(app, &c.sub);
+    let before = list.clone();
+    for a in list.iter_mut() {
+        let there = a.state == "sent" || (a.state == "open" && !a.card.is_empty());
+        if there {
+            if let Some(v) = choice_for(feed, a) {
+                a.state = "done".into();
+                a.answer = v;
+                a.done_at = now;
+            }
+        } else if a.state == "open" && now - a.at > ASK_WAIT {
+            if let Ok(id) = send_card(c, a) {
+                if !id.is_empty() && can_sync(&c.sub) {
+                    a.card = id;
+                } else {
+                    a.state = "sent".into();
+                }
+            }
+        }
+    }
+    if list != before {
+        let _ = save_asks(app, &c.sub, &list);
+    }
+}
+
+/// 渠道那边对这件事的选择
+fn choice_for(feed: &serde_json::Value, a: &Ask) -> Option<String> {
+    let hit = |b: &serde_json::Value| if a.card.is_empty() { !a.from.is_empty() && b["choice"]["from"] == a.from.as_str() } else { b["choice"]["ask"] == a.card.as_str() };
+    feed.as_array()?.iter().find(|b| hit(b) && b["at"].as_i64().unwrap_or(0) > a.at).and_then(|b| b["choice"]["answer"].as_str().map(str::to_string))
 }
 
 /// 接待处理完一批消息：告诉主 agent 一声（谁问了什么、回了什么），主 agent 知道外面发生了什么、要不要跟进。
@@ -459,12 +623,15 @@ pub fn now_of(app: &crate::App, sub: &str) -> (String, String, bool) {
 }
 
 /// 从每批的经过看眼下：太久没动静的不算（处理它的进程可能中途没了，不能一直转圈）
-fn state_of(feed: &serde_json::Value, now: i64) -> (String, String, bool) {
+fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String, bool) {
+    if let Some(a) = asks.iter().rev().find(|a| a.state == "open") {
+        return ("listen".into(), if a.who.is_empty() { "有件事等你定".into() } else { format!("{}的事等你定", a.who) }, true);
+    }
     let list = feed.as_array().cloned().unwrap_or_default();
     let age = |b: &serde_json::Value| now - b["at"].as_i64().unwrap_or(0);
     let who = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string();
     if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| !a.is_empty())) {
-        return ("listen".into(), format!("{}的消息等你批一步操作", who(b)), true);
+        return ("listen".into(), if b["from_owner"].as_bool().unwrap_or(false) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
     }
     if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 30 * 60_000) {
         return ("busy".into(), format!("正在处理{}的消息", who(b)), false);
@@ -476,7 +643,12 @@ fn state_of(feed: &serde_json::Value, now: i64) -> (String, String, bool) {
 pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
     std::thread::spawn(move || loop {
         if bridge().is_some() {
-            let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| { let s = state_of(&feed(&app, &c.sub), yade_core::now_ms()); (c.sub, s) }).collect();
+            let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| {
+                let (f, now) = (feed(&app, &c.sub), yade_core::now_ms());
+                settle_asks(&app, &c, &f, now);
+                let s = state_of(&f, &asks(&app, &c.sub), now);
+                (c.sub, s)
+            }).collect();
             let mut g = NOW.lock().unwrap();
             if g.as_ref() != Some(&next) {
                 *g = Some(next);
@@ -495,18 +667,34 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::state_of;
+    use super::{choice_for, state_of, Ask};
     use serde_json::json;
 
     #[test]
     fn says_what_reception_is_doing() {
         let now = 100_000_000;
-        assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), now).0, "listen");
-        let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), now);
+        assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), &[], now).0, "listen");
+        let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
-        assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), now).2);
+        assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), &[], now).2);
         // 处理到一半进程没了：半小时后不再算在忙
-        assert_eq!(state_of(&json!([{"state": "handling", "at": now - 3_600_000, "approvals": []}]), now).0, "listen");
+        assert_eq!(state_of(&json!([{"state": "handling", "at": now - 3_600_000, "approvals": []}]), &[], now).0, "listen");
+    }
+
+    #[test]
+    fn an_ask_waits_in_one_place() {
+        let mut a = Ask { from: "m1".into(), who: "小王".into(), at: 100, state: "open".into(), ..Default::default() };
+        let s = state_of(&json!([]), &[a.clone()], 200);
+        assert_eq!((s.1.as_str(), s.2), ("小王的事等你定", true));
+        // 转到消息渠道以后：这边不再催；那边答的认得出来，问之前的旧选择、别的消息的选择不算
+        a.state = "sent".into();
+        assert!(!state_of(&json!([]), &[a.clone()], 200).2);
+        let f = json!([{"at": 50, "choice": {"from": "m1", "answer": "旧的"}}, {"at": 300, "choice": {"from": "m2", "answer": "别的"}}, {"at": 300, "choice": {"from": "m1", "answer": "同意"}}]);
+        assert_eq!(choice_for(&f, &a).as_deref(), Some("同意"));
+        // 知道是哪张卡片时只认那张
+        a.card = "c1".into();
+        assert_eq!(choice_for(&f, &a), None);
+        assert_eq!(choice_for(&json!([{"at": 300, "choice": {"from": "", "ask": "c1", "answer": "不同意"}}]), &a).as_deref(), Some("不同意"));
     }
 }
 

@@ -2964,6 +2964,12 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let _ = handle.emit("tasks-changed", ());
             return Ok(if path == "done" { "已交回，等主 agent 验收。先停下，有返工会发给你".into() } else { "已经问了，先停下等回复".into() });
         }
+        // 接待的处理进程请用户拍板 / 说一声
+        if path == "owner" {
+            let r = reception::ask(&app, &me.id, &get("text").ok_or("要写什么事")?, &get("options").unwrap_or_default(), &get("from").unwrap_or_default(), &get("who").unwrap_or_default(), get("fyi").is_some())?;
+            let _ = handle.emit("tasks-changed", ());
+            return Ok(r);
+        }
         // 找人：经消息桥（本机装了才有）替你发一条给某人（只发，不等回复）
         if path == "msg" {
             let to = get("to").ok_or("要写发给谁")?;
@@ -4444,6 +4450,28 @@ async fn reception_reply(app: State<'_, Shared>, sub: String, message_id: String
     let app = app.inner().clone();
     blocking(move || reception::reply(&app, &sub, &message_id, &text)).await?
 }
+/// 接待请你定的事：选一个 / 写一句 / 知道了（answer 为空）
+#[tauri::command]
+async fn reception_answer(app: State<'_, Shared>, handle: tauri::AppHandle, sub: String, id: String, answer: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    let r = blocking(move || reception::answer(&app, &sub, &id, &answer)).await?;
+    let _ = handle.emit("tasks-changed", ());
+    r
+}
+/// 审批小窗：打开消息渠道自己的审批页，用你在那边的登录点同意 / 拒绝。
+/// 不在 ADE 里直接替你批：处理进程和 ADE 用同一把 Key，能凭 Key 批的话它就能自己批自己
+#[tauri::command]
+async fn open_approval(handle: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("这条审批没有能打开的页面".into());
+    }
+    let u: tauri::Url = url.parse().map_err(|_| "审批页地址不对")?;
+    if let Some(w) = handle.get_webview_window("approval") {
+        let _ = w.navigate(u);
+        return w.set_focus().map_err(err);
+    }
+    tauri::WebviewWindowBuilder::new(&handle, "approval", tauri::WebviewUrl::External(u)).title("审批").inner_size(1080.0, 780.0).center().build().map(|_| ()).map_err(err)
+}
 #[tauri::command]
 async fn reception_bots() -> Result<Vec<String>, String> {
     blocking(reception::bots).await
@@ -4459,7 +4487,7 @@ async fn reception_create(app: State<'_, Shared>, handle: tauri::AppHandle, main
 fn reception_get(app: State<'_, Shared>, sub: String) -> Option<serde_json::Value> {
     let app = app.inner();
     let c = reception::get(app, &sub)?;
-    Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "context": reception::context_text(app, &c)}))
+    Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks(app, &sub), "context": reception::context_text(app, &c)}))
 }
 #[tauri::command]
 async fn reception_update(app: State<'_, Shared>, sub: String, patch: serde_json::Value) -> Result<reception::Conf, String> {
@@ -4662,7 +4690,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_answer, open_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
