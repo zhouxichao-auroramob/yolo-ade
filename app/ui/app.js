@@ -3371,7 +3371,7 @@ function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
-  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40);
+  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}` : '');
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
@@ -3413,7 +3413,13 @@ function renderMsgs(d, c, fresh) {
   // 只有最后一条变了（它正在往下写）：原地换内容，不删节点重建（选中的字、代码块滚到哪、展开状态都不丢）
   const inPlace = oldKeys.length === keys.length && same === keys.length - 1 && box.children.length === keys.length;
   if (!inPlace) while (box.children.length > same) box.lastElementChild.remove();
+  const ranOf = g => g.parts.map(p => ranHtml(p.ran)).join('');
   const parts = groups.slice(same).map((g, j) => {
+    const own = msgHtml(g, j);
+    // 你说完它没说话就直接动手的、看图之后接着做的：步骤跟在这条下面
+    return g.role === 'assistant' || !g.parts.some(p => p.ran) ? own : own.replace(/<\/div>\s*$/, () => `${ranOf(g)}</div>`);
+  });
+  function msgHtml(g, j) {
     // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
@@ -3482,8 +3488,8 @@ function renderMsgs(d, c, fresh) {
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div>
-      <div class="bubble">${g.role === 'user' ? userBubble(text) : md(text)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
-  });
+      <div class="bubble">${g.role === 'user' ? userBubble(text) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
+  }
   if (inPlace) {
     const t = document.createElement('template'); t.innerHTML = parts.join('');
     const next = t.content.firstElementChild, cur = box.lastElementChild;
@@ -3680,7 +3686,7 @@ function mateFacts(k) {
   const [cls, state] = k.note ? [k.attention ? 'attn' : busy ? 'busy' : k.status === 'listen' ? 'idle' : 'ended', esc(_tb(k.note))] : k.status === 'attn' ? ['attn', _t('要你处理')] : busy ? ['busy', rework ? _t('在返工') : _t('在干活')] : r?.kind === 'done' ? ['done', _t('交回了')] : r?.kind === 'ask' ? ['ask', _t('在问')] : k.jobs?.length ? ['busy', `${_t(`后台在跑`)} ${k.jobs.length} ${_t(`条`)}`] : k.terminal ? ['idle', _t('停下了')] : ['ended', _t('没在跑')];
   const lastIt = th.at(-1);
   // 最近一次来往；它在干活且最后一句是派给它的，就写它眼下在做什么
-  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : _tb(L?.steps?.at(-1)?.text) ?? _t('在想…')}`
+  const last = busy && (!lastIt || lastIt.who !== 'kid') ? `${_t(`正在：`)}${L?.problem ? probText(L) : _tb(nowStep(L)?.text) ?? _t('在想…')}`
     : lastIt ? `${whoSaid(lastIt)}：${lastIt.text.replace(/\s+/g, ' ')}` : '';
   return {th, rounds, from, to, cls, state, last, busy};
 }
@@ -3761,18 +3767,13 @@ function feedHtml(c) {
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
-  // 平时只放最近两步；点「N 步」展开最近 8 步（再早的只说个数）
-  const open = S.feedOpen?.has(c.id) && (L?.steps?.length ?? 0) > 2;
-  const list = open ? L.steps : (L?.steps ?? []).slice(jobs.length ? -1 : -2);
-  const steps = (open ? list.map((_, i) => i) : jobs.length ? [0] : [0, 1]).map(i => {
-    const st = list[i];
-    if (!st) return '<div class="dstep empty"></div>';
-    const next = list[i + 1]?.at ?? ended, ms = Math.max(0, (next ?? now) - st.at);
-    // 在干活时只有最后一步是「正在做」（蓝点在跳、时间在走），前面的都做完了，跟没在干活时一样变淡，不然看着像好几步一起在跑
-    const cur = busy && !list[i + 1];
-    return `<div class="dstep${cur ? ' now' : ' past'}${ms > 120000 ? ' slow' : ''}"${cur ? ` data-tip="${_t('正在做这一步')}"` : ''}><i></i><span>${esc(_tb(st.text))}</span><em${next || !busy ? '' : ` data-tick="${st.at}"`}>${dur(ms)}</em></div>`;
-  }).join('');
-  const more = (L?.steps?.length ?? 0) > 2;
+  // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
+  const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
+  // 没等到结果的才是「正在做」：同时发了两条、后一条先跑完时，正在做的是前一条
+  const running = busy ? all.filter(s => !s.done) : [];
+  const list = open ? all : busy ? (running.length ? running.slice(0, 3) : all.slice(-1)) : [];
+  const steps = list.map(st => stepHtml(st, running.includes(st), st.done ?? ended ?? now)).join('');
+  const more = all.length > 0;
   const count = L?.count ? (more ? `<button class="dn dmore" data-feed-more="${c.id}" data-tip="${open ? _t('收起') : _t('看最近几步')}">${L.count} ${_t(`步`)} ${icon(open ? 'up' : 'down')}</button>` : `<span class="dn">${L.count} ${_t(`步`)}</span>`) : '';
   const earlier = open && L.count > list.length ? `<div class="dstep past early">${_t('更早还有')} ${L.count - list.length} ${_t('步')}</div>` : '';
   // 有要你处理的（确认框、要你登录…）：写「在等你处理」，不写「在等你说话 / 做完了」跟上面的提醒对不上
@@ -4386,6 +4387,37 @@ function closeFile() {
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('#fileview') && !$('#fileview').hidden) { closeFile(); e.stopPropagation(); } }, true);
 
 // 时长：12 秒、3 分 5 秒、1 小时 12 分
+// 眼下在做的那一步：同时发了几步时，先发的可能还在跑，不能只看最后一步
+const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
+// 它说的几段话，做过的步骤夹在中间原来的位置
+function saidHtml(parts) {
+  let out = '', buf = [];
+  const flush = () => { if (buf.length) out += md(buf.join('\n\n')); buf = []; };
+  for (const p of parts) { buf.push(p.text); if (p.ran) { flush(); out += ranHtml(p.ran); } }
+  flush();
+  return out;
+}
+// 一步：做了什么、用了多久、原命令
+function stepHtml(st, cur, end) {
+  return `<div class="dstep${cur ? ' now' : ' past'}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}`;
+}
+const cmdKey = st => st.at + st.text;
+// 对话里：两段话之间做过的步骤收成一行，点开看每一步和原命令
+function ranHtml(ran) {
+  if (!ran?.length) return '';
+  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key);
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b><span>${esc(ran.map(s => _tb(s.text)).join(_t('、')).slice(0, 300))}</span>${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
+}
+document.addEventListener('click', e => {
+  const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');
+  if (!r && !k || (k && String(getSelection()).trim())) return;   // 正在选命令里的字：不收
+  const set = r ? (S.ranOpen ??= new Set()) : (S.cmdOpen ??= new Set()), key = r ? r.dataset.ranOpen : k.dataset.cmdOpen;
+  const open = !set.has(key);
+  open ? set.add(key) : set.delete(key);
+  if (k) return k.classList.toggle('all', open);
+  const ran = (S.detail?.messages ?? []).find(m => m.ran?.[0] && String(m.ran[0].at) + m.ran[0].text === key)?.ran;
+  if (ran) r.parentElement.outerHTML = ranHtml(ran);
+});
 function dur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s} ${_t(`秒`)}` : s < 3600 ? `${Math.floor(s / 60)} ${_t(`分`)} ${s % 60} ${_t(`秒`)}` : `${Math.floor(s / 3600)} ${_t(`小时`)} ${Math.floor(s % 3600 / 60)} ${_t(`分`)}`;

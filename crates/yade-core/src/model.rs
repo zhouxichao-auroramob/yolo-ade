@@ -88,12 +88,15 @@ pub struct BackgroundRun {
     pub said: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct Message {
     /// user / assistant；compact 是上下文压缩的那一处（页面画分隔线）
     pub role: String,
     pub text: String,
     pub at: i64,
+    /// 说完这句以后做的步骤（运行了什么命令、读写了什么）：页面在这句下面收成一行，点开看
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ran: Vec<Step>,
 }
 
 /// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）
@@ -101,6 +104,70 @@ pub struct Message {
 pub struct Step {
     pub text: String,
     pub at: i64,
+    /// 运行的原命令（text 里是它自己写的说明时才有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
+    /// 几点做完的；还没有结果是 None——同时发几步时，先发的可能还在跑，不能拿「最后一步」当正在做的
+    pub done: Option<i64>,
+}
+
+/// 眼下在做的那一步：最近发的、还没出结果的；都有结果了就是最后一步
+pub fn doing_now(steps: &[Step]) -> Option<&Step> {
+    steps.iter().rev().find(|s| s.done.is_none()).or(steps.last())
+}
+
+/// 最近的步骤写成页面顶上那几句
+pub(crate) fn activity_of(steps: &[Step], said: Option<String>) -> Activity {
+    let now = doing_now(steps);
+    Activity {
+        doing: now.map(|s| s.text.clone()),
+        said,
+        recent: steps.iter().rev().filter(|s| now.is_none_or(|n| !std::ptr::eq(*s, n))).take(4).map(|s| s.text.clone()).collect(),
+    }
+}
+
+/// 命令原文：太长的只留开头（heredoc 里整份文件的那种）
+pub(crate) fn clip_cmd(c: &str) -> Option<String> {
+    let c = c.trim();
+    let short: String = c.chars().take(800).collect();
+    (!c.is_empty()).then(|| if short.len() < c.len() { short + "…" } else { short })
+}
+
+/// 读记录时把步骤挂到它前面那句话下面，结果来了再记上几点做完
+#[derive(Default)]
+pub(crate) struct Ran {
+    pub steps: Vec<Step>,
+    ids: std::collections::HashMap<String, (Option<(usize, usize)>, usize)>,
+}
+
+impl Ran {
+    pub fn add(&mut self, messages: &mut [Message], id: &str, step: Step) {
+        let n = messages.len();
+        let spot = messages.last_mut().map(|m| {
+            m.ran.push(step.clone());
+            (n - 1, m.ran.len() - 1)
+        });
+        self.steps.push(step);
+        if !id.is_empty() {
+            self.ids.insert(id.to_string(), (spot, self.steps.len() - 1));
+        }
+    }
+    pub fn finish(&mut self, messages: &mut [Message], id: &str, at: i64) {
+        let Some((spot, i)) = self.ids.remove(id) else { return };
+        if let Some(s) = self.steps.get_mut(i) {
+            s.done = Some(at);
+        }
+        if let Some(s) = spot.and_then(|(m, k)| messages.get_mut(m)?.ran.get_mut(k)) {
+            s.done = Some(at);
+        }
+    }
+    /// 你又说了一句：之前没等到结果的步骤（重开打断的）不会再有结果了
+    pub fn new_turn(&mut self, messages: &mut [Message], at: i64) {
+        for id in self.ids.keys().cloned().collect::<Vec<_>>() {
+            self.finish(messages, &id, at);
+        }
+        self.steps.clear();
+    }
 }
 
 /// 最后一句用户的话之后：几点开始的、做过哪些步骤

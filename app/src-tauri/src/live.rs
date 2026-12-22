@@ -126,7 +126,7 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                             ended = crate::interrupted_turn(&t.id, &turn);
                         }
                         steps = turn.steps;
-                        steps.drain(..count.saturating_sub(8));
+                        steps.drain(..count.saturating_sub(20));
                     }
                 }
                 let now = yade_core::now_ms();
@@ -431,10 +431,10 @@ mod think_tests {
         let now = yade_core::now_ms();
         crate::INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert("t-int".into(), now);
         // 打断前开始的这一轮：停了（会话库之后还在落盘也一样）
-        let before = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "x".into(), at: now - 5_000 }] };
+        let before = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "x".into(), at: now - 5_000, ..Default::default() }] };
         assert_eq!(crate::interrupted_turn("t-int", &before), Some(now));
         // 打断后又开始了新的一步：在干活
-        let after = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "y".into(), at: now + 10_000 }] };
+        let after = Turn { started: Some(now - 60_000), ended: None, steps: vec![Step { text: "y".into(), at: now + 10_000, ..Default::default() }] };
         assert_eq!(crate::interrupted_turn("t-int", &after), None);
         // 又发了话：打断作废
         crate::clear_interrupt("t-int");

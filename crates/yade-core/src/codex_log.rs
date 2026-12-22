@@ -185,6 +185,17 @@ fn user_words(t: &str) -> Option<String> {
 }
 
 /// 一次工具调用写成一步：运行 xxx、修改文件、问你：xxx
+fn call_id(p: &Value) -> &str {
+    p.get("call_id").and_then(Value::as_str).unwrap_or("")
+}
+
+fn step_of(p: &Value, at: i64) -> Option<crate::model::Step> {
+    let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    // 标题里已经是命令了，放不下的才另外放全的
+    let cmd = args.get("cmd").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
+    describe(p).map(|text| crate::model::Step { text, at, cmd: cmd.and_then(crate::model::clip_cmd), done: None })
+}
+
 fn describe(p: &Value) -> Option<String> {
     let name = p.get("name").and_then(Value::as_str)?;
     let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
@@ -301,7 +312,7 @@ pub fn read(path: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String
 
 fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let mut messages = vec![];
-    let mut steps: Vec<String> = vec![];
+    let mut steps = crate::model::Ran::default();
     let mut model = None;
     for line in tail_lines(path, window) {
         // 压缩那一行带着压缩前的全部历史，几 MB：只看行首认出来，不解析
@@ -342,11 +353,11 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 match role {
                     "user" => {
                         if let Some(t) = user_words(&text) {
-                            messages.push(Message { role: "user".into(), text: t, at });
-                            steps.clear();
+                            steps.new_turn(&mut messages, at);
+                            messages.push(Message { role: "user".into(), text: t, at, ..Default::default() });
                         }
                     }
-                    "assistant" if !text.trim().is_empty() => messages.push(Message { role: "assistant".into(), text: text.trim().to_string(), at }),
+                    "assistant" if !text.trim().is_empty() => messages.push(Message { role: "assistant".into(), text: text.trim().to_string(), at, ..Default::default() }),
                     _ => {}
                 }
             }
@@ -354,19 +365,21 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 if matches!(p.get("name").and_then(Value::as_str), Some("request_user_input" | "request_user_input_async")) {
                     let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
                     if let Some(q) = question_text(&args) {
-                        messages.push(Message { role: "assistant".into(), text: q, at });
+                        messages.push(Message { role: "assistant".into(), text: q, at, ..Default::default() });
                     }
                 }
-                steps.extend(describe(p));
+                if let Some(s) = step_of(p, at) {
+                    steps.add(&mut messages, call_id(p), s);
+                }
             }
+            Some("function_call_output") | Some("custom_tool_call_output") => steps.finish(&mut messages, call_id(p), at),
             _ => {}
         }
     }
     if messages.len() > limit {
         messages.drain(..messages.len() - limit);
     }
-    let activity = Activity { doing: steps.last().cloned(), said: None, recent: steps.iter().rev().skip(1).take(4).cloned().collect() };
-    (messages, activity, model)
+    (messages, crate::model::activity_of(&steps.steps, None), model)
 }
 
 /// 当前会话占了多少上下文：最后一个带数的 token_count（last_token_usage.total_tokens / model_context_window）
@@ -439,6 +452,7 @@ pub fn steps_since_prompt(path: &Path) -> crate::model::Turn {
 
 fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
     let mut turn = crate::model::Turn::default();
+    let mut ids: std::collections::HashMap<String, usize> = Default::default();
     for line in tail_lines(path, bytes) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
@@ -460,9 +474,20 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
                 let text: String = p.get("content").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("text").and_then(Value::as_str)).collect();
                 if user_words(&text).is_some() {
                     turn = crate::model::Turn { started: Some(at), ..Default::default() };
+                    ids.clear();
                 }
             }
-            Some("function_call") | Some("custom_tool_call") => turn.steps.extend(describe(p).map(|text| crate::model::Step { text, at })),
+            Some("function_call") | Some("custom_tool_call") => {
+                if let Some(s) = step_of(p, at) {
+                    ids.insert(call_id(p).to_string(), turn.steps.len());
+                    turn.steps.push(s);
+                }
+            }
+            Some("function_call_output") | Some("custom_tool_call_output") => {
+                if let Some(s) = ids.remove(call_id(p)).and_then(|i| turn.steps.get_mut(i)) {
+                    s.done = Some(at);
+                }
+            }
             _ => {}
         }
     }

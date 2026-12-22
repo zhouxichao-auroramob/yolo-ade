@@ -1972,9 +1972,24 @@ body.rail-min #app{--rail:52px}
 /* 进展：一行 28px 贴在输入框上面（同一块），步数点开才看细节；输入框那里已经有「打断」就不再放第二个 */
 .dock{height:auto;min-height:0;padding:4px 12px;margin:0;border:1px solid var(--line);border-bottom:0;border-radius:var(--r-input) var(--r-input) 0 0;background:var(--surface);gap:2px}
 .dock .dhead{height:28px;font-size:13px}
-.dock .dstep{display:none}
-.dock.open .dstep{display:flex}
-.dock .dstep.job{display:flex}
+/* 命令原文：平时一行，点一下看全 */
+.dcmd{margin:0 0 4px 16px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;flex:none}
+.dcmd::before{content:'$ ';color:var(--weak)}
+.dcmd:hover{color:var(--ink)}
+.dcmd.all{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow-y:auto}
+.ran{margin:6px 0 10px;font-size:13px}
+.ranhead{display:flex;align-items:center;gap:6px;max-width:100%;padding:2px 6px;margin-left:-6px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;cursor:pointer;text-align:left}
+.ranhead:hover{background:var(--hover);color:var(--ink)}
+.ranhead b{font-weight:500;flex:none}
+.ranhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
+.ranhead svg{width:13px;height:13px;flex:none}
+.ranlist{margin:4px 0 0 2px;padding-left:10px;border-left:1px solid var(--line)}
+.ranlist .dstep{display:flex;align-items:center;gap:8px;min-height:24px}
+.ranlist .dstep i{display:none}
+.ranlist .dstep span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ranlist .dstep em{flex:none;font-style:normal;font-size:12px;color:var(--weak)}
+.ranlist .dcmd{margin-left:0}
+.msg.user .ran{align-self:stretch;text-align:left}
 .dock .dhead .dt.shimmer{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--blue);animation:none}
 .dock .dhead .stopbtn{border:0;padding:2px 8px;border-radius:var(--r-btn);color:var(--muted)}
 .dock .dhead .stopbtn:hover{background:var(--hover);color:var(--red)}

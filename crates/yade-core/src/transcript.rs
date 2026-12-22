@@ -122,7 +122,7 @@ pub(crate) fn compact_note(at: i64, before: Option<u64>, auto: Option<bool>) -> 
         Some(false) => "按 /compact 压缩了一次",
         None => "压缩了一次上下文",
     };
-    Message { role: "compact".into(), text: format!("{why}{n}：之前的细节它只记得摘要"), at }
+    Message { role: "compact".into(), text: format!("{why}{n}：之前的细节它只记得摘要"), at, ..Default::default() }
 }
 
 /// 当前会话占了多少上下文：最后一次调模型时送进去的 token 数、模型的上下文上限
@@ -153,7 +153,7 @@ pub fn context_of(path: &Path, settings_model: Option<&str>, task_model: Option<
 fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let lines = tail_lines(path, window);
     let mut messages = Vec::new();
-    let mut tools: Vec<String> = Vec::new();
+    let mut tools = crate::model::Ran::default();
     let mut said: Option<String> = None;
     let mut model: Option<String> = None;
     // 它最近用 Read 打开的图片：紧跟着 Claude Code 会塞一条「[Image: original …]」的隐藏说明，换成这张图
@@ -173,6 +173,9 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
         };
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let at = timestamp(&v);
+        for id in results_in(&v) {
+            tools.finish(&mut messages, id, at);
+        }
         match v.get("type").and_then(Value::as_str) {
             // Claude Code 自己塞的隐藏消息（isMeta）：不是谁说的话。
             // 「[Image: source: 路径]」是用户贴的图（紧跟在用户那句话后面）；只有尺寸说明的是它用 Read 打开的图
@@ -190,29 +193,29 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                         }
                     }
                     for p in src {
-                        messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at });
+                        messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at, ..Default::default() });
                     }
                 } else if user_text(&v).is_none() {
                     if let Some(p) = last_img.take() {
-                        messages.push(Message { role: "image".into(), text: p, at });
+                        messages.push(Message { role: "image".into(), text: p, at, ..Default::default() });
                     }
                 }
             }
             Some("user") => {
                 // 打的 / 命令（<command-name>/x</command-name>）和它的输出（<local-command-stdout>）：页面上画成命令胶囊
                 if let Some(c) = user_text(&v).and_then(|t| slash_of(&t)) {
-                    messages.push(Message { role: "command".into(), text: c, at });
+                    messages.push(Message { role: "command".into(), text: c, at, ..Default::default() });
                 } else if let Some(o) = user_text(&v).and_then(|t| between(&t, "<local-command-stdout>", "</local-command-stdout>")) {
                     if !o.trim().is_empty() {
-                        messages.push(Message { role: "command-out".into(), text: crate::transcript::strip_esc(&o), at });
+                        messages.push(Message { role: "command-out".into(), text: crate::transcript::strip_esc(&o), at, ..Default::default() });
                     }
                 // 用了某个技能：Claude Code 把技能全文当一条用户消息塞进来。不是用户说的话，页面上只显示技能名，点开看全文
                 } else if let Some(t) = user_text(&v).filter(|t| is_skill_load(t)) {
-                    messages.push(Message { role: "skill".into(), text: t, at });
+                    messages.push(Message { role: "skill".into(), text: t, at, ..Default::default() });
                 } else if let Some(t) = user_text(&v).filter(|t| is_real_prompt(t)) {
                     last_img = None;
-                    messages.push(Message { role: "user".into(), text: t, at });
-                    tools.clear();
+                    tools.new_turn(&mut messages, at);
+                    messages.push(Message { role: "user".into(), text: t, at, ..Default::default() });
                     said = None;
                 }
             }
@@ -220,8 +223,21 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
             Some("attachment") if v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
                 && v.pointer("/attachment/commandMode").and_then(Value::as_str).is_none_or(|m| m == "prompt") =>
             {
-                if let Some(t) = v.pointer("/attachment/prompt").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
-                    messages.push(Message { role: "user".into(), text: strip_image_tags(t), at });
+                // 只有字时是一个字符串；带了图时是一组块（字 + 图），图存在哪另外列着
+                let text = match v.pointer("/attachment/prompt") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+                    _ => String::new(),
+                };
+                let imgs: Vec<String> = v.pointer("/attachment/inlinedImagePaths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                let n = v.pointer("/attachment/prompt").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count());
+                let mut text = strip_image_tags(text.trim());
+                if text.is_empty() && imgs.is_empty() && n > 0 {
+                    text = format!("（贴了{}张图）", if n == 1 { "一".to_string() } else { n.to_string() });
+                }
+                if !text.is_empty() || !imgs.is_empty() {
+                    messages.push(Message { role: "user".into(), text, at, ..Default::default() });
+                    messages.extend(imgs.into_iter().map(|p| Message { role: "user-image".into(), text: p, at, ..Default::default() }));
                 }
             }
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
@@ -231,17 +247,22 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
             }
             Some("assistant") => {
                 let msg = v.get("message");
-                if let Some(m) = msg.and_then(|m| m.get("model")).and_then(Value::as_str) {
+                let by = msg.and_then(|m| m.get("model")).and_then(Value::as_str);
+                if let Some(m) = by.filter(|m| *m != "<synthetic>") {
                     model = Some(m.to_string());
                 }
                 let Some(content) = msg.and_then(|m| m.get("content")).and_then(Value::as_array) else { continue };
                 for block in content {
                     match block.get("type").and_then(Value::as_str) {
-                        Some("text") => {
-                            if let Some(t) = block.get("text").and_then(Value::as_str) {
+                        // 干活途中说的话，新版记成带字的 thinking（标着 updates），终端里照样显示成它说的话。
+                        // 别家模型借 Claude Code 跑时也这么标、里面却是整段推理，不算
+                        Some(kind @ ("text" | "thinking")) => {
+                            let update = v.get("thinkingDisplay").and_then(Value::as_str) == Some("updates") && by.is_some_and(|m| m.starts_with("claude"));
+                            if let Some(t) = block.get(kind).and_then(Value::as_str).filter(|_| kind == "text" || update) {
                                 let t = t.trim();
-                                if !t.is_empty() {
-                                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at });
+                                // Claude Code 自己补的占位，不是它说的
+                                if !t.is_empty() && !(by == Some("<synthetic>") && t == "No response requested.") {
+                                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at, ..Default::default() });
                                     said = Some(last_sentences(t));
                                 }
                             }
@@ -250,7 +271,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                             if block.get("name").and_then(Value::as_str) == Some("Read") {
                                 last_img = block.pointer("/input/file_path").and_then(Value::as_str).filter(|p| is_image_path(p)).map(str::to_string);
                             }
-                            tools.push(describe_tool(block));
+                            tools.add(&mut messages, block.get("id").and_then(Value::as_str).unwrap_or(""), step_of(block, at));
                         }
                         _ => {}
                     }
@@ -262,12 +283,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
     if messages.len() > limit {
         messages.drain(..messages.len() - limit);
     }
-    let activity = Activity {
-        doing: tools.last().cloned(),
-        said,
-        recent: tools.iter().rev().skip(1).take(4).cloned().collect(),
-    };
-    (messages, activity, model)
+    (messages, crate::model::activity_of(&tools.steps, said), model)
 }
 
 /// 最后一条用户消息之后它做过的步骤（运行命令、读写文件…），给任务页实时显示
@@ -285,18 +301,28 @@ pub fn steps_since_prompt(path: &Path) -> crate::model::Turn {
 
 fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
     let mut turn = crate::model::Turn::default();
+    let mut ids: std::collections::HashMap<String, usize> = Default::default();
     for line in tail_lines(path, bytes) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+        for id in results_in(&v) {
+            if let Some(s) = ids.remove(id).and_then(|i| turn.steps.get_mut(i)) {
+                s.done = Some(at);
+            }
+        }
         match v.get("type").and_then(Value::as_str) {
             Some("user") if v.get("isMeta").and_then(Value::as_bool) != Some(true) && user_text(&v).is_some_and(|t| is_real_prompt(&t)) => {
                 turn = crate::model::Turn { started: Some(at), ..Default::default() };
+                ids.clear();
             }
             Some("assistant") => {
                 let content = v.pointer("/message/content").and_then(Value::as_array);
                 for block in content.into_iter().flatten() {
                     if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                        turn.steps.push(crate::model::Step { text: describe_tool(block), at });
+                        if let Some(id) = block.get("id").and_then(Value::as_str) {
+                            ids.insert(id.to_string(), turn.steps.len());
+                        }
+                        turn.steps.push(step_of(block, at));
                         turn.ended = None;
                     }
                 }
@@ -550,6 +576,18 @@ fn is_real_prompt(t: &str) -> bool {
         && !t.starts_with("This session is being continued")
 }
 
+fn step_of(block: &Value, at: i64) -> crate::model::Step {
+    // 有说明的命令，说明当标题、原命令另外放；没说明的标题就是命令，太长才另外放全的
+    let cmd = block.pointer("/input/command").and_then(Value::as_str).filter(|c| block.pointer("/input/description").is_some() || c.chars().count() > 100 || c.contains('\n'));
+    crate::model::Step { text: describe_tool(block), at, cmd: cmd.and_then(crate::model::clip_cmd), done: None }
+}
+
+/// 这一行里是哪几步的结果
+fn results_in(v: &Value) -> impl Iterator<Item = &str> {
+    let content = (v.get("type").and_then(Value::as_str) == Some("user")).then(|| v.pointer("/message/content").and_then(Value::as_array)).flatten();
+    content.into_iter().flatten().filter_map(|b| b.get("tool_use_id").and_then(Value::as_str))
+}
+
 fn describe_tool(block: &Value) -> String {
     let name = block.get("name").and_then(Value::as_str).unwrap_or("工具");
     let input = block.get("input");
@@ -635,6 +673,35 @@ mod tests {
         assert_eq!(unwrap_pasted(raw), "1A");
         assert_eq!(unwrap_pasted("<pasted_content id=\"1\">一大段日志</pasted_content id=\"1\">"), "一大段日志");
         assert_eq!(own_words("普通的话"), "普通的话");
+    }
+
+    #[test]
+    fn same_as_the_terminal() {
+        let dir = std::env::temp_dir().join(format!("yade-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let say = |model: &str, t: &str| format!(r#"{{"timestamp":"2026-12-22T01:00:01.000Z","type":"assistant","thinkingDisplay":"updates","message":{{"model":"{model}","content":[{{"type":"thinking","thinking":"{t}"}}]}}}}"#);
+        let run = |id: &str, d: &str| format!(r#"{{"timestamp":"2026-12-22T01:00:02.000Z","type":"assistant","message":{{"model":"claude-opus-5-6","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"ls {id}","description":"{d}"}}}}]}}}}"#);
+        let lines = [
+            r#"{"timestamp":"2026-12-22T01:00:00.000Z","type":"user","message":{"content":"进度？"}}"#.to_string(),
+            say("claude-opus-5-6", "发布已完成。"),
+            say("claude-opus-5-6", ""),
+            say("qwen4-max", "Let me think about it"),
+            run("a", "全量测试"),
+            run("b", "看报错"),
+            r#"{"timestamp":"2026-12-22T01:00:04.000Z","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"ok"}]}}"#.to_string(),
+            r#"{"timestamp":"2026-12-22T01:00:05.000Z","type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"[Image #4] 一样吗？"},{"type":"image","source":{"data":"x"}}],"inlinedImagePaths":["/tmp/a.png"]}}"#.to_string(),
+            r#"{"timestamp":"2026-12-22T01:00:06.000Z","type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#.to_string(),
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let (m, act, model) = super::read_window(&p, 1_000_000, 60);
+        assert_eq!(m.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("user", "进度？"), ("assistant", "发布已完成。"), ("user", "一样吗？"), ("user-image", "/tmp/a.png")]);
+        // 同时发了两条，后一条先跑完：正在做的是前一条
+        assert_eq!(m[1].ran.iter().map(|s| (s.cmd.as_deref().unwrap(), s.done.is_some())).collect::<Vec<_>>(), [("ls a", false), ("ls b", true)]);
+        assert_eq!((act.doing.as_deref(), model.as_deref()), (Some("运行 全量测试"), Some("claude-opus-5-6")));
+        let t = super::turn_in(&p, 1_000_000);
+        assert_eq!(crate::model::doing_now(&t.steps).map(|s| s.text.as_str()), Some("运行 全量测试"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -137,6 +137,22 @@ fn rows(db: &Path) -> Vec<Row> {
 }
 
 /// 一次工具调用写成一步：优先用它自己写的 toolSummary，没有就「运行 xxx」「读 xxx」
+fn step_of(r: &Row) -> Option<Step> {
+    let text = if r.kind == 17 { error_of(r) } else { describe(r) }?;
+    let args: Value = r.str(&[5, 4, 3]).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    let cmd = args.get("CommandLine").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
+    Some(Step { text, at: r.at(), cmd: cmd.and_then(crate::model::clip_cmd), done: None })
+}
+
+/// Gemini 一步一步来：下一步开始就是上一步做完了
+fn push_step(turn: &mut Turn, r: &Row) {
+    let Some(s) = step_of(r) else { return };
+    if let Some(last) = turn.steps.last_mut() {
+        last.done = Some(r.at());
+    }
+    turn.steps.push(s);
+}
+
 fn describe(r: &Row) -> Option<String> {
     let name = r.str(&[5, 4, 2])?;
     let args: Value = r.str(&[5, 4, 3]).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
@@ -169,31 +185,35 @@ fn user_words(t: &str) -> String {
 /// 消息、最近的步骤（Gemini 的记录里没有型号名，型号由 ADE 自己记）
 pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let mut messages = vec![];
-    let mut steps: Vec<String> = vec![];
+    let mut steps = crate::model::Ran::default();
     for r in rows(db) {
         match r.kind {
             14 => {
                 let t = user_words(r.str(&[19, 2]).unwrap_or(""));
                 if !t.is_empty() {
-                    messages.push(Message { role: "user".into(), text: t, at: r.at() });
-                    steps.clear();
+                    steps.new_turn(&mut messages, r.at());
+                    messages.push(Message { role: "user".into(), text: t, at: r.at(), ..Default::default() });
                 }
             }
             15 => {
                 if let Some(t) = r.str(&[20, 1]).map(str::trim).filter(|t| !t.is_empty()) {
-                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at: r.at() });
+                    messages.push(Message { role: "assistant".into(), text: t.to_string(), at: r.at(), ..Default::default() });
                 }
             }
-            132 => steps.extend(describe(&r)),
-            17 => steps.extend(error_of(&r)),
+            // Gemini 一步一步来：下一步开始就是上一步做完了
+            132 | 17 => {
+                if let Some(s) = step_of(&r) {
+                    steps.finish(&mut messages, "last", r.at());
+                    steps.add(&mut messages, "last", s);
+                }
+            }
             _ => {}
         }
     }
     if messages.len() > limit {
         messages.drain(..messages.len() - limit);
     }
-    let activity = Activity { doing: steps.last().cloned(), said: None, recent: steps.iter().rev().skip(1).take(4).cloned().collect() };
-    (messages, activity, None)
+    (messages, crate::model::activity_of(&steps.steps, None), None)
 }
 
 /// 最后一句用户的话之后：几点开始、做过的步骤；最后一步是模型回了话（不再调工具）就算这一轮做完了
@@ -203,9 +223,7 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
         match r.kind {
             14 => turn = Turn { started: Some(r.at()), ended: None, steps: vec![] },
             132 => {
-                if let Some(text) = describe(&r) {
-                    turn.steps.push(Step { text, at: r.at() });
-                }
+                push_step(&mut turn, &r);
                 turn.ended = None;
             }
             17 => {
@@ -213,9 +231,7 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
                 // 出错后 agy 这一轮就停了（不会再写「回完话」那一步）：算这一轮结束，不然页面一直「在干活」、
                 // 主 agent 也收不到「停下来了」。「API error (attempt 8)」这种是它自己在重试，不算停
                 let retrying = text.as_deref().is_some_and(|t| t.contains("(attempt"));
-                if let Some(text) = text {
-                    turn.steps.push(Step { text, at: r.at() });
-                }
+                push_step(&mut turn, &r);
                 turn.ended = if retrying { None } else { Some(r.at()) };
             }
             15 => {
