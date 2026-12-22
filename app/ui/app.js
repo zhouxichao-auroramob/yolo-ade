@@ -285,8 +285,8 @@ function todoForm(key, items) {
     if (opts && !needNote(v)) return '';
     const hole = v?.match(/\{([^}]+)\}/)?.[1];
     const ask = text.replace(/`|\*\*/g, '').match(/(?:直接写|或(?:者)?(?:说|写|告诉我))([^。；;\n]{1,40})|\b(?:write|tell me)\s+([^.;\n]{1,60})/i);
-    const ph = hole ? `${_t('填')} ${hole}` : ask ? (ask[1] ?? ask[2]).trim() : _t('在这里回这一条');
-    return `<input class="tnote" data-tnote="${esc(key)}" data-tk="${k}" value="${esc(notes[k] ?? '')}" placeholder="${esc(ph)}">`;
+    const ph = hole ? `${_t('填')} ${hole}` : ask ? (ask[1] ?? ask[2]).trim() : _t('在这里回这一条，可以粘贴截图');
+    return `<input class="tnote" data-tnote="${esc(key)}" data-tk="${k}" value="${esc(notes[k] ?? '')}" placeholder="${esc(ph)}"><span class="nimgs" data-nimgs="${k}">${noteImgs(key, notes[k])}</span>`;
   };
   // 选项是一句话（「X 还是 Y」）的，按钮放到这一条下面一行，放得下
   const btns = (k, opts, text = '') => {
@@ -3898,7 +3898,7 @@ function renderAsking() {
   const async = a.tool.startsWith('codex:');
   $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${asker}${who ? _t('在问你') : _t(' 问你')}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
       <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
-      ${q.options.length ? '' : `<div class="afree"><input class="ainput" data-ask-text="${qi}" value="${esc(a.picks[qi]?.text ?? '')}" placeholder="${_t('在这里写')}"><button class="ghost sm${a.picks[qi]?.text === _t('不用') ? ' on' : ''}" data-ask-skip="${qi}">${_t('不用')}</button></div>`}
+      ${q.options.length ? '' : `<div class="afree"><input class="ainput" data-ask-text="${qi}" value="${esc(a.picks[qi]?.text ?? '')}" placeholder="${_t('在这里写')}"><button class="ghost sm${a.picks[qi]?.text === _t('不用') ? ' on' : ''}" data-ask-skip="${qi}">${_t('不用')}</button></div><span class="nimgs" data-nimgs="${qi}">${noteImgs(askAttKey(a), a.picks[qi]?.text)}</span>`}
       <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
     + `<div class="askfoot"><span>${async ? _t('它没停下，接着在做；') : ''}${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
 }
@@ -3925,7 +3925,7 @@ async function answerAsking(text) {
   lockCard();
   // 自己写的话，算第一个还没选的问题的回答
   const free = text ? a.picks.findIndex(p => !answered(p)) : -1;
-  const ans = (q, i) => { const p = a.picks[i]; return i === free ? {pick: null, picks: [], text} : Array.isArray(p) ? {pick: null, picks: p, text: null} : p && typeof p === 'object' ? {pick: null, picks: [], text: p.text.trim()} : {pick: p, picks: [], text: null}; };
+  const ans = (q, i) => { const p = a.picks[i]; return i === free ? {pick: null, picks: [], text} : Array.isArray(p) ? {pick: null, picks: p, text: null} : p && typeof p === 'object' ? {pick: null, picks: [], text: withCardAtts(askAttKey(a), p.text.trim())} : {pick: p, picks: [], text: null}; };
   const answers = a.questions.map(ans);
   const said = answers.map((x, i) => x.text ?? [x.pick, ...x.picks].filter(j => j != null).map(j => a.questions[i].options[j]?.label).filter(Boolean).join('、')).filter(Boolean).join('；');
   asking = null;
@@ -3968,22 +3968,57 @@ function userImgs(text, next) {
 }
 // 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
 function addAtt(path, name) {
-  const list = (S.atts[attKey()] ??= []);
+  const tag = pushAtt(S.atts[attKey()] ??= [], path, name);
+  const ta = $('#reply') || $('#prompt');
+  if (ta) putTag(ta, tag);
+  renderAtts();
+}
+function pushAtt(list, path, name) {
   const img = /\.(png|jpe?g|gif|webp|heic)$/i.test(name || path);
   // 编号取没用过的最小的那个（删了图1 再加，不会出现两个图2）
   const kind = img ? _t('图') : isVidPath(name || path) ? _t('视频') : _t('文件'), used = new Set(list.map(a => a.tag));
   let n = 1; while (used.has(`[${kind}${n}]`)) n++;
   const tag = `[${kind}${n}]`;
   list.push({path, name: name || path.split('/').pop(), tag, img});
-  const ta = $('#reply') || $('#prompt');
-  if (ta) {
-    const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
-    ta.value = ta.value.slice(0, a) + tag + ta.value.slice(b);
-    ta.setSelectionRange(a + tag.length, a + tag.length);
-    ta.dispatchEvent(new Event('input', {bubbles: true}));
-  }
-  renderAtts();
+  return tag;
 }
+function putTag(ta, tag) {
+  const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+  ta.value = ta.value.slice(0, a) + tag + ta.value.slice(b);
+  ta.setSelectionRange(a + tag.length, a + tag.length);
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+}
+// ---------- 卡片里的回答框（「要你做的」、提问卡）也能贴图、拖文件：框里一个「[图1]」，下面摆缩略图；把记号删掉就是不要这张 ----------
+S.cardAtts = {};   // 卡片 → [{path, name, tag}]
+const CARD_IN = '.tnote,.ainput';
+const askAttKey = a => 'ask:' + a.id + ':' + a.tool;
+const cardAttKey = el => el.matches('.tnote') ? el.dataset.tnote : asking ? askAttKey(asking) : '';
+function noteImgs(key, text) {
+  return (S.cardAtts[key] ?? []).filter(a => text?.includes(a.tag)).map(a => `<span class="nimg" data-tip="${esc(a.path)}">${a.img ? `<a href="#" data-file="${esc(a.path)}"><img src="adefile://localhost${encodeURI(a.path)}" alt=""></a>` : icon('file')}<b>${esc(a.tag.slice(1, -1))}</b>${a.img ? '' : `<span>${esc(a.name)}</span>`}<button data-nimg-del="${esc(a.tag)}" data-tip="${_t('去掉')}">${icon('x')}</button></span>`).join('');
+}
+const cardImgBox = el => el.closest('.trow,.ask')?.querySelector(`[data-nimgs="${CSS.escape(el.dataset.tk ?? el.dataset.askText)}"]`);
+function addCardAtt(el, path, name) {
+  // 存图这会儿卡片可能重画过：找回同一个框；真没了就放进下面的大输入框，不丢
+  const sel = el.matches('.tnote') ? `.tnote[data-tnote="${CSS.escape(el.dataset.tnote)}"][data-tk="${CSS.escape(el.dataset.tk)}"]` : `.ainput[data-ask-text="${el.dataset.askText}"]`;
+  const now = el.isConnected ? el : document.querySelector(sel);
+  if (!now) return addAtt(path, name);
+  putTag(now, pushAtt(S.cardAtts[cardAttKey(now)] ??= [], path, name));
+  now.focus();
+}
+const withCardAtts = (key, text) => (S.cardAtts[key] ?? []).reduce((t, a) => t.split(a.tag).join(`[${a.tag.slice(1, -1)}：${a.path}]`), text);
+document.addEventListener('input', e => {
+  if (!e.target.matches?.(CARD_IN)) return;
+  const b = cardImgBox(e.target); if (b) b.innerHTML = noteImgs(cardAttKey(e.target), e.target.value);
+});
+document.addEventListener('click', e => {
+  const x = e.target.closest?.('[data-nimg-del]'); if (!x) return;
+  e.preventDefault(); e.stopPropagation();
+  const el = [...x.closest('.trow,.ask')?.querySelectorAll(CARD_IN) ?? []].find(i => cardImgBox(i)?.contains(x));
+  if (!el) return;
+  const key = cardAttKey(el), tag = x.dataset.nimgDel;
+  S.cardAtts[key] = (S.cardAtts[key] ?? []).filter(a => a.tag !== tag);
+  el.value = el.value.split(tag).join(''); el.dispatchEvent(new Event('input', {bubbles: true})); el.focus();
+}, true);
 {
   const fill = t => { const ta = $('#reply'); if (!ta || !t) return; ta.value = t; ta.focus(); ta.setSelectionRange(t.length, t.length); saveDraft(S.sel, t); autoGrow(ta); syncSendBtn(); syncQuick(); };
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-sug]'); if (b) { e.stopPropagation(); fill(b.dataset.sug); } }, true);
@@ -4104,19 +4139,24 @@ function withAtts(text) {
   return rest.length ? `${text}${_t(`\n\n附件（请打开看）：\n`)}${rest.join('\n')}` : text;
 }
 document.addEventListener('paste', async e => {
-  if (!e.target.matches?.('#prompt,#reply')) return;
+  const el = e.target, inCard = el.matches?.(CARD_IN);
+  if (!inCard && !el.matches?.('#prompt,#reply')) return;
   const files = [...(e.clipboardData?.files ?? [])];
   if (!files.length) return;
   e.preventDefault();
   for (const f of files) {
     const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.readAsDataURL(f); });
     const name = f.name && f.name !== 'image.png' ? f.name : `${_t(`粘贴的图片-`)}${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
-    try { addAtt(await invoke('save_paste', {name, data}), name); } catch (err) { toast(String(err)); }
+    try { const p = await invoke('save_paste', {name, data}); inCard ? addCardAtt(el, p, name) : addAtt(p, name); } catch (err) { toast(String(err)); }
   }
 });
 // 从 Finder 拖文件进来：直接用原来的路径
 T.event.listen('tauri://drag-drop', ({payload}) => {
   if (!$('#prompt,#reply') || !(payload?.paths?.length)) return;
+  // 拖到卡片的回答框上（或者正在那个框里写）：放进那一条
+  const q = payload.position, at = q && document.elementFromPoint(q.x / devicePixelRatio, q.y / devicePixelRatio);
+  const near = at?.closest?.('#todocard .trow, #menucard .ask')?.querySelector(CARD_IN) ?? (at?.closest?.('.composer') ? null : document.activeElement?.matches?.(CARD_IN) ? document.activeElement : null);
+  if (near) return payload.paths.forEach(p => addCardAtt(near, p));
   payload.paths.forEach(p => addAtt(p));
   ($('#reply') || $('#prompt'))?.focus();
 });
@@ -4709,7 +4749,7 @@ document.addEventListener('click', async e => {
   if (d.tsend) {
     const td = $('#todocard')?._todo;
     if (!td) return;
-    const msg = todoReply(td.key, td.items); if (!msg) return;
+    const msg = withCardAtts(td.key, todoReply(td.key, td.items)); if (!msg) return;
     // 发出去了再清；没发出去（终端关了、在等确认…）选的和写的都留着，卡片照原样
     const keep = [S.todoPicks[td.key], S.todoNotes[td.key]];
     delete S.todoPicks[td.key]; delete S.todoNotes[td.key];

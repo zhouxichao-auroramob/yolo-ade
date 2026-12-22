@@ -2293,3 +2293,16 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-n b{color:var(--ink);font-weight:500}
 .rc-n .rc-tx{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
 .rc-tx.mono{font-family:var(--mono,ui-monospace,Menlo,monospace);font-size:12.5px;color:var(--muted);word-break:break-all}
+/* 卡片回答框里贴的图 */
+.nimgs{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%}
+.nimgs:empty{display:none}
+#todocard .nimgs{margin:6px 0 2px 30px}
+#todocard .trow.sub .nimgs{margin-left:28px}
+#menucard .nimgs{margin-top:6px}
+.nimg{position:relative;display:inline-flex;align-items:center;gap:6px;padding:4px 26px 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12px;color:var(--muted);max-width:260px}
+.nimg img{display:block;height:44px;max-width:120px;object-fit:cover;border-radius:5px}
+.nimg svg{width:14px;height:14px}
+.nimg b{font-weight:500;color:var(--blue)}
+.nimg > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nimg button{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:3px;border:0;background:none;color:var(--weak)}
+.nimg button svg{width:12px;height:12px}

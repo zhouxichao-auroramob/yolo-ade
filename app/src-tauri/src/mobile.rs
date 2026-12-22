@@ -758,7 +758,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "compactAt": compact_at(app),
             "terminalScreen": terminal_screen,
             // 终端起来又关了、你的话还没送到：手机上写「还没送到」，能取回
-            "stuck": crate::stuck_of(id),
+            "stuck": crate::stuck_of(app, id),
         }));
     }
     // 只读的几样：交接状态 / 日志、git 情况、Codex 免费重置还有几次、CLI 版本、使用说明

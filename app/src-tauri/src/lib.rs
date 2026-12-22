@@ -1737,6 +1737,8 @@ struct Relaunch {
     tries: u32,
     /// 上次没起来时屏幕上最后说的（多半是报错）
     why: Option<String>,
+    /// 收下话没动静、重开再送的：why 就是整句说明
+    hung: bool,
 }
 static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relaunch>>> = std::sync::Mutex::new(None);
 
@@ -1751,7 +1753,7 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     let tries = m.get(id).map_or(0, |r| r.tries);
     let now = yade_core::now_ms();
     let first = m.get(id).filter(|r| r.prompt == prompt).map_or(now, |r| r.first);
-    m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries, why: None });
+    m.insert(id.to_string(), Relaunch { cwd, prompt, started: now, first, tries, why: None, hung: false });
     Ok(out)
 }
 
@@ -1790,6 +1792,7 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
         });
         if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
             r.why = why.clone();
+            r.hung = false;
         }
         let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
         let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt}));
@@ -1877,6 +1880,9 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         std::thread::sleep(std::time::Duration::from_millis(800));
         let why = if english(app) { "It took the message but never started, so ADE reopened it and sent the message again" } else { "它收下这句话后一直没动，ADE 已经重开它，再送了一遍" };
         let res = resume_tracked(handle, app, &id, cwd, Some(text.clone()), false);
+        if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
+            (r.why, r.hung) = (Some(why.to_string()), true);
+        }
         let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": 1, "why": why, "text": text, "hung": true}));
         log_retry(&id, 1, &format!("收下话后 {} 秒没动静，重开再送{}；当时屏幕：{}", (now - at) / 1000, res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default(), yade_core::transcript::shorten(&screen, 300)));
     }
@@ -1924,10 +1930,17 @@ pub(crate) fn take_relaunch(app: &App, id: &str) -> Option<String> {
 }
 
 /// 还没送到的那句话（重试过至少一次才算）：给手机看「还没送到 · 取回」
-pub(crate) fn stuck_of(id: &str) -> Option<serde_json::Value> {
-    let m = RELAUNCH.lock().unwrap();
-    let r = m.as_ref()?.get(id).filter(|r| r.tries > 0)?;
-    Some(serde_json::json!({"text": r.prompt, "tries": r.tries, "why": r.why}))
+pub(crate) fn stuck_of(app: &App, id: &str) -> Option<serde_json::Value> {
+    let (v, landed) = {
+        let m = RELAUNCH.lock().unwrap();
+        let r = m.as_ref()?.get(id).filter(|r| r.tries > 0 || r.hung)?;
+        (serde_json::json!({"text": r.prompt, "tries": r.tries, "why": r.why, "hung": r.hung}), r.hung.then(|| (r.prompt.clone(), r.first)))
+    };
+    // 重开再送的：已经进了对话就不提了
+    if landed.is_some_and(|(p, at)| p.is_some_and(|p| prompt_landed(app, id, &p, at))) {
+        return None;
+    }
+    Some(v)
 }
 
 fn log_retry(id: &str, n: u32, err: &str) {
@@ -2255,7 +2268,7 @@ fn report_rules(id: &str) -> String {
          Testing: run the tests covering your change (add or update one for bug fixes and new logic); for pure visual or config tweaks, make sure it builds and runs and say how to see it. \
          No full suite unless asked; don't rerun tests whose results you already have.\n\
          Hand back promptly with `ade done \"<result, files changed, test command and result, what wasn't verified>\"` as plain text. \
-         Write an HTML report (at {html}, local only, never publish it) only if asked.\n\
+         Write an HTML report (at {html}, local only, never publish it; it is also read on a phone: viewport meta, readable at 360px wide) only if asked.\n\
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait. You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\"; the lead decides or asks the user.\n\
          On long work, `ade progress \"<one sentence>\"` shows your progress on the user's page without interrupting the lead.\n\
          Follow-ups may come from the lead or straight from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."

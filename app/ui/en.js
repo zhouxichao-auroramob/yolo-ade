@@ -652,7 +652,7 @@ Object.assign(EN, {
   [`（推荐）`]: ` (recommended)`, [`选`]: `Pick`, [`展开这`]: `Show these`, [`个问题`]: `questions`,
 });
 Object.assign(EN, { [`条里的`]: `, question` });
-Object.assign(EN, { [`补充一句（可以不填）`]: `Add a note (optional)`, [`在这里回这一条`]: `Reply to this one here` });
+Object.assign(EN, { [`补充一句（可以不填）`]: `Add a note (optional)`, [`在这里回这一条，可以粘贴截图`]: `Reply to this one here; you can paste a screenshot` });
 Object.assign(EN, { [`之前用`]: `Earlier, with`, [`聊了`]: `—`, [`轮`]: `rounds`, [`展开看`]: `Show`, [`从这里起换成`]: `From here on:`, [`接着做`]: `takes over` });
 Object.assign(EN, { [`点一下跳回这句`]: `Click to jump back to it` });
 Object.assign(EN, { [`其他…`]: `Other…`, [`填`]: `Fill in`, [`做完了`]: `Done` });
