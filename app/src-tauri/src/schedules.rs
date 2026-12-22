@@ -51,8 +51,11 @@ fn records(app: &App) -> Vec<(String, PathBuf)> {
 #[tauri::command]
 pub async fn schedules_list(handle: tauri::AppHandle, app: State<'_, Shared>) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
-    let a = app.clone();
-    let out = crate::blocking(move || list(&a)).await?;
+    crate::blocking(move || fetch(handle, app)).await
+}
+
+pub(crate) fn fetch(handle: tauri::AppHandle, app: Shared) -> serde_json::Value {
+    let out = list(&app);
     let first = SCANNED.load(Ordering::Relaxed) == 0 && !index_file().exists();
     if yade_core::now_ms() - SCANNED.load(Ordering::Relaxed) > 30_000 && !SCANNING.swap(true, Ordering::SeqCst) {
         std::thread::spawn(move || {
@@ -74,7 +77,42 @@ pub async fn schedules_list(handle: tauri::AppHandle, app: State<'_, Shared>) ->
             let _ = handle.emit("schedules-changed", ());
         });
     }
-    Ok(serde_json::json!({"list": out, "scanning": first}))
+    serde_json::json!({"list": out, "scanning": first})
+}
+
+/// 手机要的：命令、长话截短；带上电脑的时区（定时按电脑的钟走）
+pub(crate) fn for_phone(handle: tauri::AppHandle, app: Shared) -> serde_json::Value {
+    let mut v = fetch(handle, app);
+    for s in v["list"].as_array_mut().into_iter().flatten() {
+        let d: String = s["detail"].as_str().unwrap_or("").chars().take(500).collect();
+        s["detail"] = d.into();
+    }
+    let zone = std::fs::read_link("/etc/localtime").ok().and_then(|p| p.to_string_lossy().split_once("zoneinfo/").map(|(_, z)| z.to_string()));
+    v["zone"] = zone.into();
+    v
+}
+
+/// 手机上停 / 开、删、撤销、取消
+pub(crate) fn phone_do(app: &App, action: &str, req: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let sid = req["target"].as_str().unwrap_or("");
+    let on = req["on"].as_bool().unwrap_or(true);
+    match action {
+        "schedule_set" => schedules::set_on(sid, on, &backup())?,
+        "schedule_delete" => return Ok(serde_json::json!({"ok": true, "token": schedules::delete(sid, on, &backup())?})),
+        "schedule_undo" => schedules::undo(&req["token"], &backup())?,
+        // 会话里的定时在 Claude 进程里，只有它自己取消得了（话跟电脑页面上点的一样）
+        _ => {
+            let mut p = sid.split(':');
+            let (kind, task, job) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+            let text = match kind {
+                "wake" => "（用户在 ADE 里点了取消）取消你定的自动醒来：调用 ScheduleWakeup，参数 stop: true。只做这一件事，不用多说。".to_string(),
+                "claude" if job.chars().all(|c| c.is_ascii_alphanumeric()) && !job.is_empty() => format!("（用户在 ADE 里点了取消）用 CronDelete 取消定时 {job}。只做这一件事，不用多说。"),
+                _ => return Err("这一条不是任务里的定时".into()),
+            };
+            crate::send_to_live_task(app, task.to_string(), text)?;
+        }
+    }
+    Ok(serde_json::json!({"ok": true}))
 }
 
 #[tauri::command]

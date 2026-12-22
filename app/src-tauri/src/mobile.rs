@@ -723,6 +723,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "update_part" {
         return crate::selfup::phone_part(req["offset"].as_u64().unwrap_or(0));
     }
+    if action == "schedules" {
+        return Ok(crate::schedules::for_phone(handle.clone(), app.clone()));
+    }
     if action == "stats" {
         let tz = req["tz"].as_i64().unwrap_or(8 * 3_600_000);
         return serde_json::to_value(crate::stats_of(app, tz)).map_err(err);
@@ -747,9 +750,17 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         // 猜的下一句（跟电脑上同一份；一轮做完才有）
         let last_key = d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| format!("{}:{}", m.at, m.text.len())).unwrap_or_default();
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
+        // 手机上命令只看个大概：每条留开头，流量省一点
+        let mut messages = d.messages;
+        for c in messages.iter_mut().flat_map(|m| m.ran.iter_mut()).filter_map(|s| s.cmd.as_mut()) {
+            if let Some((i, _)) = c.char_indices().nth(300) {
+                c.truncate(i);
+                c.push('…');
+            }
+        }
         return Ok(json!({
             "suggest": suggest,
-            "messages": d.messages,
+            "messages": messages,
             "menu": menu,
             "context": d.context,
             "activity": d.activity,
@@ -888,6 +899,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "reception_answer"
             | "reception_send"
             | "reception_on"
+            | "schedule_set"
+            | "schedule_delete"
+            | "schedule_undo"
+            | "schedule_cancel"
     ) {
         return Err("不支持的操作".into());
     }
@@ -1005,6 +1020,11 @@ fn mutate(
     id: &str,
     req: &Value,
 ) -> Result<Value, String> {
+    if action.starts_with("schedule_") {
+        let out = crate::schedules::phone_do(app, action, req)?;
+        let _ = handle.emit("schedules-changed", ());
+        return Ok(out);
+    }
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
