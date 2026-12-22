@@ -744,10 +744,10 @@ function md(text) {
     if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code>${bangBtn(blockCmd(part.trim(), langs[i - 1] ?? ''))}</pre>`); return; }
     let para = [], list = null, table = null, quote = [], m;
     const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
-    const flushL = () => {
-      if (list) out.push(`<${list.t}${list.start > 1 ? ` start="${list.start}"` : ''}>${list.items.map(x => `<li>${inline(x)}</li>`).join('')}</${list.t}>`);
-      list = null;
-    };
+    // 列表按缩进分层：list 是最外层，下级挂在上一项的 kids 里，open 是现在开着的各层
+    let open = [];
+    const listHtml = l => `<${l.t}${l.start > 1 ? ` start="${l.start}"` : ''}>${l.items.map(x => `<li>${x.lines.map(inline).join('<br>')}${x.kids.map(listHtml).join('')}</li>`).join('')}</${l.t}>`;
+    const flushL = () => { if (list) out.push(listHtml(list)); list = null; open = []; };
     const flushT = () => {
       if (table) {
         const cells = r => r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => inline(c.trim()));
@@ -758,16 +758,29 @@ function md(text) {
     };
     const flushQ = () => { if (quote.length) out.push(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`); quote = []; };
     const flush = () => { flushP(); flushL(); flushT(); flushQ(); };
-    // 有序列表被缩进的子项打断后，接着原来的编号
-    const item = (t, x, n) => { flushP(); flushT(); flushQ(); if (list?.t !== t) { flushL(); list = {t, items: [], start: n ?? 1}; } list.items.push(x); };
+    const item = (t, x, n, ind) => {
+      flushP(); flushT(); flushQ();
+      while (open.length > 1 && ind < open.at(-1).ind) open.pop();
+      let top = open.at(-1);
+      const fresh = {t, items: [], start: n ?? 1, ind};
+      if (!top) open = [top = list = fresh];
+      else if (ind >= top.ind + 2) { top.items.at(-1).kids.push(fresh); open.push(top = fresh); }
+      else if (top.t !== t) {
+        if (open.length > 1) { open.pop(); open.at(-1).items.at(-1).kids.push(fresh); open.push(top = fresh); }
+        else { flushL(); open = [top = list = fresh]; }
+      }
+      top.items.push({lines: [x], kids: []});
+    };
+    const indent = l => l.match(/^\s*/)[0].replace(/\t/g, '    ').length;
     for (const line of part.split('\n')) {
-      if (!line.trim()) flush();
+      if (!line.trim()) { flushP(); flushT(); flushQ(); }      // 各项之间空一行的还是同一个列表
       else if (/^\s*\|.*\|\s*$/.test(line)) { flushP(); flushL(); flushQ(); (table ??= []).push(line); }
       else if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) { flush(); out.push('<hr>'); }
       else if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); out.push(m[1].length <= 2 ? `<h3>${inline(m[2])}</h3>` : `<h4>${inline(m[2])}</h4>`); }
       else if ((m = line.match(/^\s*>\s?(.*)/))) { flushP(); flushL(); flushT(); quote.push(m[1]); }
-      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) item('ul', m[1]);
-      else if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)/))) item('ol', m[2], +m[1]);
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) item('ul', m[1], 1, indent(line));
+      else if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)/))) item('ol', m[2], +m[1], indent(line));
+      else if (list && indent(line) >= open[0].ind + 2 && !open.at(-1).items.at(-1).kids.length) open.at(-1).items.at(-1).lines.push(line.trim());
       else { flushL(); flushT(); flushQ(); para.push(line); }
     }
     flush();

@@ -962,7 +962,22 @@ fn log_retitle(line: &str) {
     }
 }
 
-/// 主任务的名字跟着它在做的事走：名字还是原话的补起一个；之后每压缩一次上下文，按最近的对话重新起。用户自己改过名的不动
+/// 上次看过名字以后又聊了不少（用户说过话、它也回了一大段，且隔了 10 分钟）：可能已经换了事情，该再看一眼名字还对不对
+fn talked_since(messages: &[yade_core::model::Message], since: i64, now: i64) -> bool {
+    let new = messages.iter().rev().take_while(|m| m.at > since);
+    let (mut asked, mut said) = (false, 0);
+    for m in new {
+        match m.role.as_str() {
+            "user" => asked |= !m.text.starts_with("[ADE · "),
+            "assistant" => said += m.text.chars().count(),
+            _ => {}
+        }
+    }
+    asked && said >= 400 && now - since >= 600_000
+}
+
+/// 主任务的名字跟着它在做的事走：名字还是原话的补起一个；之后压缩过上下文、或者又聊了不少，就按最近的对话看名字还对不对，
+/// 换了事情才改。用户自己改过名的不动
 fn start_retitler(app: Shared, handle: tauri::AppHandle) {
     // 补起没成的：隔 10 分钟再试
     let mut tried: std::collections::HashMap<String, i64> = Default::default();
@@ -985,31 +1000,47 @@ fn start_retitler(app: Shared, handle: tauri::AppHandle) {
                 }
                 continue;
             }
-            let Some(at) = d.messages.iter().rev().find(|m| m.role == "compact").map(|m| m.at) else { continue };
             let done: i64 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(0);
-            // 第一次看到：只管 6 小时内压缩过的，免得一开机把所有老任务都改一遍
-            if at <= done || (done == 0 && now - at > 6 * 3_600_000) {
-                if done == 0 {
-                    let _ = app.store.set_setting(&key, &at.to_string());
-                }
+            let compacted = d.messages.iter().rev().find(|m| m.role == "compact").is_some_and(|m| m.at > done);
+            // 只管 6 小时内还在聊的，免得一开机把所有老任务都改一遍
+            let live = d.messages.last().is_some_and(|m| now - m.at < 6 * 3_600_000);
+            if !live || !(compacted || talked_since(&d.messages, done.max(t.created_at), now)) {
                 continue;
             }
-            let _ = app.store.set_setting(&key, &at.to_string());
-            retitle(&app, &handle, &t, &recent_talk(&d.messages), "压缩后改名");
+            let recent = recent_talk(&d.messages);
+            if !has_substance(&recent) {
+                continue;
+            }
+            let _ = app.store.set_setting(&key, &now.to_string());
+            retitle(&app, &handle, &t, &recent, "换了事情改名");
         }
     });
 }
 
-fn retitle(app: &Shared, handle: &tauri::AppHandle, t: &Task, recent: &str, why: &str) {
-    let ask = if english(app) {
-        format!("Name this task based on the conversation below: 3-8 English words saying what is being handled now (object + action). Output only the name, no quotes or ending punctuation.\n\n{recent}")
+/// 去掉名字末尾括号里的补充（多半是「待评审」这种状态，过一会儿就不对了）
+fn without_note(name: &str) -> String {
+    let cut = name.ends_with(['）', ')']).then(|| name.rfind(['（', '('])).flatten().map_or(name, |i| name[..i].trim());
+    if cut.chars().count() >= 4 { cut } else { name }.to_string()
+}
+
+fn retitle_ask(en: bool, title: &str, recent: &str) -> String {
+    if en {
+        format!("Below are a task's current name and its recent conversation (newest last). If the latest part is still about what the name says, output the current name exactly as it is, even if you could word it better. If it has moved on to something else, output a new name: 3-8 English words, object + action, for what is being handled at the end. Never put progress or status in the name (done, waiting, in progress). Output only the name, no quotes or ending punctuation.\n\n<current name>\n{title}\n</current name>\n\n<conversation>\n{recent}</conversation>")
     } else {
-        format!("根据下面这段任务对话，给这个任务起个名字：10~20 个字的简体中文，说清楚现在在处理什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{recent}")
-    };
+        format!("下面是一个任务现在的名字和最近的对话（越靠后越新）。最后在处理的还是名字说的那件事，就一字不差地输出现在的名字（措辞能更好也不要改）；已经换成别的事了，就按最后在处理的事起个新名字：10~20 个字的简体中文，写清楚对象 + 事，比如「排查上线后仍有报警的原因」。名字里不写进度和状态（已完成、待审批、正在、收尾这类）。不要引号、不要句号，只输出名字。\n\n<现在的名字>\n{title}\n</现在的名字>\n\n<最近的对话>\n{recent}</最近的对话>")
+    }
+}
+
+fn retitle(app: &Shared, handle: &tauri::AppHandle, t: &Task, recent: &str, why: &str) {
+    let ask = retitle_ask(english(app), &t.title, recent);
     let Some(name) = quick_model(&ask) else {
         log_retitle(&format!("{} {why}没成：模型没给出能用的名字", short(&t.id)));
         return;
     };
+    let name = without_note(&name);
+    if name == t.title {
+        return;
+    }
     // 起名字的这一会儿用户可能刚好自己改了名：那就不覆盖
     if app.store.setting(&format!("named:{}", t.id)).is_none() && app.store.rename_task(&t.id, &name).is_ok() {
         log_retitle(&format!("{} {why}：{} → {name}", short(&t.id), t.title));
@@ -5150,6 +5181,18 @@ mod title_tests {
         assert!(super::has_substance("file:///Users/x/.yolo/ade/reports/wiggle-112.html 这个分析太浅了，需要加上今天的1.1.1和1.1.0版本的比较"));
         assert!(!super::has_substance("https://ganbalu.feishu.cn/wiki/FZa3wKumui8XJ6kkEn6cgCUB"));
         assert!(!super::has_substance("看一下"));
+        assert_eq!(super::without_note("Uno 查数改造（待安全评审）"), "Uno 查数改造");
+        assert_eq!(super::without_note("修复 md(text) 的缩进"), "修复 md(text) 的缩进");
+        assert_eq!(super::without_note("（待评审）"), "（待评审）");
+        // 又聊了不少才再看一眼名字：光有 ADE 的通知、刚看过、它还没说几句，都不看
+        let m = |role: &str, text: &str, at: i64| yade_core::model::Message { role: role.into(), text: text.into(), at, ..Default::default() };
+        let long = "改好了".repeat(200);
+        let talk = vec![m("compact", "", 100), m("user", "1A 你来改", 200), m("assistant", &long, 300)];
+        assert!(super::talked_since(&talk, 100, 700_000));
+        assert!(!super::talked_since(&talk, 250, 700_000));
+        assert!(!super::talked_since(&talk, 100, 500_000));
+        assert!(!super::talked_since(&talk[..2], 100, 700_000));
+        assert!(!super::talked_since(&[m("user", "[ADE · 子任务进展] x", 200), m("assistant", &long, 300)], 100, 700_000));
         // 收下话没动静：45 秒后重开；在干活、有确认框、你在打字、有后台命令、对话里有了新内容的都不动
         assert!(super::hung(100_000, 50_000, 0, false, false, 0, false));
         assert!(!super::hung(80_000, 50_000, 0, false, false, 0, false));
