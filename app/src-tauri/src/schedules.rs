@@ -13,7 +13,7 @@ fn base() -> PathBuf {
     yade_core::home().join(".yolo/ade")
 }
 fn index_file() -> PathBuf {
-    base().join("run/schedules.json")
+    base().join("run/schedules-2.json")
 }
 fn backup() -> PathBuf {
     base().join("schedules-backup")
@@ -30,16 +30,17 @@ fn list(app: &App) -> Vec<Sched> {
 
 /// 各任务的对话记录在哪：Claude 的（含 ADE 之外开的）和 ADE 开的 Codex
 fn records(app: &App) -> Vec<(String, PathBuf)> {
-    let known: std::collections::HashSet<String> = app.scanner.overview(&app.store).conversations.into_iter().map(|c| c.id).chain(app.store.tasks().into_iter().map(|t| t.id)).collect();
     let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(yade_core::home().join(".claude/projects"))
         .into_iter()
         .flatten()
         .flatten()
+        // claude-mem 自己开的旁听会话不是你的对话
+        .filter(|d| !d.file_name().to_string_lossy().contains("observer-sessions"))
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
         .filter_map(|f| {
             let p = f.path();
             let id = p.file_name()?.to_str()?.strip_suffix(".jsonl")?.to_string();
-            known.contains(&id).then_some((id, p))
+            Some((id, p))
         })
         .collect();
     out.extend(app.store.tasks().into_iter().filter(|t| t.cli == "codex" && t.host.is_none()).filter_map(|t| yade_core::codex_log::known(&t.id).map(|p| (t.id, p))));

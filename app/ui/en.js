@@ -854,3 +854,6 @@ EN["停了，随时能再开"] ??= "Paused. Turn it back on any time";
 EN["删掉了"] ??= "Deleted";
 EN["撤销"] ??= "Undo";
 EN["已经让它取消了"] ??= "Asked the task to cancel it";
+EN["直接在终端里开的对话，不是 ADE 的任务"] ??= "A conversation opened directly in a terminal, not an ADE task";
+EN["终端里的"] ??= "Terminal ";
+EN["对话"] ??= "conversation";

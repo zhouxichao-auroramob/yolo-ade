@@ -30,6 +30,9 @@ pub struct Sched {
     pub once_at: Option<i64>,
     /// 哪个任务装的
     pub task: Option<String>,
+    /// 那个对话叫什么（直接在终端里开的，ADE 里没有这个任务，只能写名字）
+    #[serde(default)]
+    pub from: Option<String>,
     pub on: bool,
     /// 上次退出码（launchd 有）
     pub last_exit: Option<i64>,
@@ -39,7 +42,9 @@ pub struct Sched {
 // ---------- 从对话记录里找 ----------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct FileScan {
+    title: Option<String>,
     len: u64,
     /// 装过的：路径或 Label → 最后一次装的时间
     installs: BTreeMap<String, i64>,
@@ -172,10 +177,16 @@ impl FileScan {
 
     fn line(&mut self, task: &str, raw: &[u8], home: &str) {
         let waiting = !self.pending.is_empty() && has(raw, "tool_result");
-        if !waiting && !["crontab", "launchctl", "LaunchAgents", "CronCreate", "CronDelete", "ScheduleWakeup"].iter().any(|n| has(raw, n)) {
+        if !waiting && !["crontab", "launchctl", "LaunchAgents", "CronCreate", "CronDelete", "ScheduleWakeup", "ai-title", "custom-title"].iter().any(|n| has(raw, n)) {
             return;
         }
         let Ok(v) = serde_json::from_slice::<Value>(raw) else { return };
+        // 自己起的名字压过 AI 起的
+        match v.get("type").and_then(Value::as_str) {
+            Some("custom-title") => self.title = v.get("customTitle").and_then(Value::as_str).map(|t| format!("={t}")),
+            Some("ai-title") if !self.title.as_ref().is_some_and(|t| t.starts_with('=')) => self.title = v.get("aiTitle").and_then(Value::as_str).map(str::to_string),
+            _ => {}
+        }
         let at = ts(&v);
         // Claude：message.content 里的 tool_use / tool_result
         for b in v.pointer("/message/content").and_then(Value::as_array).into_iter().flatten() {
@@ -432,6 +443,9 @@ pub fn all(ix: &Index, dirs: &[String], now: i64, open: impl Fn(&str) -> bool) -
     out.extend(files);
     out.extend(parse_crontab(&crontab().unwrap_or_default(), ix));
     out.extend(launchd(ix));
+    for s in out.iter_mut() {
+        s.from = s.task.as_ref().and_then(|t| ix.files.get(t)?.title.as_ref()).map(|t| t.trim_start_matches('=').to_string());
+    }
     out
 }
 
@@ -611,6 +625,7 @@ mod tests {
         let use_ = |name: &str, id: &str, input: Value| serde_json::json!({"type":"assistant","timestamp":"2026-12-22T08:00:00Z","message":{"content":[{"type":"tool_use","name":name,"id":id,"input":input}]}}).to_string();
         let done = |id: &str, job: &str| serde_json::json!({"type":"user","timestamp":"2026-12-22T08:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":format!("Scheduled recurring job {job} (Every hour). Next run")}]}}).to_string();
         let mut lines = vec![
+            r#"{"type":"ai-title","aiTitle":"解约"}"#.to_string(),
             use_("Bash", "a", serde_json::json!({"command": "(crontab -l; echo '0 10 * * * /bin/bash ~/w/daily.sh') | crontab -"})),
             use_("CronCreate", "b", serde_json::json!({"cron":"7 * * * *","prompt":"汇报进度","recurring":true})),
             done("b", "cba05932"),
@@ -624,6 +639,7 @@ mod tests {
         assert_eq!((cron[0].task.as_deref(), cron[1].task.as_deref()), (Some("t1"), None));
         let now = crate::transcript::parse_rfc3339_ms("2026-12-22T09:00:00Z").unwrap();
         assert_eq!(ix.in_sessions(now, |_| true).len(), 2);
+        assert_eq!(ix.files["t1"].title.as_deref(), Some("解约"));
         assert!(ix.in_sessions(now, |_| false).is_empty());
         assert!(ix.in_sessions(now + 8 * 86_400_000, |_| true).is_empty());
         // 接着扫：后面取消了一条
@@ -653,7 +669,7 @@ mod tests {
         ix.scan_many(list);
         println!("{n} 个记录 {} MB，{:?}", bytes >> 20, t0.elapsed());
         for s in all(&ix, &[], crate::now_ms(), |_| true) {
-            println!("{} | {} | {:?} {:?} {:?} | on={} exit={:?} | 任务 {:?}", s.kind, s.what, s.cron, s.every, s.calendar, s.on, s.last_exit, s.task.map(|t| t[..8].to_string()));
+            println!("{} | {} | {:?} {:?} {:?} | on={} exit={:?} | 任务 {:?}", s.kind, s.what, s.cron, s.every, s.calendar, s.on, s.last_exit, s.task.map(|t| (t[..8].to_string(), s.from)));
         }
     }
 

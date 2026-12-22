@@ -949,7 +949,7 @@ function settingsList() {
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
-    ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task && convOf(s.task)) ? `${S.scheds.filter(s => s.on && s.task && convOf(s.task)).length} ${_t('个')}` : ''],
+    ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), S.upd?.now ? 'v' + S.upd.now : ''],
@@ -1263,7 +1263,7 @@ function schedPill(id) {
 }
 function schedRow(s) {
   const c = s.task && convOf(s.task), next = schedNext(s), busy = S.schedCancel.has(s.id);
-  const from = c ? `<button class="link" data-sched-task="${esc(c.id)}">${esc(niceTitle(c.title))}</button>` : '';
+  const from = c ? `<button class="link" data-sched-task="${esc(c.id)}">${esc(niceTitle(c.title))}</button>` : s.task ? `<span data-tip="${_t('直接在终端里开的对话，不是 ADE 的任务')}">${_t('终端里的')}${s.from ? `「${esc(s.from)}」` : _t('对话')}</span>` : '';
   const bad = s.on && s.last_exit ? `<span class="sc-bad">${_t('上次没跑成（退出码 {0}）', s.last_exit)}</span>` : '';
   const act = inClaude(s) ? `<button class="ghost sm" data-sched-cancel="${esc(s.id)}" ${busy ? 'disabled' : ''}>${busy ? _t('正在取消…') : _t('取消')}</button>`
     : `${s.kind === 'file' ? '' : `<button class="sc-sw ${s.on ? 'on' : ''}" role="switch" aria-checked="${s.on}" aria-label="${_t('开关')}" data-sched-set="${esc(s.id)}" data-tip="${s.on ? _t('点了先停着，随时能再开') : _t('点了接着按时跑')}"><i></i></button>`}<button class="icon-btn" data-sched-del="${esc(s.id)}" data-tip="${_t('删掉')}">${icon('trash')}</button>`;
@@ -1273,7 +1273,7 @@ function schedRow(s) {
 function schedHtml() {
   const l = S.scheds, head = `<div class="pop-title">${_t('定时任务')}</div>`;
   if (!l) return `${head}<div class="pop-body"><div class="empty">${_t('正在找…')}</div></div>`;
-  const known = s => s.task && convOf(s.task), sort = a => a.sort((x, y) => (schedNext(x) ?? Infinity) - (schedNext(y) ?? Infinity));
+  const known = s => s.task, sort = a => a.sort((x, y) => (schedNext(x) ?? Infinity) - (schedNext(y) ?? Infinity));
   const mine = l.filter(known), here = sort(mine.filter(s => s.task === S.sel)), others = sort(mine.filter(s => s.task !== S.sel)), rest = sort(l.filter(s => !known(s)));
   const sec = (t, a) => a.length ? `<div class="sc-h">${t}</div>${a.map(schedRow).join('')}` : '';
   const none = !mine.length ? `<div class="empty">${S.schedScan ? _t('正在从对话里找…') : _t('任务里还没建过定时。跟任务说「每天 10 点跑一次…」，建好了会出现在这里。')}</div>` : '';
