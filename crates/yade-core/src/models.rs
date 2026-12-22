@@ -412,7 +412,8 @@ fn read_function(body: &str) -> (Option<String>, Option<String>) {
             }
         }
         if let Some(f) = line.strip_prefix(". ").or_else(|| line.strip_prefix("source ")) {
-            env_file.get_or_insert_with(|| expand(f.split_whitespace().next().unwrap_or("")));
+            // 路径可能带引号：. "$HOME/.gemini/proxy.env"
+            env_file.get_or_insert_with(|| expand(f.split_whitespace().next().unwrap_or("").trim_matches(|c| c == '"' || c == '\'')));
         } else if line.contains("|| return") || line.contains("|| exit") {
             let cmd = line.split("||").next().unwrap_or("").trim();
             if !cmd.is_empty() && !cmd.starts_with("command ") {
@@ -875,6 +876,8 @@ model_reasoning_effort = "high""#);
 
     #[test]
     fn reads_function_body() {
+        let (q, _) = read_function("agy () {\n\tif [ -r \"$HOME/.gemini/proxy.env\" ]\n\tthen\n\t\t(\n\t\t\tset -a\n\t\t\t. \"$HOME/.gemini/proxy.env\"\n\t\t\tset +a\n\t\t\tcommand agy \"$@\"\n\t\t)\n\tfi\n}\n");
+        assert!(q.as_deref().is_some_and(|f| f.ends_with("/.gemini/proxy.env") && !f.contains('"')));
         let body = "codex () {\n\t~/.codex/proxy-tunnel.sh || return 1\n\t(\n\t\tset -a\n\t\t. ~/.codex/proxy.env\n\t\tset +a\n\t\tcommand codex \"$@\"\n\t)\n}\n";
         let (env, pre) = read_function(body);
         assert!(env.unwrap().ends_with("/.codex/proxy.env"));
