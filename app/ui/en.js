@@ -659,6 +659,7 @@ Object.assign(EN, { [`其他…`]: `Other…`, [`填`]: `Fill in`, [`做完了`]
 Object.assign(EN, { [`做了一段`]: `— a short stretch` });
 Object.assign(EN, { [`图`]: `img`, [`文件`]: `file` });
 Object.assign(EN, { [`帮手`]: `Helper`, [`收起早做完的帮手`]: `Hide finished helpers`, [`个帮手早做完了`]: `more helpers finished earlier` });
+Object.assign(EN, { [`步没成`]: `failed` });
 Object.assign(EN, { [`个帮手`]: `helpers`, [`展开帮手`]: `Show helpers`, [`收起帮手`]: `Hide helpers` });
 EN_RE.push(
   [/（登录或授权的问题，ADE 不会自动重试，要你处理）/, ' (login or auth problem — ADE won\'t retry, needs you)'],
