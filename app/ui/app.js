@@ -1121,17 +1121,24 @@ function multiHtml() {
   const pst = !m ? '' : !m.enabled ? `<span class="md-st">${_t('没登录')}</span>` : m.online ? `<span class="md-st ok">${_t('已连接')}</span>` : `<span class="md-st wait">${_t('连接中')}</span>`;
   // 另一台电脑卡片
   const sy = S.sync ?? {}, st = sy.status, peer = sy.peer ? hostOf(sy.peer) : null;
+  // 那台电脑上的 AI：哪家能用、哪家不能用和为什么（检测结果来自「模型」里对那台电脑的检测）
+  const aiOf = h => {
+    const ms = (S.models ?? []).filter(m => m.host === h.id && m.kind !== 'none');
+    if (!ms.length) return `<div class="md-ai"><span class="md-none">${_t('还没查过那台电脑上的 AI')}</span><button class="link" data-import="${esc(h.id)}">${_t('检测')}</button></div>`;
+    return `<div class="md-ai">${ms.map(m => `<span class="md-chip ${m.works ? 'ok' : m.works === false ? 'bad' : ''}" data-tip="${esc(m.works ? _t('能用') : m.fail || _t('还没试'))}">${m.works ? '✓' : m.works === false ? '✕' : '·'} ${esc(m.name.replace(/（.*?）/, ''))}</span>`).join('')}
+      <button class="link" data-import="${esc(h.id)}" ${S.importing !== false ? 'disabled' : ''}>${S.importing === h.id ? _t('检测中…') : _t('重新检测')}</button></div>
+      ${ms.filter(m => m.works === false && m.fail).map(m => `<div class="md-why"><b>${esc(m.name.replace(/（.*?）/, ''))}</b>${esc(m.fail)}</div>`).join('')}`;
+  };
   const pc = !S.hosts.length ? '' : `<section class="md-card">
       <div class="md-h">${icon('monitor')}<b>${_t('另一台电脑')}</b>${peer ? (st?.running ? `<span class="md-st wait">${_t('正在同步')}</span>` : st && !st.ok ? `<span class="md-st bad">${_t('同步失败')}</span>` : `<span class="md-st ok">${_t('自动同步')}</span>`) : `<span class="md-st">${_t('没开')}</span>`}</div>
-      ${S.hosts.map(h => `<label class="md-peer"><input type="checkbox" data-sync-peer="${esc(h.id)}" ${sy.peer === h.id ? 'checked' : ''}><span class="md-pn"><b>${esc(h.name)}</b><small>${esc(h.target)}</small></span><span class="md-tg">${sy.peer === h.id ? _t('同步中') : _t('点一下开始同步')}</span></label>`).join('')}
-      ${peer ? `<div class="md-kpis">
-          <div><span>${_t('上次同步')}</span><b>${st ? when(st.at) : '—'}</b></div>
-          <div><span>${_t('拿回')}</span><b>${st ? st.pulled + st.files_down : 0}</b></div>
-          <div><span>${_t('推过去')}</span><b>${st ? st.pushed + st.files_up : 0}</b></div></div>
-        ${st && !st.ok ? `<div class="pop-note bad">${_t('同步失败：')}${esc(st.err || '')}</div>` : ''}
-        <div class="md-kv"><span>${_t('主')}</span><b>${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}</b><small>${_t('两边改了同一处时听主的')}</small></div>
-        ${st?.conflicts?.length ? `<div class="md-conf"><b>${st.conflicts.length} ${_t('个任务两边都接着聊了，各留一份：')}</b>${st.conflicts.map(id => `<span>${esc(convOf(id)?.title ?? id.slice(0, 8))}</span>`).join('')}</div>` : ''}
-        <div class="md-acts"><button class="primary" data-sync-now ${st?.running ? 'disabled' : ''}>${st?.running ? _t('正在同步…') : _t('立即同步')}</button></div>`
+      ${S.hosts.map(h => `<div class="md-pc ${sy.peer === h.id ? 'on' : ''}">
+        <label class="md-peer"><input type="checkbox" data-sync-peer="${esc(h.id)}" ${sy.peer === h.id ? 'checked' : ''}><span class="md-pn"><b>${esc(h.name)}</b><small>${esc(h.target)}</small></span><span class="md-tg">${sy.peer === h.id ? _t('两边同步') : _t('勾上开始同步')}</span></label>
+        ${aiOf(h)}</div>`).join('')}
+      ${peer ? `${st && !st.ok ? `<div class="pop-note bad">${_t('同步失败：')}${esc(st.err || '')}</div>` : ''}
+        <div class="md-line"><span>${_t('上次同步')} <b>${st ? when(st.at) : '—'}</b></span><span>${_t('拿回')} <b>${st ? st.pulled + st.files_down : 0}</b></span><span>${_t('推过去')} <b>${st ? st.pushed + st.files_up : 0}</b></span>
+          <button class="ghost sm" data-sync-now ${st?.running ? 'disabled' : ''}>${st?.running ? _t('正在同步…') : _t('立即同步')}</button></div>
+        <div class="md-kv"><span>${_t('以谁为准')}</span><b>${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}</b><small>${_t('两边改了同一个设置时用它的')}</small></div>
+        ${st?.conflicts?.length ? `<div class="md-conf"><p>${_t('下面这些任务两边都接着聊了，对话没法合在一起，两边各留了一份（任务列表里会看到两个）：')}</p>${st.conflicts.map(id => `<button class="md-ct" data-open="${esc(id)}">${esc(niceTitle(convOf(id)?.title ?? id.slice(0, 8)))}</button>`).join('')}</div>` : ''}`
       : `<div class="md-empty">${_t('勾上一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录')}</div>`}
     </section>`;
   return `<div class="pop-title">${_t('多设备')}</div>
