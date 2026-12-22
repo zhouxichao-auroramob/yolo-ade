@@ -1910,6 +1910,33 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
     }
 }
 
+/// ADE 重启后接回来、没带话的 Claude 任务（几点接的）：它后台盯着的命令要是跟着断了，得让它重新跑起来
+static RESTORED: std::sync::Mutex<Option<std::collections::HashMap<String, i64>>> = std::sync::Mutex::new(None);
+
+/// Claude 只在记录里写一句「后台命令断了」，自己不会接着盯：以前就一直停着，还说着「我接着盯」
+fn rearm_cut_off(app: &App) {
+    let now = yade_core::now_ms();
+    let list: Vec<(String, i64)> = {
+        let mut m = RESTORED.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        m.retain(|_, at| now - *at < 300_000);
+        m.iter().map(|(k, v)| (k.clone(), *v)).collect()
+    };
+    for (id, at) in list {
+        // 你已经在它的终端里打字了：你来说，不插话
+        if app.terminals.last_input(&id).is_some_and(|t| t > at) {
+            RESTORED.lock().unwrap().as_mut().map(|m| m.remove(&id));
+            continue;
+        }
+        let ready = now - at > 15_000 && !in_menu(app, &id) && app.terminals.tail(&id, 14).is_some_and(|s| status_idle_prompt(&s));
+        if ready && transcript_of(&id).is_some_and(|p| yade_core::transcript::cut_off_jobs(&p, at)) {
+            RESTORED.lock().unwrap().as_mut().map(|m| m.remove(&id));
+            let ok = submit(app, &id, "（ADE 刚重启，你后台跑着、盯着的命令断了。还需要的重新跑起来，接着做；已经不需要就不用管）");
+            log_retry(&id, 0, &format!("重启断了后台命令，让它重新跑{}", if ok { "" } else { "（没打进去）" }));
+        }
+    }
+}
+
 /// 这句话已经进了它的对话记录（at 之后）
 fn prompt_landed(app: &App, id: &str, prompt: &str, at: i64) -> bool {
     let key: String = prompt.split_whitespace().collect::<String>().chars().take(30).collect();
@@ -1981,6 +2008,7 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
             std::thread::sleep(std::time::Duration::from_secs(15));
             relaunch_dead(&handle, &app);
             revive_hung(&handle, &app);
+            rearm_cut_off(&app);
             release_stalled_reviews(&app);
         });
     }
@@ -3702,6 +3730,9 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
         } else {
             None
         };
+        if go.is_none() && t.cli == "claude" {
+            RESTORED.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), yade_core::now_ms());
+        }
         if let Err(e) = resume_tracked(handle, app, &id, cwd, go, false) {
             eprintln!("没接回 {}：{e}", t.title);
         }

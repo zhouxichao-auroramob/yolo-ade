@@ -324,6 +324,25 @@ pub fn last_real_activity(path: &Path) -> Option<i64> {
     })
 }
 
+/// 重开以后（since 起）Claude 记了「后台命令没跑完、上次就断了」，之后没人说话、它自己也没接着做
+pub fn cut_off_jobs(path: &Path, since: i64) -> bool {
+    let mut cut = false;
+    for l in tail_lines(path, 400_000) {
+        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+        if v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).is_none_or(|t| t < since) {
+            continue;
+        }
+        match v.get("type").and_then(Value::as_str) {
+            Some("user") if v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification") => {
+                cut |= l.contains("before the previous session ended");
+            }
+            Some("user" | "assistant") => cut = false,
+            _ => {}
+        }
+    }
+    cut
+}
+
 /// 去掉开头「你是……。」这句身份说明（主 agent 派活时常这么写），剩下的才是要做的事
 pub fn strip_brief(t: &str) -> &str {
     match t.trim_start().strip_prefix("你是").and_then(|r| r.split_once('。')) {
@@ -674,6 +693,21 @@ mod tests {
         let said = r#"{"type":"user","origin":{"kind":"human"},"timestamp":"2026-12-22T08:38:00Z","message":{"content":"接着做"}}"#;
         std::fs::write(&p, format!("{old}\n{}\n{said}\n", noise.join("\n"))).unwrap();
         assert_eq!(last_real_activity(&p), parse_rfc3339_ms("2026-12-22T08:38:00Z"));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// 重开后只有「后台命令断了」的通知：要让它重新跑；它已经接着做了、或者是重开以前的通知就不用
+    #[test]
+    fn sees_jobs_cut_off_by_reopening() {
+        let p = std::env::temp_dir().join(format!("yade-cutoff-{}.jsonl", std::process::id()));
+        let at = |s: &str| parse_rfc3339_ms(s).unwrap();
+        let note = r#"{"type":"user","origin":{"kind":"task-notification"},"timestamp":"2026-12-22T08:37:01Z","message":{"content":"<summary>Background shell command didn't finish before the previous session ended</summary>"}}"#;
+        std::fs::write(&p, format!("{note}\n")).unwrap();
+        assert!(cut_off_jobs(&p, at("2026-12-22T08:36:54Z")));
+        assert!(!cut_off_jobs(&p, at("2026-12-22T08:59:00Z")));
+        let more = r#"{"type":"assistant","timestamp":"2026-12-22T08:37:09Z","message":{"content":[]}}"#;
+        std::fs::write(&p, format!("{note}\n{more}\n")).unwrap();
+        assert!(!cut_off_jobs(&p, at("2026-12-22T08:36:54Z")));
         let _ = std::fs::remove_file(&p);
     }
 
