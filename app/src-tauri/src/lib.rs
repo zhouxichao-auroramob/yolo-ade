@@ -2803,11 +2803,19 @@ async fn add_host(app: State<'_, Shared>, name: String, target: String, port: Op
 
 /// 改远程机器的地址（组网工具重新分了 IP、换了网络）：先连一次确认是通的，再按原来的 id 存（那台机器上的项目、任务都不受影响），重新查模型
 #[tauri::command]
-async fn set_host_target(app: State<'_, Shared>, id: String, target: String, port: Option<u16>) -> Result<Vec<LocalModel>, String> {
+async fn set_host_target(app: State<'_, Shared>, id: String, name: Option<String>, target: String, port: Option<u16>) -> Result<Vec<LocalModel>, String> {
     let app = app.inner().clone();
     blocking(move || {
         let mut h = app.store.host(&id).ok_or("没有这台机器")?;
         let (target, port) = (target.trim().to_string(), port.unwrap_or(22));
+        if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+            h.name = n;
+        }
+        // 只改名字：不用重新连
+        if target == h.target && port == h.port {
+            app.store.save_host(&h).map_err(err)?;
+            return Ok(app.store.models());
+        }
         h.home = models::probe(&target, port).map_err(err)?;
         h.target = target;
         h.port = port;

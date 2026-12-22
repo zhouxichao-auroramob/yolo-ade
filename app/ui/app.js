@@ -1210,13 +1210,13 @@ function popHtml(kind) {
   if (kind === 'models') {
     const tabs = [['', _t('本机')], ...S.hosts.map(h => [h.id, h.name])];
     if (!tabs.some(t => t[0] === S.popMachine) && !S.addingHost) S.popMachine = '';
-    const head = `<div class="mtabs">${tabs.map(([id, n]) => `<button class="${!S.addingHost && S.popMachine === id ? 'on' : ''}" data-machine="${esc(id)}">${esc(n)}</button>`).join('')}
-      <button class="${S.addingHost ? 'on' : ''}" data-new-host>${icon('plus')}${_t(`远程机器`)}</button></div>`;
+    const head = `<div class="mtabs">${tabs.map(([id, n]) => `<button class="${(!S.addingHost && S.popMachine === id) || (S.addingHost && id && S.hostDraft.edit === id) ? 'on' : ''}" data-machine="${esc(id)}" ${id ? `data-tip="${_t('双击编辑名字和地址')}"` : ''}>${esc(n)}</button>`).join('')}
+      <button class="${S.addingHost && !S.hostDraft.edit ? 'on' : ''}" data-new-host>${icon('plus')}${_t(`远程机器`)}</button></div>`;
     if (S.addingHost) {
       const d = S.hostDraft;
       return `<div class="pop-title">${_t(`模型`)}</div>${head}<div class="pop-body">
         <div class="hostform"><input id="hname" placeholder="${_t(`名字，比如 Mac mini`)}" value="${esc(d.name)}${_t(`"><input id="htarget" placeholder="用户名@IP，比如 me@192.168.1.20" value="`)}${esc(d.target)}${_t(`"><input id="hport" placeholder="端口" value="`)}${esc(d.port)}">
-          <button class="primary" data-add-host ${S.importing !== false ? 'disabled' : ''}>${S.importing === 'new' ? _t('正在连接…') : S.hostError ? _t('再试一次') : d.edit ? _t('保存地址') : _t('连接')}</button>${d.edit ? `<button class="ghost" data-cancel-host>${_t('取消')}</button>` : ''}</div>
+          <button class="primary" data-add-host ${S.importing !== false ? 'disabled' : ''}>${S.importing === 'new' ? _t('正在连接…') : S.hostError ? _t('再试一次') : d.edit ? _t('保存') : _t('连接')}</button>${d.edit ? `<button class="ghost" data-cancel-host>${_t('取消')}</button>` : ''}</div>
         ${S.hostError ? hostErrorBox(S.hostError) : _t('<div class="sub pad">用你配好的 SSH 免密登录，ADE 不保存密码。那台机器上的模型和代理，都按它自己的设置来。</div>')}</div>`;
     }
     const id = S.popMachine, h = hostOf(id);
@@ -1253,7 +1253,7 @@ function popHtml(kind) {
     const actions = `<div class="mact"><span class="sub">${h ? esc(h.target) : _t('这台电脑')}　${busy ? (S.trying.size ? `${_t(`还有`)} ${S.trying.size} ${_t(`个在试`)}` : _t('正在查装了哪些…')) : tried || hidden.length ? `${okCount} ${_t(`个能用`)}${hidden.length ? `${_t('，')}${hidden.length} ${_t('个用不了')}` : ''}` : `${list.length} ${_t(`个模型`)}`}</span>
       ${cliUpdHead(id || null)}
       <button class="ghost sm" data-import="${esc(id)}" ${S.importing !== false ? 'disabled' : ''}>${busy ? _t('检测中…') : all.length || h ? _t('重新检测') : _t('一键导入')}</button>
-      ${h ? `<button class="link" data-edit-host="${esc(id)}">${_t('改地址')}</button><button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`
+      ${h ? `<button class="link" data-edit-host="${esc(id)}">${_t('编辑')}</button><button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`
       + (h && S.hostErr?.[id] && !busy ? `<div class="herr"><b>${S.hostErr[id].kind === 'NET' ? _t('连不上这台机器，下面的结果都是旧的') : _t('这台机器检测失败')}</b><p>${S.hostErr[id].kind === 'NET' ? _t('那台机器关了、没连上内网，或者地址变了（组网工具会重新分 IP）。地址变了就点「改地址」。') : ''}</p><button class="ghost sm" data-edit-host="${esc(id)}">${_t('改地址')}</button><div class="raw">${esc(S.hostErr[id].raw)}</div></div>` : '');
     return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}
       <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
@@ -2482,11 +2482,11 @@ async function addHost() {
   S.importing = 'new'; S.hostError = null; renderPop();
   try {
     const edit = S.hostDraft.edit;
-    S.models = edit ? await invoke('set_host_target', {id: edit, target, port}) : await invoke('add_host', {name, target, port});
+    S.models = edit ? await invoke('set_host_target', {id: edit, name, target, port}) : await invoke('add_host', {name, target, port});
     S.hosts = await invoke('hosts');
     if (edit) { S.popMachine = edit; if (S.hostErr) delete S.hostErr[edit]; }
     S.addingHost = false; S.hostDraft = {name: '', target: '', port: '22'};
-    toast(edit ? _t('地址改好了，模型也重新查了') : _t('连上了，那台机器上的模型也查好了'));
+    toast(edit ? _t('改好了') : _t('连上了，那台机器上的模型也查好了'));
     refreshProjectForm(); renderRail();
   } catch (e) {
     const [kind, ...rest] = String(e).split('|');
@@ -5502,3 +5502,5 @@ async function sendToPeople(id, ta) {
   if (done.length) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); }
   toast(bad.length ? `${done.length ? _t('已发给 ') + done.join('、') + '；' : ''}${_t('没发出去：')}${bad.join('；')}` : _t('已发给 ') + done.join('、'));
 }
+// 双击远程机器的标签：编辑名字和地址
+document.addEventListener('dblclick', e => { const b = e.target.closest?.('[data-machine]'); if (b?.dataset.machine) { const h = hostOf(b.dataset.machine); if (!h) return; S.addingHost = true; S.hostDraft = {name: h.name, target: h.target, port: String(h.port || 22), edit: h.id}; S.hostError = null; renderPop(); $('#hname')?.focus(); $('#hname')?.select(); } });
