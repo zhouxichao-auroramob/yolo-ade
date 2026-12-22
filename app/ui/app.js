@@ -701,23 +701,47 @@ function linkIds(html) {
 }
 // 看着像一条 shell 命令（一行、常见命令开头）：后面放个小「!」，点了用 ! 在这个任务的终端里直接跑，输出它也看得到
 const CMD_WORDS = new Set('bash sh zsh source cd npm npx pnpm yarn bun node deno python python3 pip pip3 uv git gh brew open make cargo go swift xcodebuild xcrun chmod cat tail head grep rg curl docker kubectl adb flutter gradle mvn java ssh scp rsync tar unzip mkdir cp mv lsof kill pkill env export ade codex claude agy gemini'.split(' '));
+// 名单里没有的命令看写法：英文小写开头、带「-x / --xx」参数，或者 for … done 这种整句；前面可以有 A=b
+const cmdShape = t => {
+  const b = t.replace(/^(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, '');
+  if (/^(for|while|until)\s.+;\s*do\s.+;\s*done\b/.test(b) || /^if\s.+;\s*then\s.+;\s*fi\b/.test(b)) return true;
+  return /^[a-z][a-z0-9._+-]*\s/.test(b) && !/^(select|insert|update|delete|alter|create|drop|with|const|let|var|return|import|from|def|class|function|error|warning|usage)\s/.test(b) && /\s-{1,2}[a-zA-Z][\w-]*(?=[\s=]|$)/.test(b) && !/[\u4e00-\u9fff]/.test(b.replace(/"[^"]*"|'[^']*'/g, '').replace(/\s#.*$/, ''));
+};
+// 命令块并成一行才能用「!」跑：续行接起来，一行一条的用「;」隔开。有 heredoc、引号跨行、行尾注释的并了会变样，不给按钮
+function oneLine(t) {
+  const ls = t.replace(/\\\n\s*/g, ' ').split('\n').map(l => l.trim().replace(/^\$\s+/, '')).filter(l => l && !l.startsWith('#'));
+  if (ls.length < 2) return ls[0] ?? '';
+  if (ls.some(l => /<<|\s#/.test(l) || (l.match(/"/g)?.length ?? 0) % 2 || (l.match(/'/g)?.length ?? 0) % 2)) return null;
+  return ls.reduce((a, l) => a + (/(\||&&|&|;|\bdo|\bthen|\belse|[{(])$/.test(a) ? ' ' : '; ') + l);
+}
+// 代码块：写明是 shell 的都算命令；写明是别的语言的不算；没写的看写法（多行的每一行都得像）
+function blockCmd(code, lang) {
+  lang = lang.trim().toLowerCase().split(/\s/)[0];
+  if (lang && !/^(sh|bash|zsh|shell|console|terminal|shell-session)$/.test(lang)) return '';
+  const one = oneLine(code); if (!one || one.length > 4000 || /<[^\s<>|&;]*[\u4e00-\u9fff][^<>]*>/.test(one)) return '';
+  if (lang) return one;
+  const ls = code.replace(/\\\n\s*/g, ' ').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  return isCmd(one) && (ls.length < 2 || cmdShape(one) && /^(for|while|until|if)\s/.test(one) || ls.every(l => isCmd(l))) ? one : '';
+}
 // 只认真正能跑的一行：常见命令 + 至少一个参数（「bash 3.2」「/bin/bash」「git」这种提到名字的不算）；./xxx 也算
 const isCmd = t => {
-  if (t.length > 400 || t.includes('\n')) return false;
+  if (t.length > 2000 || t.includes('\n')) return false;
   if (/^\.\/\S/.test(t)) return true;
   const w = t.split(/\s+/);
-  if (w.length < 2 || !CMD_WORDS.has(w[0])) return false;
+  if (w.length < 2 || !(CMD_WORDS.has(w[0]) || cmdShape(t))) return false;
   if (/^v?\d+(\.\d+)*[a-z]?$/i.test(w[1])) return false;                  // bash 3.2、node 18
   if (['bash', 'sh', 'zsh', 'source'].includes(w[0])) return /^-c$|\/|\.(sh|bash|zsh)$/.test(w[1]);
   return true;
 };
 // 句子里夹着的命令（`swift test`、`bash .../start.sh`）多半是在说它，不是让你跑：行内的要带路径 / 参数、不能有省略号才给「!」
 const isInlineCmd = t => isCmd(t) && !/\.\.\.|…/.test(t) && /\s(-{1,2}\w|\.{0,2}\/|~\/)/.test(t);
-const runBtn = (h, inline) => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return (inline ? isInlineCmd(t) : isCmd(t)) ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : ''; };
+const bangBtn = t => t ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : '';
+const runBtn = (h, inline) => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return bangBtn((inline ? isInlineCmd(t) : isCmd(t)) ? t : ''); };
 function md(text) {
   const out = [];
+  const langs = [...String(text).matchAll(/```([^\n]*)\n?/g)].map(x => x[1]);
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
-    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code>${runBtn(esc(part.trim()))}</pre>`); return; }
+    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code>${bangBtn(blockCmd(part.trim(), langs[i - 1] ?? ''))}</pre>`); return; }
     let para = [], list = null, table = null, quote = [], m;
     const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
     const flushL = () => {
@@ -925,6 +949,7 @@ function settingsList() {
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
+    ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task && convOf(s.task)) ? `${S.scheds.filter(s => s.on && s.task && convOf(s.task)).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), S.upd?.now ? 'v' + S.upd.now : ''],
@@ -1216,7 +1241,73 @@ function habitsHtml() {
     ${edit}<div class="pop-body hab-body">${page}</div>`;
 }
 
+// ---------- 定时任务页（时间怎么写、下次几点在 sched.js） ----------
+S.scheds = null; S.schedCancel = new Set(); S.schedRest = false;
+const schedsOf = id => (S.scheds ?? []).filter(s => s.task === id);
+const inClaude = s => s.kind === 'claude' || s.kind === 'wake';
+async function loadScheds() {
+  try { const r = await invoke('schedules_list'); S.scheds = r.list; S.schedScan = r.scanning; } catch { return; }
+  for (const id of S.schedCancel) if (!S.scheds.some(s => s.id === id)) S.schedCancel.delete(id);
+  renderSettings();
+  if (S.pop?.kind === 'sched') renderPop();
+  if (S.sel && $('#schedpick')) setHtml($('#schedpick'), schedPill(S.sel));
+}
+T.event.listen('schedules-changed', loadScheds);
+setTimeout(loadScheds, 6000);
+setInterval(() => { if (!document.hidden) loadScheds(); }, 120_000);
+// 任务底栏：这个任务建过定时才有，点了看它的
+function schedPill(id) {
+  const l = schedsOf(id); if (!l.length) return '';
+  const next = Math.min(...l.map(s => schedNext(s)).filter(Boolean));
+  return `<button class="mpill kid on" data-pop="sched" data-tip="${_t('这个任务建的定时，点开能停、能删')}">${icon('clock')}<span class="pre">${_t('定时：')}</span><span class="val">${l.length > 1 ? `${l.length} ${_t('个')}` : ''}${Number.isFinite(next) ? `${l.length > 1 ? ' · ' : ''}${nextText(next)}` : l.length > 1 ? '' : l[0].on ? schedText(l[0]) : _t('停着')}</span></button>`;
+}
+function schedRow(s) {
+  const c = s.task && convOf(s.task), next = schedNext(s), busy = S.schedCancel.has(s.id);
+  const from = c ? `<button class="link" data-sched-task="${esc(c.id)}">${esc(niceTitle(c.title))}</button>` : '';
+  const bad = s.on && s.last_exit ? `<span class="sc-bad">${_t('上次没跑成（退出码 {0}）', s.last_exit)}</span>` : '';
+  const act = inClaude(s) ? `<button class="ghost sm" data-sched-cancel="${esc(s.id)}" ${busy ? 'disabled' : ''}>${busy ? _t('正在取消…') : _t('取消')}</button>`
+    : `${s.kind === 'file' ? '' : `<button class="sc-sw ${s.on ? 'on' : ''}" role="switch" aria-checked="${s.on}" aria-label="${_t('开关')}" data-sched-set="${esc(s.id)}" data-tip="${s.on ? _t('点了先停着，随时能再开') : _t('点了接着按时跑')}"><i></i></button>`}<button class="icon-btn" data-sched-del="${esc(s.id)}" data-tip="${_t('删掉')}">${icon('trash')}</button>`;
+  return `<div class="sc-row ${s.on ? '' : 'off'}"><div class="sc-main"><b data-tip="${esc(s.detail.slice(0, 600))}">${esc(s.what)}</b>
+    <span class="sc-meta"><span>${esc(schedText(s))}</span>${next ? `<span>${_t('下次')} ${nextText(next)}</span>` : s.on ? '' : `<span>${_t('停着')}</span>`}${bad}${from}</span></div><div class="sc-act">${act}</div></div>`;
+}
+function schedHtml() {
+  const l = S.scheds, head = `<div class="pop-title">${_t('定时任务')}</div>`;
+  if (!l) return `${head}<div class="pop-body"><div class="empty">${_t('正在找…')}</div></div>`;
+  const known = s => s.task && convOf(s.task), sort = a => a.sort((x, y) => (schedNext(x) ?? Infinity) - (schedNext(y) ?? Infinity));
+  const mine = l.filter(known), here = sort(mine.filter(s => s.task === S.sel)), others = sort(mine.filter(s => s.task !== S.sel)), rest = sort(l.filter(s => !known(s)));
+  const sec = (t, a) => a.length ? `<div class="sc-h">${t}</div>${a.map(schedRow).join('')}` : '';
+  const none = !mine.length ? `<div class="empty">${S.schedScan ? _t('正在从对话里找…') : _t('任务里还没建过定时。跟任务说「每天 10 点跑一次…」，建好了会出现在这里。')}</div>` : '';
+  const more = rest.length ? `<button class="gtitle fold ${S.schedRest ? 'open' : ''}" data-sched-rest>${icon(S.schedRest ? 'down' : 'right')}${_t('这台电脑上别的定时')}<span>${rest.length}</span></button>${S.schedRest ? rest.map(schedRow).join('') : ''}` : '';
+  return `${head}<div class="pop-body sc-body">${none}${sec(_t('这个任务建的'), here)}${sec(here.length ? _t('别的任务建的') : _t('任务建的'), others)}${more}</div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-sched-rest],[data-sched-task],[data-sched-set],[data-sched-del],[data-sched-cancel]'); if (!b) return;
+  const d = b.dataset, find = id => S.scheds?.find(s => s.id === id);
+  if ('schedRest' in d) { S.schedRest = !S.schedRest; return renderPop(); }
+  if (d.schedTask) { closePop(); return open(d.schedTask); }
+  const s = find(d.schedSet ?? d.schedDel ?? d.schedCancel); if (!s) return;
+  try {
+    if (d.schedSet) {
+      const on = !s.on; s.on = on; renderPop();   // 先变，没成再变回来
+      try { await invoke('schedule_set', {id: s.id, on}); } catch (err) { s.on = !on; renderPop(); throw err; }
+      toast(on ? _t('接着按时跑了') : _t('停了，随时能再开'));
+    } else if (d.schedDel) {
+      b.disabled = true;
+      const token = await invoke('schedule_delete', {id: s.id, on: s.on}).catch(err => { b.disabled = false; throw err; });
+      toastAct(_t('删掉了'), _t('撤销'), async () => { try { await invoke('schedule_undo', {token}); toast(_t('恢复了')); } catch (err) { toast(String(err), true); } loadScheds(); });
+    } else {
+      // 会话里的定时在 Claude 进程里，只有它自己取消得了
+      const text = s.kind === 'wake' ? '（用户在 ADE 里点了取消）取消你定的自动醒来：调用 ScheduleWakeup，参数 stop: true。只做这一件事，不用多说。' : `（用户在 ADE 里点了取消）用 CronDelete 取消定时 ${s.id.split(':')[2]}。只做这一件事，不用多说。`;
+      await invoke('send_to_task', {id: s.task, text});
+      S.schedCancel.add(s.id); renderPop(); toast(_t('已经让它取消了'));
+      setTimeout(loadScheds, 32_000); return;
+    }
+  } catch (err) { toast(String(err), true); }
+  loadScheds();
+});
+
 function popHtml(kind) {
+  if (kind === 'sched') return schedHtml();
   const c = S.catalog;
   if (kind === 'mobile') return multiHtml();
   if (kind === 'usage') return usagePop();
@@ -1482,7 +1573,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits'];
+const DRAWERS = ['sched', 'models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
@@ -1505,6 +1596,7 @@ function openPop(kind, anchor) {
   placePop(anchor); renderSettings();
   if (kind === 'mobile') mobileAccess('status');
   if (kind === 'usage') loadCodexResets();
+  if (kind === 'sched') loadScheds();
 }
 // 抽屉右上角多一个关闭按钮
 function fillPop() {
@@ -1764,7 +1856,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];

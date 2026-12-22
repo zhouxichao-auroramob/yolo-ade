@@ -4463,6 +4463,7 @@ dependencies = [
  "anyhow",
  "dirs 5.0.1",
  "libc",
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",

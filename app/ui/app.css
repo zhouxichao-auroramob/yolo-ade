@@ -2321,3 +2321,19 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-guide{font-size:12.5px;padding:0}
 #modal .rc-guide{display:block;margin:6px 0 2px}
 .rc-top .rc-guide{margin-right:12px}
+
+/* ---------------- 定时任务 ---------------- */
+.sc-h{font-size:12px;font-weight:600;color:var(--muted);padding:12px 8px 4px}
+.sc-row{display:flex;align-items:center;gap:12px;padding:10px 8px;border-radius:var(--r-btn)}
+.sc-row:hover{background:var(--hover)}
+.sc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.sc-main b{font-weight:500;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-row.off .sc-main b{color:var(--muted)}
+.sc-meta{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--muted)}
+.sc-meta .link{font-size:12px;padding:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-bad{color:var(--red)}
+.sc-act{flex:none;display:flex;align-items:center;gap:6px}
+.sc-sw{width:32px;height:18px;border-radius:9px;background:var(--line);padding:2px;transition:background .15s}
+.sc-sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.sc-sw.on{background:var(--blue)}.sc-sw.on i{transform:translateX(14px)}
+.sc-body .gtitle{margin-top:12px}
