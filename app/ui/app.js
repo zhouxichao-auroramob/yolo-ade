@@ -276,7 +276,17 @@ S.todoPicks = {};
 S.todoExp = {};
 S.todoNotes = {};   // 「消息 key」→ {「条-问」: 写的字}
 // 选了要再写几个字的：「其他…」，或者选项里带 {行号} 这种空
-const needNote = v => v === OTHER || /\{[^}]+\}/.test(v ?? '');
+// 或者话没说完、要跟着给东西的（「去查了，结果如下」「编号是 xxx」「我截图给你」）：点了展开输入框，贴了才发
+const FILL_RE = /(如下|见下|以下|[:：]|…|\.{3}|_{2,}|[xX]{3,}|as follows|(?:is|are) below)\s*[。.]?\s*$|我(来|去)?(贴|发|截图)(一下)?(内容|结果|截图|日志|文件|链接|给你|出来|过来)$|^(发|贴)(截图|日志|结果|内容|链接)$/i;
+const isFill = v => v !== OTHER && !/\{[^}]+\}/.test(v ?? '') && FILL_RE.test(v ?? '');
+const needNote = v => v === OTHER || /\{[^}]+\}/.test(v ?? '') || isFill(v);
+const fillIn = (v, n) => {
+  const head = v.replace(/\s*(…|\.{3}|_{2,}|[xX]{3,}|[:：]|。)\s*$/, '').replace(/\s*[:：]\s*$/, '');
+  return n.includes('\n') ? `${head}：\n${n}` : /(是|为|is)$/i.test(head) ? `${head} ${n}` : `${head}：${n}`;
+};
+// 选了、但该写的还没写：不算答完
+const todoDone = (picks, notes) => new Set([...Object.keys(picks).filter(k => !needNote(picks[k]) || notes[k]?.trim()), ...Object.keys(notes).filter(k => notes[k].trim())]);
+const noteRows = t => Math.min(8, Math.max(1, (t ?? '').split('\n').length));
 function todoForm(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {};
   // 要写字的地方：没有按钮能答的条目直接给；选了「不是 / 不确定 / 另一种」也给（「有要留的，告诉我行号」）
@@ -285,8 +295,8 @@ function todoForm(key, items) {
     if (opts && !needNote(v)) return '';
     const hole = v?.match(/\{([^}]+)\}/)?.[1];
     const ask = text.replace(/`|\*\*/g, '').match(/(?:直接写|或(?:者)?(?:说|写|告诉我))([^。；;\n]{1,40})|\b(?:write|tell me)\s+([^.;\n]{1,60})/i);
-    const ph = hole ? `${_t('填')} ${hole}` : ask ? (ask[1] ?? ask[2]).trim() : _t('在这里回这一条，可以粘贴截图');
-    return `<input class="tnote" data-tnote="${esc(key)}" data-tk="${k}" value="${esc(notes[k] ?? '')}" placeholder="${esc(ph)}"><span class="nimgs" data-nimgs="${k}">${noteImgs(key, notes[k])}</span>`;
+    const ph = hole ? `${_t('填')} ${hole}` : isFill(v) ? _t('贴在这里，文字、截图都行（回车发送，Shift+回车换行）') : ask ? (ask[1] ?? ask[2]).trim() : _t('在这里回这一条，可以粘贴截图');
+    return `<textarea class="tnote" rows="${noteRows(notes[k])}" data-tnote="${esc(key)}" data-tk="${k}" placeholder="${esc(ph)}">${esc(notes[k] ?? '')}</textarea><span class="nimgs" data-nimgs="${k}">${noteImgs(key, notes[k])}</span>`;
   };
   // 选项是一句话（「X 还是 Y」）的，按钮放到这一条下面一行，放得下
   const btns = (k, opts, text = '') => {
@@ -294,7 +304,7 @@ function todoForm(key, items) {
     // 都不想选：每组选项后面都有个「其他」，点了在下面写自己的
     const os0 = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o);
     const os = os0.some(o => o.v === OTHER) ? os0 : [...os0, {l: _t('其他'), v: OTHER, tip: _t('都不选，自己写')}], wide = os0.some(o => o.l.length > 6);
-    return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(o.tip ?? o.v)}">${esc(o.l)}</button>`).join('')}</span>${note(k, text, os)}`;
+    return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? o.v)}">${esc(o.l)}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
   const rows = items.map((it, i) => {
@@ -312,13 +322,13 @@ function todoForm(key, items) {
   }).join('');
   // 只有一组按钮：点了就发，不用「发送」那一栏
   const one = (rows.match(/class="tbtns/g) ?? []).length === 1 && !rows.includes('class="tnote"');
-  const n = new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())]).size;
+  const n = todoDone(picks, notes).size;
   return `<div class="tform">${rows}<div class="tfoot ${one ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
-  const keys = [...new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())])];
+  const keys = [...todoDone(picks, notes)];
   // 只答了一条、点的是它写明「回「同意」」的那个按钮：原样发「同意」，不改成「第 1 条：同意」
   if (keys.length === 1 && !notes[keys[0]]?.trim() && !keys[0].includes(':')) {
     const [i, j] = keys[0].split('-').map(Number), it = items[i], pk = picks[keys[0]];
@@ -327,7 +337,7 @@ function todoReply(key, items) {
   }
   return keys.sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(k => {
     const n = notes[k]?.trim(), pk = picks[k];
-    const v = pk === OTHER ? n : /\{[^}]+\}/.test(pk ?? '') ? pk.replace(/\{[^}]+\}/, n || '…') : pk && n ? `${pk}，${n}` : pk || n;
+    const v = pk === OTHER ? n : isFill(pk) ? fillIn(pk, n) : /\{[^}]+\}/.test(pk ?? '') ? pk.replace(/\{[^}]+\}/, () => n || '…') : pk && n ? `${pk}，${n}` : pk || n;
     if (!v) return '';
     if (k.includes(':')) {
       const [i, j] = k.split(':').map(Number), p = earlierQs(items[i].text)?.items[j];
@@ -386,7 +396,8 @@ document.addEventListener('input', e => {
   const t = e.target; if (!t.matches?.('.tnote')) return;
   (S.todoNotes[t.dataset.tnote] ??= {})[t.dataset.tk] = t.value;
   const box = $('#todocard'), btn = box?.querySelector('[data-tsend]'), notes = S.todoNotes[t.dataset.tnote], picks = S.todoPicks[t.dataset.tnote] ?? {};
-  const n = new Set([...Object.keys(picks), ...Object.keys(notes).filter(k => notes[k].trim())]).size;
+  t.rows = noteRows(t.value);
+  const n = todoDone(picks, notes).size;
   if (btn) btn.disabled = !n;
   const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
 });

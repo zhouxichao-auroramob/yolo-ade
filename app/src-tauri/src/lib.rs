@@ -2230,11 +2230,12 @@ fn with_update(app: &App, id: &str, text: &str) -> String {
 
 /// 回复给人看的写法：先说状态，再分点；要用户回的写成能点的选项
 fn reply_style(en: bool) -> String {
-    let (lang, head, q) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」") };
+    let (lang, head, q, hole) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"", "Reply \"Ran it: {output}\"") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」", "回「查了：{查询结果}」") };
     format!(
         "Replies to the user: write in {lang}. Open with one sentence on state and conclusion (done / in progress / stuck), then short points: at most two levels, one or two sentences each, no filler, code formatting for commands, files and branches. \
          When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons the user clicks). \
          Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
+         A quoted reply is sent as is on click, so it must be complete by itself; when the user has to add something (command output, an ID, a screenshot), mark the spot with braces, e.g. {hole}, and ADE opens a box for it. \
          If work remains, keep working instead of replying that you'll continue: a reply ends the turn."
     )
 }

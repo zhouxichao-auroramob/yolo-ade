@@ -111,9 +111,9 @@ footer span{margin-right:auto}
     <h1>同时开着几个 agent，<br>先看哪个？</h1>
     <p>YOLO ADE 把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。哪个在等你、哪个还在干、哪个做完了，列表上直接写着。</p>
     <div class="acts">
-      <a class="btn" href="https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
+      <a class="btn" href="dl/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
       <a href="https://github.com/zhouxichao-auroramob/yolo-ade">看源码</a>
-      <small>0.2.1，12 月 21 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
+      <small>0.2.2，12 月 21 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
     </div>
   </div>
   <div class="shot"><picture><source srcset="img/window-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/window.webp" width="2480" height="1600" alt="YOLO ADE 主窗口：左边是项目，中间是按状态分组的任务，右边是对话，输入框上面有一张要你选的卡片"></picture></div>
@@ -216,7 +216,7 @@ footer span{margin-right:auto}
 <section class="sec wrap" id="start">
   <h2>安装</h2>
   <ol class="steps">
-    <li><div><h3>下载，拖进「应用程序」</h3><p><a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/YOLO-ADE-arm64.dmg">下载 .dmg</a>（旧版本在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a>）。安装包没有苹果开发者签名，第一次打不开的话，在终端里运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
+    <li><div><h3>下载，拖进「应用程序」</h3><p><a href="dl/YOLO-ADE-arm64.dmg">下载 .dmg</a>（旧版本在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a>）。安装包没有苹果开发者签名，第一次打不开的话，在终端里运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
     <li><div><h3>装好要用的 CLI，登录</h3><p>支持 Claude Code、Codex 和 Antigravity（Gemini）。先确认它们在你自己的终端里能跑，代理和 PATH 会跟着你的 shell 设置走。Kimi 和 Cursor Agent 也能开，目前只能在终端里看。</p></div></li>
     <li><div><h3>添加项目，说要做什么</h3><p>选一个目录，按 <kbd>⌘N</kbd> 新建任务，选好模型，写第一句话。</p></div></li>
   </ol>
@@ -232,7 +232,7 @@ footer span{margin-right:auto}
     <details><summary>代码和对话会传到别处吗</summary><p>ADE 不上传代码和对话，项目、任务和设置都存在你的 Mac 上。调模型的请求由各家 CLI 用你自己的账号发出。开了手机联动后，内容会经过中转服务器，但是加密的，服务器看不到。</p></details>
     <details><summary>和直接在终端里开 CLI 有什么区别</summary><p>跑的是同一个 CLI。ADE 多做的是把对话整理成好读的页面、标出每个任务的状态、把要你选的变成按钮，再帮你叫另一家的模型来审。</p></details>
     <details><summary>交叉评审什么时候会跑</summary><p>你在任务上打开以后才会跑。一轮做完，改动到了 3 个提交、300 行或 8 个文件，就请另一家的模型审一遍。小改动不审。</p></details>
-    <details><summary>手机 App 在哪下载</summary><p><a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases/latest/download/YOLO-ADE-android.apk">下载安卓版 .apk</a>，还是体验版，目前只有安卓。装好后在电脑的「多设备」里生成二维码，手机扫码登录。</p></details>
+    <details><summary>手机 App 在哪下载</summary><p><a href="dl/YOLO-ADE-android.apk">下载安卓版 .apk</a>，还是体验版，目前只有安卓。装好后在电脑的「多设备」里生成二维码，手机扫码登录。</p></details>
     <details><summary>怎么更新</summary><p>有新版时，Mac 在左下角、手机在首页会提示，点「更新」就行。0.2.0 和更早的 Mac 版没有这个提示，要重新下载装一次。</p></details>
     <details><summary>要花钱吗</summary><p>ADE 免费。模型的费用按你在各家的账号算。</p></details>
     <details><summary>用什么写的</summary><p>后台是 Rust（Tauri 2），界面是原生 JavaScript，终端用 xterm.js。从源码构建的方法在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade#readme">README</a> 里。</p></details>

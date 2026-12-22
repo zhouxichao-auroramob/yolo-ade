@@ -1,6 +1,6 @@
 // 发新版时用：写官网上的版本说明 site/latest.json，并签名。ADE 和手机 App 靠它知道有新版。
 // 用法：node tools/release.mjs <说明.json> <签名私钥.pem>
-// 说明.json：{version, date, notes:[], notes_en:[], mac:{file,url}, android:{file,url,version,code,notes:[]}}
+// 说明.json：{version, date, notes:[], notes_en:[], mac:{file,url,mirror}, android:{file,url,mirror,version,code,notes:[]}}
 import {createHash, createPrivateKey, createPublicKey, sign, verify} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 const [spec, pem] = process.argv.slice(2), v = JSON.parse(readFileSync(spec, 'utf8'));

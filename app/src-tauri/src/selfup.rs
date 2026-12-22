@@ -123,8 +123,10 @@ fn sha256(p: &Path) -> Option<String> {
 
 /// 下好、核对过的文件。已经下过的直接用
 fn fetch(part: &Value, name: &str, progress: impl Fn(u32)) -> Result<PathBuf, String> {
-    let (url, sum, size) = (part["url"].as_str().unwrap_or(""), part["sha256"].as_str().unwrap_or(""), part["size"].as_u64().unwrap_or(0));
-    if !url.starts_with("https://") || sum.len() != 64 {
+    // url 在官网上，mirror 在 GitHub Releases：国内直连 GitHub 经常下不动，哪个通用哪个
+    let urls: Vec<&str> = [&part["url"], &part["mirror"]].iter().filter_map(|u| u.as_str()).filter(|u| u.starts_with("https://")).collect();
+    let (sum, size) = (part["sha256"].as_str().unwrap_or(""), part["size"].as_u64().unwrap_or(0));
+    if urls.is_empty() || sum.len() != 64 {
         return Err("更新说明不完整".into());
     }
     let out = dir().join(name);
@@ -132,9 +134,10 @@ fn fetch(part: &Value, name: &str, progress: impl Fn(u32)) -> Result<PathBuf, St
         return Ok(out);
     }
     let tmp = dir().join(format!("{name}.part"));
-    for r in routes() {
+    let routes = routes();
+    for (url, r) in urls.iter().flat_map(|u| routes.iter().map(move |r| (*u, r))) {
         let _ = std::fs::remove_file(&tmp);
-        let Some(mut c) = curl(&r, url, &tmp, 1200) else { continue };
+        let Some(mut c) = curl(r, url, &tmp, 1200) else { continue };
         let ok = loop {
             match c.try_wait() {
                 Ok(Some(s)) => break s.success(),

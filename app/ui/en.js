@@ -811,3 +811,5 @@ Object.assign(EN, {
   "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去": "No permission to replace ADE in Applications. Download it from the website and drag it in", "先把 ADE 拖进「应用程序」再更新": "Drag ADE into Applications first, then update", "没连上更新地址，稍后会再试": "Can't reach the update address; ADE will try again later",
 });
 EN["怎么申请机器人、配权限"] = "How to get a bot and set its permissions";
+EN["贴在这里，文字、截图都行（回车发送，Shift+回车换行）"] = "Paste text or a screenshot here (Enter to send, Shift+Enter for a new line)";
+EN["点了在下面贴"] = "Opens a box to paste into";
