@@ -4517,6 +4517,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tokio",
  "uuid",
  "vt100",
  "yade-core",

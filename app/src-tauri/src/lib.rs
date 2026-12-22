@@ -4458,37 +4458,112 @@ async fn reception_answer(app: State<'_, Shared>, handle: tauri::AppHandle, sub:
     let _ = handle.emit("tasks-changed", ());
     r
 }
-/// 审批小窗：打开消息渠道自己的审批页，用你在那边的登录点同意 / 拒绝。
-/// 不在 ADE 里直接替你批：处理进程和 ADE 用同一把 Key，能凭 Key 批的话它就能自己批自己
+/// 审批：你在接待页点「同意 / 不同意」，就用你在消息渠道那边的登录把决定发出去，不弹窗也不跳页面。
+/// 只有界面上的按钮走得到这里，`ade` 命令没有这个入口：处理进程和 ADE 用同一把 Key，凭 Key 能批的话它就能自己批自己。
+/// 没登录过（或登录过期）才显示一次登录窗，登录完接着把刚才那个决定发出去。
 #[tauri::command]
-async fn open_approval(handle: tauri::AppHandle, url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("这条审批没有能打开的页面".into());
+async fn decide_approval(handle: tauri::AppHandle, how: Decide, approve: bool) -> Result<(), String> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await; // 连着点几条时一条一条发
+    let page: tauri::Url = how.page.parse().map_err(|_| "审批地址不对")?;
+    let post: tauri::Url = how.post.parse().map_err(|_| "审批地址不对")?;
+    if page.scheme() != "https" || page.origin() != post.origin() {
+        return Err("审批地址不对".into());
     }
-    let u: tauri::Url = url.parse().map_err(|_| "审批页地址不对")?;
-    if let Some(w) = handle.get_webview_window("approval") {
-        let _ = w.navigate(u);
-        let _ = w.unminimize();
-        return w.set_focus().map_err(err);
-    }
-    let (w, h) = (1080.0, 780.0);
-    let mut b = tauri::WebviewWindowBuilder::new(&handle, "approval", tauri::WebviewUrl::External(u)).title("审批").inner_size(w, h);
-    // 盖在主窗口正中：多块屏幕时按「屏幕居中」会开到另一块屏上，看起来像点了没反应
-    if let Some(m) = handle.get_webview_window("main") {
-        let f = m.scale_factor().unwrap_or(1.0);
-        if let (Ok(p), Ok(s)) = (m.outer_position(), m.outer_size()) {
-            let (p, s) = (p.to_logical::<f64>(f), s.to_logical::<f64>(f));
-            b = b.position(p.x + (s.width - w) / 2.0, p.y + ((s.height - h) / 2.0).max(0.0));
+    let js = decide_js(&how, &page.origin().ascii_serialization(), approve, &uuid::Uuid::new_v4().to_string());
+    let w = match handle.get_webview_window("approval") {
+        Some(w) => w,
+        None => {
+            let (w, h) = (1080.0, 780.0);
+            let mut b = tauri::WebviewWindowBuilder::new(&handle, "approval", tauri::WebviewUrl::External(page.clone())).title("登录").inner_size(w, h).visible(false);
+            // 盖在主窗口正中，别开到另一块屏上
+            if let Some(m) = handle.get_webview_window("main") {
+                let f = m.scale_factor().unwrap_or(1.0);
+                if let (Ok(p), Ok(s)) = (m.outer_position(), m.outer_size()) {
+                    let (p, s) = (p.to_logical::<f64>(f), s.to_logical::<f64>(f));
+                    b = b.position(p.x + (s.width - w) / 2.0, p.y + ((s.height - h) / 2.0).max(0.0));
+                }
+            }
+            b.build().map_err(err)?
         }
-        b = b.parent(&m).map_err(err)?;
-    }
-    b.build().map(|_| ()).map_err(err)
+    };
+    let r = decide_run(&handle, &w, &js, &how).await;
+    let _ = w.destroy();
+    r
 }
-/// 批完了（这件事不再等你批）：收起小窗
-#[tauri::command]
-fn close_approval(handle: tauri::AppHandle) {
-    if let Some(w) = handle.get_webview_window("approval") {
-        let _ = w.close();
+/// 消息渠道的脚本给的：在哪个页面、往哪发、登录凭证存在页面的哪个键里、同意和不同意各发什么
+#[derive(serde::Deserialize)]
+struct Decide {
+    page: String,
+    login: String,
+    post: String,
+    token: String,
+    yes: serde_json::Value,
+    no: serde_json::Value,
+    /// 返回里哪些 code 表示登录过期
+    #[serde(default)]
+    relogin: Vec<i64>,
+}
+/// 在页面里跑的那段：反复跑只会发一次。返回 load 还没打开 / login 要登录 / wait 发出去了在等 / {"s":状态码,"b":返回}
+fn decide_js(how: &Decide, origin: &str, approve: bool, once: &str) -> String {
+    let q = |v: &str| serde_json::Value::from(v).to_string();
+    let body = if approve { &how.yes } else { &how.no };
+    format!(
+        "(()=>{{if(location.origin!=={o})return 'load';const k={k};if(window[k])return window[k];let t=null;try{{const v=JSON.parse(localStorage.getItem({t}));if(v&&!(v.expiresTime&&v.expiresTime<Date.now()))t=v.value}}catch(e){{}}\
+if(!t)return 'login';window[k]='wait';fetch({p},{{method:'POST',headers:{{'Content-Type':'application/json',Authorization:'Bearer '+t}},body:{b}}}).then(async r=>{{const b=await r.text();window[k]=JSON.stringify({{s:r.status,b:b.slice(0,2000)}})}}).catch(()=>{{window[k]=JSON.stringify({{s:0,b:''}})}});return 'wait'}})()",
+        o = q(origin), k = q(&format!("ade-{once}")), t = q(&how.token), p = q(&how.post), b = q(&body.to_string())
+    )
+}
+/// 对方的回答：Ok(true) 办成了；Ok(false) 登录过期要重新登录；Err 是对方给的原因
+fn decide_result(raw: &str, relogin: &[i64]) -> Result<bool, String> {
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| "没看懂对方的回答")?;
+    let b: serde_json::Value = serde_json::from_str(v["b"].as_str().unwrap_or("")).unwrap_or_default();
+    let (s, code) = (v["s"].as_u64().unwrap_or(0), b["code"].as_i64());
+    if s == 401 || code.is_some_and(|c| relogin.contains(&c)) {
+        return Ok(false);
+    }
+    if s == 200 && code == Some(200) {
+        return Ok(true);
+    }
+    let msg = b["msg"].as_str().or(b["message"].as_str()).unwrap_or("");
+    Err(if s == 0 { "没连上，没批成，再点一次".into() } else if msg.is_empty() { format!("没批成（{s}）") } else { msg.to_string() })
+}
+async fn decide_run(handle: &tauri::AppHandle, w: &tauri::WebviewWindow, js: &str, how: &Decide) -> Result<(), String> {
+    let (began, mut asked) = (std::time::Instant::now(), false);
+    loop {
+        if handle.get_webview_window("approval").is_none() {
+            return Err("登录窗关了，这条还没批".into());
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let tx = std::sync::Mutex::new(Some(tx));
+        w.eval_with_callback(js, move |s| {
+            if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                let _ = tx.send(s);
+            }
+        })
+        .map_err(err)?;
+        let got = tokio::time::timeout(std::time::Duration::from_secs(3), rx).await.ok().and_then(|r| r.ok()).unwrap_or_default();
+        let got: String = serde_json::from_str(&got).unwrap_or_default();
+        let need = match got.as_str() {
+            "login" => true,
+            "load" | "wait" | "" => false,
+            raw => {
+                if decide_result(raw, &how.relogin)? {
+                    return Ok(());
+                }
+                true
+            }
+        };
+        if need && !asked {
+            asked = true;
+            w.navigate(how.login.parse().map_err(|_| "登录地址不对")?).map_err(err)?;
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        if began.elapsed().as_secs() > if asked { 300 } else { 20 } {
+            return Err(if asked { "一直没登录，这条还没批".into() } else { "没连上，没批成，再点一次".to_string() });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(if need { 1500 } else { 150 })).await;
     }
 }
 #[tauri::command]
@@ -4709,7 +4784,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_answer, open_approval, close_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
@@ -4733,6 +4808,16 @@ pub fn run() {
 mod menu_tests {
     use super::*;
 
+    #[test]
+    fn approval_answers_are_told_apart() {
+        let r = |s: u16, b: &str| super::decide_result(&serde_json::json!({"s": s, "b": b}).to_string(), &[21022]);
+        assert_eq!(r(200, r#"{"code":200}"#), Ok(true));
+        assert_eq!(r(401, ""), Ok(false));
+        assert_eq!(r(200, r#"{"code":21022,"msg":"x"}"#), Ok(false));
+        assert_eq!(r(200, r#"{"code":30100,"msg":"这条审批已经过期"}"#), Err("这条审批已经过期".into()));
+        assert!(r(0, "").is_err() && r(502, "<html>").is_err());
+        assert!(super::decide_result("x", &[]).is_err());
+    }
     #[test]
     fn retries_back_off_but_never_stop() {
         // 普通出错：1 分钟起翻倍，封顶 30 分钟（±10% 抖动）

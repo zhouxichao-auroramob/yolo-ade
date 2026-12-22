@@ -792,4 +792,12 @@ Object.assign(EN, {
   "还没选发给谁": "No recipient yet",
   "先选发给谁": "Pick a recipient first",
   "常联系的，也可以输入名字搜": "Frequent contacts, or type a name to search",
+  "你同意了": "You approved",
+  "你没同意": "You did not approve",
+  "这条消息已经回完了，不批也不影响。": "This message has been answered; it is fine to leave this.",
+  [`同意`]: `Approve`,
+  [`不同意`]: `Decline`,
+  [`正在提交…`]: `Submitting…`,
+  [`同意了，接着做`]: `Approved, carrying on`,
+  [`没同意，这步不做`]: `Declined, this step is skipped`,
 });

@@ -361,9 +361,17 @@ const ASK_WAIT: i64 = 10 * 60_000;
 /// 读 → 改 → 写要一口气做完：你点答案和「到点转走」撞上时，不能两边都发
 static ASKS: Mutex<()> = Mutex::new(());
 
+/// 「同事」「提问人」这类不是名字
+fn no_name(who: &str) -> bool {
+    ["同事", "有人", "对方", "提问人"].iter().any(|g| who.contains(g))
+}
+
 pub fn asks(app: &crate::App, sub: &str) -> Vec<Ask> {
     let mut l: Vec<Ask> = app.store.setting(&format!("reception-asks:{sub}")).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
     l.retain(|a| !a.text.starts_with("--")); // 敲错命令变成的「请示」
+    for a in l.iter_mut().filter(|a| no_name(&a.who)) {
+        a.who.clear();
+    }
     l
 }
 
@@ -405,7 +413,7 @@ pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: 
     let text = text.replace("\\n", "\n");
     let (options, effects) = parse_ask(&text, options, fyi)?;
     let why = why.replace("\\n", "\n");
-    let who = if ["同事", "有人", "对方", "提问人"].iter().any(|g| who.contains(g)) { "" } else { who };
+    let who = if no_name(who) { "" } else { who };
     let _g = ASKS.lock().unwrap();
     let mut list = asks(app, sub);
     // 同一件事重试了一遍：不重复显示
@@ -467,7 +475,8 @@ pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, S
     let a = &mut list[i];
     match a.state.as_str() {
         "done" => return Err("这件事已经定过了".into()),
-        "sent" => return Err("已经转到消息渠道了，在那边答".into()),
+        // 没有选项的转过去只是一句话，那边没有按钮可点：在这边照样能答；「不用管」也随时能收起
+        "sent" if !text.is_empty() && !a.options.is_empty() => return Err("已经转到消息渠道了，在那边答".into()),
         _ => {}
     }
     if !text.is_empty() && !a.from.is_empty() {
@@ -515,7 +524,9 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
 
 /// 渠道那边对这件事的选择
 fn choice_for(feed: &serde_json::Value, a: &Ask) -> Option<String> {
-    let hit = |b: &serde_json::Value| if a.card.is_empty() { !a.from.is_empty() && b["choice"]["from"] == a.from.as_str() } else { b["choice"]["ask"] == a.card.as_str() };
+    // 同一条消息可能问了你几件事：没有卡片编号时，答案得是这件事自己的选项才算
+    let mine = |b: &serde_json::Value| b["choice"]["answer"].as_str().is_some_and(|v| a.options.iter().any(|o| o == v));
+    let hit = |b: &serde_json::Value| if a.card.is_empty() { !a.from.is_empty() && b["choice"]["from"] == a.from.as_str() && mine(b) } else { b["choice"]["ask"] == a.card.as_str() };
     feed.as_array()?.iter().find(|b| hit(b) && b["at"].as_i64().unwrap_or(0) > a.at).and_then(|b| b["choice"]["answer"].as_str().map(str::to_string))
 }
 
@@ -677,7 +688,7 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
     let list = feed.as_array().cloned().unwrap_or_default();
     let age = |b: &serde_json::Value| now - b["at"].as_i64().unwrap_or(0);
     let who = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string();
-    if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| !a.is_empty())) {
+    if let Some(b) = list.iter().rev().find(|b| age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| a.iter().any(|x| x["stale"] != true))) {
         return ("listen".into(), if b["from_owner"].as_bool().unwrap_or(false) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
     }
     if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 30 * 60_000) {
@@ -746,9 +757,13 @@ mod tests {
         assert_eq!((s.1.as_str(), s.2), ("小王的事要你定：开吗？", true));
         // 转到消息渠道以后：这边不再催；那边答的认得出来，问之前的旧选择、别的消息的选择不算
         a.state = "sent".into();
+        a.options = vec!["同意".into(), "不同意".into()];
         assert!(!state_of(&json!([]), &[a.clone()], 200).2);
         let f = json!([{"at": 50, "choice": {"from": "m1", "answer": "旧的"}}, {"at": 300, "choice": {"from": "m2", "answer": "别的"}}, {"at": 300, "choice": {"from": "m1", "answer": "同意"}}]);
         assert_eq!(choice_for(&f, &a).as_deref(), Some("同意"));
+        // 同一条消息里问的另一件事，不能拿这件的答案当它的
+        assert_eq!(choice_for(&f, &Ask { options: vec!["这周".into(), "下周".into()], ..a.clone() }), None);
+        assert_eq!(choice_for(&f, &Ask { options: vec![], ..a.clone() }), None);
         // 知道是哪张卡片时只认那张
         a.card = "c1".into();
         assert_eq!(choice_for(&f, &a), None);
