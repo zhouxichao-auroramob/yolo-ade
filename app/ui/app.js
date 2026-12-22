@@ -3713,7 +3713,7 @@ function pendHtml(id) {
   const busy = working(convOf(id)) || working(S.detail?.conversation);
   return list.map((p, i) => {
     // 终端起来又关了（多半是 CLI 报错退出）：写明没送到、为什么，ADE 还在隔一会儿重试；不想等就取回来
-    const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${_t('还没送到：它的终端起来又关了')}${p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : ''}${_t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
+    const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${p.stuck.hung ? esc(p.stuck.why) : _t('还没送到：它的终端起来又关了') + (p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : '') + _t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
       : p.pick ? `<time>${_t('已选，正在交给它…')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
@@ -3728,7 +3728,7 @@ T.event.listen('send-stuck', ({payload: p}) => {
   // 页面上没挂着（ADE 重启过）：补一条，让你知道这句还没送到
   if (!hit && p.text && !p.text.startsWith('（ADE')) (pending[p.id] ??= []).push(hit = {text: p.text, at: Date.now()});
   if (!hit) return;
-  hit.stuck = {why: p.why, tries: p.tries}; hit.at = Date.now();
+  hit.stuck = {why: p.why, tries: p.tries, hung: p.hung}; hit.at = Date.now();
   if (S.sel === p.id) showPending(p.id);
 });
 document.addEventListener('click', async e => {

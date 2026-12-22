@@ -930,8 +930,40 @@ fn has_substance(prompt: &str) -> bool {
     left.chars().filter(|c| c.is_alphanumeric()).count() >= 12
 }
 
-/// 主任务的名字跟着它在做的事走：每压缩一次上下文，按最近的对话重新起个名字。用户自己改过名的不动
-fn start_retitler(app: Shared) {
+/// 名字还是用户的原话（长句）、一串链接或「新任务」：开任务时那次起名没成（模型没回、ADE 刚好重启），要补起。
+/// 原话本来就短的（「把项目代码拉到最新」）当名字正好，不用改
+fn raw_title(title: &str, ask: Option<&str>) -> bool {
+    if title.contains("://") || title.starts_with("新任务（") || title.ends_with('…') {
+        return true;
+    }
+    let head = title.trim_end_matches('…').trim();
+    title.chars().count() > 20 && ask.is_some_and(|a| title_line(yade_core::transcript::strip_brief(a)).starts_with(head))
+}
+
+/// 最近的对话（从后往前取 4000 字左右），起名字用
+fn recent_talk(messages: &[yade_core::model::Message]) -> String {
+    let mut recent = String::new();
+    for m in messages.iter().rev().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant") {
+        if recent.chars().count() > 4000 {
+            break;
+        }
+        let who = if m.role == "user" { "用户" } else { "agent" };
+        recent = format!("{who}：{}\n{recent}", yade_core::transcript::shorten(&m.text, 1200));
+    }
+    recent
+}
+
+fn log_retitle(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(yade_core::store::workspace_root().join("run/retitle.log")) {
+        let _ = writeln!(f, "{} {line}", yade_core::now_ms());
+    }
+}
+
+/// 主任务的名字跟着它在做的事走：名字还是原话的补起一个；之后每压缩一次上下文，按最近的对话重新起。用户自己改过名的不动
+fn start_retitler(app: Shared, handle: tauri::AppHandle) {
+    // 补起没成的：隔 10 分钟再试
+    let mut tried: std::collections::HashMap<String, i64> = Default::default();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
         let now = yade_core::now_ms();
@@ -940,8 +972,18 @@ fn start_retitler(app: Shared) {
                 continue;
             }
             let Some(d) = app.scanner.detail(&app.store, &t.id) else { continue };
-            let Some(at) = d.messages.iter().rev().find(|m| m.role == "compact").map(|m| m.at) else { continue };
             let key = format!("retitled:{}", t.id);
+            // 开任务那次起名还在跑的（两分钟内）先不管
+            let raw = now - t.created_at > 130_000 && raw_title(&t.title, app.store.setting(&format!("ask:{}", t.id)).as_deref());
+            if raw && tried.get(&t.id).is_none_or(|at| now - at > 600_000) {
+                let recent = recent_talk(&d.messages);
+                if has_substance(&recent) {
+                    tried.insert(t.id.clone(), now);
+                    retitle(&app, &handle, &t, &recent, "补起名字");
+                }
+                continue;
+            }
+            let Some(at) = d.messages.iter().rev().find(|m| m.role == "compact").map(|m| m.at) else { continue };
             let done: i64 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(0);
             // 第一次看到：只管 6 小时内压缩过的，免得一开机把所有老任务都改一遍
             if at <= done || (done == 0 && now - at > 6 * 3_600_000) {
@@ -951,31 +993,26 @@ fn start_retitler(app: Shared) {
                 continue;
             }
             let _ = app.store.set_setting(&key, &at.to_string());
-            let mut recent = String::new();
-            for m in d.messages.iter().rev().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant") {
-                if recent.chars().count() > 4000 {
-                    break;
-                }
-                let who = if m.role == "user" { "用户" } else { "agent" };
-                recent = format!("{who}：{}\n{recent}", yade_core::transcript::shorten(&m.text, 1200));
-            }
-            let ask = if english(&app) {
-                format!("Name this task based on the conversation below: 3-8 English words saying what is being handled now (object + action). Output only the name, no quotes or ending punctuation.\n\n{recent}")
-            } else {
-                format!("根据下面这段任务对话，给这个任务起个名字：10~20 个字的简体中文，说清楚现在在处理什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{recent}")
-            };
-            if let Some(name) = quick_model(&ask) {
-                // 起名字的这一会儿用户可能刚好自己改了名：那就不覆盖
-                if app.store.setting(&format!("named:{}", t.id)).is_none() {
-                    let _ = app.store.rename_task(&t.id, &name);
-                    use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(yade_core::store::workspace_root().join("run/retitle.log")) {
-                        let _ = writeln!(f, "{now} {} 压缩后改名：{} → {name}", short(&t.id), t.title);
-                    }
-                }
-            }
+            retitle(&app, &handle, &t, &recent_talk(&d.messages), "压缩后改名");
         }
     });
+}
+
+fn retitle(app: &Shared, handle: &tauri::AppHandle, t: &Task, recent: &str, why: &str) {
+    let ask = if english(app) {
+        format!("Name this task based on the conversation below: 3-8 English words saying what is being handled now (object + action). Output only the name, no quotes or ending punctuation.\n\n{recent}")
+    } else {
+        format!("根据下面这段任务对话，给这个任务起个名字：10~20 个字的简体中文，说清楚现在在处理什么（对象 + 事），不要引号、不要句号，只输出名字。\n\n{recent}")
+    };
+    let Some(name) = quick_model(&ask) else {
+        log_retitle(&format!("{} {why}没成：模型没给出能用的名字", short(&t.id)));
+        return;
+    };
+    // 起名字的这一会儿用户可能刚好自己改了名：那就不覆盖
+    if app.store.setting(&format!("named:{}", t.id)).is_none() && app.store.rename_task(&t.id, &name).is_ok() {
+        log_retitle(&format!("{} {why}：{} → {name}", short(&t.id), t.title));
+        let _ = handle.emit("tasks-changed", ());
+    }
 }
 
 fn start_compactor(app: Shared) {
@@ -1760,6 +1797,91 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
     }
 }
 
+/// 打进终端、还没见它有动静的话：CLI 偶尔会收下一句话就卡死（进程活着、闲着，对话里什么都没有），以前页面只会一直「发送中…」
+struct Sent {
+    texts: Vec<String>,
+    /// 第一句是几点送的
+    at: i64,
+}
+static SENT: std::sync::Mutex<Option<std::collections::HashMap<String, Sent>>> = std::sync::Mutex::new(None);
+
+/// 记下刚送进终端的话。斜杠命令、! 命令不进对话，不管
+fn note_sent(id: &str, text: &str) {
+    let t = text.trim();
+    if t.is_empty() || t.starts_with(['/', '!']) {
+        return;
+    }
+    let mut m = SENT.lock().unwrap();
+    let e = m.get_or_insert_with(Default::default).entry(id.to_string()).or_insert_with(|| Sent { texts: vec![], at: yade_core::now_ms() });
+    if !e.texts.iter().any(|x| x == t) {
+        e.texts.push(t.to_string());
+    }
+}
+
+/// 该不该重开：送了 45 秒以上，对话里什么新的都没有，屏幕上没在干活也没有确认框，你也没正在它的终端里打字，它手上没有后台命令
+fn hung(now: i64, sent: i64, last_message: i64, working: bool, menu: bool, typed: i64, jobs: bool) -> bool {
+    now - sent >= 45_000 && last_message < sent - 2_000 && !working && !menu && now - typed > 30_000 && !jobs
+}
+
+/// 收下话却没动静的 CLI：重开，再把话原样送一遍
+fn revive_hung(handle: &tauri::AppHandle, app: &App) {
+    static LAST: std::sync::Mutex<Option<std::collections::HashMap<String, i64>>> = std::sync::Mutex::new(None);
+    let now = yade_core::now_ms();
+    let waiting: Vec<(String, String, i64)> = SENT.lock().unwrap().iter().flatten().map(|(id, s)| (id.clone(), s.texts.join("\n\n"), s.at)).collect();
+    if waiting.is_empty() {
+        return;
+    }
+    let forget = |id: &str| {
+        if let Some(m) = SENT.lock().unwrap().as_mut() {
+            m.remove(id);
+        }
+    };
+    let tasks = app.store.tasks();
+    let jobs = terminal_jobs(app);
+    for (id, text, at) in waiting {
+        if now - at < 15_000 {
+            continue;
+        }
+        let key = format!("relaunch:{id}");
+        let task = tasks.iter().find(|t| t.id == id && t.host.is_none());
+        let alive = app.terminals.activity(&id).is_some_and(|(a, _)| a);
+        let (Some(t), true) = (task, alive) else {
+            forget(&id);
+            continue;
+        };
+        let last = app.scanner.detail(&app.store, &id).and_then(|d| d.messages.last().map(|m| m.at)).unwrap_or(0);
+        // 找不到它的对话文件：没法判断，不动它
+        let Some(touched) = record_mtime(app, t) else { continue };
+        // 对话里有了新内容，或者文件有写入（这一轮可能没有文字）。Gemini 的库会被读的人碰到，只看内容
+        if last >= at - 2_000 || (t.cli != "agy" && touched >= at - 2_000) {
+            forget(&id);
+            let _ = app.store.set_setting(&key, "");
+            continue;
+        }
+        let Some(cwd) = t.cwd.clone().filter(|c| !c.is_empty()).or_else(|| app.store.project(&t.project).map(|p| p.path)) else { continue };
+        // 先记到库里：这会儿 ADE 重启了，起来也接着送
+        let _ = app.store.set_setting(&key, &serde_json::json!({"cwd": cwd, "prompt": text, "at": at}).to_string());
+        let working = app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
+        let typed = app.terminals.last_input(&id).unwrap_or(0);
+        if !hung(now, at, last, working, in_menu(app, &id), typed, jobs.get(&id).is_some_and(|j| !j.is_empty())) {
+            continue;
+        }
+        // 同一个任务 10 分钟内只重开一次，免得一直开开关关
+        if LAST.lock().unwrap().get_or_insert_with(Default::default).get(&id).is_some_and(|l| now - l < 600_000) {
+            continue;
+        }
+        LAST.lock().unwrap().get_or_insert_with(Default::default).insert(id.clone(), now);
+        let screen = app.terminals.tail(&id, 6).unwrap_or_default().replace('\n', " ⏎ ");
+        forget(&id);
+        app.terminals.kill(&id);
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let why = if english(app) { "It took the message but never started, so ADE reopened it and sent the message again" } else { "它收下这句话后一直没动，ADE 已经重开它，再送了一遍" };
+        let res = resume_tracked(handle, app, &id, cwd, Some(text.clone()), false);
+        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": 1, "why": why, "text": text, "hung": true}));
+        log_retry(&id, 1, &format!("收下话后 {} 秒没动静，重开再送{}；当时屏幕：{}", (now - at) / 1000, res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default(), yade_core::transcript::shorten(&screen, 300)));
+    }
+}
+
 /// 这句话已经进了它的对话记录（at 之后）
 fn prompt_landed(app: &App, id: &str, prompt: &str, at: i64) -> bool {
     let key: String = prompt.split_whitespace().collect::<String>().chars().take(30).collect();
@@ -1823,6 +1945,7 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(15));
             relaunch_dead(&handle, &app);
+            revive_hung(&handle, &app);
             release_stalled_reviews(&app);
         });
     }
@@ -2709,6 +2832,7 @@ pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     let lock = submit_lock(id);
     let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
     // 「!命令」：先单独打一个 !（Claude Code / Gemini / Codex 看到行首敲了 ! 才切到 shell 模式，整段贴进去不认），再贴后面的命令
+    let shell = bang_cmd(text).is_some();
     let text = match bang_cmd(text) {
         Some(cmd) => {
             if app.terminals.write(id, "!").is_err() {
@@ -2723,7 +2847,11 @@ pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
         return false;
     }
     std::thread::sleep(std::time::Duration::from_millis(400));
-    app.terminals.write(id, "\r").is_ok()
+    let ok = app.terminals.write(id, "\r").is_ok();
+    if ok && !shell {
+        note_sent(id, text);
+    }
+    ok
 }
 
 /// 一键导入：在登录 shell 里查本机每个模型怎么启动、走什么代理，装了的存下来。
@@ -4745,7 +4873,7 @@ pub fn run() {
             // 上下文到了设定比例就压缩
             apply_compact_env(compact_at(app.state::<Shared>().inner()));
             start_compactor(app.state::<Shared>().inner().clone());
-            start_retitler(app.state::<Shared>().inner().clone());
+            start_retitler(app.state::<Shared>().inner().clone(), app.handle().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
@@ -4945,6 +5073,22 @@ mod title_tests {
         assert!(super::has_substance("file:///Users/x/.yolo/ade/reports/wiggle-112.html 这个分析太浅了，需要加上今天的1.1.1和1.1.0版本的比较"));
         assert!(!super::has_substance("https://ganbalu.feishu.cn/wiki/FZa3wKumui8XJ6kkEn6cgCUB"));
         assert!(!super::has_substance("看一下"));
+        // 收下话没动静：45 秒后重开；在干活、有确认框、你在打字、有后台命令、对话里有了新内容的都不动
+        assert!(super::hung(100_000, 50_000, 0, false, false, 0, false));
+        assert!(!super::hung(80_000, 50_000, 0, false, false, 0, false));
+        assert!(!super::hung(100_000, 50_000, 50_500, false, false, 0, false));
+        assert!(!super::hung(100_000, 50_000, 0, true, false, 0, false));
+        assert!(!super::hung(100_000, 50_000, 0, false, true, 0, false));
+        assert!(!super::hung(100_000, 50_000, 0, false, false, 90_000, false));
+        assert!(!super::hung(100_000, 50_000, 0, false, false, 0, true));
+        // 名字还是原话 / 链接 / 新任务：要补起；起过的、短原话不动
+        let ask = "刚才执行了一半的promotion_revenue_record 的清理任务，被我不小心把任务关了，你看看重新启动一下";
+        assert!(super::raw_title(ask, Some(ask)));
+        assert!(super::raw_title("刚才执行了一半的promotion_revenue_record 的清理任务…", Some(ask)));
+        assert!(super::raw_title("https://a.cn/wiki/x", None));
+        assert!(super::raw_title("新任务（Claude）", None));
+        assert!(!super::raw_title("重新启动promotion_revenue_record清理任务", Some(ask)));
+        assert!(!super::raw_title("把项目代码拉到最新", Some("把项目代码拉到最新")));
         assert!(!super::has_substance("/Users/x/code/a.md ~/b.md"));
     }
 }
