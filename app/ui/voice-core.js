@@ -12,9 +12,9 @@
     return [s.length, ''];
   }
   const PUNCT = /^[\s，。？！、,.!?；;：:]+/;
-  // 从你停下算起，多久发出去。判断和计时同时走：不是等判断完了再开始数。没说完的也会发，只是等得久；只有你说了先别发才一直不发
-  const SEND = {now: 0, countdown: 2000, slow: 2500, wait: 6000};
-  const RING = 2000, RING_MIN = 500;   // 发之前转的圈：最长、最短
+  // 停下多久开始转圈、圈转多久。圈每次都转满：判断慢了、你按了停止，都不从圈里扣，不然只闪一下就发了，来不及拦。
+  // 没说完的也会发，只是等得久；只有你说了先别发才一直不发
+  const SEND = {countdown: {after: 1000, ring: 2500}, slow: {after: 1500, ring: 3000}, wait: {after: 4000, ring: 3000}};
   // 停顿之后单独说的一句「发了」：不用问模型，马上发
   const GO = /^(发|发了|发吧|发送|发出去|发出去吧|直接发|就这样发|发送吧)$/;
 
@@ -77,10 +77,10 @@
       }
       if (d.send === 'now') return this.send();
       if (d.send === 'hold' || (d.send === 'wait' && this.done)) { this.say('wait'); if (this.done) this.end(); return; }
-      const left = SEND[d.send] - quiet;
-      if (left > RING) return this.say(d.send === 'wait' ? 'wait' : 'judging');
+      const {after, ring: ms} = SEND[d.send] ?? SEND.slow;
+      if (quiet < after) return this.say(d.send === 'wait' ? 'wait' : 'judging');
       if (!this.h.canSend()) { if (this.done) this.end(); return; }
-      const ms = Math.max(RING_MIN, left); this.ringAt = t; this.ringEnd = t + ms; this.say('ring'); this.h.ring(true, ms);
+      this.ringAt = t; this.ringEnd = t + ms; this.say('ring'); this.h.ring(true, ms);
     }
     say(s) { if (s !== this.status) { this.status = s; this.h.status?.(s); } }
     unring() { if (this.ringAt) { this.ringAt = 0; this.h.ring(false); this.say('listening'); } }
