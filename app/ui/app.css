@@ -2222,7 +2222,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 #voicecap .vring{width:22px;height:22px;flex:none;transform:rotate(-90deg)}
 #voicecap .vring circle{fill:none;stroke-width:3}
 #voicecap .vring .bg{stroke:color-mix(in srgb,var(--blue) 22%,transparent)}
-#voicecap .vring .fg{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:62.83;stroke-dashoffset:0;animation:vring 2.5s linear forwards}
+#voicecap .vring .fg{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:62.83;stroke-dashoffset:0;animation:vring var(--ring,2s) linear forwards}
 @keyframes vring{to{stroke-dashoffset:62.83}}
 #voicecap.arming .vwave,#voicecap.arming .vdot{display:none}
 /* 多设备 · 另一台电脑：电脑本身 + 它上面的 AI，同步数字收成一行 */

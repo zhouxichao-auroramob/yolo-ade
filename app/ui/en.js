@@ -800,4 +800,5 @@ Object.assign(EN, {
   [`正在提交…`]: `Submitting…`,
   [`同意了，接着做`]: `Approved, carrying on`,
   [`没同意，这步不做`]: `Declined, this step is skipped`,
+  [`已经做了`]: `Done without asking`,
 });

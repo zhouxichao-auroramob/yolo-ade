@@ -15,7 +15,7 @@
     "id": "仅 click/mention/open/message 必填，必须严格取自 capabilities",
     "text": "仅 message 必填"
   },
-  "send": "now" | "countdown" | "slow" | "wait",
+  "send": "now" | "countdown" | "slow" | "wait" | "hold",
   "sendSrc": null 或 "仅 send=now 时必填：从 [NEW] 行逐字复制的发送口令原文"
 }
 
@@ -38,11 +38,12 @@
 - 若识别到明确非发送 ADE 指令（仅来自 [NEW] 行，且目标在 capabilities 中唯一匹配）：
   - 填写 act（src 逐字复制），send 必须为 "wait"，sendSrc 为 null。
   - 动作含义：interrupt=停止当前运行中的 agent；clear=清空本次语音文本；undo=撤销上次修改；cancel=放弃本次语音并关闭麦克风；click/open/mention/message 必须使用 capabilities 中精确 id；目标不明确或不在 capabilities 中时，act 填 null，send 填 "wait"。
-- 若 act 为 null，按以下 4 档设置 send：
+- 若 act 为 null，按以下 5 档设置 send：
   - "now"：在 [NEW] 行末尾有明确面向 ADE 的发送口令（如 发了/发吧/发送/直接发/就这样发），且请求（结合 box.before/after）非空完整；必须填 sendSrc 逐字原文。
   - "countdown"：语义明确完整的问题、指令或陈述，没有未完信号。
   - "slow"：语法上完整可发，但偏简短/开放，或说话人本次一直呈分段长停顿思考节奏，可能还会补充细节。
-  - "wait"：明显未说完（如结尾为 然后/还有/另外/第一/如果…）、语义残缺、纯口头禅、明确要求暂缓（先别发/等一下）、或仅在说话中（trigger="speaking"）。
+  - "wait"：明显未说完（如结尾为 然后/还有/另外/第一/如果…）、语义残缺、纯口头禅、或仅在说话中（trigger="speaking"）。过几秒没人说话仍会发出去。
+  - "hold"：说话人明确要求先不发（先别发/等一下/我再想想）。只有这种才用，会一直不发。
 
 ### 示例
 
@@ -74,7 +75,7 @@
 示例6（正文中提到发消息不是指令 + 明确先别发）：
 输入要点：capabilities.people=[{"id":"p_wxy","name":"王翔宇"}] | prev_clean="" | timeline="[0.0s] [NEW] 帮我写个脚本，把报告发送给王翔宇之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"发送给王翔宇是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王翔宇之前先脱敏。","act":null,"send":"wait","sendSrc":null}
+{"why":"发送给王翔宇是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王翔宇之前先脱敏。","act":null,"send":"hold","sendSrc":null}
 
 示例7（可见按钮点击指令）：
 输入要点：capabilities.buttons=[{"id":"btn_1","label":"A. 继续执行"},{"id":"btn_2","label":"B. 取消"}] | prev_clean="" | timeline="[0.0s] [NEW] 选 A\n[0.8s] (停顿中，已 0.6 秒)" | trigger="pause"

@@ -318,7 +318,7 @@ fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_j
     let end = out.rfind('}')?;
     let v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
     let send = v["send"].as_str()?;
-    if !matches!(send, "now" | "countdown" | "slow" | "wait") || v["clean"].as_str().is_none() {
+    if !matches!(send, "now" | "countdown" | "slow" | "wait" | "hold") || v["clean"].as_str().is_none() {
         return None;
     }
     if send == "now" && v["sendSrc"].as_str().is_none_or(|x| x.trim().is_empty()) {

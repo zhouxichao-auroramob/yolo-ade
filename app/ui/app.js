@@ -5156,9 +5156,9 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       before: r.before, after: r.after,
     };
   }
-  function ring(on) {
+  function ring(on, ms = 2000) {
     $('#voicecap .vring')?.remove(); $('#voicecap')?.classList.toggle('arming', on);
-    if (on) $('#voicecap')?.insertAdjacentHTML('afterbegin', `<svg class="vring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
+    if (on) $('#voicecap')?.insertAdjacentHTML('afterbegin', `<svg class="vring" style="--ring:${ms}ms" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
   }
   function sendNow(r) {
     const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
@@ -5362,7 +5362,7 @@ function rcTimeline(feed, asks, sub, bot) {
     const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '')})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
       ...(!mine.length && chose[x.id] ? [{at: chose[x.id].at, html: note('c' + x.id, `${_t('你定了')}${_t('：')}<b>${cut(chose[x.id].text)}</b>`, chose[x.id].text)}] : []),
-      ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
+      ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.auto ? _t('已经做了') : d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
     const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi') ? `<span class="rc-bs warn">${_t('等你定')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
     return {at: x.at, html: `<div class="rc-m"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button></div>
       <div class="rc-bub">${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}</div>`};

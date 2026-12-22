@@ -12,8 +12,11 @@
     return [s.length, ''];
   }
   const PUNCT = /^[\s，。？！、,.!?；;：:]+/;
-  const NEED = {now: 0, countdown: 1100, slow: 2200};
-  const RING = 2500;
+  // 从你停下算起，多久发出去。判断和计时同时走：不是等判断完了再开始数。没说完的也会发，只是等得久；只有你说了先别发才一直不发
+  const SEND = {now: 0, countdown: 2000, slow: 2500, wait: 6000};
+  const RING = 2000, RING_MIN = 500;   // 发之前转的圈：最长、最短
+  // 停顿之后单独说的一句「发了」：不用问模型，马上发
+  const GO = /^(发|发了|发吧|发送|发出去|发出去吧|直接发|就这样发|发送吧)$/;
 
   class VoiceCore {
     constructor(h, now = () => performance.now()) {
@@ -30,6 +33,8 @@
         // 停过再出的字另起一行，模型看得到停顿
         if (this.gap && this.key) { this.lines.push({at: this.key.length, t: this.onAt - this.t0, pause: this.gap}); }
         this.gap = 0; this.textAt = t; this.fails = 0;
+        // 音量没听出来（声音小）但字在长：你还在说
+        if (!this.on && k.length >= this.key.length + 2 && t - this.offAt > 800) this.offAt = t - 300;
         this.decision = null; this.unring();
       }
       this.raw = s; this.key = k; this.h.show(this.shown());
@@ -47,33 +52,45 @@
     silence() {
       if (this.done) return 1e9;
       const t = this.now();
-      if (this.on) return t - Math.max(this.textAt, this.onAt) >= 2000 ? t - this.textAt : 0;
-      return t - Math.max(this.offAt, this.textAt - 300);
+      if (this.on) return t - Math.max(this.textAt, this.onAt) >= 1200 ? t - this.textAt : 0;
+      return t - this.offAt;   // 停下后识别器回头改字，不重新数
     }
     tick() {
       if (this.over) return;
       const t = this.now(), quiet = this.silence();
-      if (this.ringAt) { if (t - this.ringAt >= RING) { this.ringAt = 0; this.send(); } return; }
+      if (this.ringAt) { if (t >= this.ringEnd) { this.ringAt = 0; this.send(); } return; }
       if (!this.key) return;
+      if (!this.done && quiet >= 350 && this.go()) return;
       if (!this.busy && this.key !== this.readKey && this.fails < 2) {
         if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
         else if (this.key.length - (this.readKey ?? '').length >= 40) this.read('speaking');   // 一口气说很长：边说边整理
       }
-      const d = this.decision;
+      let d = this.decision;
+      // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等
+      const late = this.done ? t - this.doneAt : quiet;
+      if (!d && ((!this.busy && this.fails >= 2) || late >= 4500)) {
+        if (this.key.length < 5) { if (this.done) { this.say('failed'); return this.end(); } }
+        else d = this.decision = {send: 'countdown'};
+      }
       if (!d) {
-        if (this.done && !this.busy && (this.fails >= 2 || t - this.doneAt > 9000)) { this.say('failed'); return this.end(); }
         return this.say(this.busy && quiet >= 350 ? 'judging' : 'listening');
       }
-      if (d.send === 'wait') { this.say('wait'); if (this.done) this.end(); return; }
-      if (quiet < NEED[d.send]) return;
       if (d.send === 'now') return this.send();
+      if (d.send === 'hold' || (d.send === 'wait' && this.done)) { this.say('wait'); if (this.done) this.end(); return; }
+      const left = SEND[d.send] - quiet;
+      if (left > RING) return this.say(d.send === 'wait' ? 'wait' : 'judging');
       if (!this.h.canSend()) { if (this.done) this.end(); return; }
-      this.ringAt = t; this.say('ring'); this.h.ring(true, RING);
+      const ms = Math.max(RING_MIN, left); this.ringAt = t; this.ringEnd = t + ms; this.say('ring'); this.h.ring(true, ms);
     }
     say(s) { if (s !== this.status) { this.status = s; this.h.status?.(s); } }
     unring() { if (this.ringAt) { this.ringAt = 0; this.h.ring(false); this.say('listening'); } }
     // 你点了「先别发」：这次的判断作废，接着说会重新判断
-    hold() { this.unring(); this.decision = {send: 'wait'}; }
+    hold() { this.unring(); this.decision = {send: 'hold'}; }
+    go() {
+      const at = this.lines.at(-1)?.at; if (!at || at < this.seen || !GO.test(this.key.slice(at))) return false;
+      const text = this.clean?.n === at ? this.clean.text : cut(this.raw, at)[0];
+      this.setText(text.replace(/[，,、\s]+$/, '')); this.send(); return true;
+    }
     send() { if (this.over) return; this.h.send(); this.end(); }
 
     // ---- 读 ----
@@ -93,7 +110,7 @@
       const said = src => !!src && !!norm(src) && key.slice(seen).includes(norm(src));
       if (res.act) {
         if (said(res.act.src)) { this.seen = key.length; this.h.act(res.act); }
-        if (!this.over) this.decision = {send: 'wait'};
+        if (!this.over) this.decision = {send: 'hold'};
         return this.tick();
       }
       this.decision = {send: res.send === 'now' && !said(res.sendSrc) ? 'slow' : res.send};
