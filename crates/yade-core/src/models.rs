@@ -699,7 +699,9 @@ pub fn judge(cli: &str, out: Option<&str>) -> (bool, Option<String>, Option<Stri
         }
         return (false, None, last.or(Some("没有回复".into())));
     }
-    if code == 0 && body.to_lowercase().contains("ok") {
+    // 最后一句就是模型回的「ok」也算能用：有的机器上 CLI 结束时跑的 hook 出错，退出码不是 0，但模型确实回上来了
+    let replied_ok = last.as_deref().map(|l| l.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("ok")).unwrap_or(false);
+    if (code == 0 && body.to_lowercase().contains("ok")) || replied_ok {
         (true, None, None)
     } else {
         (false, None, last.or(Some("没有回复".into())))
@@ -728,6 +730,13 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
                     let (ok, model, fail) = judge(m.cli(), run_with_timeout(cmd, TRIAL_SECS).as_deref());
                     let fail = match (ok, m.reach_ok) {
                         (false, Some(false)) => Some(format!("连不上 {}", m.endpoint.as_deref().unwrap_or("服务地址"))),
+                        _ => fail,
+                    };
+                    // 远程的 Claude 登录信息存在那台机器的钥匙串里，SSH 进去读不到（锁着），就会说没登录
+                    let fail = match (host, &fail) {
+                        (Some(_), Some(f)) if m.cli() == "claude" && f.contains("Not logged in") => {
+                            Some("SSH 进去读不到那台机器钥匙串里的登录：在那台机器上运行 claude setup-token，把得到的 token 写进 ~/.zshrc（export CLAUDE_CODE_OAUTH_TOKEN=…）".to_string())
+                        }
                         _ => fail,
                     };
                     (m.works, m.actual_model, m.fail) = (Some(ok), model, fail);
@@ -774,6 +783,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn judge_counts_ok_reply_even_if_exit_code_fails() {
+        assert!(judge("codex", Some("tokens used\n5,293\nok\n@@EXIT|1")).0);
+        assert!(judge("agy", Some("ok\n@@EXIT|0")).0);
+        assert!(!judge("codex", Some("error: not logged in\n@@EXIT|1")).0);
+    }
 
     #[test]
     fn picks_versions() {
