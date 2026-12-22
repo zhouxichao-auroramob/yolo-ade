@@ -173,7 +173,7 @@ pub fn agy(db: &Path, now: i64) -> Vec<SubAgent> {
             v
         });
         let running = now - last < 120_000 && !crate::agy_log::turn_done(&p);
-        out.push(SubAgent { id: p.to_string_lossy().into_owned(), name: if role.is_empty() { "子代理".into() } else { role }, kind, running, started: ctime(&p), last });
+        out.push(SubAgent { id: p.to_string_lossy().into_owned(), name: if role.is_empty() { "子代理".into() } else { role }, kind, running, started: ctime(&p), last: if running { last } else { crate::agy_log::last_at(&p) } });
     }
     out
 }

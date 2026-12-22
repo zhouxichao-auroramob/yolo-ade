@@ -186,11 +186,16 @@ fn user_words(t: &str) -> String {
 pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let mut messages = vec![];
     let mut steps = crate::model::Ran::default();
+    let mut compacting = false;
     for r in rows(db) {
         match r.kind {
             14 => {
                 let t = user_words(r.str(&[19, 2]).unwrap_or(""));
-                if !t.is_empty() {
+                compacting = t.starts_with("/compact");
+                if compacting {
+                    // 压缩画成一条分隔线，不当成有人说了一句「/compact」
+                    steps.new_turn(&mut messages, r.at());
+                } else if !t.is_empty() {
                     steps.new_turn(&mut messages, r.at());
                     messages.push(Message { role: "user".into(), text: t, at: r.at(), ..Default::default() });
                 }
@@ -199,6 +204,9 @@ pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>)
                 if let Some(t) = r.str(&[20, 1]).map(str::trim).filter(|t| !t.is_empty()) {
                     messages.push(Message { role: "assistant".into(), text: t.to_string(), at: r.at(), ..Default::default() });
                 }
+            }
+            COMPACT if r.int(&[4]) == Some(3) => {
+                messages.push(crate::transcript::compact_note(r.at(), None, Some(!std::mem::take(&mut compacting))));
             }
             // Gemini 一步一步来：下一步开始就是上一步做完了
             132 | 17 => {
@@ -218,30 +226,55 @@ pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>)
 
 /// 最后一句用户的话之后：几点开始、做过的步骤；最后一步是模型回了话（不再调工具）就算这一轮做完了
 pub fn steps_since_prompt(db: &Path) -> Turn {
+    turn_of(&rows(db), crate::now_ms())
+}
+
+/// 压缩上下文那一步（/compact，或者满了自己压的）：30.5 是压出来的摘要
+const COMPACT: i64 = 23;
+
+/// 只看记录里写了什么，不看文件什么时候动过：库文件被打开读一下、清一次 -wal，时间就变了，
+/// 以前按「8 秒内动过就算在干活」，做完的任务会跳成在干活、几秒后又变回来
+fn turn_of(rows: &[Row], now: i64) -> Turn {
     let mut turn = Turn::default();
-    for r in rows(db) {
+    let mut compacting = false;
+    // 后台命令跑完，agy 自己接着干（101 系统消息）：从这时起算新的一段，不接着上一轮的钟
+    let mut woken: Option<i64> = None;
+    for r in rows {
+        let state = r.int(&[4]);
+        let end = r.int(&[5, 8, 1]).map(|s| s as i64 * 1000).unwrap_or(r.at());
+        if matches!(r.kind, 15 | 132) {
+            if let Some(at) = woken.take().filter(|_| turn.ended.is_some()) {
+                turn = Turn { started: Some(at), ended: None, steps: vec![] };
+            }
+        }
         match r.kind {
-            14 => turn = Turn { started: Some(r.at()), ended: None, steps: vec![] },
+            14 => {
+                turn = Turn { started: Some(r.at()), ended: None, steps: vec![] };
+                compacting = r.str(&[19, 2]).is_some_and(|t| t.trim().starts_with("/compact"));
+                woken = None;
+            }
+            101 => woken = Some(r.at()),
+            // /compact 压完就完了；干活途中自己压的，压完接着干
+            COMPACT if compacting && state == Some(3) => turn.ended = Some(end),
             132 => {
-                push_step(&mut turn, &r);
+                push_step(&mut turn, r);
                 turn.ended = None;
             }
             17 => {
-                let text = error_of(&r);
+                let text = error_of(r);
                 // 出错后 agy 这一轮就停了（不会再写「回完话」那一步）：算这一轮结束，不然页面一直「在干活」、
                 // 主 agent 也收不到「停下来了」。「API error (attempt 8)」这种是它自己在重试，不算停
                 let retrying = text.as_deref().is_some_and(|t| t.contains("(attempt"));
-                push_step(&mut turn, &r);
+                push_step(&mut turn, r);
                 turn.ended = if retrying { None } else { Some(r.at()) };
             }
             15 => {
-                // 回了话、这一步已经做完（4 = 3）：算这一轮做完了；后面再调工具会再清掉
                 // 回了话、这一步做完了（4 = 3）、而且没再调工具（20.7 是这一步要调的工具）：这一轮才算做完。
-                // 先说一句再调工具的，中间那一下不能算做完，不然页面在「在干活 / 等你回复」之间来回跳
+                // 先说一句再调工具的，中间那一下不能算做完，不然页面在「在干活 / 等你回复」之间来回跳。
+                // 4 = 6 是被打断了：后面不会再接着干
                 let said = r.str(&[20, 1]).is_some_and(|t| !t.trim().is_empty());
                 let calls = r.fields.iter().any(|(k, _)| k.len() >= 2 && k[0] == 20 && k[1] == 7);
-                let end = r.int(&[5, 8, 1]).map(|s| s as i64 * 1000);
-                turn.ended = if said && !calls && r.int(&[4]) == Some(3) { end.or(Some(r.at())) } else { None };
+                turn.ended = (state == Some(6) || (said && !calls && state == Some(3))).then_some(end);
                 // 它自己重试成功、回完话了：前面那几条「API error (attempt N)」是过程，不是这一轮的结果
                 if turn.ended.is_some() {
                     while turn.steps.last().is_some_and(|s| s.text.starts_with("出错：") && s.text.contains("(attempt")) {
@@ -252,17 +285,35 @@ pub fn steps_since_prompt(db: &Path) -> Turn {
             _ => {}
         }
     }
-    // Gemini 干活时常在两步之间先说一句「已修复 X，正在运行 Y」，那一下看着像这一轮回完话了，
-    // 紧接着又调工具。会话库还在写（8 秒内动过）就先不算结束，不然状态在「在干活 / 停下了」之间闪
-    let quiet = crate::now_ms() - modified_ms(db);
-    if turn.ended.is_some() && quiet < 8_000 {
-        turn.ended = None;
-    }
+    let last = rows.last();
     // 最后一步是「API error (attempt N)」、之后 90 秒什么都没写：它自己重试也放弃了，这一轮停了
-    if turn.ended.is_none() && quiet > 90_000 && turn.steps.last().is_some_and(|s| s.text.starts_with("出错：") && s.text.contains("(attempt")) {
+    if turn.ended.is_none() && last.is_some_and(|r| r.kind == 17 && now - r.at() > 90_000) {
         turn.ended = turn.steps.last().map(|s| s.at);
     }
+    // 命令跑到一半被打断，之后 15 秒没接着干：停了
+    if turn.ended.is_none() {
+        if let Some(r) = last.filter(|r| r.kind == 132 && r.int(&[4]) == Some(6)) {
+            let end = r.int(&[5, 8, 1]).map(|s| s as i64 * 1000).unwrap_or(r.at());
+            if now - end > 15_000 {
+                turn.ended = Some(end);
+            }
+        }
+    }
     turn
+}
+
+/// 会话里最后一步是什么时候（列表排序、「多久以前」用）；读不到就看文件时间
+pub fn last_at(db: &Path) -> i64 {
+    let at = || {
+        let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+        let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+        let p: Vec<u8> = c.query_row("select step_payload from steps order by idx desc limit 1", [], |r| r.get(0)).ok()?;
+        let mut fields = vec![];
+        walk(&p, &mut vec![], &mut fields, 0);
+        let r = Row { kind: 0, fields };
+        Some(r.at().max(r.int(&[5, 8, 1]).map_or(0, |s| s as i64 * 1000))).filter(|t| *t > 0)
+    };
+    at().unwrap_or_else(|| modified_ms(db))
 }
 
 pub fn turn_done(db: &Path) -> bool {
@@ -332,6 +383,8 @@ fn rows_head(db: &Path) -> Option<(i64, String)> {
 pub fn context_of(db: &Path) -> Option<crate::model::ContextUse> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
     let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    // 压缩完还没再调过模型：手上只有压缩前的数，不能当现在的用（不然隔 10 分钟又替它压一次）
+    let compacted: Option<i64> = c.query_row("select max(idx) from steps where step_type = ?1", [COMPACT], |r| r.get(0)).ok().flatten();
     let mut st = c.prepare("select data from gen_metadata order by idx desc limit 20").ok()?;
     let rows = st.query_map([], |r| r.get::<_, Option<Vec<u8>>>(0)).ok()?;
     for data in rows.flatten().flatten() {
@@ -339,10 +392,42 @@ pub fn context_of(db: &Path) -> Option<crate::model::ContextUse> {
         walk(&data, &mut vec![], &mut f, 0);
         let r = Row { kind: 0, fields: f };
         if let (Some(used), Some(window)) = (r.int(&[1, 9, 10, 1]).filter(|n| *n > 0), r.int(&[1, 9, 10, 4]).filter(|n| *n > 0)) {
+            if compacted.is_some_and(|k| first_step(&data).is_some_and(|s| (s as i64) < k)) {
+                return None;
+            }
             return Some(crate::model::ContextUse { used, window });
         }
     }
     None
+}
+
+/// gen_metadata 一行里第 2 个字段：这次调模型对应的步骤号（打包的变长整数），取第一步。walk 会把它当字符串或子消息，这里自己读
+fn first_step(data: &[u8]) -> Option<u64> {
+    let mut i = 0;
+    let mut first = None;
+    while i < data.len() {
+        let Some(k) = varint(data, &mut i) else { break };
+        match k & 7 {
+            0 => {
+                if varint(data, &mut i).is_none() {
+                    break;
+                }
+            }
+            2 => {
+                let Some(l) = varint(data, &mut i) else { break };
+                let end = i + l as usize;
+                if k >> 3 == 2 {
+                    let mut j = i;
+                    first = varint(&data[..end.min(data.len())], &mut j);
+                }
+                i = end;
+            }
+            1 => i += 8,
+            5 => i += 4,
+            _ => break,
+        }
+    }
+    first
 }
 
 /// 这个会话用了多少 token：gen_metadata 一行是一次调模型。1.4.2 新输入、1.4.5 读缓存、1.4.3 输出、1.4.9 思考（按输出算），
@@ -365,31 +450,7 @@ pub fn usage(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
     let Ok(mut st) = c.prepare("select data from gen_metadata order by idx") else { return out };
     let rows = st.query_map([], |r| r.get::<_, Option<Vec<u8>>>(0));
     for data in rows.into_iter().flatten().flatten().flatten() {
-        // 第 2 个字段（步骤号）是打包的变长整数，walk 会把它当字符串或子消息，这里自己读
-        let mut first_step = None;
-        let mut i = 0;
-        while i < data.len() {
-            let Some(k) = varint(&data, &mut i) else { break };
-            match k & 7 {
-                0 => {
-                    if varint(&data, &mut i).is_none() {
-                        break;
-                    }
-                }
-                2 => {
-                    let Some(l) = varint(&data, &mut i) else { break };
-                    let end = i + l as usize;
-                    if k >> 3 == 2 {
-                        let mut j = i;
-                        first_step = varint(&data[..end.min(data.len())], &mut j);
-                    }
-                    i = end;
-                }
-                1 => i += 8,
-                5 => i += 4,
-                _ => break,
-            }
-        }
+        let first_step = first_step(&data);
         let mut f = vec![];
         walk(&data, &mut vec![], &mut f, 0);
         let r = Row { kind: 0, fields: f };
@@ -422,6 +483,39 @@ mod tests {
     }
 
     use super::*;
+
+    fn row(kind: i64, at: i64, end: i64, state: u64, text: &str) -> Row {
+        let mut fields = vec![(vec![5, 1, 1], Val::Int(at as u64)), (vec![4], Val::Int(state))];
+        if end > 0 {
+            fields.push((vec![5, 8, 1], Val::Int(end as u64)));
+        }
+        if !text.is_empty() {
+            fields.push((if kind == 14 { vec![19, 2] } else { vec![20, 1] }, Val::Str(text.into())));
+        }
+        Row { kind, fields }
+    }
+
+    #[test]
+    fn a_finished_turn_stays_finished() {
+        // 回完话就是做完了，跟现在几点、文件动没动过无关
+        let done = vec![row(14, 100, 0, 3, "看一下"), row(101, 101, 101, 3, ""), row(15, 101, 109, 3, "看完了")];
+        for now in [109_500, 110_000, 9_000_000] {
+            assert_eq!(turn_of(&done, now).ended, Some(109_000));
+        }
+        // 正在回话
+        assert_eq!(turn_of(&[row(14, 100, 0, 3, "看一下"), row(15, 101, 0, 2, "看")], 102_000).ended, None);
+        // /compact 压完就完了；没压完还在忙；干活途中自己压的不算完
+        assert_eq!(turn_of(&[row(14, 200, 0, 3, "/compact"), row(COMPACT, 200, 230, 3, "")], 231_000).ended, Some(230_000));
+        assert_eq!(turn_of(&[row(14, 200, 0, 3, "/compact"), row(COMPACT, 200, 0, 2, "")], 231_000).ended, None);
+        assert_eq!(turn_of(&[row(14, 200, 0, 3, "改一下"), row(COMPACT, 200, 230, 3, "")], 231_000).ended, None);
+        // 被打断
+        assert_eq!(turn_of(&[row(14, 200, 0, 3, "改一下"), row(15, 201, 205, 6, "")], 206_000).ended, Some(205_000));
+        // 后台命令跑完自己接着干：钟从那时起算
+        let mut again = done;
+        again.extend([row(101, 900, 900, 3, ""), row(15, 900, 0, 2, "")]);
+        let t = turn_of(&again, 905_000);
+        assert_eq!((t.started, t.ended), (Some(900_000), None));
+    }
 
     #[test]
     fn decodes_nested_strings() {

@@ -131,10 +131,15 @@ pub(crate) fn compact_note(at: i64, before: Option<u64>, auto: Option<bool>) -> 
 pub fn context_of(path: &Path, settings_model: Option<&str>, task_model: Option<&str>) -> Option<crate::model::ContextUse> {
     for bytes in [400_000u64, 4_000_000] {
         for line in tail_lines(path, bytes).iter().rev() {
-            if line.len() > 262_144 || !line.contains("\"usage\"") || line.contains("\"isSidechain\":true") {
+            let boundary = line.len() <= 262_144 && line.contains("compact_boundary");
+            if !boundary && (line.len() > 262_144 || !line.contains("\"usage\"") || line.contains("\"isSidechain\":true")) {
                 continue;
             }
             let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            // 压缩完还没再调过模型：再往前就是压缩前的数了，不能当现在的用
+            if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
+                return None;
+            }
             let Some(m) = v.get("message").filter(|m| m.get("model").and_then(Value::as_str) != Some("<synthetic>")) else { continue };
             let Some(u) = m.get("usage") else { continue };
             let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);

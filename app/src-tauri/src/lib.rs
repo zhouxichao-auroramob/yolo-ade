@@ -71,7 +71,7 @@ fn attention_of(app: &App, id: &str) -> Option<String> {
 pub(crate) fn record_mtime(app: &App, t: &Task) -> Option<i64> {
     let mt = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
     match t.cli.as_str() {
-        "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| yade_core::agy_log::modified_ms(&p)),
+        "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| yade_core::agy_log::last_at(&p)),
         "codex" => {
             let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
             yade_core::codex_log::find(&t.id, &cwd, t.created_at, &t.title).and_then(|p| mt(&p))
@@ -263,7 +263,7 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
         } else {
             // 开了好几天的：已经对上了记录的照样看记录最后改的时间（几天前开、今天又聊过的，「要你定」、最近任务都要算上）
             let mt = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
-            if t.cli == "agy" { yade_core::agy_log::known(&t.id).map(|p| yade_core::agy_log::modified_ms(&p)) } else { yade_core::codex_log::known(&t.id).and_then(|p| mt(&p)) }
+            if t.cli == "agy" { yade_core::agy_log::known(&t.id).map(|p| yade_core::agy_log::last_at(&p)) } else { yade_core::codex_log::known(&t.id).and_then(|p| mt(&p)) }
         };
         if let Some(at) = at {
             c.last_at = c.last_at.max(at.min(now));
@@ -436,7 +436,9 @@ fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms
             // 点过「打断」、之后会话再没动过：也算停了（agy 被打断、或者早就出错停了，不会再写「这一轮完了」）
             "agy" if local => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).map(|p| {
                 let t = yade_core::agy_log::steps_since_prompt(&p);
-                t.ended.is_some() || interrupted_turn(&c.id, &t).is_some()
+                // 断在上一个终端里的那一轮不会再接着跑（和 Codex 一样）；之后又有新步骤的不算
+                let cut = term_started.is_some_and(|ts| t.started.is_some_and(|s| s < ts - 3000) && yade_core::agy_log::last_at(&p) < ts - 3000);
+                t.ended.is_some() || cut || interrupted_turn(&c.id, &t).is_some()
             }),
             _ => None,
         };
