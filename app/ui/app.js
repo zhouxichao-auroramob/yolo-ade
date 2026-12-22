@@ -2669,8 +2669,10 @@ async function handoffAction(action, hostId) {
       const out = await invoke('handoff', {project: p.path, host: hostId, action: 'stop'});
       toast(out.includes('已停') ? `${h.name} ${_t(`已暂停`)}` : _t('暂停了')); pollHandoff(p.path, true);
     } else if (action === 'log') {
-      const out = await invoke('handoff', {project: p.path, host: hostId, action: 'log'});
-      modal(`<h3>${esc(h.name)} ${_t(`的交接日志`)}</h3><pre class="hlog">${esc(out.trim() || _t('还没有日志'))}</pre><div class="foot"><button class="primary" data-close-modal>${_t(`关闭`)}</button></div>`);
+      // 先弹出来再去那台机器上取，不让人干等
+      modal(`<h3>${esc(h.name)} ${_t(`的交接日志`)}</h3><pre class="hlog">${_t('正在取…')}</pre><div class="foot"><button class="primary" data-close-modal>${_t(`关闭`)}</button></div>`);
+      const box = $('#modal .hlog');
+      box.textContent = await invoke('handoff', {project: p.path, host: hostId, action: 'log'}).then(o => o.trim() || _t('还没有日志'), String);
     }
   } catch (e) { toast(String(e)); }
 }
@@ -5361,7 +5363,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
 const RECEPT_ROLE = '接待';
 S.newRecept ??= {on: false, name: '', bot: ''};
 S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
-invoke('bridge_info').then(v => { S.bridge = v; const c = S.detail?.conversation; if (v && c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c)); }).catch(() => {});
+invoke('bridge_info').then(v => { S.bridge = v; if (v) loadRcBots(); const c = S.detail?.conversation; if (v && c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c)); }).catch(() => {});
 // 消息桥自带的说明页：怎么申请机器人、配权限
 const rcGuide = () => S.bridge?.setup ? `<button class="link rc-guide" data-rc-guide>${_t('怎么申请机器人、配权限')}</button>` : '';
 const rcDefault = () => S.bridge?.reception || _t('接待');
@@ -5369,23 +5371,30 @@ function receptPill() {
   const r = S.newRecept;
   return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
 }
+// 机器人列表：打开 ADE 时就取好记住
+let rcBots = null; try { rcBots = JSON.parse(localStorage.getItem('rcBots')); } catch {}
+const loadRcBots = () => invoke('reception_bots').then(l => { if (l.length || !rcBots) { rcBots = l; try { localStorage.setItem('rcBots', JSON.stringify(l)); } catch {} } return rcBots; }).catch(() => rcBots ?? []);
+const rcBotOpts = pick => rcBots?.length ? rcBots.map((b, i) => `<option ${b === pick || (!rcBots.includes(pick) && !i) ? 'selected' : ''}>${esc(b)}</option>`).join('') : `<option value="">${rcBots ? _t('没有能用的机器人') : _t('正在查有哪些机器人…')}</option>`;
 async function receptDialog(main, forNew) {
-  const bots = await invoke('reception_bots').catch(() => []);
-  const last = bots[0] || '';
+  // 先用记住的列表马上弹出来，最新的在后面更新（问一次要一两秒）
+  const fresh = loadRcBots();
   const c = main && convOf(main);
   modal(`<h3>${forNew ? _t('建任务时开一个接待') : _t('加一个接待')}</h3>
     <div class="pop-note">${`${esc(S.bridge?.name ?? '')} ${_t('收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。')}`}</div>
     <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
-    <label class="fl">${_t('机器人')}<select id="rc-bot">${bots.map(b => `<option ${b === last ? 'selected' : ''}>${esc(b)}</option>`).join('') || `<option value="">${_t('没有能用的机器人')}</option>`}</select></label>
+    <label class="fl">${_t('机器人')}<select id="rc-bot">${rcBotOpts(forNew ? S.newRecept.bot : '')}</select></label>
     ${rcGuide()}
     ${forNew ? '' : `<label class="fl">${_t('负责什么（按这个分派消息）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
     <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
-  $('#modal [data-rc-ok]').onclick = async () => {
+  const sel = $('#rc-bot'), had = JSON.stringify(rcBots);
+  fresh.then(() => { if (sel.isConnected && JSON.stringify(rcBots) !== had) sel.innerHTML = rcBotOpts(sel.value); });
+  $('#modal [data-rc-ok]').onclick = async e => {
     const name = $('#rc-name').value.trim() || rcDefault(), bot = $('#rc-bot').value;
-    if (!bot) return toast(_t('先选一个机器人'));
+    if (!bot && rcBots) return toast(_t('先选一个机器人'));   // 还没查完就点了：用默认的那个
     if (forNew) { S.newRecept = {on: true, name, bot}; closeModal(); setHtml($('#rcpick'), receptPill()); return; }
-    try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); closeModal(); await refreshOverview(); open(r.sub); toast(_t('开始接待了')); }
-    catch (e) { toast(String(e)); }
+    const ok = e.currentTarget; ok.disabled = true; ok.textContent = _t('正在接上…');
+    try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); loadRcBots(); closeModal(); await refreshOverview(); open(r.sub); toast(_t('开始接待了')); }
+    catch (err) { toast(String(err)); ok.disabled = false; ok.textContent = _t('开始接待'); }
   };
   $('#modal [data-rc-off]')?.addEventListener('click', () => { S.newRecept.on = false; closeModal(); setHtml($('#rcpick'), receptPill()); });
 }
