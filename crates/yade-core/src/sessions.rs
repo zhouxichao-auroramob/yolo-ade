@@ -235,6 +235,16 @@ impl Scanner {
     }
 
     /// 末尾 limit 条消息（页面点「往前看」时要更多）
+    /// 这个任务的对话记录文件（Claude、Codex）
+    pub fn record_of(&self, store: &Store, id: &str) -> Option<std::path::PathBuf> {
+        if let Some((p, _)) = transcripts().get(id) {
+            return Some(p.clone());
+        }
+        let t = store.tasks().into_iter().find(|t| t.id == id && t.cli == "codex")?;
+        let c = self.overview(store).conversations.into_iter().find(|c| c.id == id)?;
+        crate::codex_log::find(id, &c.cwd, t.created_at, &t.title)
+    }
+
     pub fn detail_n(&self, store: &Store, id: &str, limit: usize) -> Option<ConversationDetail> {
         let limit = limit.clamp(1, 5000);
         let conversation = self.overview(store).conversations.into_iter().find(|c| c.id == id)?;

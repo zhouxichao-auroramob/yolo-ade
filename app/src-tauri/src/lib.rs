@@ -148,6 +148,8 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                         let cmd = k.3.split_once(" -c ").map(|(_, c)| c).or_else(|| k.3.split_once(' ').map(|(_, r)| r)).unwrap_or(&k.3).trim().trim_matches(['"', '\'']);
                         // 「exec 3<&0; "$@" & watcher=$!; …; kill $stopper sh <命令>」：CLI 包命令的壳，真正的命令在最后（去掉 $0）
                         let cmd = cmd.rsplit_once("kill $stopper ").map_or(cmd, |(_, r)| r.split_once(' ').map_or(r, |(_, c)| c)).trim();
+                        let bare = bare_cmd(cmd);
+                        let cmd = bare.as_str();
                         // CLI 自己在后台看 git 状态，不是它让跑的命令
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
@@ -166,7 +168,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{cmd}（ADE 重启前开的）"), 160), secs });
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs });
         let _ = pid;
     }
     *CACHE.lock().unwrap() = Some((now, res.clone()));
@@ -1557,6 +1559,28 @@ async fn conversation(app: State<'_, Shared>, id: String, limit: Option<usize>) 
         Some(d)
     })
     .await
+}
+
+/// 点开一步改过的文件：改了哪几行。steps 是同一个文件前后改过的几步
+#[tauri::command]
+async fn step_diff(app: State<'_, Shared>, id: String, steps: Vec<String>) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || diff_of(&app, &id, &steps, 6000, 2000)).await
+}
+pub(crate) fn diff_of(app: &App, id: &str, steps: &[String], lines: usize, width: usize) -> serde_json::Value {
+    let mut files = app.scanner.record_of(&app.store, id).map(|p| yade_core::edits::of_steps(&p, steps)).unwrap_or_default();
+    let cut = yade_core::edits::clip(&mut files, lines, width);
+    serde_json::json!({"files": files, "cut": cut})
+}
+
+/// Claude 跑命令时套的壳（source 快照 && … && eval '命令' < /dev/null && pwd …）去掉，只留它真正跑的那条
+fn bare_cmd(cmd: &str) -> String {
+    let Some((_, r)) = cmd.split_once("/shell-snapshots/").and_then(|(_, r)| r.split_once("&& eval ")) else { return cmd.to_string() };
+    let r = r.rsplit_once(" && pwd -P >|").map_or(r, |(c, _)| c).trim_end();
+    let r = r.strip_suffix("< /dev/null").unwrap_or(r).trim();
+    let r = r.strip_prefix('\'').map_or(r, |x| x.strip_suffix('\'').unwrap_or(x));
+    // ps 把换行写成 \012
+    r.replace("'\"'\"'", "'").replace("'\\''", "'").replace("\\012", " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 在项目目录里用选中的模型开一个新对话，返回对话 id；
@@ -5006,7 +5030,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,
@@ -5210,5 +5234,16 @@ mod title_tests {
         assert!(!super::raw_title("重新启动promotion_revenue_record清理任务", Some(ask)));
         assert!(!super::raw_title("把项目代码拉到最新", Some("把项目代码拉到最新")));
         assert!(!super::has_substance("/Users/x/code/a.md ~/b.md"));
+    }
+}
+
+#[cfg(test)]
+mod bare_cmd_tests {
+    #[test]
+    fn claude_wrapper_is_removed() {
+        let w = |c: &str| format!("source /Users/a/.claude/shell-snapshots/snapshot-zsh-x.sh 2>/dev/null || true && \\builtin setopt X && eval {c} < /dev/null && pwd -P >| /tmp/claude-1-cwd");
+        assert_eq!(super::bare_cmd(&w("'for i in 1 2; do\\012  echo '\"'\"'a'\"'\"'; done'")), "for i in 1 2; do echo 'a'; done");
+        assert_eq!(super::bare_cmd(&w("ls")), "ls");
+        assert_eq!(super::bare_cmd("npm run dev && eval x"), "npm run dev && eval x");
     }
 }

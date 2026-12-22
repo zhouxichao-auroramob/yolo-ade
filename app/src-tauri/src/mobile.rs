@@ -869,6 +869,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "people" {
         return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))}));
     }
+    if action == "step_diff" {
+        let steps: Vec<String> = req["steps"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
+        return Ok(crate::diff_of(app, id, &steps, 800, 300));
+    }
     if action == "codex_resets" {
         return tauri::async_runtime::block_on(crate::codex_account::codex_resets(false));
     }

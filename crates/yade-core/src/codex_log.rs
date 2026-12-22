@@ -370,6 +370,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 }
                 if let Some(s) = step_of(p, at) {
                     steps.add(&mut messages, call_id(p), s);
+                    steps.edited(&mut messages, call_id(p), crate::edits::summary(&crate::edits::of_codex(p)));
                 }
             }
             Some("function_call_output") | Some("custom_tool_call_output") => {
@@ -378,7 +379,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
                     _ => String::new(),
                 };
-                let failed = out.split_once("exited with code ").is_some_and(|(_, r)| !r.starts_with('0'));
+                let failed = out.split_once("exited with code ").is_some_and(|(_, r)| !r.starts_with('0')) || out.contains("apply_patch verification failed");
                 steps.finish_with(&mut messages, call_id(p), at, out.split_once("Output:\n").map_or(out.as_str(), |(_, o)| o), failed)
             }
             _ => {}

@@ -2355,3 +2355,20 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .dout{margin:0 0 6px;padding-left:12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--weak);white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow-y:auto}
 .dout.bad,.ranbad{color:var(--red,#e5534b)}
 .ranbad{font-style:normal;font-size:12px;flex:none}
+.edrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;align-items:center}
+.edchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:7px;background:var(--hover);color:var(--ink);font-size:12.5px;max-width:340px}
+.edchip:hover{background:var(--line)}
+.edchip svg{width:13px;height:13px;color:var(--weak);flex:none}
+.edchip b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edchip i{font-style:normal;font-variant-numeric:tabular-nums;flex:none}
+.edchip .ea{color:#3fb950}.edchip .ed{color:var(--red,#e5534b)}
+.diffview .fvbody{padding:10px 0}
+.diffview .fvbody > .sub,.diffview .dfile > .sub{padding:4px 16px}
+.dhunk{overflow-x:auto;font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace}
+.dhunk + .dhunk{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.dl{display:flex;min-width:max-content;padding-right:16px}
+.dl i,.dl u{font-style:normal;text-decoration:none;color:var(--weak);flex:none;user-select:none}
+.dl i{width:46px;text-align:right}.dl u{width:22px;text-align:center}
+.dl code{white-space:pre;font:inherit;color:var(--ink);background:none;padding:0;border:0}
+.dl.a{background:rgba(46,160,67,.17)}.dl.a u{color:#3fb950}
+.dl.d{background:rgba(229,83,75,.16)}.dl.d u{color:var(--red,#e5534b)}

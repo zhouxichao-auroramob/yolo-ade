@@ -3426,7 +3426,7 @@ function renderMsgs(d, c, fresh) {
   // 只有最后一条变了（它正在往下写）：原地换内容，不删节点重建（选中的字、代码块滚到哪、展开状态都不丢）
   const inPlace = oldKeys.length === keys.length && same === keys.length - 1 && box.children.length === keys.length;
   if (!inPlace) while (box.children.length > same) box.lastElementChild.remove();
-  const ranOf = g => g.parts.map(p => ranHtml(p.ran)).join('');
+  const ranOf = g => { const all = g.parts.flatMap(p => p.ran ?? []); return editsHtml(all) + ranHtml(all); };
   const parts = groups.slice(same).map((g, j) => {
     const own = msgHtml(g, j);
     // 你说完它没说话就直接动手的、看图之后接着做的：步骤跟在这条下面
@@ -3778,7 +3778,10 @@ function feedHtml(c) {
   const kidsBusy = busy ? [] : [...new Set(kidsOf(c.id).filter(k => working(k)).map(k => k.role || (k.title || '').split('：')[0]))].filter(Boolean);
   const waitFor = kidsBusy.length ? `${_t('在等')} ${kidsBusy.slice(0, 3).join('、')}${kidsBusy.length > 3 ? ` ${_t('等')} ${kidsBusy.length} ${_t('个')}` : ''} ${_t('交回')}` : '';
   // 后台还在跑的命令占第二行（最多一条，多的写个数）；没有就放最近两步
-  const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
+  // 正在做的那步本身就在跑的命令：上面已经写了，不再当「后台」列一遍
+  const flat = t => (t ?? '').replace(/^运行 /, '').replace(/\s+/g, '').slice(0, 50);
+  const doing = new Set((S.live?.[c.id] ?? S.detail?.live)?.steps?.filter(s => !s.done).map(s => flat(s.cmd ?? s.text)) ?? []);
+  const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)));
   const jobRow = jobs.length ? `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}${jobs.length > 1 ? ` ${jobs.length} ${_t(`条`)}` : ''}：<code>${esc(jobs[0].cmd)}</code></span><em>${dur(jobs[0].secs * 1000)}</em></div>` : '';
   // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
   const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
@@ -4370,7 +4373,7 @@ const fileUrl = p => 'file://' + p.replace(/[ #?%]/g, encodeURIComponent);
 function openSide(title, sub, html, extra = '', link = '') {
   let v = $('#fileview');
   if (!v) { $('#work').insertAdjacentHTML('beforeend', '<div id="fileview"></div>'); v = $('#fileview'); }
-  v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview'); S.mate = null;
+  v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview', 'diffview'); S.mate = null;
   $('#scrim') || $('#work').insertAdjacentHTML('beforeend', '<div id="scrim"></div>'); $('#scrim').hidden = false;
   v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span>${link ? `<button class="ghost sm fvcopy" data-copy="${esc(link)}" data-tip="${esc(link)}">${icon('copy')}${_t('复制链接')}</button>` : ''}<span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
     <div class="fvbody"><div class="bubble">${html}</div></div>`;
@@ -4406,20 +4409,54 @@ const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
 function saidHtml(parts) {
   let out = '', buf = [];
   const flush = () => { if (buf.length) out += md(buf.join('\n\n')); buf = []; };
-  for (const p of parts) { buf.push(p.text); if (p.ran) { flush(); out += ranHtml(p.ran); } }
+  for (const p of parts) { buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; } }
   flush();
-  return out;
+  // 命令收在整段回复最后一行，不夹在每句话中间；改了文件的留在原位置，点了看改动
+  return out + ranHtml(parts.flatMap(p => p.ran ?? []));
+}
+// 改了哪些文件：一个文件一枚，连着改几次的算一枚；点了右边出改动
+function editsHtml(ran) {
+  const by = new Map();
+  for (const s of ran ?? []) for (const f of s.files ?? []) {
+    const x = by.get(f.path) ?? by.set(f.path, {add: 0, del: 0, ids: []}).get(f.path);
+    x.add += f.add; x.del += f.del; if (!x.ids.includes(s.id)) x.ids.push(s.id);
+  }
+  if (!by.size) return '';
+  const all = [...by], chip = ([p, x]) => `<button class="edchip" data-edit="${esc(p)}" data-steps="${esc(x.ids.join(','))}" data-tip="${esc(p)}">${icon('file')}<b>${esc(p.split('/').pop())}</b>${x.add ? `<i class="ea">+${x.add}</i>` : ''}${x.del ? `<i class="ed">−${x.del}</i>` : ''}</button>`;
+  return `<div class="edrow">${all.slice(0, 12).map(chip).join('')}${all.length > 12 ? `<span class="sub">${_t('还有')} ${all.length - 12} ${_t('个文件，在下面的步骤里')}</span>` : ''}</div>`;
+}
+async function openEdit(path, steps) {
+  const name = path.split('/').pop(), id = S.detail?.conversation?.id;
+  openSide(name, path, `<div class="sub">${_t('在读改动…')}</div>`);
+  const v = $('#fileview'); v.classList.add('wide', 'diffview');
+  const seq = openEdit.seq = (openEdit.seq ?? 0) + 1;
+  const r = await invoke('step_diff', {id, steps}).catch(e => ({err: String(e)}));
+  if (seq !== openEdit.seq || v.hidden || !v.classList.contains('diffview')) return;
+  const fs = (r.files ?? []).filter(f => f.path === path);
+  v.querySelector('.fvbody').innerHTML = fs.some(f => f.hunks.length) ? fs.map(diffHtml).join('') + (r.cut ? `<div class="sub">${_t('改动太长，后面的没显示')}</div>` : '')
+    : `<div class="empty">${r.err ? esc(r.err) : fs.some(f => f.kind === 'deleted') ? _t('这个文件被删掉了') : _t('记录里没留下具体改了哪几行')}</div>`;
+}
+function diffHtml(f) {
+  return `<div class="dfile">${f.kind ? `<div class="sub">${f.kind === 'new' ? _t('新建的文件') : _t('这个文件被删掉了')}</div>` : ''}${f.hunks.map(h => {
+    let a = h.old, b = h.new;
+    return `<div class="dhunk">${h.lines.map(l => {
+      const c = l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : '', n = c === 'd' ? a : b;
+      if (a != null && c !== 'a') a++; if (b != null && c !== 'd') b++;
+      return `<div class="dl ${c}"><i>${n ?? ''}</i><u>${c === 'a' ? '+' : c === 'd' ? '−' : ''}</u><code>${esc(l.slice(1)) || ' '}</code></div>`;
+    }).join('')}</div>`;
+  }).join('')}</div>`;
 }
 // 一步：做了什么、用了多久、原命令
 function stepHtml(st, cur, end) {
-  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
+  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${editsHtml([st])}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
 // 对话里：两段话之间做过的步骤收成一行，点开看每一步和原命令
 function ranHtml(ran) {
   if (!ran?.length) return '';
-  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key);
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b>${ran.some(s => s.failed) ? `<em class="ranbad">${ran.filter(s => s.failed).length} ${_t('步没成')}</em>` : ''}<span>${esc(ran.map(s => _tb(s.text)).join(_t('、')).slice(0, 300))}</span>${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
+  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
+  (S.ranSets ??= new Map()).set(key, ran);
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');
@@ -4428,7 +4465,7 @@ document.addEventListener('click', e => {
   const open = !set.has(key);
   open ? set.add(key) : set.delete(key);
   if (k) return k.classList.toggle('all', open);
-  const ran = (S.detail?.messages ?? []).find(m => m.ran?.[0] && String(m.ran[0].at) + m.ran[0].text === key)?.ran;
+  const ran = S.ranSets?.get(key);
   if (ran) r.parentElement.outerHTML = ranHtml(ran);
 });
 function dur(ms) {
@@ -4636,7 +4673,7 @@ function removeDialog(path) {
 document.addEventListener('click', async e => {
   if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
   const fv = $('#fileview');
-  if (fv && !fv.hidden && !e.target.closest('#fileview,[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
+  if (fv && !fv.hidden && !e.target.closest('#fileview,[data-edit],[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
   if (S.pop && e.target.isConnected && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !e.target.closest('#modal') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
@@ -4742,6 +4779,8 @@ document.addEventListener('click', async e => {
   const fl = e.target.closest('a[data-file]');
   if (fl) { e.preventDefault(); return openFile(fl.dataset.file); }
   if (e.target.closest('[data-file-close]')) { closeFile(); const o = e.target.closest('[data-open]'); if (o) open(o.dataset.open); return; }
+  const edc = e.target.closest('[data-edit]');
+  if (edc) { e.preventDefault(); return openEdit(edc.dataset.edit, edc.dataset.steps.split(',')); }
   const link = e.target.closest('a[data-url]');
   if (link) { e.preventDefault(); return invoke('open_link', {url: link.dataset.url}).catch(err => toast(String(err))); }
   const sr = e.target.closest('[data-stats-range]');

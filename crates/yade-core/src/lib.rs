@@ -5,6 +5,7 @@ pub mod agy_log;
 pub mod subagents;
 pub mod catalog;
 pub mod codex_log;
+pub mod edits;
 pub mod model;
 pub mod models;
 pub mod prompts;

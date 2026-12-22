@@ -659,6 +659,7 @@ Object.assign(EN, { [`其他…`]: `Other…`, [`填`]: `Fill in`, [`做完了`]
 Object.assign(EN, { [`做了一段`]: `— a short stretch` });
 Object.assign(EN, { [`图`]: `img`, [`文件`]: `file` });
 Object.assign(EN, { [`帮手`]: `Helper`, [`收起早做完的帮手`]: `Hide finished helpers`, [`个帮手早做完了`]: `more helpers finished earlier` });
+Object.assign(EN, { [`在读改动…`]: `Loading changes…`, [`改动太长，后面的没显示`]: `Too long — the rest isn't shown`, [`这个文件被删掉了`]: `This file was deleted`, [`新建的文件`]: `New file`, [`记录里没留下具体改了哪几行`]: `The log doesn't say which lines changed`, [`个文件，在下面的步骤里`]: `more files, in the steps below` });
 Object.assign(EN, { [`步没成`]: `failed` });
 Object.assign(EN, { [`个帮手`]: `helpers`, [`展开帮手`]: `Show helpers`, [`收起帮手`]: `Hide helpers` });
 EN_RE.push(

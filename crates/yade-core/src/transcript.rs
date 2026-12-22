@@ -179,6 +179,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
         let at = timestamp(&v);
         for b in result_blocks(&v) {
             let (out, failed) = result_of(b);
+            tools.edited(&mut messages, b.get("tool_use_id").and_then(Value::as_str).unwrap_or(""), crate::edits::summary(&crate::edits::of_claude(&v)));
             tools.finish_with(&mut messages, b.get("tool_use_id").and_then(Value::as_str).unwrap_or(""), at, &out, failed);
         }
         if let Some((ask, answer)) = answered(&v) {

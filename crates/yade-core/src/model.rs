@@ -114,6 +114,11 @@ pub struct Step {
     pub out: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// 这一步改了的文件；改动内容点开时按 id 去记录里取
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::edits::Edited>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// 眼下在做的那一步：最近发的、还没出结果的；都有结果了就是最后一步
@@ -180,9 +185,22 @@ impl Ran {
         let set = |s: &mut Step| {
             s.done = Some(at);
             s.failed = failed;
+            if failed && s.out.is_none() && s.text == "修改文件" {
+                s.files.clear();
+            }
             if failed || s.text.starts_with("运行 ") {
                 s.out = clip_out(out, failed);
             }
+        };
+        self.steps.get_mut(i).map(set);
+        spot.and_then(|(m, k)| messages.get_mut(m)?.ran.get_mut(k)).map(set);
+    }
+    /// 这一步改了哪些文件（在 finish 之前调）
+    pub fn edited(&mut self, messages: &mut [Message], id: &str, files: Vec<crate::edits::Edited>) {
+        let Some(&(spot, i)) = self.ids.get(id).filter(|_| !files.is_empty()) else { return };
+        let set = |s: &mut Step| {
+            s.files = files.clone();
+            s.id = Some(id.to_string());
         };
         self.steps.get_mut(i).map(set);
         spot.and_then(|(m, k)| messages.get_mut(m)?.ran.get_mut(k)).map(set);
