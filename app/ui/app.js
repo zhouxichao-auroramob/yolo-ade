@@ -4412,14 +4412,14 @@ function saidHtml(parts) {
 }
 // 一步：做了什么、用了多久、原命令
 function stepHtml(st, cur, end) {
-  return `<div class="dstep${cur ? ' now' : ' past'}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}`;
+  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
 // 对话里：两段话之间做过的步骤收成一行，点开看每一步和原命令
 function ranHtml(ran) {
   if (!ran?.length) return '';
   const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key);
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b><span>${esc(ran.map(s => _tb(s.text)).join(_t('、')).slice(0, 300))}</span>${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<b>${ran.length} ${_t('步')}</b>${ran.some(s => s.failed) ? `<em class="ranbad">${ran.filter(s => s.failed).length} ${_t('步没成')}</em>` : ''}<span>${esc(ran.map(s => _tb(s.text)).join(_t('、')).slice(0, 300))}</span>${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');

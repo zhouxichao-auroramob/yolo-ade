@@ -2352,3 +2352,6 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .sc-sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 .sc-sw.on{background:var(--blue)}.sc-sw.on i{transform:translateX(14px)}
 .sc-body .gtitle{margin-top:12px}
+.dout{margin:0 0 6px;padding-left:12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--weak);white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow-y:auto}
+.dout.bad,.ranbad{color:var(--red,#e5534b)}
+.ranbad{font-style:normal;font-size:12px;flex:none}

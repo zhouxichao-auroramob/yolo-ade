@@ -193,7 +193,7 @@ fn step_of(p: &Value, at: i64) -> Option<crate::model::Step> {
     let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     // 标题里已经是命令了，放不下的才另外放全的
     let cmd = args.get("cmd").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
-    describe(p).map(|text| crate::model::Step { text, at, cmd: cmd.and_then(crate::model::clip_cmd), done: None })
+    describe(p).map(|text| crate::model::Step { text, at, cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() })
 }
 
 fn describe(p: &Value) -> Option<String> {
@@ -330,7 +330,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
         let small;
         let line: &str = if line.len() > 262_144 {
             small = crate::transcript::strip_image_data(&line);
-            if small.len() > 262_144 {
+            if small.len() > crate::transcript::LINE_MAX {
                 continue;
             }
             &small
@@ -372,7 +372,15 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     steps.add(&mut messages, call_id(p), s);
                 }
             }
-            Some("function_call_output") | Some("custom_tool_call_output") => steps.finish(&mut messages, call_id(p), at),
+            Some("function_call_output") | Some("custom_tool_call_output") => {
+                let out = match p.get("output") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+                    _ => String::new(),
+                };
+                let failed = out.split_once("exited with code ").is_some_and(|(_, r)| !r.starts_with('0'));
+                steps.finish_with(&mut messages, call_id(p), at, out.split_once("Output:\n").map_or(out.as_str(), |(_, o)| o), failed)
+            }
             _ => {}
         }
     }

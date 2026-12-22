@@ -141,7 +141,7 @@ fn step_of(r: &Row) -> Option<Step> {
     let text = if r.kind == 17 { error_of(r) } else { describe(r) }?;
     let args: Value = r.str(&[5, 4, 3]).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     let cmd = args.get("CommandLine").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
-    Some(Step { text, at: r.at(), cmd: cmd.and_then(crate::model::clip_cmd), done: None })
+    Some(Step { text, at: r.at(), cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() })
 }
 
 /// Gemini 一步一步来：下一步开始就是上一步做完了

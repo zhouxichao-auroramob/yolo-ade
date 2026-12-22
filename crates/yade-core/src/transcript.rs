@@ -11,6 +11,8 @@ use crate::model::{Activity, Message};
 
 const HEAD_LINES: usize = 400;
 const TAIL_BYTES: u64 = 1_500_000;
+/// 去掉图片数据后还超过这么长的一行才跳过（以前 256KB 就跳：命令输出长的那一步收不到结果，一直显示「正在跑」）
+pub(crate) const LINE_MAX: usize = 8_000_000;
 
 #[derive(Clone, Default)]
 pub struct Head {
@@ -158,13 +160,15 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
     let mut model: Option<String> = None;
     // 它最近用 Read 打开的图片：紧跟着 Claude Code 会塞一条「[Image: original …]」的隐藏说明，换成这张图
     let mut last_img: Option<String> = None;
+    // 刚有一个定时到点：紧跟着的隐藏消息就是它要做的事
+    let mut fired = false;
     for line in &lines {
         // 几百 KB 以上的一行多半是带图的：工具结果里的截图，或者用户贴的图。先把图片数据去掉再看，
         // 用户贴图那条消息不能因为大就丢了（以前整行跳过，用户的话就没了）
         let small;
         let line: &str = if line.len() > 262_144 {
             small = strip_image_data(line);
-            if small.len() > 262_144 {
+            if small.len() > LINE_MAX {
                 continue;
             }
             &small
@@ -173,8 +177,16 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
         };
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let at = timestamp(&v);
-        for id in results_in(&v) {
-            tools.finish(&mut messages, id, at);
+        for b in result_blocks(&v) {
+            let (out, failed) = result_of(b);
+            tools.finish_with(&mut messages, b.get("tool_use_id").and_then(Value::as_str).unwrap_or(""), at, &out, failed);
+        }
+        if let Some((ask, answer)) = answered(&v) {
+            messages.push(Message { role: "assistant".into(), text: ask, at, ..Default::default() });
+            messages.push(Message { role: "user".into(), text: answer, at, ..Default::default() });
+        }
+        if let Some(note) = notice_of(&v) {
+            tools.add(&mut messages, "", crate::model::Step { at, done: Some(at), ..note });
         }
         match v.get("type").and_then(Value::as_str) {
             // Claude Code 自己塞的隐藏消息（isMeta）：不是谁说的话。
@@ -195,6 +207,8 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     for p in src {
                         messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at, ..Default::default() });
                     }
+                } else if std::mem::take(&mut fired) {
+                    messages.push(Message { role: "command".into(), text: format!("定时到点：{}", shorten(raw.trim(), 300)), at, ..Default::default() });
                 } else if user_text(&v).is_none() {
                     if let Some(p) = last_img.take() {
                         messages.push(Message { role: "image".into(), text: p, at, ..Default::default() });
@@ -209,6 +223,15 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     if !o.trim().is_empty() {
                         messages.push(Message { role: "command-out".into(), text: crate::transcript::strip_esc(&o), at, ..Default::default() });
                     }
+                // 你用 ! 直接跑的命令和它的输出
+                } else if let Some(c) = user_text(&v).and_then(|t| between(&t, "<bash-input>", "</bash-input>")) {
+                    messages.push(Message { role: "command".into(), text: format!("! {c}"), at, ..Default::default() });
+                } else if let Some(o) = user_text(&v).and_then(|t| bash_out(&t)) {
+                    if !o.is_empty() {
+                        messages.push(Message { role: "command-out".into(), text: o, at, ..Default::default() });
+                    }
+                } else if user_text(&v).is_some_and(|t| t.starts_with("[Request interrupted")) {
+                    messages.push(Message { role: "command-out".into(), text: "你打断了它".into(), at, ..Default::default() });
                 // 用了某个技能：Claude Code 把技能全文当一条用户消息塞进来。不是用户说的话，页面上只显示技能名，点开看全文
                 } else if let Some(t) = user_text(&v).filter(|t| is_skill_load(t)) {
                     messages.push(Message { role: "skill".into(), text: t, at, ..Default::default() });
@@ -240,6 +263,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     messages.extend(imgs.into_iter().map(|p| Message { role: "user-image".into(), text: p, at, ..Default::default() }));
                 }
             }
+            Some("system") if v.get("subtype").and_then(Value::as_str) == Some("scheduled_task_fire") => fired = true,
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
                 let before = v.pointer("/compactMetadata/preTokens").and_then(Value::as_u64);
                 let auto = v.pointer("/compactMetadata/trigger").and_then(Value::as_str).map(|t| t == "auto");
@@ -579,13 +603,87 @@ fn is_real_prompt(t: &str) -> bool {
 fn step_of(block: &Value, at: i64) -> crate::model::Step {
     // 有说明的命令，说明当标题、原命令另外放；没说明的标题就是命令，太长才另外放全的
     let cmd = block.pointer("/input/command").and_then(Value::as_str).filter(|c| block.pointer("/input/description").is_some() || c.chars().count() > 100 || c.contains('\n'));
-    crate::model::Step { text: describe_tool(block), at, cmd: cmd.and_then(crate::model::clip_cmd), done: None }
+    crate::model::Step { text: describe_tool(block), at, cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() }
+}
+
+/// ! 命令的输出：正常的和报错的接在一起，太长只留开头
+fn bash_out(t: &str) -> Option<String> {
+    let (o, e) = (between(t, "<bash-stdout>", "</bash-stdout>"), between(t, "<bash-stderr>", "</bash-stderr>"));
+    if o.is_none() && e.is_none() {
+        return None;
+    }
+    let all = [o, e].into_iter().flatten().filter(|x| !x.is_empty() && x != "(Bash completed with no output)").collect::<Vec<_>>().join("\n");
+    Some(shorten(&strip_esc(&all), 4000))
+}
+
+fn result_blocks(v: &Value) -> impl Iterator<Item = &Value> {
+    let content = (v.get("type").and_then(Value::as_str) == Some("user")).then(|| v.pointer("/message/content").and_then(Value::as_array)).flatten();
+    content.into_iter().flatten().filter(|b| b.get("tool_use_id").is_some())
+}
+
+/// 一步的结果：(输出, 没成)
+fn result_of(b: &Value) -> (String, bool) {
+    let failed = b.get("is_error").and_then(Value::as_bool) == Some(true);
+    let text = match b.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    if failed && text.starts_with("The user doesn't want to") {
+        let why = text.split_once("the user said:\n").map(|(_, r)| r.trim()).filter(|r| !r.is_empty());
+        return (why.map_or("你没同意".to_string(), |w| format!("你没同意，说：{w}")), true);
+    }
+    (text.replace("<tool_use_error>", "").replace("</tool_use_error>", ""), failed)
+}
+
+/// 它弹出来问你、你选过的：(问题和选项, 你的回答)
+fn answered(v: &Value) -> Option<(String, String)> {
+    let r = v.get("toolUseResult")?;
+    let (qs, given) = (r.get("questions")?.as_array()?, r.get("answers")?.as_object()?);
+    let say = |a: &Value| match a {
+        Value::String(s) => s.clone(),
+        Value::Array(x) => x.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("、"),
+        _ => String::new(),
+    };
+    let (mut asks, mut answers) = (vec![], vec![]);
+    for q in qs {
+        let title = q.get("question").and_then(Value::as_str)?;
+        let opts: Vec<String> = q.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|o| o.get("label").and_then(Value::as_str)).enumerate().map(|(i, o)| format!("{}. {o}", i + 1)).collect();
+        asks.push(format!("**问你：**{title}\n{}", opts.join("\n")));
+        answers.extend(given.get(title).map(say).filter(|a| !a.is_empty()));
+    }
+    (!answers.is_empty()).then(|| (asks.join("\n\n"), answers.join("\n")))
+}
+
+/// 后台命令跑完、盯着的东西有动静：Claude Code 塞进来的通知，写成一步
+fn notice_of(v: &Value) -> Option<crate::model::Step> {
+    let raw = match v.get("type").and_then(Value::as_str)? {
+        "user" => raw_text(v),
+        "attachment" if v.pointer("/attachment/commandMode").and_then(Value::as_str) == Some("task-notification") => v.pointer("/attachment/prompt")?.as_str()?.to_string(),
+        _ => return None,
+    };
+    if !raw.trim_start().starts_with("<task-notification>") {
+        return None;
+    }
+    let sum = between(&raw, "<summary>", "</summary>")?;
+    let status = between(&raw, "<status>", "</status>").unwrap_or_default();
+    let name = sum.split_once('"').and_then(|(_, r)| r.rsplit_once('"')).map(|(n, _)| n.to_string());
+    let failed = status == "failed";
+    let event = between(&raw, "<event>", "</event>");
+    let text = match (&name, status.as_str()) {
+        (Some(n), _) if event.is_some() => format!("盯着的有动静：{n}"),
+        (Some(n), "completed") => format!("后台做完了：{n}"),
+        (Some(n), "failed") => format!("后台没跑成：{n}"),
+        (Some(n), "stopped" | "killed") => format!("后台停了：{n}"),
+        _ => shorten(&sum, 100),
+    };
+    let out = event.or(failed.then_some(sum)).and_then(|e| crate::model::clip_out(&e, failed));
+    Some(crate::model::Step { text, out, failed, ..Default::default() })
 }
 
 /// 这一行里是哪几步的结果
 fn results_in(v: &Value) -> impl Iterator<Item = &str> {
-    let content = (v.get("type").and_then(Value::as_str) == Some("user")).then(|| v.pointer("/message/content").and_then(Value::as_array)).flatten();
-    content.into_iter().flatten().filter_map(|b| b.get("tool_use_id").and_then(Value::as_str))
+    result_blocks(v).filter_map(|b| b.get("tool_use_id").and_then(Value::as_str))
 }
 
 fn describe_tool(block: &Value) -> String {
@@ -701,6 +799,41 @@ mod tests {
         assert_eq!((act.doing.as_deref(), model.as_deref()), (Some("运行 全量测试"), Some("claude-opus-5-6")));
         let t = super::turn_in(&p, 1_000_000);
         assert_eq!(crate::model::doing_now(&t.steps).map(|s| s.text.as_str()), Some("运行 全量测试"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_terminal_shows_besides_words_is_kept() {
+        let dir = std::env::temp_dir().join(format!("yade-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let user = |c: &str| format!(r#"{{"timestamp":"2026-12-22T01:00:01.000Z","type":"user","message":{{"content":{c}}}}}"#);
+        let run = |id: &str| format!(r#"{{"timestamp":"2026-12-22T01:00:02.000Z","type":"assistant","message":{{"model":"claude-opus-5-6","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"make","description":"编译"}}}}]}}}}"#);
+        let long = "x".repeat(300_000);
+        let lines = [
+            user(r#""<bash-input>ls</bash-input>""#),
+            user(r#""<bash-stdout>a.txt</bash-stdout><bash-stderr>坏了</bash-stderr>""#),
+            user(r#""开始""#),
+            run("a"),
+            user(r#"[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"Exit code 1\n找不到文件"}]"#),
+            run("b"),
+            user(&format!(r#"[{{"type":"tool_result","tool_use_id":"b","content":"{long}"}}]"#)),
+            user(r#""<task-notification>\n<status>completed</status>\n<summary>Background command \"跑测试\" completed (exit code 0)</summary>\n</task-notification>""#),
+            r#"{"timestamp":"2026-12-22T01:00:03.000Z","type":"user","message":{"content":[]},"toolUseResult":{"questions":[{"question":"发吗？","options":[{"label":"发"},{"label":"不发"}]}],"answers":{"发吗？":"发"}}}"#.to_string(),
+            user(r#"[{"type":"text","text":"[Request interrupted by user]"}]"#),
+            r#"{"timestamp":"2026-12-22T01:00:04.000Z","type":"system","subtype":"scheduled_task_fire","content":"Running"}"#.to_string(),
+            r#"{"timestamp":"2026-12-22T01:00:04.000Z","type":"user","isMeta":true,"message":{"content":"每小时汇报"}}"#.to_string(),
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let (m, _, _) = read_window(&p, 10_000_000, 60);
+        assert_eq!(m.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect::<Vec<_>>(), [
+            ("command", "! ls"), ("command-out", "a.txt\n坏了"), ("user", "开始"),
+            ("assistant", "**问你：**发吗？\n1. 发\n2. 不发"), ("user", "发"), ("command-out", "你打断了它"), ("command", "定时到点：每小时汇报"),
+        ]);
+        let ran = &m[2].ran;
+        assert_eq!((ran[0].failed, ran[0].out.as_deref()), (true, Some("Exit code 1\n找不到文件")));
+        assert!(ran[1].done.is_some() && !ran[1].failed && ran[1].out.as_ref().unwrap().chars().count() == 301);
+        assert_eq!((ran[2].text.as_str(), ran[2].done.is_some()), ("后台做完了：跑测试", true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

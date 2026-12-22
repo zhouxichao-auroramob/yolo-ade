@@ -385,6 +385,7 @@ fn respond(
     if first == "GET /events HTTP/1.1\r\n" {
         let mut id = String::new();
         let mut limit = 60usize;
+        let mut have = None;
         loop {
             let mut header = String::new();
             input.read_line(&mut header)?;
@@ -398,10 +399,12 @@ fn respond(
                 if let Ok(n) = value.trim().parse::<usize>() {
                     limit = n.clamp(60, 600);
                 }
+            } else if let Some(value) = header.strip_prefix("X-ADE-Have: ") {
+                have = serde_json::from_str(value.trim()).ok();
             }
         }
         write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
-        return watch(&mut secure, svc, handle, app, &id, limit);
+        return watch(&mut secure, svc, handle, app, &id, limit, have);
     }
     let req: Value = serde_json::from_str(&first)?;
     let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
@@ -450,6 +453,43 @@ fn changes_since(last: &Value, next: &Value) -> Value {
     delta
 }
 
+const LIST_FIELDS: [&str; 7] = ["projects", "tasks", "quickPrompts", "models", "badModels", "usage", "hosts"];
+
+fn mark(v: &Value) -> String {
+    fingerprint(v.to_string().as_bytes())[..12].to_owned()
+}
+
+/// 手机存着上次的内容、连上时报了各段的指纹（have：各列表字段一个，msgs 每条消息一个）：只发不一样的。
+/// 对话从后往前滑：先丢掉开头 skip 条，再留 keep 条，后面接上 messages。返回要发的和手机收到后手里的指纹
+fn changes_from(have: &Value, next: &Value) -> (Value, Value) {
+    let (mut delta, mut now) = (json!({"hash": {}}), json!({}));
+    for key in LIST_FIELDS {
+        let h = json!(mark(&next[key]));
+        if have[key] != h {
+            delta[key] = next[key].clone();
+            delta["hash"][key] = h.clone();
+        }
+        now[key] = h;
+    }
+    delta["detail"] = next["detail"].clone();
+    if let Some(new) = next["detail"]["messages"].as_array() {
+        let marks: Vec<Value> = new.iter().map(|m| json!(mark(m))).collect();
+        let old = have["msgs"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let same = |skip: usize| old[skip..].iter().zip(&marks).take_while(|(a, b)| a == b).count();
+        let skip = marks.first().and_then(|first| (0..old.len()).filter(|i| old[*i] == *first).max_by_key(|i| (same(*i), std::cmp::Reverse(*i)))).unwrap_or(0);
+        let keep = same(skip);
+        delta["detail"]["skip"] = json!(skip);
+        delta["detail"]["keep"] = json!(keep);
+        delta["detail"]["messages"] = new[keep..].iter().zip(&marks[keep..]).map(|(m, h)| {
+            let mut m = m.clone();
+            m["h"] = h.clone();
+            m
+        }).collect();
+        now["msgs"] = json!(marks);
+    }
+    (delta, now)
+}
+
 fn watch(
     stream: &mut impl Write,
     svc: &Service,
@@ -457,6 +497,7 @@ fn watch(
     app: &Shared,
     id: &str,
     limit: usize,
+    mut have: Option<Value>,
 ) -> anyhow::Result<()> {
     let mut revision = None;
     let mut last = Value::Null;
@@ -475,7 +516,17 @@ fn watch(
                         .unwrap_or(Value::Null);
             }
             if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
-                let update = changes_since(&last, &snapshot);
+                let update = match &mut have {
+                    Some(h) => {
+                        let (mut delta, now) = changes_from(h, &snapshot);
+                        if !last.is_null() && last["detail"] == snapshot["detail"] {
+                            delta.as_object_mut().map(|d| d.remove("detail"));
+                        }
+                        *h = now;
+                        delta
+                    }
+                    None => changes_since(&last, &snapshot),
+                };
                 // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
                 stream.write_all(format!("data: {update}\n\n").as_bytes())?;
                 stream.flush()?;
@@ -752,6 +803,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
         // 手机上命令只看个大概：每条留开头，流量省一点
         let mut messages = d.messages;
+        for s in messages.iter_mut().flat_map(|m| m.ran.iter_mut()) {
+            // 输出只带没成的那几步，看得出为什么
+            s.out = s.out.take().filter(|_| s.failed).map(|o| yade_core::transcript::shorten(&o, 240));
+        }
         for c in messages.iter_mut().flat_map(|m| m.ran.iter_mut()).filter_map(|s| s.cmd.as_mut()) {
             if let Some((i, _)) = c.char_indices().nth(300) {
                 c.truncate(i);
@@ -1350,6 +1405,31 @@ mod tests {
             changes_since(&next, &json!({"tasks":[]})),
             json!({"tasks":[],"detail":null})
         );
+    }
+
+    #[test]
+    fn a_phone_with_saved_content_only_gets_what_changed() {
+        let m = |t: &str| json!({"role":"user","text":t,"at":1});
+        let old = json!({"projects":["p"],"tasks":["a"],"detail":{"perm":"x","messages":[m("1"),m("2"),m("3")]}});
+        let (all, have) = changes_from(&json!({}), &old);
+        assert_eq!(all["detail"]["messages"].as_array().unwrap().len(), 3);
+        assert_eq!((&all["projects"], &all["detail"]["keep"]), (&json!(["p"]), &json!(0)));
+        // 没变：列表不重发，对话一条不发
+        let (none, _) = changes_from(&have, &old);
+        assert!(none.get("projects").is_none() && none.get("tasks").is_none());
+        assert_eq!((&none["detail"]["keep"], &none["detail"]["messages"]), (&json!(3), &json!([])));
+        // 只留最近几条：开头滑走一条、末尾多一条，只发新的那条
+        let next = json!({"projects":["p"],"tasks":["b"],"detail":{"perm":"x","messages":[m("2"),m("3"),m("4")]}});
+        let (some, now) = changes_from(&have, &next);
+        assert!(some.get("projects").is_none());
+        assert_eq!(some["tasks"], json!(["b"]));
+        assert_eq!((&some["detail"]["skip"], &some["detail"]["keep"]), (&json!(1), &json!(2)));
+        assert_eq!(some["detail"]["messages"][0]["text"], "4");
+        assert_eq!(some["detail"]["messages"][0]["h"], now["msgs"][2]);
+        // 换了别的任务：全发；任务没了：detail 是 null
+        let (other, _) = changes_from(&have, &json!({"detail":{"messages":[m("9")]}}));
+        assert_eq!((&other["detail"]["skip"], &other["detail"]["keep"]), (&json!(0), &json!(0)));
+        assert!(changes_from(&have, &json!({})).0["detail"].is_null());
     }
 
     #[test]

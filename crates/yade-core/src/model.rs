@@ -109,6 +109,11 @@ pub struct Step {
     pub cmd: Option<String>,
     /// 几点做完的；还没有结果是 None——同时发几步时，先发的可能还在跑，不能拿「最后一步」当正在做的
     pub done: Option<i64>,
+    /// 命令输出的开头几行；没成的是报错
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub out: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// 眼下在做的那一步：最近发的、还没出结果的；都有结果了就是最后一步
@@ -133,6 +138,20 @@ pub(crate) fn clip_cmd(c: &str) -> Option<String> {
     (!c.is_empty()).then(|| if short.len() < c.len() { short + "…" } else { short })
 }
 
+/// 输出：终端里也只露开头几行；没成的多留一点，看得出为什么
+pub(crate) fn clip_out(t: &str, failed: bool) -> Option<String> {
+    let t = crate::transcript::strip_esc(t.trim_matches(['\n', ' ']));
+    let (lines, chars) = if failed { (12, 800) } else { (4, 300) };
+    let mut short: String = t.lines().take(lines).collect::<Vec<_>>().join("\n").chars().take(chars).collect();
+    if short.trim().is_empty() {
+        return None;
+    }
+    if short.len() < t.len() {
+        short.push('…');
+    }
+    Some(short)
+}
+
 /// 读记录时把步骤挂到它前面那句话下面，结果来了再记上几点做完
 #[derive(Default)]
 pub(crate) struct Ran {
@@ -153,13 +172,20 @@ impl Ran {
         }
     }
     pub fn finish(&mut self, messages: &mut [Message], id: &str, at: i64) {
+        self.finish_with(messages, id, at, "", false);
+    }
+    /// 有结果了：命令留输出的开头，别的步骤（读文件、搜索…）只在没成时留
+    pub fn finish_with(&mut self, messages: &mut [Message], id: &str, at: i64, out: &str, failed: bool) {
         let Some((spot, i)) = self.ids.remove(id) else { return };
-        if let Some(s) = self.steps.get_mut(i) {
+        let set = |s: &mut Step| {
             s.done = Some(at);
-        }
-        if let Some(s) = spot.and_then(|(m, k)| messages.get_mut(m)?.ran.get_mut(k)) {
-            s.done = Some(at);
-        }
+            s.failed = failed;
+            if failed || s.text.starts_with("运行 ") {
+                s.out = clip_out(out, failed);
+            }
+        };
+        self.steps.get_mut(i).map(set);
+        spot.and_then(|(m, k)| messages.get_mut(m)?.ran.get_mut(k)).map(set);
     }
     /// 你又说了一句：之前没等到结果的步骤（重开打断的）不会再有结果了
     pub fn new_turn(&mut self, messages: &mut [Message], at: i64) {
