@@ -783,6 +783,19 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let last = g(&["log", "-1", "--format=%h %s"]).unwrap_or_default();
         return Ok(json!({"repo": true, "branch": branch, "changed": changed, "ahead": ahead, "last": last}));
     }
+    // 接待：别人的消息、怎么回的、等你定的
+    if action == "reception" {
+        let c = crate::reception::get(app, id).ok_or("找不到这个接待")?;
+        let mut feed = crate::reception::feed(app, id);
+        if let Some(l) = feed.as_array_mut() {
+            l.drain(..l.len().saturating_sub(40));
+        }
+        return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
+            "running": crate::reception::running(id), "asks": crate::reception::asks(app, id), "feed": feed}));
+    }
+    if action == "people" {
+        return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))}));
+    }
     if action == "codex_resets" {
         return tauri::async_runtime::block_on(crate::codex_account::codex_resets(false));
     }
@@ -864,6 +877,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "rename_project"
             | "codex_reset"
             | "update_cli"
+            | "reception_reply"
+            | "reception_answer"
+            | "reception_send"
+            | "reception_on"
     ) {
         return Err("不支持的操作".into());
     }
@@ -984,6 +1001,25 @@ fn mutate(
     if action == "interrupt" {
         interrupt_of(app, id)?;
         return Ok(json!({"id": id}));
+    }
+    // 接待：回某条消息 / 定一件事 / 给某人发消息 / 开始、停止
+    if action.starts_with("reception_") {
+        let text = req["text"].as_str().unwrap_or("").trim();
+        let target = req["target"].as_str().unwrap_or("");
+        let said = match action {
+            "reception_reply" => crate::reception::reply(app, id, target, text).map(|_| "回过去了".to_string())?,
+            "reception_answer" => crate::reception::answer(app, id, target, text)?,
+            "reception_send" => {
+                if text.is_empty() || target.is_empty() {
+                    return Err("要写发给谁、说什么".into());
+                }
+                let t = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("找不到这个接待")?;
+                crate::reception::send(app, &t, target, text)?
+            }
+            _ if req["on"].as_bool().unwrap_or(true) => crate::reception::start(app, id).map(|_| "开始接待了".to_string())?,
+            _ => crate::reception::stop(app, id).map(|_| "停了".to_string())?,
+        };
+        return Ok(json!({"id": id, "text": said}));
     }
     // 项目顺序：ids 是全部项目的新顺序
     if action == "set_order" {
