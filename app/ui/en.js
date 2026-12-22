@@ -738,3 +738,4 @@ Object.assign(EN, { [`屏幕上没找到`]: `Not on screen:`, [`放进输入框�
 Object.assign(EN, { [`像是说完了，2 秒后发送 · 接着说或点一下就不发`]: `Sounds finished; sending in 2s · keep talking or click to stop`, [`说完了，发了`]: `Sent` });
 Object.assign(EN, { [`说完了？转完一圈就发 · 接着说或点一下就不发`]: `Done? Sends when the ring runs out · keep talking or click to stop` });
 Object.assign(EN, { [`在整理…`]: `Tidying up…`, [`没整理成，字留着，你自己看一下再发`]: `Couldn't tidy it; the text is kept, check it and send yourself`, [`接着说，或者按回车发送`]: `Keep talking, or press Enter to send` });
+Object.assign(EN, { [`保存地址`]: `Save address`, [`改地址`]: `Change address`, [`地址改好了，模型也重新查了`]: `Address updated, models re-checked`, [`连不上这台机器，下面的结果都是旧的`]: `Can't reach this machine; the results below are old`, [`这台机器检测失败`]: `Checking this machine failed`, [`那台机器关了、没连上内网，或者地址变了（组网工具会重新分 IP）。地址变了就点「改地址」。`]: `It's off, not on the network, or its address changed (mesh VPNs can reassign IPs). If the address changed, click "Change address".` });

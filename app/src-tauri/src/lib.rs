@@ -2801,6 +2801,24 @@ async fn add_host(app: State<'_, Shared>, name: String, target: String, port: Op
     .await?
 }
 
+/// 改远程机器的地址（组网工具重新分了 IP、换了网络）：先连一次确认是通的，再按原来的 id 存（那台机器上的项目、任务都不受影响），重新查模型
+#[tauri::command]
+async fn set_host_target(app: State<'_, Shared>, id: String, target: String, port: Option<u16>) -> Result<Vec<LocalModel>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut h = app.store.host(&id).ok_or("没有这台机器")?;
+        let (target, port) = (target.trim().to_string(), port.unwrap_or(22));
+        h.home = models::probe(&target, port).map_err(err)?;
+        h.target = target;
+        h.port = port;
+        app.store.save_host(&h).map_err(err)?;
+        let found = models::detect_remote(&h).map_err(err)?;
+        app.store.save_models(Some(&h.id), &found).map_err(err)?;
+        Ok(app.store.models())
+    })
+    .await?
+}
+
 // ---------- 本机项目放到远程机器上跑 ----------
 
 #[derive(serde::Serialize)]
@@ -4627,7 +4645,7 @@ pub fn run() {
             subagent_messages,
             habits_get, habits_page, habits_refresh,
             habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
-            mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
+            mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
         .expect("YOLO ADE 启动失败")

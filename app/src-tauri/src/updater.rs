@@ -175,6 +175,18 @@ fn update_one(handle: &tauri::AppHandle, app: &Shared, h: Option<&models::Host>,
     let _done = Done(k);
     let version = || models::run_on(h, &format!("{cli} --version 2>&1 | head -1"), 30).and_then(|o| models::pick_version(&o));
     let mut u = CliUpd { host: host_id.clone(), cli: cli.into(), name: models::display_name(cli).into(), state: "running".into(), ..Default::default() };
+    // 远程机器连不上：直接说连不上，不要说成 CLI 坏了
+    if let Some(h) = h {
+        if let Err(e) = models::probe(&h.target, h.port) {
+            u.state = "idle".into();
+            u.result = Some("failed".into());
+            let e = e.to_string();
+            u.detail = Some(format!("连不上 {}：{}", h.target, e.split_once('|').map(|x| x.1).unwrap_or(&e)));
+            u.checked_at = Some(yade_core::now_ms());
+            save(handle, app, &u);
+            return;
+        }
+    }
     let before = version();
     u.version = before.clone();
     if before.is_none() {
