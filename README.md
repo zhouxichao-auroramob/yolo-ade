@@ -48,6 +48,7 @@ YOLO ADE keeps **the agents exactly as they are — the official CLIs, running i
 - Type `/` in the input box for a list of slash commands (your commands, skills and plugin commands).
 - File paths, images and HTML reports in replies open in a side drawer.
 - Remote machines: a project can run on another Mac reachable over SSH.
+- Android app: follow tasks and answer from your phone ([source](https://github.com/zhouxichao-auroramob/yolo-ade-android), [APK](https://zhouxichao-auroramob.github.io/yolo-ade/dl/YOLO-ADE-android.apk)).
 - Installed CLIs are kept up to date automatically.
 
 ## Install
