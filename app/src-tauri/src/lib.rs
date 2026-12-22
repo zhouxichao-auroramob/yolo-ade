@@ -3098,6 +3098,13 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let _ = handle.emit("tasks-changed", ());
             return Ok(r);
         }
+        // 接待在问用户的事，用户在主任务里答了：交回去，两边一起收
+        if path == "decided" {
+            let r = reception::decided(&app, &me.id, &get("id").ok_or("要写编号")?, &get("text").ok_or("要写用户选了哪个")?)?;
+            let _ = handle.emit("tasks-changed", ());
+            mobile::changed();
+            return Ok(r);
+        }
         // 找人：经消息桥（本机装了才有）替你发一条给某人（只发，不等回复）
         if path == "msg" {
             let to = get("to").ok_or("要写发给谁")?;

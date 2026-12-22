@@ -450,6 +450,74 @@ fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
 
 /// 你在 ADE 里定了：把决定回给提问的人，再告诉主 agent（要接着做事的由它做）。返回给你看的一句话
 pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, String> {
+    settle(app, sub, id, text, true)
+}
+
+/// 主任务里问了同一件事、你在那边答了：主 agent 把你的决定交回来，这边的框、渠道里的卡片一起收，对方也收到回复。
+/// 只有问了之后你确实在主任务里说过话才收，主 agent 不能替你定
+pub fn decided(app: &Shared, main: &str, id: &str, text: &str) -> Result<String, String> {
+    let id = id.trim();
+    let c = all(app).into_iter().filter(|c| c.main == main);
+    let (sub, a) = c.flat_map(|c| asks(app, &c.sub).into_iter().map(move |a| (c.sub.clone(), a))).find(|(_, a)| id.len() >= 6 && a.id.starts_with(id)).ok_or("没有这个编号的问题")?;
+    if a.state == "done" {
+        return Ok(format!("这件事已经定了：「{}」，不用再交", a.answer));
+    }
+    let text = pick(&a.options, text)?;
+    let said = app.scanner.detail(&app.store, main).is_some_and(|d| d.messages.iter().any(|m| m.role == "user" && m.at > a.at && !from_ade(&m.text)));
+    if !said {
+        return Err("用户还没在这里说过话，不能替用户定。等用户答了再交".into());
+    }
+    settle(app, &sub, &a.id, &text, false)
+}
+
+/// ADE 自己打进去的话，不是用户说的
+fn from_ade(t: &str) -> bool {
+    let t = t.trim_start();
+    t.starts_with("（ADE") || (t.starts_with("[ADE · ") && !t.starts_with("[ADE · Updated instructions"))
+}
+
+/// 交回来的得是那件事的选项（多写了说明也认，比如「现在就开，改完收回」）；对不上就让它照选项重写
+fn pick(options: &[String], text: &str) -> Result<String, String> {
+    let t = text.trim().trim_matches(['「', '」', '"']).trim();
+    if t.is_empty() {
+        return Err("要写用户选了哪个".into());
+    }
+    if options.is_empty() {
+        return Ok(t.into());
+    }
+    let hit: Vec<&String> = options.iter().filter(|o| t == o.as_str()).collect();
+    let hit = if hit.is_empty() { options.iter().filter(|o| t.starts_with(o.as_str())).collect() } else { hit };
+    match hit.as_slice() {
+        [o] => Ok(o.to_string()),
+        _ => Err(format!("要写成选项之一：{}。用户的意思哪个都对不上，就请用户在接待里答", options.join(" | "))),
+    }
+}
+
+/// 告诉主 agent 接待已经在问用户什么：不要再问一遍；用户在它那边答了就交回来。每件事说一次
+fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
+    let key = format!("reception-asks-told:{}", c.sub);
+    let mut told: Vec<String> = app.store.setting(&key).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    // 刚问的等一分钟，和「处理了消息」那条并成一次说，免得主 agent 被叫起来两回
+    let new: Vec<Ask> = asks(app, &c.sub).into_iter().filter(|a| a.state == "open" && !told.contains(&a.id) && (urgent || now - a.at > 60_000)).collect();
+    if new.is_empty() {
+        return None;
+    }
+    told.extend(new.iter().map(|a| a.id.clone()));
+    let n = told.len();
+    let _ = app.store.set_setting(&key, &serde_json::to_string(&told[n.saturating_sub(100)..]).unwrap_or_default());
+    let list: Vec<String> = new.iter().map(|a| {
+        let who = if a.who.is_empty() { String::new() } else { format!("{}的事：", a.who) };
+        let id: String = a.id.chars().take(8).collect();
+        format!("{who}「{}」选项：{}，用 `ade decided {id} \"<选项原文>\"`", a.text, a.options.iter().map(|o| format!("「{o}」")).collect::<Vec<_>>().join(""))
+    }).collect();
+    Some(format!(
+        "{ROLE}已经在问用户这件事，用户那边有按钮能直接答：{}。不要再拿同一件事问用户。用户在你这里定了（包括已经定过的），马上运行上面那条命令：\
+         ADE 会把决定回给对方、把两边的卡片收掉，你不用再通知对方，也不要让用户再去点一次。用户没定之前不要替用户选",
+        list.join("；")
+    ))
+}
+
+fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<String, String> {
     let c = get(app, sub).ok_or("找不到这个接待")?;
     let text = text.trim();
     let _g = ASKS.lock().unwrap();
@@ -487,7 +555,7 @@ pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, S
     a.done_at = yade_core::now_ms();
     let a = a.clone();
     save_asks(app, sub, &list)?;
-    if !text.is_empty() {
+    if !text.is_empty() && tell {
         let told = if a.from.is_empty() { "" } else { "，这个决定已经回给对方了" };
         crate::progress::tell(&c.main, None, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
     }
@@ -563,9 +631,13 @@ fn tell_main(app: &Shared, c: &Conf) {
     let n = told.len();
     let told = &told[n.saturating_sub(300)..];
     let _ = app.store.set_setting(&key, &serde_json::to_string(told).unwrap_or_default());
+    let open = open_note(app, c, yade_core::now_ms(), !notes.is_empty());
     if !notes.is_empty() {
         let main = c.main.clone();
         crate::progress::tell(&main, None, format!("{}（只是让你知道外面来了什么、接待怎么回的；需要你这边改代码或要用户定的，跟用户说，别自己去回对方）", notes.join("；")));
+    }
+    if let Some(t) = open {
+        crate::progress::tell(&c.main, None, t);
     }
 }
 
@@ -725,7 +797,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, parse_ask, state_of, Ask};
+    use super::{choice_for, from_ade, parse_ask, pick, state_of, Ask};
     use serde_json::json;
 
     #[test]
@@ -748,6 +820,20 @@ mod tests {
         assert!(parse_ask("行吗？", "行|不行", false).is_err());
         assert!(parse_ask("第一件\n第二件", "行=做|不行=不做", false).is_err());
         assert!(parse_ask("方案已经发给他了", "", true).is_ok());
+    }
+
+    #[test]
+    fn a_decision_made_in_the_main_task_maps_to_an_option() {
+        let o: Vec<String> = ["先看改动再开", "现在就开", "只开只读", "不开"].map(String::from).to_vec();
+        assert_eq!(pick(&o, "现在就开").unwrap(), "现在就开");
+        assert_eq!(pick(&o, "现在就开，改完收回写权限").unwrap(), "现在就开");
+        assert!(pick(&o, "1B").is_err());
+        assert!(pick(&o, " ").is_err());
+        assert_eq!(pick(&[], "下周二").unwrap(), "下周二");
+        // ADE 自己发的不算用户说过话；带着说明更新的那句是用户的
+        assert!(from_ade("[ADE · 子任务进展，ADE 自动发的，不是用户的话] x"));
+        assert!(!from_ade("[ADE · Updated instructions. x]\n\n---\n1B"));
+        assert!(!from_ade("1B"));
     }
 
     #[test]

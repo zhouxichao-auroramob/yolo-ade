@@ -1712,6 +1712,7 @@ function renderBody() {
   renderMsgs(d, c, firstOpen);
   maybeSuggest(c);
   setHtml($('#pendbox'), pendHtml(c.id));
+  refreshSug();
   renderAttn(c);
 
   resume.hidden = false;
@@ -3750,7 +3751,13 @@ function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta
 // ---------- 下一句的提示：一轮做完、输入框空着，用这一家最便宜的模型猜你下一句（结合你的习惯），放在快捷短语最前面 ----------
 // 点了 / 输入框空着按 Tab：填进输入框（不直接发）；同一轮只要一次
 S.sug = {};   // 任务 id → {key, text}
-const sugOf = id => { const x = S.sug[id]; return x && x.key === sugKey() ? x.text : null; };
+// 你已经回过了（记录里有、或正在发）、它又在干活：那句是接着上一轮猜的，过时了，不再显示
+function sugStale(id) {
+  if (pending[id]?.length || working(convOf(id)) || working(S.detail?.conversation)) return true;
+  const last = (S.detail?.messages ?? []).filter(m => m.role === 'assistant' || (m.role === 'user' && !/^\s*(\[ADE · (?!Updated instructions)|（ADE )/.test(m.text))).at(-1);
+  return last?.role === 'user';
+}
+const sugOf = id => { const x = S.sug[id]; return x && x.key === sugKey() && !sugStale(id) ? x.text : null; };
 function sugKey() { const m = (S.detail?.messages ?? []).filter(m => m.role === 'assistant').at(-1); return m ? m.at + ':' + m.text.length : ''; }
 function maybeSuggest(c) {
   const id = c?.id, key = sugKey();
@@ -3759,6 +3766,8 @@ function maybeSuggest(c) {
   S.sug[id] = {key, text: null};
   invoke('suggest_next', {id}).then(t => { if (S.sug[id]?.key === key) { S.sug[id].text = t || null; if (S.sel === id) renderQuick(); } }).catch(() => {});
 }
+// 猜的那句过时了 / 又能用了：马上换，不等下次重画
+function refreshSug() { if ($('#qprompts') && ($('#qprompts .sugchip')?.dataset.sug ?? null) !== (sugOf(S.sel) || null)) renderQuick(); }
 function renderQuick() {
   const box = $('#qprompts'), ta = $('#reply'); if (!box) return;
   // 一小时换一次（ADE 一直开着，常说的话也会变）
@@ -3780,7 +3789,7 @@ function saveDraft(id, text) {
   if (text.trim()) all[id] = text; else delete all[id];
   localStorage.setItem('drafts', JSON.stringify(all));
 }
-function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); stick = true; follow(); }
+function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); stick = true; follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
 async function sendReply(id, fixed, viaTarget) {
   const ta = $('#reply'), own = fixed == null;

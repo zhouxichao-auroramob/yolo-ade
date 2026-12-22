@@ -132,17 +132,19 @@ static INFLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(N
 
 /// 手机来看这个任务时用：算过就直接给；没算过、这轮做完了，就在后台开始算（下一次推送带上），这次先不给
 pub fn peek_or_start(app: &Shared, id: &str, busy: bool, last_key: &str) -> Option<String> {
-    if !busy {
-        if let Some(g) = app.terminals.ghost(id) {
-            return Some(g);
-        }
+    // 在干活 = 你已经回过了，上一轮猜的那句过时了
+    if busy {
+        return None;
+    }
+    if let Some(g) = app.terminals.ghost(id) {
+        return Some(g);
     }
     if let Some((k, v)) = NEXT.lock().unwrap().get_or_insert_with(HashMap::new).get(id) {
         if k == last_key {
             return v.clone();
         }
     }
-    if busy || last_key.is_empty() || !INFLIGHT.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_string()) {
+    if last_key.is_empty() || !INFLIGHT.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_string()) {
         return None;
     }
     let (app, id) = (app.clone(), id.to_string());
