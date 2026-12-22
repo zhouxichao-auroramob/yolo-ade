@@ -2019,7 +2019,7 @@ body.rail-min #app{--rail:52px}
 .bubble th{background:var(--surface);color:var(--muted);font-weight:500;font-size:12px}
 .bubble tr:last-child td{border-bottom:0}
 .bubble hr{border-top-color:var(--line)}
-.ava.ghost{border:0;background:var(--hover);color:var(--muted)}
+.ava.ghost{border:0;padding:0;background:var(--hover);color:var(--muted)}
 .tagedit{border:0;background:var(--hover);color:var(--muted);border-radius:var(--r-tag)}
 .tabs .tabctx .tagedit{border-bottom:0}
 .msg.note{border:0;background:var(--surface)}
@@ -2149,11 +2149,14 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
    <720：暂存只剩图标、上下文只剩百分比。模型、权限、发给谁、发送 / 打断一直看得见。还放不下：左边整颗按钮不显示（不切半截） */
 .composer{container-type:inline-size}
 .composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
-.composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:center;height:32px;overflow:hidden;row-gap:32px}
+.composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;height:32px}
+/* 永远一行。放不下时 fitBar 先收「发给：」这类字，再从最不要紧的开始一个个收成图标，够放就停；一个都不藏 */
+.composer .bar.t1 .pre{display:none}
+.composer .bar.t1 #rcpill .mpill:not(.on) .pre{display:inline}
+.composer .bar .io .mpill,.composer .bar .mpill.io{padding:0 7px;gap:0}
+.composer .bar .io .pre,.composer .bar .io .val,.composer .bar.t1 #rcpill.io .pre,.composer .bar .io .kidreset,.composer .bar .mpill.io .lbl{display:none}
 .composer .bar .lp > *{flex-shrink:0}
 .composer .bar .rp{flex:none;margin-left:auto}
-@container (max-width: 1000px){ .composer .bar .pre{display:none} }
-@container (max-width: 860px){ .composer .bar #kpick .val,.composer .bar #rvpick .val,.composer .bar .away .lbl{display:none} .composer .bar #kpick .mpill,.composer .bar #rvpick .mpill,.composer .bar .away{padding:0 9px} }
 @container (max-width: 720px){ .composer .bar .stashbtn .lbl,.composer .bar .ctxhud .lbl{display:none} }
 /* 快捷短语：只一行、只放得下的整颗按钮，不折第二行 */
 .qprompts{flex-wrap:wrap;max-height:24px;overflow:hidden;row-gap:24px;max-width:56%}

@@ -4012,6 +4012,11 @@ fn is_hint_line(l: &str) -> bool {
         || l.matches(" | ").count() >= 2
 }
 
+/// 「(… esc to cancel …)」：按 Esc 停的说明写在括号里，是它在干活的进度行
+fn esc_in_parens(low: &str) -> bool {
+    low.split('(').skip(1).any(|r| r.split(')').next().is_some_and(|x| x.contains("esc to ")))
+}
+
 fn parse_menu(tail: &str) -> Option<Menu> {
     let lines: Vec<&str> = tail.lines().map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│╭╮╰╯─".contains(c))).collect();
     let mut options = vec![];
@@ -4061,8 +4066,9 @@ fn parse_menu(tail: &str) -> Option<Menu> {
         options = group.into_iter().map(|(_, n, lab)| (n.to_string(), lab)).collect();
     }
     let low = tail.to_lowercase();
-    // 「esc to cancel」也出现在 Gemini 干活那行「⠋ Thinking… (esc to cancel, 5s)」里：那行不算菜单的提示
-    let low_hints: String = low.lines().filter(|l| !l.contains("(esc to cancel")).collect::<Vec<_>>().join("\n");
+    // CLI 自己在干活的那行也写着「esc to cancel」，不算菜单的提示：
+    // 「⠋ Thinking… (esc to cancel, 5s)」「Compacting conversation… (1m 34s · esc to cancel)」——都在括号里，菜单的提示不带括号
+    let low_hints: String = low.lines().filter(|l| !esc_in_parens(l)).collect::<Vec<_>>().join("\n");
     let known = ["do you trust", "do you want to proceed", "would you like to run", "trust this folder", "enter to confirm", "esc to cancel"].iter().any(|k| low_hints.contains(k));
     // 真菜单在屏幕最底下，下面最多是「Enter to confirm · Esc to cancel」这类提示、状态栏。
     // 下面还有它接着输出的话：那是屏幕上一段带编号的文字（比如用户发的「> 1. … 2. …」被 agy 原样显示），不是菜单
@@ -4091,7 +4097,8 @@ fn parse_menu(tail: &str) -> Option<Menu> {
                     let l = l.to_lowercase();
                     !(l.contains("navigate") || l.contains("confirm") || l.contains("esc to"))
                 })
-                .filter(|l| !l.is_empty())
+                // 底下的状态栏「模型 | 剩余 | 用量」不是选项
+                .filter(|l| !l.is_empty() && l.matches(" | ").count() < 2)
                 .copied()
                 .collect();
             // 选项从箭头那行往上找：短、不是整句话的才算（上面的说明文字不算）
@@ -4110,6 +4117,11 @@ fn parse_menu(tail: &str) -> Option<Menu> {
                     .map(|(i, l)| (format!("@{}", (start + i) as i64 - cur as i64), l.trim_start_matches(['>', '❯', '›', ' ']).to_string()))
                     .collect();
                 first = Some(q + 1);
+                // 空的输入框「> 」不是选项
+                if options.iter().any(|(_, l)| l.is_empty()) {
+                    options.clear();
+                    first = None;
+                }
             }
         }
     }
@@ -5160,6 +5172,12 @@ mod menu_tests {
         // Gemini 在想的那行不是菜单
         assert_eq!(parse_menu("✦ 正在看代码\n⠋ Thinking… (esc to cancel, 5s)\nGemini 4 Neon (High) | Ctx剩余: 95%"), None);
         assert!(!menu_on_screen("⠋ Thinking… (esc to cancel, 5s)\n"));
+        // Gemini 压缩上下文：时间写在前面；下面是空输入框和状态栏
+        let compact = "结论：pass？没有 Must Fix。\n> /compact\n⣽ Compacting conversation… (1m 34s · esc to cancel)\n────\n>\n────\nGemini Neon (High) | Ctx剩余: 5% | 用量剩余: 3p-5h: 100% | gemini-5h: 87.4% (30m) |\n";
+        assert_eq!(parse_menu(compact), None);
+        assert!(!menu_on_screen(compact) && live::working_on_screen(compact));
+        // 真的确认框旁边还有进度行：照样认得出
+        assert!(menu_on_screen("⣽ Running… (3s · esc to cancel)\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend\n"));
         // 上面回复里的编号列表不混进菜单
         let m = parse_menu("1. 检查配置\n2. 运行测试\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n  3. No, and tell Claude what to do differently\n\nEsc to cancel").unwrap();
         assert_eq!(m.options.iter().map(|(k, l)| format!("{k}{l}")).collect::<Vec<_>>(), vec!["1Yes", "2No", "3No, and tell Claude what to do differently"]);

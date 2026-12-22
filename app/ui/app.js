@@ -1021,7 +1021,9 @@ function tipTarget(el) {
   return el?.closest?.(min ? '[data-tip],[data-tip-min]' : '[data-tip]');
 }
 function showTip(el) {
-  const text = el.dataset.tip ?? el.dataset.tipMin, sub = el.dataset.tipSub;
+  // 收成图标的按钮：先说它是什么、现在选的什么
+  const now = el.closest('.io') ? [...el.querySelectorAll('.pre,.val,.lbl')].filter(x => !x.querySelector('.lbl')).map(x => x.textContent).join('') : '';
+  const text = (now ? now + ' · ' : '') + (el.dataset.tip ?? el.dataset.tipMin), sub = el.dataset.tipSub;
   const tip = $('#tip');
   tip.innerHTML = esc(text) + (sub ? `<span>${esc(sub)}</span>` : '');
   tip.hidden = false;
@@ -2050,7 +2052,7 @@ const PERMS = [
 function permPill(id, cli) {
   if (!['claude', 'codex', 'agy'].includes(cli)) return '';
   const p = PERMS.find(x => x[0] === (S.perm[id] ?? (cli === 'agy' ? 'bypassPermissions' : 'auto')));
-  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}${_t(`" data-tip="权限模式">`)}${icon('shield')}${p[1]}</button>`;
+  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}${_t(`" data-tip="权限模式">`)}${icon('shield')}<span class="val">${p[1]}</span></button>`;
 }
 function permMenu(btn) {
   document.querySelector('.menu')?.remove();
@@ -2159,8 +2161,8 @@ function tgtMenu(el, id) {
 function taskReceptPill(c) {
   if (!S.bridge || c.host) return '';
   const r = (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
-  return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
-    : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
+  return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
+    : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-open-recept]'); if (b) open(b.dataset.openRecept); });
 
@@ -5797,3 +5799,21 @@ async function sendToPeople(id, ta) {
 }
 // 双击远程机器的标签：编辑名字和地址
 document.addEventListener('dblclick', e => { const b = e.target.closest?.('[data-machine]'); if (b?.dataset.machine) { const h = hostOf(b.dataset.machine); if (!h) return; S.addingHost = true; S.hostDraft = {name: h.name, target: h.target, port: String(h.port || 22), edit: h.id}; S.hostError = null; renderPop(); $('#hname')?.focus(); $('#hname')?.select(); } });
+
+// ---------- 输入框底栏：永远一行，放不下就一个个收成图标，不藏按钮（以前多出来的被裁掉，接待、定时看着像没了） ----------
+const FIT_ORDER = ['#schedpick', '#kpick', '#tgtpick', '.mpill.away', '.mpill.stashbtn', '#ppick', '#rvpick', '#rcpill'];
+function fitBar(bar) {
+  const lp = bar.querySelector('.lp'); if (!lp || !bar.offsetWidth) return;
+  const over = () => { const k = [...lp.children].filter(x => x.offsetWidth).at(-1); return k && k.getBoundingClientRect().right > lp.getBoundingClientRect().right + 1; };
+  bar.classList.remove('t1'); bar.querySelectorAll('.io').forEach(x => x.classList.remove('io'));
+  if (!over()) return;
+  bar.classList.add('t1');
+  for (const q of FIT_ORDER) { if (!over()) return; bar.querySelector(q)?.classList.add('io'); }
+}
+{
+  let due = 0;
+  const fit = () => { due ||= requestAnimationFrame(() => { due = 0; document.querySelectorAll('.composer .bar').forEach(fitBar); }); };
+  new ResizeObserver(fit).observe(document.getElementById('work'));
+  // 只看节点增减，不看 class：自己加的 t1 / t2 不会又触发一遍
+  new MutationObserver(l => { if (l.some(m => m.target.closest?.('.composer') || [...m.addedNodes].some(n => n.querySelector?.('.composer .bar')))) fit(); }).observe(document.getElementById('work'), {childList: true, subtree: true});
+}
