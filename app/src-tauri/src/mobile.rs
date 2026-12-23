@@ -1008,6 +1008,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "create"
             | "tags"
             | "interrupt"
+            | "stop_job"
             | "perm"
             | "choose_menu"
             | "term_key"
@@ -1177,6 +1178,10 @@ fn mutate(
         let out = crate::schedules::phone_do(app, action, req)?;
         let _ = handle.emit("schedules-changed", ());
         return Ok(out);
+    }
+    if action == "stop_job" {
+        crate::stop_job(app, id, req["text"].as_str().and_then(|t| t.parse().ok()).ok_or("缺少命令编号")?)?;
+        return Ok(json!({"id": id}));
     }
     if action == "interrupt" {
         interrupt_of(app, id)?;

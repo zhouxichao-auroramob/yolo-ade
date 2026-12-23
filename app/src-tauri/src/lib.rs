@@ -156,7 +156,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
                         }
-                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2 });
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0 });
                     }
                 } else {
                     stack.push(k.0);
@@ -170,11 +170,47 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs });
-        let _ = pid;
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid });
     }
     *CACHE.lock().unwrap() = Some((now, res.clone()));
     res
+}
+
+/// 停掉一条后台命令：只认这个任务名下、此刻还在跑的那条；从它往下整串一起结束，先好好说，2 秒还在就强停
+pub(crate) fn stop_job(app: &App, id: &str, pid: u32) -> Result<(), String> {
+    if !terminal_jobs(app).get(id).is_some_and(|l| l.iter().any(|j| j.pid == pid)) {
+        return Err("这条命令已经不在跑了".into());
+    }
+    let out = std::process::Command::new("/bin/ps").args(["-axo", "pid=,ppid="]).output().map_err(err)?;
+    let all: Vec<(i32, i32)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut chain = vec![pid as i32];
+    let mut i = 0;
+    while i < chain.len() {
+        let p = chain[i];
+        chain.extend(all.iter().filter(|x| x.1 == p).map(|x| x.0));
+        i += 1;
+    }
+    let ids: Vec<String> = chain.iter().map(|p| p.to_string()).collect();
+    let kill = |sig: &str, ids: &[String]| std::process::Command::new("/bin/kill").arg(sig).args(ids).stderr(std::process::Stdio::null()).status();
+    let _ = kill("-TERM", &ids);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let left: Vec<String> = ids.into_iter().filter(|p| kill("-0", std::slice::from_ref(p)).is_ok_and(|s| s.success())).collect();
+    if !left.is_empty() {
+        let _ = kill("-KILL", &left);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_job_cmd(app: State<'_, Shared>, id: String, pid: u32) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || stop_job(&app, &id, pid)).await?
 }
 
 /// 带着 YADE_TASK、又不在任何一个开着的终端底下的进程：只报每条链最上面那个，CLI 自己和包它的 shell 不算
@@ -236,7 +272,18 @@ fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String,
             }
         }
         let shown = cmd.split_once(" -c ").map(|(_, c)| c).unwrap_or(cmd).trim().trim_matches(['"', '\'']).to_string();
-        out.push((task.clone(), *pid, *secs, shown));
+        // 它外面还包着一层循环的 shell（「for … do adb …; done」）：停要停那层、跑了多久也按那层算，不然停掉一次它又开一次
+        let (mut top, mut since) = (*pid, *secs);
+        while let Some(up) = parent.get(&top).filter(|p| **p > 1).and_then(|p| procs.iter().find(|x| x.0 == *p)) {
+            if !matches!(exe(&up.3).as_str(), "sh" | "zsh" | "bash" | "dash") || !up.3.contains(" -c ") || up.3.contains("YADE_") || up.3.contains(".yolo/ade/bin") || roots.contains(&up.0) {
+                break;
+            }
+            (top, since) = (up.0, up.2);
+        }
+        if out.iter().any(|x: &(String, u32, i64, String)| x.1 == top) {
+            continue;
+        }
+        out.push((task.clone(), top, since, shown));
     }
     out
 }
@@ -5302,7 +5349,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, reception_steps, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,

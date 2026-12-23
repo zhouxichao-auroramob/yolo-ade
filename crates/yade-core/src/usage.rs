@@ -235,38 +235,52 @@ pub fn parse_agy(text: &str) -> Option<(Vec<Window>, Option<i64>)> {
     Some((windows, v.get("ts").and_then(ms))).filter(|(w, _)| !w.is_empty())
 }
 
-/// agy 的额度只在交互界面的状态栏里有：在后台开一下 agy（不发任何话，不花额度），
-/// 等状态栏把快照写出来就关掉。数据超过 10 分钟才再开，同一时间只开一个
+/// `agy usage` 的一行：「Gemini Models⇥Weekly Limit Remaining⇥67%⇥2026-12-27T13:34:36Z」→ 跟状态栏快照一样的格式
+fn agy_usage_json(text: &str) -> Option<Value> {
+    let mut q = serde_json::Map::new();
+    for l in text.lines() {
+        let c: Vec<&str> = l.split('\t').map(str::trim).collect();
+        let [who, win, left, rest @ ..] = c.as_slice() else { continue };
+        let Some(left) = left.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()) else { continue };
+        let win = match win.to_lowercase() {
+            w if w.contains("week") => "weekly",
+            w if w.contains("hour") => "5h",
+            _ => continue,
+        };
+        let who = if who.starts_with("Gemini") { "gemini" } else { "3p" };
+        let at = rest.first().and_then(|t| iso_ms(t));
+        q.insert(format!("{who}-{win}"), serde_json::json!({"used": 100.0 - left, "resets_at": at}));
+    }
+    (!q.is_empty()).then(|| serde_json::json!({"ts": crate::now_ms(), "quota": q}))
+}
+
+/// 问 agy 自己还剩多少（`agy usage`，不发话、不花额度）。5 分钟问一次，同一时间只问一个；
+/// 开着的会话装了状态栏脚本的，它自己也会写这份快照
 fn refresh_agy(f: &Path) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
-    // 起一次 agy 要十几秒，不能太勤：5 分钟读一次（agy 的会话开着时它自己也会写，那时更新）
-    let fresh = modified_ms(f).is_some_and(|t| crate::now_ms() - t < 5 * 60_000);
+    static TRIED: AtomicI64 = AtomicI64::new(0);
+    let now = crate::now_ms();
+    let fresh = modified_ms(f).is_some_and(|t| now - t < 5 * 60_000) || now - TRIED.load(Ordering::SeqCst) < 60_000;
     if fresh || RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
+    TRIED.store(now, Ordering::SeqCst);
     let f = f.to_path_buf();
     std::thread::spawn(move || {
-        use std::os::unix::process::CommandExt;
-        let before = modified_ms(&f);
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        // script 给它一个终端，agy 才会画界面、跑状态栏；单独一个进程组，好整组关掉
-        // ADE 正好在这十几秒里退出的话没人关它：以前会一直留在后台。到 40 秒自己结束（alarm 过了 exec 还在），以前留下的顺手清掉
-        let _ = std::process::Command::new("/usr/bin/pkill").args(["-P", "1", "-f", "^/usr/bin/script -q /dev/null .* -l -i -c cd /tmp && agy$"]).status();
-        let child = std::process::Command::new("/usr/bin/perl")
-            .args(["-e", "alarm 40; exec @ARGV", "/usr/bin/script", "-q", "/dev/null", &shell, "-l", "-i", "-c", "cd /tmp && agy"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
+        // alarm 过了 exec 还在：卡住了 40 秒自己结束，不留在后台
+        let out = std::process::Command::new("/usr/bin/perl")
+            .args(["-e", "alarm 40; exec @ARGV", &shell, "-l", "-i", "-c", "agy usage"])
+            .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .process_group(0)
-            .spawn();
-        if let Ok(mut child) = child {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
-            while std::time::Instant::now() < deadline && modified_ms(&f) == before {
-                std::thread::sleep(std::time::Duration::from_millis(300));
+            .output();
+        if let Some(v) = out.ok().and_then(|o| agy_usage_json(&String::from_utf8_lossy(&o.stdout))) {
+            let tmp = f.with_extension("json.tmp");
+            let _ = f.parent().map(fs::create_dir_all);
+            if fs::write(&tmp, v.to_string()).is_ok() {
+                let _ = fs::rename(&tmp, &f);
             }
-            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-            let _ = child.wait();
         }
         RUNNING.store(false, Ordering::SeqCst);
     });
@@ -337,6 +351,16 @@ mod tests {
             let u = codex();
             assert!(!u.windows.is_empty(), "本机有 Codex 记录却读不到额度：{:?}", u.note);
         }
+    }
+
+    #[test]
+    fn reads_agy_usage_command() {
+        let t = "Gemini Models\tWeekly Limit Remaining\t67%\t2026-12-27T13:34:36Z\nGemini Models\tFive Hour Limit Remaining\t90%\t2026-12-23T16:53:46Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n";
+        let (w, _) = parse_agy(&agy_usage_json(t).unwrap().to_string()).unwrap();
+        assert_eq!(w.len(), 3);
+        let week = w.iter().find(|x| x.label == "Gemini 每周").unwrap();
+        assert_eq!((week.used, week.resets_at), (33.0, Some(1_798_378_476_000)));
+        assert!(agy_usage_json("Error: not signed in").is_none());
     }
 
     #[test]

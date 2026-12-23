@@ -430,14 +430,33 @@ fn in_files(dirs: &[String]) -> Vec<Sched> {
 }
 
 /// 全部定时。`dirs` 是各项目和任务的目录
+/// 同一个任务里话和时间都一样的会话定时并成一条：重启后 agent 常会照原样再建一个。
+/// 编号用 + 连着，取消时一起取消；显示最新那条
+fn same_once(list: Vec<Sched>) -> Vec<Sched> {
+    let mut out: Vec<Sched> = vec![];
+    for s in list {
+        let same = (s.kind == "claude").then(|| out.iter().position(|o| o.kind == s.kind && o.task == s.task && o.detail == s.detail && o.cron == s.cron && o.once_at == s.once_at)).flatten();
+        let Some(i) = same else {
+            out.push(s);
+            continue;
+        };
+        let id = format!("{}+{}", out[i].id, s.id.rsplit(':').next().unwrap_or(""));
+        if s.created > out[i].created {
+            out[i] = s;
+        }
+        out[i].id = id;
+    }
+    out
+}
+
 pub fn all(ix: &Index, dirs: &[String], now: i64, open: impl Fn(&str) -> bool) -> Vec<Sched> {
     let mut files = in_files(dirs);
-    let mut live = ix.in_sessions(now, open);
+    let mut live = same_once(ix.in_sessions(now, open));
     // 写进文件的，对话里也有一份：并成一条，留文件那条（删得掉），记上是谁建的
     for f in files.iter_mut() {
         let id = f.id.split(':').nth(1).unwrap_or("").to_string();
         f.task = ix.files.iter().find(|(_, s)| s.crons.contains_key(&id)).map(|(t, _)| t.clone());
-        live.retain(|s| !s.id.ends_with(&format!(":{id}")));
+        live.retain(|s| !s.id.rsplit(':').next().unwrap_or("").split('+').any(|x| x == id));
     }
     let mut out = live;
     out.extend(files);
@@ -712,5 +731,16 @@ mod tests {
         delete(&id, true, &bk).unwrap();
         assert!(!p.exists());
         let _ = std::fs::remove_dir_all(&bk);
+    }
+}
+
+#[cfg(test)]
+mod once_tests {
+    use super::*;
+    #[test]
+    fn same_session_schedule_shows_once() {
+        let mk = |id: &str, detail: &str, at: i64| Sched { id: format!("claude:t1:{id}"), kind: "claude".into(), detail: detail.into(), cron: Some("33 */2 * * *".into()), task: Some("t1".into()), created: Some(at), on: true, ..Default::default() };
+        let l = same_once(vec![mk("aa", "看一下", 1), mk("bb", "看一下", 2), mk("cc", "别的", 3)]);
+        assert_eq!(l.iter().map(|s| (s.id.as_str(), s.created)).collect::<Vec<_>>(), [("claude:t1:aa+bb", Some(2)), ("claude:t1:cc", Some(3))]);
     }
 }

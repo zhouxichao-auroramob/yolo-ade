@@ -2377,16 +2377,30 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-top .rc-guide{margin-right:12px}
 
 /* ---------------- 定时任务 ---------------- */
-.sc-h{font-size:12px;font-weight:600;color:var(--muted);padding:12px 8px 4px}
-.sc-row{display:flex;align-items:center;gap:12px;padding:10px 8px;border-radius:var(--r-btn)}
+.sc-h{display:block;max-width:100%;text-align:left;font-size:12.5px;font-weight:500;color:var(--muted);padding:18px 2px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-h.link:hover{color:var(--blue)}
+.sc-box{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sc-row{display:flex;flex-wrap:wrap;align-items:center;padding-right:10px}
+.sc-row + .sc-row{border-top:1px solid var(--line)}
 .sc-row:hover{background:var(--hover)}
-.sc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.sc-hit{flex:1;min-width:0;display:flex;align-items:center;gap:14px;padding:10px 12px;text-align:left}
+.sc-at{flex:none;width:52px;display:flex;flex-direction:column;line-height:1.35}
+.sc-at b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.sc-at small{font-size:11.5px;color:var(--muted)}
+.sc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .sc-main b{font-weight:500;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sc-row.off .sc-main b{color:var(--muted)}
-.sc-meta{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--muted)}
-.sc-meta .link{font-size:12px;padding:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-row.off .sc-main b,.sc-row.off .sc-at b{color:var(--muted);font-weight:500}
+.sc-row.off .sc-at b{font-size:12.5px}
+.sc-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--muted)}
 .sc-bad{color:var(--red)}
 .sc-act{flex:none;display:flex;align-items:center;gap:6px}
+.sc-act .icon-btn.spin{opacity:.4}
+.sc-detail{flex-basis:100%;margin:0 0 12px 78px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow-y:auto;user-select:text}
+.pop-sched:not(.drawer){width:460px}
+.pop-sched.drawer .sc-body{max-width:820px}
+.sc-all{display:flex;align-items:center;gap:4px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.sc-all:hover{color:var(--blue)}
+.sc-all svg{width:13px;height:13px}
 .sc-sw{width:32px;height:18px;border-radius:9px;background:var(--line);padding:2px;transition:background .15s}
 .sc-sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 .sc-sw.on{background:var(--blue)}.sc-sw.on i{transform:translateX(14px)}
@@ -2588,3 +2602,9 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rcw-r em{font-style:normal;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
 .rcw-r.now{color:var(--ink)}.rcw-r.now i{background:var(--blue)}.rcw-r.bad i{background:var(--red)}
 #todocard .trow.was .tt em{display:block;font-style:normal;font-size:12px;color:var(--weak)}
+
+/* 后台命令那行的「停掉」 */
+.dstep.job .jstop { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: 4px; border: 0; border-radius: 6px; background: none; color: var(--dim, #8b93a3); cursor: pointer; flex: none; }
+.dstep.job .jstop:hover { background: color-mix(in srgb, #e5484d 16%, transparent); color: #e5484d; }
+.dstep.job .jstop svg { width: 13px; height: 13px; }
+.dstep.job .jstop.spin { opacity: .4; }

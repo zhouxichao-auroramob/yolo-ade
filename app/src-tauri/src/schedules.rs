@@ -106,7 +106,7 @@ pub(crate) fn phone_do(app: &App, action: &str, req: &serde_json::Value) -> Resu
             let (kind, task, job) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
             let text = match kind {
                 "wake" => "（用户在 ADE 里点了取消）取消你定的自动醒来：调用 ScheduleWakeup，参数 stop: true。只做这一件事，不用多说。".to_string(),
-                "claude" if job.chars().all(|c| c.is_ascii_alphanumeric()) && !job.is_empty() => format!("（用户在 ADE 里点了取消）用 CronDelete 取消定时 {job}。只做这一件事，不用多说。"),
+                "claude" if job.chars().all(|c| c.is_ascii_alphanumeric() || c == '+') && !job.is_empty() => format!("（用户在 ADE 里点了取消）用 CronDelete 取消定时 {}（已经没有的跳过）。只做这一件事，不用多说。", job.replace('+', "、")),
                 _ => return Err("这一条不是任务里的定时".into()),
             };
             crate::send_to_live_task(app, task.to_string(), text)?;

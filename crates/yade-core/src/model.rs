@@ -78,6 +78,8 @@ pub struct Job {
     pub cmd: String,
     /// 已经跑了多少秒
     pub secs: i64,
+    /// 最上面那个进程，点「停掉」时从它往下整串结束
+    pub pid: u32,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
