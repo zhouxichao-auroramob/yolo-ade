@@ -1,7 +1,7 @@
 {
   "name": "yolo-ade-app",
   "private": true,
-  "version": "0.2.30",
+  "version": "0.2.31",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
