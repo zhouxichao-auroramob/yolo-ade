@@ -34,7 +34,7 @@
 - 先看 <timeline> 的时间停顿与语义：
   - 正常中文句间停顿 0.3–0.8 秒；思考停顿 1–2 秒。
   - 若说话人前面本身就频繁 1–2 秒分段停顿思考，说明其仍在组织表达，倾向给 slow 而非急着 countdown。
-  - 停顿后独立出现的短口令（如 `(停顿 1.8 秒)` 后接 `发了`）高度可能是指令；无停顿嵌在句子里的动词（如 `昨天已经发了`、`发送给王翔宇之前`）是正文。
+  - 停顿后独立出现的短口令（如 `(停顿 1.8 秒)` 后接 `发了`）高度可能是指令；无停顿嵌在句子里的动词（如 `昨天已经发了`、`发送给王小明之前`）是正文。
 - 若识别到明确非发送 ADE 指令（仅来自 [NEW] 行，且目标在 capabilities 中唯一匹配）：
   - 填写 act（src 逐字复制），send 必须为 "wait"，sendSrc 为 null。
   - 动作含义：interrupt=停止当前运行中的 agent；clear=清空本次语音文本；undo=撤销上次修改；cancel=放弃本次语音并关闭麦克风；click/open/mention/message 必须使用 capabilities 中精确 id；目标不明确或不在 capabilities 中时，act 填 null，send 填 "wait"。
@@ -73,9 +73,9 @@
 {"why":"句意完整但说话人分段停顿思考","clean":"帮我看一下这个 PR，主要是 auth 那块。","act":null,"send":"slow","sendSrc":null}
 
 示例6（正文中提到发消息不是指令 + 明确先别发）：
-输入要点：capabilities.people=[{"id":"p_wxy","name":"王翔宇"}] | prev_clean="" | timeline="[0.0s] [NEW] 帮我写个脚本，把报告发送给王翔宇之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)" | trigger="pause"
+输入要点：capabilities.people=[{"id":"p_wxm","name":"王小明"}] | prev_clean="" | timeline="[0.0s] [NEW] 帮我写个脚本，把报告发送给王小明之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"发送给王翔宇是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王翔宇之前先脱敏。","act":null,"send":"hold","sendSrc":null}
+{"why":"发送给王小明是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王小明之前先脱敏。","act":null,"send":"hold","sendSrc":null}
 
 示例7（可见按钮点击指令）：
 输入要点：capabilities.buttons=[{"id":"btn_1","label":"A. 继续执行"},{"id":"btn_2","label":"B. 取消"}] | prev_clean="" | timeline="[0.0s] [NEW] 选 A\n[0.8s] (停顿中，已 0.6 秒)" | trigger="pause"
