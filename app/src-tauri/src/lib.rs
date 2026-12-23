@@ -1422,13 +1422,15 @@ async fn skill_restore(id: String) -> Result<(), String> {
     blocking(move || yade_core::skill_health::restore(&id).map_err(err)).await?
 }
 
-/// 子任务的 HTML 汇报用系统浏览器打开（只认 ADE 汇报目录里的 .html）
+/// 网页文件用系统浏览器打开（汇报、回复里提到的 .html）
 #[tauri::command]
 fn open_report(path: String) -> Result<(), String> {
-    let p = std::path::PathBuf::from(&path);
-    let dir = yade_core::store::workspace_root().join("reports");
-    if !(p.starts_with(&dir) && p.extension().is_some_and(|e| e == "html") && p.is_file()) {
-        return Err("这个汇报文件不在了".into());
+    let p = match path.strip_prefix("~/") {
+        Some(rest) => yade_core::home().join(rest),
+        None => std::path::PathBuf::from(&path),
+    };
+    if !(p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) && p.is_file()) {
+        return Err("这个网页文件不在了".into());
     }
     std::process::Command::new("open").arg(&p).spawn().map(|_| ()).map_err(err)
 }

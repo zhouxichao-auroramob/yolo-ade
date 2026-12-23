@@ -4317,13 +4317,18 @@ T.event.listen('tauri://drag-drop', ({payload}) => {
   ($('#reply') || $('#prompt'))?.focus();
 });
 
+// ~/ 换成真实的家目录：adefile://、file:// 地址里不能带 ~
+async function realPath(p) {
+  if (p.startsWith('~/') && !S.home) S.home = await invoke('home_dir').catch(() => '');
+  return expandHome(p);
+}
 // 回复里提到的文件在 ADE 里打开：盖在右边工作区上面，.md 按排版显示，Esc 或「返回」关掉
 async function openFile(path) {
   // file:///Users/… 这种链接：去掉前缀，%E6… 这种编码还原成中文
   if (/^file:\/\//i.test(path)) { path = path.replace(/^file:\/\/(localhost)?/i, ''); try { path = decodeURI(path); } catch {} }
   path = path.trim().replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
   const base = S.detail?.conversation?.cwd || '';
-  const full = path.startsWith('/') || path.startsWith('~/') ? path : `${base}/${path.replace(/^\.\//, '')}`;
+  const full = await realPath(path.startsWith('/') || path.startsWith('~/') ? path : `${base}/${path.replace(/^\.\//, '')}`);
   if (/\.html?$/i.test(full)) return openHtml(full);
   if (/\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(full)) return openMedia(full);
   try {
@@ -4334,7 +4339,7 @@ async function openFile(path) {
 }
 // 图片、视频：宽抽屉里直接看（adefile:// 读本机文件），点图片看原尺寸
 function openMedia(full) {
-  const abs = full.startsWith('~/') && S.home ? S.home + full.slice(1) : full;
+  const abs = expandHome(full);
   const name = abs.split('/').pop(), src = `adefile://localhost${encodeURI(abs)}?t=${Date.now()}`;
   openSide(name, abs.replace(/^\/Users\/[^/]+/, '~'), '', '', fileUrl(abs));
   const v = $('#fileview'); v.classList.add('wide', 'mediaview');
@@ -4348,15 +4353,15 @@ function openMedia(full) {
 }
 // HTML 汇报：宽抽屉里原样打开（脚本、图表都能跑）；还没生成就等着，生成了自动打开，改了自动刷新
 let htmlWatch = null;
-async function openHtml(full) {
+async function openHtml(path) {
+  const full = await realPath(path);
   const name = full.split('/').pop(), sub = full.replace(/^\/Users\/[^/]+/, '~');
   openSide(name, sub, '', `<button class="ghost sm" data-html-reload>${_t(`刷新`)}</button><button class="ghost sm" data-open-report="${esc(full)}${_t(`">在浏览器打开`)}</button>`, fileUrl(full));
   const v = $('#fileview'); v.classList.add('wide', 'htmlview');
   const body = v.querySelector('.fvbody');
-  const abs = full.startsWith('~/') ? null : full;
   let shown = null;
   const show = mt => {
-    const src = `adefile://localhost${encodeURI(abs ?? full)}?t=${mt}`;
+    const src = `adefile://localhost${encodeURI(full)}?t=${mt}`;
     body.innerHTML = `<iframe class="htmlframe" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals" src="${esc(src)}"></iframe>`;
     shown = mt;
   };
