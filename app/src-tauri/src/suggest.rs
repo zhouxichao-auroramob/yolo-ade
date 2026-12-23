@@ -122,17 +122,31 @@ pub(crate) fn each<T: Sync>(list: &[T], n: usize, f: impl Fn(&T) + Sync) {
     });
 }
 
+/// 这一家最便宜的型号（名字会换代：新的找不到就用老名字，都没有就用它默认的）
+pub(crate) fn cheap_model(app: &Shared, cli: &str) -> Option<String> {
+    let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
+    cheapest(cli, &vars)
+}
+
+fn cheapest(cli: &str, vars: &[String]) -> Option<String> {
+    let small: &[&str] = match cli { "codex" => &["mini", "luna"], "agy" => &["flash", "helium"], _ => return None };
+    // 同一种里有分档的（xxx-low）挑低档
+    small.iter().find_map(|k| {
+        let l: Vec<&String> = vars.iter().filter(|v| v.to_lowercase().contains(k)).collect();
+        l.iter().find(|v| v.ends_with("-low")).or(l.first()).map(|v| v.to_string())
+    })
+}
+
 /// 这一家最便宜的那个：命令行
 pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
-    let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
-    let pick = |k: &str| vars.iter().find(|v| v.to_lowercase().contains(k)).cloned();
+    let small = cheap_model(app, cli);
     Some(match cli {
         "claude" => r#"claude -p --model haiku --settings '{"disableAllHooks":true}' --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#.to_string(),
-        "codex" => match pick("mini") {
+        "codex" => match small {
             Some(m) => format!(r#"codex exec --skip-git-repo-check --ephemeral -s read-only -m {m} -c model_reasoning_effort="low" "$YADE_Q""#),
             None => r#"codex exec --skip-git-repo-check --ephemeral -s read-only -c model_reasoning_effort="low" "$YADE_Q""#.to_string(),
         },
-        "agy" => match pick("flash") {
+        "agy" => match small {
             Some(m) => format!(r#"agy -p "$YADE_Q" --model {m} --effort low --disable-slash-commands --print-timeout 20s"#),
             None => r#"agy -p "$YADE_Q" --effort low --disable-slash-commands --print-timeout 20s"#.to_string(),
         },
@@ -229,7 +243,7 @@ pub(crate) fn roomiest(app: &Shared) -> Option<String> {
 }
 
 /// 能用的几家：看得到用量的按这周剩余从多到少，看不到的排后面
-fn by_room(app: &Shared) -> Vec<String> {
+pub(crate) fn by_room(app: &Shared) -> Vec<String> {
     let usable: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false)).map(|m| m.cli().to_string()).collect();
     let mut room: Vec<(String, f64)> = crate::mobile::cached_usage(app)
         .into_iter()

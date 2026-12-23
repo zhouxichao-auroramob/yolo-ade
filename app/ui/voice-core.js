@@ -63,7 +63,7 @@
       if (!this.done && quiet >= 350 && this.go()) return;
       if (!this.busy && this.key !== this.readKey && this.fails < 2) {
         if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
-        else if (this.key.length - (this.readKey ?? '').length >= 40) this.read('speaking');   // 一口气说很长：边说边整理
+        else if (this.key.length - (this.readKey ?? '').length >= 18) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
       }
       let d = this.decision;
       // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等

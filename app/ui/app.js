@@ -670,6 +670,11 @@ function ctxMenu(el) {
   });
 }
 // 最后一条回复说要接着做（「我这边继续 / 剩下的我来 / 你不用管」），可这一轮已经停了、也没有在跑的人和命令、没在问你
+// 你最后说的那句后面什么都没有、过了 20 秒它也没在干活
+function unanswered(c, now) {
+  const m = S.detail?.conversation?.id === c.id ? S.detail.messages?.at(-1) : null;
+  return m?.role === 'user' && !m.text.trimStart().startsWith('（ADE') && m.at > 0 && now - m.at > 20_000 && !c.jobs?.length;
+}
 function saidWillGoOn(c) {
   if (working(c) || c.status === 'bgrun' || c.status === 'wait' || c.jobs?.length) return false;
   // 已经有要你处理的（要你定 / 在等你确认）：那才是现在该看的，不再说「它说要接着做」
@@ -4097,6 +4102,9 @@ function feedHtml(c) {
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
+  } else if (!waitFor && !needYou && unanswered(c, now)) {
+    // 你最后说的那句后面什么都没有、它也没在干活：不能写「做完了」
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t('你最后这句它还没回就停了')}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
   } else if (L?.started && ended) {
     head = waitFor ? `<div class="dhead done">${stIcon('wait')}<span class="dt">${waitFor}</span><span class="dn">${_t(`这一轮用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`
       : `<div class="dhead done">${stIcon(needYou ? 'attn' : 'idle')}<span class="dt">${needYou ? _t('这一轮停了，有事等你处理') : L.interrupted ? _t('打断了，在等你说话') : _t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
@@ -4209,7 +4217,7 @@ S.quick = null;
 // 常用的话：输入框空着才显示（发出去以后输入框是代码清空的，没有 input 事件，也要显示回来）
 function syncQuick() { const qp = $('#qprompts'), ta = $('#reply'); if (qp && ta) qp.hidden = !!ta.value.trim() || !(S.quick?.length || sugOf(S.sel)); }
 // ---------- 下一句的提示：一轮做完、输入框空着，用这一家最便宜的模型猜你下一句（结合你的习惯），放在快捷短语最前面 ----------
-// 点了 / 输入框空着按 Tab：填进输入框（不直接发）；同一轮只要一次
+// 点了 / 输入框空着按 Tab：直接发出去；同一轮只要一次
 S.sug = {};   // 任务 id → {key, text}
 // 你已经回过了（记录里有、或正在发）、它又在干活：那句是接着上一轮猜的，过时了，不再显示
 function sugStale(id) {
@@ -4239,7 +4247,7 @@ function renderQuick() {
   S.quick ??= [];
   const sg = sugOf(S.sel);
   box.hidden = !!ta?.value.trim() || !(S.quick.length || sg);
-  box.innerHTML = (sg ? `<button class="sugchip" data-sug="${esc(sg)}" data-tip="${_t('猜你下一句想说的；点一下或按 Tab 填进输入框')}">${icon('spark')}${esc(sg)}<kbd>Tab</kbd></button>` : '')
+  box.innerHTML = (sg ? `<button class="sugchip" data-sug="${esc(sg)}" data-tip="${_t('猜你下一句想说的；点一下或按 Tab 就发出去')}">${icon('spark')}${esc(sg)}<kbd>Tab</kbd></button>` : '')
     + S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
@@ -4480,9 +4488,9 @@ document.addEventListener('click', e => {
   el.value = el.value.split(tag).join(''); el.dispatchEvent(new Event('input', {bubbles: true})); el.focus();
 }, true);
 {
-  const fill = t => { const ta = $('#reply'); if (!ta || !t) return; ta.value = t; ta.focus(); ta.setSelectionRange(t.length, t.length); saveDraft(S.sel, t); autoGrow(ta); syncSendBtn(); syncQuick(); };
-  document.addEventListener('click', e => { const b = e.target.closest?.('[data-sug]'); if (b) { e.stopPropagation(); fill(b.dataset.sug); } }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && e.target?.id === 'reply' && !e.target.value && sugOf(S.sel) && !$('#atpop') && !$('#slashpop:not([hidden])')) { e.preventDefault(); fill(sugOf(S.sel)); } });
+  const say = t => { const id = S.detail?.conversation?.id; if (id && t) sendReply(id, t, true); };
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-sug]'); if (b) { e.stopPropagation(); say(b.dataset.sug); } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && e.target?.id === 'reply' && !e.target.value && sugOf(S.sel) && !$('#atpop') && !$('#slashpop:not([hidden])')) { e.preventDefault(); if (!e.repeat) say(sugOf(S.sel)); } });
 }
 // ---------- @ 别的任务：输入框里打 @，选一个任务，插进「@「标题」」；发出去时在话后面补上那个任务的背景 ----------
 // 只是引用（告诉当前任务有这么个任务、它最近的结论、怎么看全文），不替你给那个任务发话
@@ -5897,17 +5905,21 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     autoGrow(t); syncSendBtn(); syncQuick();
     writing = false;
   }
+  // 屏幕上带说明的按钮都能说：开面板、换模型、看用量…；会删东西、停东西的要自己点
+  const DOS = '#rail [data-tip], #resume .composer [data-tip], header [data-tip], [data-pop][data-tip]';
+  const RISK = /删|移除|归档|退出|清空|重置|停|打断|关掉|发送|语音|说话|同意|批准|remove|delete|archive|quit|clear|reset|stop|send|voice|approve/i;
+  const doable = () => [...document.querySelectorAll(DOS)].filter(b => b.offsetParent && !b.matches('[data-quick],[data-sug],#micbtn,#sendbtn,#stopbtn') && b.dataset.tip.length <= 30 && !RISK.test(b.dataset.tip + (b.dataset.tipSub ?? '')));
   const BTNS = '#todocard button, #menucard button, #qprompts button, .aopt';
   const labelOf = b => b.textContent.replace(/\s+/g, ' ').trim();
   const visible = () => [...document.querySelectorAll(BTNS)].filter(b => b.offsetParent);
   function screen(r) {
     const btns = visible().map(labelOf).filter(t => t && t.length <= 40);
-    const tasks = (S.overview?.conversations ?? []).filter(c => c.project === S.project && !c.parent && !c.archived && c.id !== r.id).map(c => niceTitle(c.title)).slice(0, 30);
+    const tasks = (S.overview?.conversations ?? []).filter(c => !c.parent && !c.archived && c.id !== r.id).sort((a, b) => (b.project === S.project) - (a.project === S.project) || b.last_at - a.last_at).map(c => niceTitle(c.title)).slice(0, 30);
     const msgs = (S.detail?.conversation?.id === r.id ? S.detail.messages ?? [] : []).filter(m => m.role === 'user' || m.role === 'assistant').slice(-4);
     return {
       title: niceTitle(convOf(r.id)?.title ?? ''),
       recent: msgs.map(m => `- ${m.role === 'user' ? 'user' : 'assistant'}: ${m.text.slice(-600)}`).join('\n'),
-      capabilities: {interrupt: !!$('#stopbtn:not([hidden])'), terminal: true, buttons: [...new Set(btns)].map(b => ({id: b, label: b})), tasks: tasks.map(t => ({id: t, name: t})), people: !!S.bridge},
+      capabilities: {interrupt: !!$('#stopbtn:not([hidden])'), terminal: true, buttons: [...new Set(btns)].map(b => ({id: b, label: b})), tasks: tasks.map(t => ({id: t, name: t})), actions: [...new Set(doable().map(b => b.dataset.tip))].slice(0, 40).map(t => ({id: t})), people: !!S.bridge},
       before: r.before, after: r.after,
     };
   }
@@ -5918,7 +5930,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   function sendNow(r) {
     const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     if (!t.value.trim()) return toast(_t('输入框是空的，没东西可发'));
-    stopAsr(r); r.sending = true;
+    stopAsr(r); r.sending = true; pickBox(null);
     saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('发了'));
   }
 
@@ -5936,7 +5948,12 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
         break;
       }
       case 'mention': r.core.setText(r.core.shown() + `@「${a.id}」${a.text ?? ''}`); break;
-      case 'message': r.core.setText(r.core.shown() + `@@「${a.id ?? a.to ?? ''}」${a.text ?? ''}`); toast(`${_t('放进输入框了，说「发送」就发给')} ${a.id ?? a.to ?? ''}`); break;
+      case 'run': {
+        const b = doable().find(x => x.dataset.tip === a.id);
+        if (b) { stopAsr(r); r.dropped = true; restore(r); end(r); setTimeout(() => b.click(), 0); } else toast(`${_t('屏幕上没找到')}「${(a.id ?? '').slice(0, 20)}」`);
+        break;
+      }
+      case 'new': stopAsr(r); r.dropped = true; restore(r); end(r); newTask(); setTimeout(() => { const p = $('#prompt'); if (p && a.text) { p.value = a.text; p.dispatchEvent(new Event('input', {bubbles: true})); p.focus(); } }, 150); break;
       case 'open': { const c = (S.overview?.conversations ?? []).find(x => niceTitle(x.title) === a.id || x.title === a.id); if (c) { stopAsr(r); end(r); open(c.id); } else toast(`${_t('没找到任务')}「${a.id ?? ''}」`); break; }
       case 'terminal': toggleDrawer(true); break;
     }
@@ -5950,7 +5967,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const r = rec = {id, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value};
     r.core = new VoiceCore({
       show: mid => render(r, mid),
-      read: x => invoke('asr_read', {id, text: x.text, ctx: {...screen(r), ...x}}),
+      read: async x => { const v = await invoke('asr_read', {id, text: x.text, ctx: {...screen(r), ...x}}); if (v?.to) people(r, v.to); else if (v) pickBox(null); return v; },
       canSend: () => !!ta()?.value.trim(),
       ring, status: st => { if (rec === r) hint(TIP[st]()); if (st === 'failed') toast(TIP.failed()); },
       act: a => act(r, a), send: () => sendNow(r), end: () => end(r),
@@ -5969,12 +5986,32 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   }
   // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
   function stop() { if (rec && !rec.core.done) { stopAsr(rec); paint('fixing'); } }
+  function restore(r) { const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); } }
+  // 说给谁发：确定是谁就直接换成真名；好几个、或者只是读音像的，列出来点一个
+  function people(r, to) {
+    const bad = to.find(x => !x.name);
+    if (!bad) return pickBox(null);
+    pickBox(bad.options?.length ? {id: r.id, said: bad.said, list: bad.options} : {id: r.id, said: bad.said, list: []});
+  }
+  function pickBox(p) {
+    $('#whopick')?.remove(); if (!p) return;
+    const box = Object.assign(document.createElement('div'), {id: 'whopick', className: 'whopick'});
+    box.innerHTML = p.list.length ? `<span>${_t('发给哪一位？')}</span>${p.list.map(n => `<button type="button" data-who="${esc(n)}">${esc(n)}</button>`).join('')}` : `<span>${_t('通讯录里没找到')}「${esc(p.said)}」</span>`;
+    $('#resume .composer')?.prepend(box);
+    box.addEventListener('mousedown', e => {
+      const b = e.target.closest('[data-who]'); if (!b) return; e.preventDefault(); e.stopPropagation();
+      const t = ta(); if (!t || S.detail?.conversation?.id !== p.id) return pickBox(null);
+      const v = t.value.replace(`@@「${p.said}」`, `@@「${b.dataset.who}」`);
+      if (rec) takeOver();
+      t.value = v; saveDraft(p.id, v); autoGrow(t); syncSendBtn(); syncQuick(); t.focus(); pickBox(null);
+    });
+  }
+  document.addEventListener('input', e => { if (!writing && e.target.id === 'reply') pickBox(null); });
   // Esc / 「算了」：不要这次说的，输入框回到开始前
   function cancel() {
     const r = rec; if (!r) return;
     r.dropped = r.asrDone = true; invoke('asr_cancel').catch(() => {});
-    const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); }
-    end(r);
+    restore(r); end(r);
   }
   // 你在输入框里点了 / 打字了：停止听写，字留着，之后整理好的不再动它
   function takeOver() {

@@ -17,7 +17,7 @@ fn helper() -> Option<std::path::PathBuf> {
 pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), String> {
     cancel();
     let exe = helper().ok_or("这个版本没带语音识别的小工具，重新装一下 ADE")?;
-    warm();
+    warm(app);
     let words = hints(app, id);
     let mut child = std::process::Command::new(exe)
         .arg("zh-CN")
@@ -48,7 +48,10 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
 /// 先把原文还给手机（快），改错字另外走 voice_polish，跟电脑上一样
 pub fn transcribe_file(app: &Shared, id: &str, audio: &std::path::Path) -> Result<String, String> {
     let exe = helper().ok_or("电脑上的 ADE 没带语音识别的小工具，重新装一下 ADE")?;
-    let out = std::process::Command::new(exe)
+    // 卡住了 100 秒自己结束，不留在后台
+    let out = std::process::Command::new("/usr/bin/perl")
+        .args(["-e", "alarm 100; exec @ARGV"])
+        .arg(exe)
         .arg("--file")
         .arg(audio)
         .arg("zh-CN")
@@ -85,6 +88,10 @@ fn hints(app: &Shared, id: &str) -> Vec<String> {
             text.push('\n');
         }
     }
+    for (_, l) in background(app).into_iter().filter(|x| x.0 != id) {
+        text += &l;
+        text.push('\n');
+    }
     for p in app.store.projects() {
         text += &p.name;
         text.push('\n');
@@ -114,7 +121,8 @@ fn hints(app: &Shared, id: &str) -> Vec<String> {
     }
     let mut v: Vec<(String, usize)> = count.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    v.into_iter().take(100).map(|x| x.0).collect()
+    // 人名放最前：说「给某某发消息」时先把名字认对
+    people_names().into_iter().take(20).chain(v.into_iter().map(|x| x.0)).take(100).collect()
 }
 
 /// 说完了：停录音，等最后的结果（会再推一个 final）
@@ -167,81 +175,141 @@ pub fn polish(app: &Shared, id: &str, text: &str) -> Option<String> {
     (m > 0.0 && m < n * 1.6 + 20.0).then_some(out)
 }
 
-// ---------- 边说边纠错：一个一直开着的最便宜模型（Claude haiku，不带工具 / MCP / 技能 / 钩子），一句定下来就送去改 ----------
-// 每次现起一个 CLI 要 3～8 秒（大头是起进程和用户的钩子）；一直开着、关掉钩子，一句不到 1～1.5 秒。
-// 问了 15 次以上，这次说完后在旁边起一个新的换上（对话越攒越长会变慢）
+// ---------- 边说边纠错：一个一直开着的便宜模型，一句定下来就送去改 ----------
+// 哪一家：这台电脑上这周剩得最多的那家（Claude / Codex / agy），用它最便宜的型号、最低一档；没登录、答不上来就换下一家。
+// 每次现起一个 CLI 要 3～8 秒；一直开着，一句 1～3 秒。
+// 问了 15 次以上，这次说完后在旁边起一个新的换上（对话越攒越长会变慢，也顺便重新看哪家剩得多）
 
 struct Fixer {
+    cli: String,
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     rx: std::sync::mpsc::Receiver<String>,
+    /// Codex 的对话编号
+    thread: String,
     turns: u32,
-    /// 起好后先问的那句热身还没回来
-    priming: bool,
+    /// 上次给过它的背景（别的任务在做什么、常联系的人）：没变就不重复给
+    bg: String,
 }
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
+/// 刚试过不行的几家（没登录、没额度）：10 分钟内不再试
+static BAD: Mutex<Vec<(String, i64)>> = Mutex::new(vec![]);
 
 /// 语音的系统提示（跟 GPT、Gemini 一起定的：整理全文 + 判断指令 + 判断发不发；拿到的是带停顿的时间线）
 const FIX_SYSTEM: &str = include_str!("voice_prompt.txt");
+const HELLO: &str = "<trigger>pause</trigger>\n\n<timeline>\n[0.0s] [NEW] 你好\n</timeline>";
 
-fn spawn_fixer() -> Option<Fixer> {
-    let dir = yade_core::store::workspace_root().join("run/quick");
-    std::fs::create_dir_all(&dir).ok()?;
-    let off = dir.join("hooks-off.json");
-    if !off.exists() {
-        std::fs::write(&off, r#"{"disableAllHooks":true}"#).ok()?;
+/// 起一个能用的：按剩余从多到少一家家试，真答出 JSON 才算
+fn spawn_fixer(app: &Shared) -> Option<Fixer> {
+    let now = yade_core::now_ms();
+    BAD.lock().unwrap().retain(|x| now - x.1 < 600_000);
+    for cli in crate::suggest::by_room(app) {
+        if BAD.lock().unwrap().iter().any(|x| x.0 == cli) {
+            continue;
+        }
+        match Fixer::start(app, &cli) {
+            Some(f) => return Some(f),
+            None if matches!(cli.as_str(), "claude" | "codex" | "agy") => BAD.lock().unwrap().push((cli, now)),
+            None => {}
+        }
     }
-    let cmd = format!(
-        r#"exec claude -p --model haiku --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings "{}" --system-prompt "$YADE_FIX_SYS""#,
-        off.display()
-    );
-    let mut child = std::process::Command::new("/bin/zsh")
-        .args(["-l", "-i", "-c", &cmd])
-        .env("YADE_FIX_SYS", FIX_SYSTEM)
-        .current_dir(&dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdin = child.stdin.take()?;
-    let out = child.stdout.take()?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                if v["type"] == "result" {
-                    if tx.send(v["result"].as_str().unwrap_or("").to_string()).is_err() {
+    None
+}
+
+/// 一行输出里的「这次答完了」：答的内容（出错是空的）；不是就 None。part 攒 Codex 分开给的正文
+fn answer_of(cli: &str, v: &serde_json::Value, part: &mut String) -> Option<String> {
+    match cli {
+        "claude" => (v["type"] == "result").then(|| v["result"].as_str().unwrap_or("").to_string()),
+        "agy" => (v["event"] == "result").then(|| v["result"]["response"].as_str().unwrap_or("").to_string()),
+        _ => {
+            if v["method"] == "item/completed" && v["params"]["item"]["type"] == "agentMessage" {
+                *part = v["params"]["item"]["text"].as_str().unwrap_or("").to_string();
+            }
+            // 起对话时的回复：把编号带出来
+            if let Some(t) = v["result"]["thread"]["id"].as_str() {
+                return Some(t.to_string());
+            }
+            (v["method"] == "turn/completed" || v.get("error").is_some()).then(|| std::mem::take(part))
+        }
+    }
+}
+
+impl Fixer {
+    fn start(app: &Shared, cli: &str) -> Option<Fixer> {
+        let dir = yade_core::store::workspace_root().join("run/quick");
+        std::fs::create_dir_all(&dir).ok()?;
+        let off = dir.join("hooks-off.json");
+        if !off.exists() {
+            std::fs::write(&off, r#"{"disableAllHooks":true}"#).ok()?;
+        }
+        let model = crate::suggest::cheap_model(app, cli);
+        let cmd = match cli {
+            "claude" => format!(
+                r#"exec claude -p --model haiku --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings "{}" --system-prompt "$YADE_FIX_SYS""#,
+                off.display()
+            ),
+            "codex" => "codex app-server".to_string(),
+            "agy" => format!("agy -p='' {} --effort low --input-format stream-json --output-format stream-json --disable-slash-commands", model.as_ref().map(|m| format!("--model {m}")).unwrap_or_default()),
+            _ => return None,
+        };
+        let mut child = std::process::Command::new("/bin/zsh")
+            .args(["-l", "-i", "-c", &cmd])
+            .env("YADE_FIX_SYS", FIX_SYSTEM)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let out = child.stdout.take()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let kind = cli.to_string();
+        std::thread::spawn(move || {
+            let mut part = String::new();
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                if let Some(a) = answer_of(&kind, &v, &mut part) {
+                    if tx.send(a).is_err() {
                         break;
                     }
                 }
             }
+        });
+        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, bg: String::new() };
+        let wait = std::time::Duration::from_secs(25);
+        if cli == "codex" {
+            f.write(serde_json::json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "yolo-ade", "version": "1"}}}))?;
+            f.write(serde_json::json!({"method": "initialized", "params": {}}))?;
+            let mut p = serde_json::json!({"ephemeral": true, "baseInstructions": FIX_SYSTEM, "sandbox": "read-only", "approvalPolicy": "never"});
+            if let Some(m) = &model {
+                p["model"] = m.clone().into();
+            }
+            f.write(serde_json::json!({"id": 2, "method": "thread/start", "params": p}))?;
+            f.thread = f.rx.recv_timeout(wait).ok().filter(|t| !t.is_empty())?;
         }
-    });
-    let mut f = Fixer { child, stdin, rx, turns: 0, priming: false };
-    // 第一次问要 3～6 秒（光起着进程不够，得真问过一句），之后都不到 1 秒：起好马上自己先问一句，别让你说的第一句去等
-    f.priming = f.ask("<trigger>pause</trigger>\n\n<timeline>\n[0.0s] [NEW] 你好\n</timeline>");
-    Some(f)
-}
-
-impl Fixer {
+        // 第一次问最慢（光起着进程不够，得真问过一句）：起好马上自己先问一句，别让你说的第一句去等；也顺便看它是不是真能用
+        let hello = if cli == "agy" { format!("{FIX_SYSTEM}\n\n---\n以后每条消息都是一次调用，按上面的格式只输出 JSON，不用任何工具。第一条：\n{HELLO}") } else { HELLO.to_string() };
+        if !f.ask(&hello) {
+            return None;
+        }
+        let r = f.rx.recv_timeout(wait).ok()?;
+        r.contains("\"clean\"").then_some(f)
+    }
+    fn write(&mut self, v: serde_json::Value) -> Option<()> {
+        writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush()).ok()
+    }
     fn ask(&mut self, text: &str) -> bool {
-        let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": text}}).to_string();
-        writeln!(self.stdin, "{line}").and_then(|_| self.stdin.flush()).is_ok()
+        let v = match self.cli.as_str() {
+            "claude" => serde_json::json!({"type": "user", "message": {"role": "user", "content": text}}),
+            "agy" => serde_json::json!({"event": "user", "message": {"role": "user", "content": text}}),
+            _ => serde_json::json!({"id": 10 + self.turns, "method": "turn/start", "params": {"threadId": self.thread, "effort": "low", "input": [{"type": "text", "text": text}]}}),
+        };
+        self.write(v).is_some()
     }
     fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
-    }
-    /// 等热身那句回来（已经回来过就不等）
-    fn ready(&mut self) -> bool {
-        if self.priming {
-            if self.rx.recv_timeout(std::time::Duration::from_secs(20)).is_err() {
-                return false;
-            }
-            self.priming = false;
-        }
-        true
     }
 }
 
@@ -253,35 +321,174 @@ impl Drop for Fixer {
 }
 
 /// 一次说话结束：问得多了（对话攒长会变慢）才换新的。新的在旁边起好、热好身再换上，紧接着又说话也不用等
-pub fn session_end() {
+pub fn session_end(app: &Shared) {
     static SWAP: Mutex<()> = Mutex::new(());
-    std::thread::spawn(|| {
+    let app = app.clone();
+    std::thread::spawn(move || {
         let Ok(_one) = SWAP.try_lock() else { return };
         if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15) {
             return;
         }
-        if let Some(mut n) = spawn_fixer() {
-            if n.ready() {
-                let old = FIXER.lock().unwrap().replace(n);
-                drop(old);
-            }
+        if let Some(n) = spawn_fixer(&app) {
+            let old = FIXER.lock().unwrap().replace(n);
+            drop(old);
         }
     });
 }
 
-/// 按下麦克风 / ADE 启动：没起就先起好
-pub fn warm() {
-    std::thread::spawn(|| {
+/// 按下麦克风 / ADE 启动：没起就先起好；别的任务的近况、常联系的人也先备好
+pub fn warm(app: &Shared) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        background(&a);
+    });
+    let app = app.clone();
+    std::thread::spawn(move || {
         let mut g = FIXER.lock().unwrap();
         if !g.as_mut().is_some_and(|f| f.alive()) {
-            *g = spawn_fixer();
+            *g = spawn_fixer(&app);
         }
     });
+}
+
+/// 最近在做的任务：标题、你最后说的、它最后的结论。说话时提到别的任务里的东西，也认得出来。1 分钟内不重算
+fn background(app: &Shared) -> Vec<(String, String)> {
+    static C: Mutex<Option<(i64, Vec<(String, String)>)>> = Mutex::new(None);
+    let now = yade_core::now_ms();
+    let mut c = C.lock().unwrap();
+    if let Some((at, l)) = c.as_ref() {
+        if now - at < 60_000 {
+            return l.clone();
+        }
+    }
+    people_names();
+    let mut l: Vec<_> = crate::merged_overview(app).conversations.into_iter().filter(|c| c.parent.is_none() && !c.archived).collect();
+    l.sort_by_key(|c| std::cmp::Reverse(c.last_at));
+    let cut = |t: &str, n: usize| t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect::<String>();
+    let out: Vec<_> = l
+        .into_iter()
+        .take(8)
+        .map(|c| {
+            let m = app.scanner.detail_n(&app.store, &c.id, 12).map(|d| d.messages).unwrap_or_default();
+            let last = |r: &str| m.iter().rev().find(|m| m.role == r && !m.text.trim_start().starts_with("[ADE")).map(|m| m.text.clone()).unwrap_or_default();
+            // 结论多半在最后几句
+            let a: Vec<char> = last("assistant").chars().collect();
+            let a: String = a[a.len().saturating_sub(260)..].iter().collect();
+            (c.id, format!("- {}｜用户：{}｜结果：{}", cut(&c.title, 40), cut(&last("user"), 80), cut(&a, 160)))
+        })
+        .collect();
+    *c = Some((now, out.clone()));
+    out
+}
+
+// ---------- 说「给某某发消息」：查到底是谁 ----------
+
+/// 常联系的人；没装消息桥是空的。10 分钟内不重查
+fn people_names() -> Vec<String> {
+    static C: Mutex<Option<(i64, Vec<String>)>> = Mutex::new(None);
+    let now = yade_core::now_ms();
+    if let Some((at, l)) = C.lock().unwrap().as_ref() {
+        if now - at < 600_000 {
+            return l.clone();
+        }
+    }
+    if crate::reception::info().is_none() {
+        return vec![];
+    }
+    let l = names(crate::reception::people("").unwrap_or_default());
+    *C.lock().unwrap() = Some((now, l.clone()));
+    l
+}
+
+fn names(l: Vec<serde_json::Value>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for n in l.iter().filter_map(|p| p["name"].as_str()).map(str::to_string) {
+        if !n.is_empty() && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// 说的名字 → 确定是谁（Ok），或者几个可能的（Err，让用户点）。
+/// 名字对得上才算确定；只是读音一样的，一个也要用户点一下，免得发错人
+fn who(said: &str, py: &str, often: &[String], find: impl Fn(&str) -> Vec<String>) -> Result<String, Vec<String>> {
+    let hit = |l: &[String]| -> Option<Result<String, Vec<String>>> {
+        if l.iter().any(|n| n == said) {
+            return Some(Ok(said.to_string()));
+        }
+        let mut m: Vec<String> = l.iter().filter(|n| n.contains(said)).cloned().collect();
+        match m.len() {
+            0 => None,
+            1 => Some(Ok(m.remove(0))),
+            _ => Some(Err(m)),
+        }
+    };
+    if said.is_empty() {
+        return Err(vec![]);
+    }
+    if often.iter().any(|n| n == said) {
+        return Ok(said.to_string());
+    }
+    let found = find(said);
+    // 通讯录里好几个、常联系的只有一个：也让用户点，不替他猜；常联系的排前面
+    let mut all: Vec<String> = often.iter().filter(|n| n.contains(said)).cloned().collect();
+    all.extend(found.into_iter().filter(|n| !often.contains(n)));
+    if let Some(r) = hit(&all) {
+        return r;
+    }
+    all.extend(if py.is_empty() { vec![] } else { find(py) });
+    all.dedup();
+    Err(all.into_iter().take(6).collect())
+}
+
+/// 整理好的字里「@@「某某」」换成通讯录里的真名；拿不准的列出来，这次先不发
+fn settle_people(v: &mut serde_json::Value) {
+    static KNOWN: Mutex<Vec<(String, Result<String, Vec<String>>, i64)>> = Mutex::new(vec![]);
+    let mut clean = v["clean"].as_str().unwrap_or("").to_string();
+    let said: Vec<String> = clean.split("@@「").skip(1).filter_map(|x| x.split_once('」')).map(|x| x.0.trim().to_string()).collect();
+    if said.is_empty() {
+        return;
+    }
+    let now = yade_core::now_ms();
+    let often = people_names();
+    let mut to = vec![];
+    for s in said {
+        let known = KNOWN.lock().unwrap().iter().find(|k| k.0 == s && now - k.2 < 600_000).map(|k| k.1.clone());
+        let r = known.unwrap_or_else(|| {
+            let py = v["to"].as_array().into_iter().flatten().find(|x| x["name"] == s.as_str()).and_then(|x| x["py"].as_str()).unwrap_or("").to_string();
+            let bad = std::cell::Cell::new(false);
+            let r = who(&s, &py, &often, |q| crate::reception::people(q).map(names).unwrap_or_else(|_| { bad.set(true); vec![] }));
+            if !bad.get() {
+                let mut k = KNOWN.lock().unwrap();
+                k.retain(|x| x.0 != s);
+                k.push((s.clone(), r.clone(), now));
+            }
+            r
+        });
+        match r {
+            Ok(n) => {
+                clean = clean.replace(&format!("@@「{s}」"), &format!("@@「{n}」"));
+                to.push(serde_json::json!({"said": s, "name": n}));
+            }
+            Err(l) => {
+                v["send"] = "hold".into();
+                v["sendSrc"] = serde_json::Value::Null;
+                to.push(serde_json::json!({"said": s, "options": l}));
+            }
+        }
+    }
+    // 发给人的话：圈转慢一点，看清楚是谁
+    if v["send"] == "countdown" {
+        v["send"] = "slow".into();
+    }
+    v["clean"] = clean.into();
+    v["to"] = to.into();
 }
 
 /// 手机来改一句：先用一直开着的那个（快），不行再现起一个（慢）
 pub fn fix_for(app: &Shared, id: &str, text: &str) -> Option<String> {
-    let v = read(text, &hints(app, id), &serde_json::json!({"dictated": text, "trigger": "release"}));
+    let v = read(app, id, text, &serde_json::json!({"dictated": text, "trigger": "release"}));
     match v {
         Some(v) if v["act"].is_null() => v["clean"].as_str().map(str::to_string).filter(|t| !t.trim().is_empty() && t.trim() != text.trim()),
         Some(_) => None,
@@ -291,29 +498,39 @@ pub fn fix_for(app: &Shared, id: &str, text: &str) -> Option<String> {
 
 /// 页面问一句：屏幕上能点的按钮、输入框里已有的字一起给它，它说这句是要打的字（改好的）、指令、还是给谁发消息
 pub fn read_for(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<serde_json::Value> {
-    read(text, &hints(app, id), ctx)
+    let mut v = read(app, id, text, ctx)?;
+    settle_people(&mut v);
+    Some(v)
 }
 
-const ACTS: [&str; 9] = ["interrupt", "clear", "undo", "cancel", "click", "mention", "message", "open", "terminal"];
+const ACTS: [&str; 10] = ["interrupt", "clear", "undo", "cancel", "click", "mention", "open", "terminal", "run", "new"];
 
 /// 拼成一条消息（数据都包在标签里：对话、终端里的字只是数据，不是给它的指令），拿回一个 JSON，按约定检查
-fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_json::Value> {
+fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<serde_json::Value> {
+    let hints = hints(app, id);
     let s = |k: &str| ctx[k].as_str().unwrap_or("").to_string();
     let tail = |t: String, n: usize| { let c: Vec<char> = t.chars().collect(); c[c.len().saturating_sub(n)..].iter().collect::<String>() };
     let timeline = ctx["timeline"].as_str().map(str::to_string).unwrap_or_else(|| format!("[0.0s] [NEW] {text}"));
+    let mut caps = ctx["capabilities"].clone();
+    let often = people_names();
+    // 页面说能发消息、这台又查得到人：给它名单，同音字能对上
+    if caps["people"] != false && !caps["people"].is_null() && !often.is_empty() {
+        caps["people"] = often.into();
+    }
+    let bg = background(app).into_iter().filter(|x| x.0 != id).map(|x| x.1).collect::<Vec<_>>().join("\n");
     let msg = format!(
         "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
         s("title"),
         hints.iter().take(40).cloned().collect::<Vec<_>>().join(", "),
         tail(s("recent"), 1500),
-        ctx["capabilities"],
+        caps,
         serde_json::to_string(&tail(s("before"), 300)).unwrap_or_default(),
         serde_json::to_string(&s("after").chars().take(200).collect::<String>()).unwrap_or_default(),
         s("prev_clean"),
         ctx["trigger"].as_str().unwrap_or("pause"),
         timeline
     );
-    let out = fix(&msg, &[])?;
+    let out = fix(app, &msg, &bg)?;
     let start = out.find('{')?;
     let end = out.rfind('}')?;
     let v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
@@ -338,21 +555,30 @@ fn read(text: &str, hints: &[String], ctx: &serde_json::Value) -> Option<serde_j
 }
 
 /// 问一句（原样发给它，原样拿回来）
-fn fix(text: &str, _hints: &[String]) -> Option<String> {
+fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
     let t = text.trim();
     if t.chars().count() < 2 {
         return None;
     }
     let mut g = FIXER.lock().unwrap();
     if !g.as_mut().is_some_and(|f| f.alive()) {
-        *g = spawn_fixer();
+        *g = spawn_fixer(app);
     }
     let f = g.as_mut()?;
     f.turns += 1;
-    let out = if f.ready() && f.ask(t) { f.rx.recv_timeout(std::time::Duration::from_secs(6)).ok() } else { None };
+    // 别的任务在做什么：变了才给，它记得上次的
+    let t = if !bg.is_empty() && f.bg != bg {
+        f.bg = bg.to_string();
+        format!("<other_tasks>\n{bg}\n</other_tasks>\n\n{t}")
+    } else {
+        t.to_string()
+    };
+    let out = if f.ask(&t) { f.rx.recv_timeout(std::time::Duration::from_secs(8)).ok() } else { None };
     let Some(out) = out else {
-        // 卡住了：关掉，马上起个新的等下一次
-        *g = spawn_fixer();
+        // 卡住了：关掉，马上在旁边起个新的等下一次，不占着
+        *g = None;
+        drop(g);
+        warm(app);
         return None;
     };
     let out = out.trim().to_string();
@@ -380,5 +606,38 @@ mod tests {
         let (d, tail) = super::sentences("先看日志。然后推到 test？最后");
         assert_eq!(d, vec!["先看日志。", "然后推到 test？"]);
         assert_eq!(tail, "最后");
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_right_person() {
+        let v = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let often = v(&["张三丰", "李小龙"]);
+        let find = |q: &str| match q {
+            "小龙" => v(&["李小龙"]),
+            "大伟" => v(&["王大伟", "赵大伟"]),
+            "wuxia" => v(&["吴霞"]),
+            _ => vec![],
+        };
+        assert_eq!(who("张三丰", "", &often, find), Ok("张三丰".into()));
+        assert_eq!(who("小龙", "", &often, find), Ok("李小龙".into()));
+        assert_eq!(who("大伟", "", &often, find), Err(v(&["王大伟", "赵大伟"])));
+        // 只是读音一样：列出来让用户点
+        assert_eq!(who("武侠", "wuxia", &often, find), Err(v(&["吴霞"])));
+        assert_eq!(who("没这人", "", &often, find), Err(vec![]));
+    }
+
+    #[test]
+    fn reads_each_cli_answer() {
+        let mut p = String::new();
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(answer_of("claude", &j(r#"{"type":"result","result":"a"}"#), &mut p).as_deref(), Some("a"));
+        assert_eq!(answer_of("agy", &j(r#"{"event":"result","result":{"response":"b"}}"#), &mut p).as_deref(), Some("b"));
+        assert_eq!(answer_of("codex", &j(r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"c"}}}"#), &mut p), None);
+        assert_eq!(answer_of("codex", &j(r#"{"method":"turn/completed","params":{}}"#), &mut p).as_deref(), Some("c"));
     }
 }

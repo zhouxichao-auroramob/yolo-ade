@@ -65,8 +65,12 @@ let locale = args.first ?? "zh-CN"
 let hints = Array(args.dropFirst().prefix(100))
 let sem = DispatchSemaphore(value: 0)
 var speechOK = false
+let mayAsk = SFSpeechRecognizer.authorizationStatus() == .notDetermined
 SFSpeechRecognizer.requestAuthorization { st in speechOK = st == .authorized; sem.signal() }
-sem.wait()
+// 手机传来的：电脑前多半没人，授权框没人点，不能一直等着
+if audioFile != nil && mayAsk {
+    if sem.wait(timeout: .now() + 2) == .timedOut { fail("这台电脑还没允许 YOLO ADE 用语音识别：到电脑上点一下允许（系统设置 → 隐私与安全性 → 语音识别）") }
+} else { sem.wait() }
 if !speechOK { fail("没有语音识别权限：系统设置 → 隐私与安全性 → 语音识别 里打开 YOLO ADE") }
 if let f = audioFile {
     guard let fr = SFSpeechRecognizer(locale: Locale(identifier: locale)), fr.isAvailable else { fail("这台电脑的语音识别现在用不了") }

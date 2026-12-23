@@ -978,7 +978,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     // 手机语音转出来的字：用这个任务那一家最便宜的模型改错字、补标点（改不了就是 null，手机保留原文）
     // 手机说完一段：跟电脑上一样交给模型读（整理全文、看是不是指令、说完了没有）
     if action == "voice_end" {
-        crate::asr::session_end();
+        crate::asr::session_end(app);
         // 手机这次听写的经过（什么时候停的、识别报了什么错、为什么发）：只留在这台电脑上，排查用
         if let Some(l) = req["log"].as_str().filter(|l| !l.is_empty()) {
             note("voice.log", &l.chars().take(20_000).collect::<String>());
@@ -993,7 +993,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     // 手机开始说话：先把改错字的模型起好（第一句要等它起来）
     if action == "voice_warm" {
-        crate::asr::warm();
+        crate::asr::warm(app);
         return Ok(json!({"ok": true}));
     }
     if action == "file" {
@@ -1198,8 +1198,11 @@ fn mutate(
                 if text.is_empty() || target.is_empty() {
                     return Err("要写发给谁、说什么".into());
                 }
-                let t = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("找不到这个接待")?;
-                crate::reception::send(app, &t, target, text)?
+                // 任务在你另一台电脑上、这台只管发：就用默认的机器人
+                match app.store.tasks().into_iter().find(|t| t.id == id) {
+                    Some(t) => crate::reception::send(app, &t, target, text)?,
+                    None => crate::reception::send_as(app, id, target, text)?,
+                }
             }
             _ if req["on"].as_bool().unwrap_or(true) => crate::reception::start(app, id).map(|_| "开始接待了".to_string())?,
             _ => crate::reception::stop(app, id).map(|_| "停了".to_string())?,

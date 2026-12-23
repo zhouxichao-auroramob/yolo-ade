@@ -4959,8 +4959,8 @@ async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_j
 }
 /// 一次说话结束（发了、取消了、你接手了）：换个干净的模型会话备着
 #[tauri::command]
-fn asr_session_end() {
-    asr::session_end();
+fn asr_session_end(app: State<'_, Shared>) {
+    asr::session_end(app.inner());
 }
 #[tauri::command]
 fn asr_stop() {
@@ -5347,7 +5347,7 @@ pub fn run() {
             reception::supervise(app.state::<Shared>().inner().clone());
             watch_main_reviews(app.handle().clone(), app.state::<Shared>().inner().clone());
             // 语音用的快模型先在后台起好（第一句不用等七八秒）
-            asr::warm();
+            asr::warm(app.state::<Shared>().inner());
             {
                 // 回收站里放满 7 天的真删：起来时一次，之后每小时看一次
                 let st = app.state::<Shared>().inner().clone();

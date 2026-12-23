@@ -306,13 +306,17 @@ pub fn update(app: &Shared, sub: &str, patch: &serde_json::Value) -> Result<Conf
 
 /// 任务里找人：用这个任务接待的机器人（没有就用默认的）替你发一条过去。只发，不等回复、不转回任务
 pub fn send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, String> {
+    send_as(app, &task.parent.clone().unwrap_or_else(|| task.id.clone()), to, text)
+}
+
+/// main 是主任务的 id：它接了机器人就用那个，没有就用默认的
+pub fn send_as(app: &Shared, main: &str, to: &str, text: &str) -> Result<String, String> {
     info().ok_or("没有装消息桥")?;
-    let main = task.parent.clone().unwrap_or_else(|| task.id.clone());
-    let bot = match of_main(app, &main) {
+    let bot = match of_main(app, main) {
         Some(c) => c.bot,
         None => bots().into_iter().next().ok_or("没有能用的机器人")?,
     };
-    let sub = of_main(app, &main).map(|c| c.sub).unwrap_or_default();
+    let sub = of_main(app, main).map(|c| c.sub).unwrap_or_default();
     call(&["send", &bot, to, text, &sub])?;
     Ok(format!("已发给 {to}"))
 }

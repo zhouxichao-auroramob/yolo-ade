@@ -2608,3 +2608,8 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .dstep.job .jstop:hover { background: color-mix(in srgb, #e5484d 16%, transparent); color: #e5484d; }
 .dstep.job .jstop svg { width: 13px; height: 13px; }
 .dstep.job .jstop.spin { opacity: .4; }
+
+/* 语音说「给某某发消息」、同名好几个：点一个 */
+.whopick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px 0;font-size:12.5px;color:var(--muted)}
+.whopick button{padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--ink);font-size:12.5px}
+.whopick button:hover{border-color:var(--blue);color:var(--blue)}
