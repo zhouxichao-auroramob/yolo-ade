@@ -89,7 +89,7 @@ body.rail-min .row{width:40px}
 .ok{color:var(--green)}.no{color:var(--weak)}.bad{color:var(--red)}
 
 /* 悬停提示 */
-#tip{position:fixed;z-index:30;pointer-events:none;background:#1f2329;color:#fff;font-size:12px;line-height:1.5;padding:4px 8px;border-radius:6px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.18);animation:tipin .12s ease-out}
+#tip{position:fixed;z-index:90;width:max-content;max-width:min(340px,calc(100vw - 12px));pointer-events:none;background:#1f2329;color:#fff;font-size:12px;line-height:1.5;padding:4px 8px;border-radius:6px;white-space:pre-line;overflow-wrap:anywhere;box-shadow:0 4px 14px rgba(0,0,0,.18);animation:tipin .12s ease-out}
 #tip span{color:#a9aeb8;margin-left:8px}
 :root[data-theme="dark"] #tip{background:#1f2840;border:1px solid #2c3754}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #tip{background:#1f2840;border:1px solid #2c3754}}
@@ -2338,6 +2338,18 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .updbar{height:6px;border-radius:3px;background:var(--wash);overflow:hidden}
 .updbar i{display:block;height:100%;background:var(--blue);transition:width .3s}
 .rc-guide{font-size:12.5px;padding:0}
+.flh{display:inline-flex;align-items:center;gap:5px}
+.qm{display:inline-flex;color:var(--weak);cursor:help;border-radius:50%;outline:none}
+.qm svg{width:14px;height:14px}
+.qm:hover,.qm:focus-visible{color:var(--blue)}
+.qm:focus-visible{box-shadow:0 0 0 2px var(--wash)}
+.rc-nobot{font-size:12.5px;line-height:1.6;color:var(--red);margin:-4px 0 6px}
+.rc-nobot:empty{display:none}
+.gd-rc{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 14px;background:none;color:var(--ink)}
+.gd-rc:hover{border-color:var(--blue)}
+.gd-rc svg{width:18px;height:18px;flex:none;color:var(--blue)}
+.gd-rc b,.gd-rc small{display:block;line-height:1.55}
+.gd-rc small{font-size:12.5px;color:var(--muted)}
 #modal .rc-guide{display:block;margin:6px 0 2px}
 .rc-top .rc-guide{margin-right:12px}
 

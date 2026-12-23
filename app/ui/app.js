@@ -1031,7 +1031,7 @@ function showTip(el) {
   tip.hidden = false;
   const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
   const inRail = el.closest('#rail') && !el.dataset.tip;
-  let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : r.left + r.width / 2 - w / 2;
+  let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : el.matches('.qm') ? r.left - 10 : r.left + r.width / 2 - w / 2;
   let top = inRail ? r.top + r.height / 2 - h / 2 : r.bottom + 6;
   if (top + h > innerHeight - 6) top = r.top - h - 6;
   tip.style.left = Math.max(6, Math.min(left, innerWidth - w - 6)) + 'px';
@@ -1048,6 +1048,11 @@ document.addEventListener('mouseover', e => {
 });
 document.addEventListener('mouseout', e => { const el = tipTarget(e.target); if (el && !el.contains(e.relatedTarget)) hideTip(); });
 document.addEventListener('mousedown', hideTip, true);
+// 标题旁边的「?」：悬停、键盘走到、点一下都出说明
+const qm = t => t ? `<span class="qm" tabindex="0" role="button" aria-label="${esc(t)}" data-tip="${esc(t)}">${icon('help')}</span>` : '';
+document.addEventListener('focusin', e => { const q = e.target.closest?.('.qm'); if (q) showTip(q); });
+document.addEventListener('focusout', e => { if (e.target.closest?.('.qm')) hideTip(); });
+document.addEventListener('click', e => { const q = e.target.closest?.('.qm'); if (q) { e.preventDefault(); showTip(q); } });
 
 // ---------- 弹出面板：贴着点击的位置出现 ----------
 let mobileBusy = false;
@@ -1336,7 +1341,7 @@ function popHtml(kind) {
 
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
-    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.bridge?.setup ? `<button class="gd-rc" data-rc-guide>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
@@ -5556,9 +5561,23 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
 const RECEPT_ROLE = '接待';
 S.newRecept ??= {on: false, name: '', bot: ''};
 S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
-invoke('bridge_info').then(v => { S.bridge = v; if (v) loadRcBots(); const c = S.detail?.conversation; if (v && c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c)); }).catch(() => {});
+const loadBridge = () => invoke('bridge_info').then(v => {
+  S.bridge = v; if (!v) return;
+  loadRcBots(); const c = S.detail?.conversation;
+  if (c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c));
+  if ($('#rcpick') && !$('#rcpick').innerHTML) setHtml($('#rcpick'), receptPill());
+}).catch(() => {});
+loadBridge();
+addEventListener('focus', () => { if (!S.bridge) loadBridge(); });   // 刚在终端装好消息桥，切回来就有，不用重开
 // 消息桥自带的说明页：怎么申请机器人、配权限
 const rcGuide = () => S.bridge?.setup ? `<button class="link rc-guide" data-rc-guide>${_t('怎么申请机器人、配权限')}</button>` : '';
+// 每一项是什么意思：桥可以给更具体的（tips），没给就用通用的
+const rcTip = k => (LANG !== 'en' && S.bridge?.tips?.[k]) || {
+  name: _t('给你自己看的，显示在任务列表里。不改也行'),
+  bot: _t('别人找的就是它。同一个机器人可以接到好几个任务，消息会自动分'),
+  duty: _t('消息按这句话分到各个任务，写得越具体分得越准。比如：风控规则、拦截记录'),
+}[k];
+const rcNoBot = () => rcBots && !rcBots.length ? `${esc((LANG !== 'en' && S.bridge?.tips?.nobot) || _t('还没有能用的机器人，照下面的说明申请一个'))}` : '';
 const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
@@ -5574,13 +5593,14 @@ async function receptDialog(main, forNew) {
   const c = main && convOf(main);
   modal(`<h3>${forNew ? _t('建任务时开一个接待') : _t('加一个接待')}</h3>
     <div class="pop-note">${`${esc(S.bridge?.name ?? '')} ${_t('收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。')}`}</div>
-    <label class="fl">${_t('名字')}<input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
-    <label class="fl">${_t('机器人')}<select id="rc-bot">${rcBotOpts(forNew ? S.newRecept.bot : '')}</select></label>
+    <label class="fl"><span class="flh">${_t('名字')}${qm(rcTip('name'))}</span><input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
+    <label class="fl"><span class="flh">${_t('机器人')}${qm(rcTip('bot'))}</span><select id="rc-bot">${rcBotOpts(forNew ? S.newRecept.bot : '')}</select></label>
+    <div class="rc-nobot" id="rc-nobot">${rcNoBot()}</div>
     ${rcGuide()}
-    ${forNew ? '' : `<label class="fl">${_t('负责什么（按这个分派消息）')}<input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
+    ${forNew ? '' : `<label class="fl"><span class="flh">${_t('负责什么（按这个分派消息）')}${qm(rcTip('duty'))}</span><input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
     <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
   const sel = $('#rc-bot'), had = JSON.stringify(rcBots);
-  fresh.then(() => { if (sel.isConnected && JSON.stringify(rcBots) !== had) sel.innerHTML = rcBotOpts(sel.value); });
+  fresh.then(() => { if (sel.isConnected && JSON.stringify(rcBots) !== had) { sel.innerHTML = rcBotOpts(sel.value); $('#rc-nobot').innerHTML = rcNoBot(); } });
   $('#modal [data-rc-ok]').onclick = async e => {
     const name = $('#rc-name').value.trim() || rcDefault(), bot = $('#rc-bot').value;
     if (!bot && rcBots) return toast(_t('先选一个机器人'));   // 还没查完就点了：用默认的那个
@@ -5594,7 +5614,7 @@ async function receptDialog(main, forNew) {
 document.addEventListener('click', e => {
   const a = e.target.closest?.('[data-recept-add]');
   if (a) { document.querySelector('.menu')?.remove(); receptDialog(a.dataset.receptAdd, false); return; }
-  if (e.target.closest?.('[data-rc-guide]')) { closeModal(); openHtml(S.bridge.setup); return; }
+  if (e.target.closest?.('[data-rc-guide]')) { closeModal(); closePop(); openHtml(S.bridge.setup); return; }
   if (e.target.closest?.('[data-recept-new]')) { receptDialog(null, true); }
 });
 

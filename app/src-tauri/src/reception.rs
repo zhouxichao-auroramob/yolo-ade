@@ -73,7 +73,8 @@ pub fn info() -> Option<serde_json::Value> {
     let now = yade_core::now_ms();
     let mut c = CACHE.lock().unwrap();
     if let Some((at, v)) = c.as_ref() {
-        if now - at < 60_000 {
+        // 没有桥时隔几秒就再看一眼：刚装好，切回来就能用
+        if now - at < if v.is_some() { 60_000 } else { 5_000 } {
             return v.clone();
         }
     }
