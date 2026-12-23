@@ -4931,7 +4931,7 @@ async fn bridge_send(app: State<'_, Shared>, task: String, to: String, text: Str
 }
 #[tauri::command]
 async fn bridge_people(q: String) -> Result<Vec<serde_json::Value>, String> {
-    blocking(move || reception::people(&q)).await
+    blocking(move || reception::people(&q)).await?
 }
 /// 接待子任务
 #[tauri::command]

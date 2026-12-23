@@ -1031,6 +1031,8 @@ pub fn bots() -> Vec<String> {
 }
 
 /// 按名字找人；没写名字就是常联系的（桥不支持就是空的）
-pub fn people(q: &str) -> Vec<serde_json::Value> {
-    call_json(&["people", q.trim()]).and_then(|v| v.as_array().cloned()).unwrap_or_default()
+/// 查不了（没登录、连不上）要说原因，不能当成没找到
+pub fn people(q: &str) -> Result<Vec<serde_json::Value>, String> {
+    let s = call(&["people", q.trim()])?;
+    serde_json::from_str(&s).map_err(|_| "消息桥返回的内容看不懂".into())
 }

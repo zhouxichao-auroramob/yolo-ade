@@ -4503,7 +4503,7 @@ async function withMentions(text, cur) {
     if (!st?.list.length && !st?.person) return hide();
     const b = box(), r = st.ta.getBoundingClientRect();
     if (st.person) {
-      const hd = !st.q ? (st.list.length ? _t('常联系的，也可以输入名字搜') : _t('输入名字搜人')) : st.searching ? _t('在搜…') : st.list.length ? _t('选一个人（↑↓ 选，回车）') : `${_t('没找到「')}${esc(st.q)}${_t('」')}`;
+      const hd = !st.q ? (st.list.length ? _t('常联系的，也可以输入名字搜') : _t('输入名字搜人')) : st.searching ? _t('在搜…') : st.bad ? `${_t('搜不了：')}${esc(st.bad)}` : st.list.length ? _t('选一个人（↑↓ 选，回车）') : `${_t('没找到「')}${esc(st.q)}${_t('」')}`;
       b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${rcAv(p.name, p.avatar)}<b>${esc(p.name)}</b></button>`).join('');
       b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
       return;
@@ -4545,9 +4545,10 @@ async function withMentions(text, cur) {
       draw();
       clearTimeout(peopleTimer);
       peopleTimer = setTimeout(async () => {
-        const list = await invoke('bridge_people', {q}).catch(() => []);
-        if (!q) S.people = list;
-        if (st?.person && st.q === q) { st.list = list; st.i = 0; st.searching = false; draw(); }
+        let bad = '';
+        const list = await invoke('bridge_people', {q}).catch(e => { bad = String(e); return []; });
+        if (!q && !bad) S.people = list;
+        if (st?.person && st.q === q) { st.list = list; st.i = 0; st.searching = false; st.bad = bad; draw(); }
       }, q ? 250 : 0);
       return;
     }

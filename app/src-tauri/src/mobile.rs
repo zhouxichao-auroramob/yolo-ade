@@ -935,7 +935,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "running": crate::reception::running(id), "asks": crate::reception::asks(app, id), "feed": feed}));
     }
     if action == "people" {
-        return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))}));
+        return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))?}));
     }
     if action == "step_text" {
         let g = |k: &str| req[k].as_str().unwrap_or("");
