@@ -3503,6 +3503,7 @@ function renderMsgs(d, c, fresh) {
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
   const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
+  picShown = new Set(d.messages.filter(m => m.role === 'image' || m.role === 'user-image').map(m => absOf(m.text)));
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
@@ -3568,8 +3569,8 @@ function renderMsgs(d, c, fresh) {
     // 上下文压缩的那一处：一条居中的分隔线，上面是压缩前的
     // 它打开看过的图：直接摆缩略图，点了在抽屉里看大图
     // 用户自己贴的图：跟在用户那句话下面、靠右
-    if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""></a>`).join('')}</div>`;
-    if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="adefile://localhost${encodeURI(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
+    if (g.role === 'user-image') return `<div class="msg imgs mine">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="${fileSrc(p.text)}" alt=""></a>`).join('')}</div>`;
+    if (g.role === 'image') return `<div class="msg imgs">${g.parts.map(p => `<a class="imgcard" href="#" data-file="${esc(p.text)}" data-tip="${esc(p.text)}"><img loading="lazy" src="${fileSrc(p.text)}" alt=""><span>${icon('image')}${_t(`看了`)} ${esc(p.text.split('/').pop())}</span></a>`).join('')}</div>`;
     if (g.role === 'compact') return `<div class="msg compactline" title="${esc(when(g.at))}"><span>${esc(_tb(g.parts[0].text))}</span></div>`;
     const i = same + j, text = g.parts.map(m => m.text).join('\n\n');
     // ADE 转给主 agent 的进展（阶段进展、停下来了、交回了）是细节：主任务页不显示，在「协作」和各人的工作区里看
@@ -3635,6 +3636,7 @@ function renderMsgs(d, c, fresh) {
   box._keys = keys;
   foldTodoSection();
   if (S.peeks?.size) drawPeeks();
+  if (pic && pic.conv !== c.id) closePic();
   if (anchor && bodyEl) {
     const i = keys.indexOf(anchor.key), el = i >= 0 ? box.children[i] : null;
     if (el) bodyEl.scrollTop += el.getBoundingClientRect().top - bodyEl.getBoundingClientRect().top - anchor.off;
@@ -4254,7 +4256,7 @@ function userImgs(text, next) {
   const list = paths.filter(p => !shown.has(p));
   // 视频：就地能播（手机拍的发过来，电脑上直接看）
   const v = vids.map(p => `<video class="uvid" controls preload="metadata" src="adefile://localhost${encodeURI(p)}" data-tip="${esc(p)}"></video>`).join('');
-  return list.length || v ? `<div class="uimgs">${list.map(p => `<a class="imgcard" href="#" data-file="${esc(p)}" data-tip="${esc(p)}"><img loading="lazy" src="adefile://localhost${encodeURI(p)}" alt=""></a>`).join('')}${v}</div>` : '';
+  return list.length || v ? `<div class="uimgs">${list.map(p => `<a class="imgcard" href="#" data-file="${esc(p)}" data-tip="${esc(p)}"><img loading="lazy" src="${fileSrc(p)}" alt=""></a>`).join('')}${v}</div>` : '';
 }
 // 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
 function addAtt(path, name) {
@@ -4284,7 +4286,7 @@ const CARD_IN = '.tnote,.ainput';
 const askAttKey = a => 'ask:' + a.id + ':' + a.tool;
 const cardAttKey = el => el.matches('.tnote') ? el.dataset.tnote : asking ? askAttKey(asking) : '';
 function noteImgs(key, text) {
-  return (S.cardAtts[key] ?? []).filter(a => text?.includes(a.tag)).map(a => `<span class="nimg" data-tip="${esc(a.path)}">${a.img ? `<a href="#" data-file="${esc(a.path)}"><img src="adefile://localhost${encodeURI(a.path)}" alt=""></a>` : icon('file')}<b>${esc(a.tag.slice(1, -1))}</b>${a.img ? '' : `<span>${esc(a.name)}</span>`}<button data-nimg-del="${esc(a.tag)}" data-tip="${_t('去掉')}">${icon('x')}</button></span>`).join('');
+  return (S.cardAtts[key] ?? []).filter(a => text?.includes(a.tag)).map(a => `<span class="nimg" data-tip="${esc(a.path)}">${a.img ? `<a href="#" data-file="${esc(a.path)}"><img src="${fileSrc(a.path)}" alt=""></a>` : icon('file')}<b>${esc(a.tag.slice(1, -1))}</b>${a.img ? '' : `<span>${esc(a.name)}</span>`}<button data-nimg-del="${esc(a.tag)}" data-tip="${_t('去掉')}">${icon('x')}</button></span>`).join('');
 }
 const cardImgBox = el => el.closest('.trow,.ask')?.querySelector(`[data-nimgs="${CSS.escape(el.dataset.tk ?? el.dataset.askText)}"]`);
 function addCardAtt(el, path, name) {
@@ -4458,21 +4460,22 @@ async function realPath(p) {
 }
 // 回复里提到的文件在 ADE 里打开：盖在右边工作区上面，.md 按排版显示，Esc 或「返回」关掉
 async function openFile(path, from) {
-  // file:///Users/… 这种链接：去掉前缀，%E6… 这种编码还原成中文
-  if (/^file:\/\//i.test(path)) { path = path.replace(/^file:\/\/(localhost)?/i, ''); try { path = decodeURI(path); } catch {} }
-  path = path.trim().replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
+  path = cleanPath(path);
   const base = S.detail?.conversation?.cwd || '';
   const full = await realPath(path.startsWith('/') || path.startsWith('~/') ? path : `${base}/${path.replace(/^\.\//, '')}`);
   if (/\.html?$/i.test(full)) return openHtml(full);
   if (/\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(full)) return showPic(full);
-  const spot = from?.closest?.('#msgs .bubble') && from;
-  if (spot && S.peeks?.delete(full)) return drawPeeks();   // 已经展开着：再点收起
+  const conv = S.detail?.conversation?.id, spot = peekSpot(from);
+  if (spot && S.peeks?.delete(spot)) return drawPeeks();   // 已经展开着：再点收起
   try {
     const f = await invoke('read_text_file', {path: full});
     const name = f.path.split('/').pop();
     // 短的在那句话下面原地展开，长的才开抽屉
-    if (spot?.isConnected && f.text.trim() && f.text.length <= 6000 && f.text.split('\n').length <= 120) {
-      (S.peeks ??= new Map()).set(full, {ref: from.dataset.file, name, text: f.text, conv: S.detail?.conversation?.id});
+    if (S.detail?.conversation?.id !== conv) return;   // 读的这会儿换了任务
+    if (spot && f.text.trim() && f.text.length <= 6000 && f.text.split('\n').length <= 120) {
+      let text = f.text;
+      if (/\.json$/i.test(name) && !text.trim().includes('\n')) try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+      (S.peeks ??= new Map()).set(spot, {full: f.path, name, text, conv});
       return drawPeeks();
     }
     openSide(name, f.path.replace(/^\/Users\/[^/]+/, '~'), /\.md$/i.test(name) ? md(f.text) : `<pre>${esc(f.text)}</pre>`, '', fileUrl(f.path));
@@ -4480,20 +4483,26 @@ async function openFile(path, from) {
 }
 // ---------- 看图：在当前页上直接放大，不开抽屉。← → 翻这段对话里的图；点空白、Esc、空格关掉；比窗口大的点一下看原尺寸 ----------
 const PIC = /\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i;
-const absOf = p => { p = expandHome(p.replace(/^file:\/\/(localhost)?/i, '')); return p.startsWith('/') ? p : `${S.detail?.conversation?.cwd || ''}/${p.replace(/^\.\//, '')}`; };
+// 链接里写的路径 → 干净的路径：去掉 file://（%E6… 还原成中文）、尖括号、末尾的 ?t=1 #L3
+const cleanPath = p => {
+  if (/^file:\/\//i.test(p)) { p = p.replace(/^file:\/\/(localhost)?/i, ''); try { p = decodeURI(p); } catch {} }
+  return p.trim().replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
+};
+const fileSrc = abs => `adefile://localhost${encodeURI(abs).replace(/[?#]/g, encodeURIComponent)}`;
+const absOf = p => { p = expandHome(cleanPath(p)); return p.startsWith('/') ? p : `${S.detail?.conversation?.cwd || ''}/${p.replace(/^\.\//, '')}`; };
 let pic = null;   // {list, i}
 const picGone = new Set();   // 文件已经不在了的
 function showPic(full) {
   const abs = expandHome(full);
   const list = [...new Set([...document.querySelectorAll('#msgs a[data-file]')].map(a => absOf(a.dataset.file)).filter(p => PIC.test(p) && (p === abs || !picGone.has(p))))];
   if (!list.includes(abs)) list.splice(0, list.length, abs);
-  pic = {list, i: list.indexOf(abs)}; drawPic();
+  pic = {list, i: list.indexOf(abs), conv: S.detail?.conversation?.id, back: document.activeElement}; document.activeElement?.blur?.(); drawPic();
 }
-function closePic() { pic = null; $('#pic')?.remove(); }
+function closePic() { const b = pic?.back; pic = null; $('#pic')?.remove(); if (b?.isConnected) b.focus?.({preventScroll: true}); }
 function drawPic() {
   let v = $('#pic');
-  if (!v) { document.body.insertAdjacentHTML('beforeend', '<div id="pic"></div>'); v = $('#pic'); v.addEventListener('click', picClick); }
-  const p = pic.list[pic.i], src = `adefile://localhost${encodeURI(p)}?t=${Date.now()}`, n = pic.list.length;
+  if (!v) { document.body.insertAdjacentHTML('beforeend', '<div id="pic"></div>'); v = $('#pic'); v.addEventListener('click', picClick); v.addEventListener('wheel', picWheel, {passive: false}); }
+  const p = pic.list[pic.i], src = `${fileSrc(p)}?t=${Date.now()}`, n = pic.list.length;
   v.innerHTML = `<div class="picbox">${/\.(mp4|webm|mov)$/i.test(p) ? `<video src="${esc(src)}" controls autoplay muted loop></video>` : `<img src="${esc(src)}" alt="">`}</div>
     <div class="picbar"><span>${esc(p.split('/').pop())}</span>${n > 1 ? `<button class="icon-btn" data-pic="-1" aria-label="${_t('上一张')}" ${pic.i ? '' : 'disabled'}>${icon('left')}</button><i>${pic.i + 1}/${n}</i><button class="icon-btn" data-pic="1" aria-label="${_t('下一张')}" ${pic.i < n - 1 ? '' : 'disabled'}>${icon('right')}</button>` : ''}
     <button class="icon-btn" data-pic="copy" data-tip="${_t('复制路径')}" aria-label="${_t('复制路径')}">${icon('copy')}</button><button class="icon-btn" data-pic="x" aria-label="${_t('关闭')}">${icon('x')}</button></div>`;
@@ -4502,14 +4511,28 @@ function drawPic() {
   m.addEventListener('load', () => { if (m.naturalWidth > m.clientWidth + 2) m.classList.add('can'); });
 }
 function picStep(d) { const i = pic.i + d; if (i >= 0 && i < pic.list.length) { pic.i = i; drawPic(); } }
+// 触控板双指捏合（或按住 ⌘ 滚）：以鼠标那点为中心缩放
+function picWheel(e) {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const box = $('#pic .picbox'), m = box?.querySelector('img'); if (!m) return;
+  const r = m.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  const fit = Math.min(1, (innerWidth - 48) / m.naturalWidth, (innerHeight - 90) / m.naturalHeight) * m.naturalWidth;
+  const w = Math.min(m.naturalWidth * 6, r.width * Math.exp(-e.deltaY / 120));
+  if (w <= fit) { m.style.width = ''; m.classList.remove('full'); box.classList.remove('full'); return; }
+  m.classList.add('full'); box.classList.add('full'); m.style.width = w + 'px';
+  const q = m.getBoundingClientRect();
+  box.scrollLeft += q.left + q.width * x - e.clientX; box.scrollTop += q.top + q.height * y - e.clientY;
+}
 function picClick(e) {
   e.stopPropagation();
   const b = e.target.closest('[data-pic]');
   if (b?.dataset.pic === 'copy') { navigator.clipboard.writeText(pic.list[pic.i]).then(() => toast(_t('已复制')), err => toast(String(err), true)); return; }
   if (b && b.dataset.pic !== 'x') return picStep(+b.dataset.pic);
   if (!b && (e.target.closest('.picbar') || e.target.tagName === 'VIDEO')) return;
-  if (!b && e.target.matches('img.can')) {   // 点哪儿放大哪儿
+  if (!b && e.target.matches('img.can,img.full')) {   // 点哪儿放大哪儿
     const m = e.target, r = m.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, box = m.parentElement;
+    m.style.width = '';
     if (m.classList.toggle('full')) { box.classList.add('full'); box.scrollLeft = m.offsetWidth * x - box.clientWidth / 2; box.scrollTop = m.offsetHeight * y - box.clientHeight / 2; } else box.classList.remove('full');
     return;
   }
@@ -4517,29 +4540,47 @@ function picClick(e) {
 }
 addEventListener('keydown', e => {
   if (!pic || e.metaKey || e.ctrlKey) return;
-  const act = {Escape: closePic, ' ': closePic, ArrowLeft: () => picStep(-1), ArrowRight: () => picStep(1)}[e.key];
-  if (act) act();
-  e.preventDefault(); e.stopImmediatePropagation();
+  const box = $('#pic .picbox'), full = box?.classList.contains('full');
+  let act = {Escape: closePic, ' ': closePic, ArrowLeft: () => picStep(-1), ArrowRight: () => picStep(1)}[e.key];
+  if (e.key !== 'Escape' && document.activeElement?.tagName === 'VIDEO') act = null;   // 视频自己的空格、快进
+  if (full) act = {ArrowUp: () => box.scrollBy(0, -80), ArrowDown: () => box.scrollBy(0, 80), PageUp: () => box.scrollBy(0, -box.clientHeight * .9), PageDown: () => box.scrollBy(0, box.clientHeight * .9)}[e.key] ?? act;
+  e.stopImmediatePropagation();
+  if (act) { e.preventDefault(); act(); }
 }, true);
 // 回复里提到的图片：直接把图摆在这段话下面（最多 6 张；文件不在了的不显示）
 function picsIn(html) {
-  const L = [...new Set([...html.matchAll(/data-file="([^"]+\.(?:png|jpe?g|gif|webp|svg))"/gi)].map(m => m[1]))].slice(0, 6);
-  return L.length ? `<div class="imgs pimgs">${L.map(p => `<a class="imgcard" href="#" data-file="${p}" data-tip="${p}"><img loading="lazy" src="adefile://localhost${encodeURI(absOf(p.replace(/&amp;/g, '&')))}" alt=""></a>`).join('')}</div>` : '';
+  const un = p => p.replace(/&amp;/g, '&'), all = [...new Set([...html.matchAll(/data-file="([^"]+\.(?:png|jpe?g|gif|webp|svg))"/gi)].map(m => m[1]))].filter(p => !picShown.has(absOf(un(p)))), L = all.slice(0, 6);
+  return L.length ? `<div class="imgs pimgs">${L.map(p => `<a class="imgcard" href="#" data-file="${p}" data-tip="${p}"><img loading="lazy" src="${esc(fileSrc(absOf(un(p))))}" alt=""></a>`).join('')}${all.length > 6 ? `<span class="sub">${_t('还有')} ${all.length - 6} ${_t('张，点开图按 → 看')}</span>` : ''}</div>` : '';
 }
+let picShown = new Set();   // 这段对话里单独摆出来过的图（你贴的、它看过的）
+// 图比留的高度矮（横条截图）：把多出来的空白收掉
+document.addEventListener('load', e => {
+  const m = e.target; if (m.tagName !== 'IMG' || !m.closest?.('#msgs .imgcard') || !m.naturalWidth) return;
+  const h = Math.ceil(Math.min(m.naturalHeight, m.clientWidth * m.naturalHeight / m.naturalWidth));
+  if (h > 8 && h < m.clientHeight - 4) m.style.height = h + 'px';
+}, true);
 document.addEventListener('error', e => { if (!e.target.matches?.('.pimgs img')) return; const c = e.target.closest('.imgcard'); picGone.add(absOf(c.dataset.file)); c.remove(); }, true);
-// 原地展开的小文件：消息重画后按记着的再放回去
+// 原地展开的小文件：记的是「哪条消息的第几个链接」，消息重画后按这个放回去
+const peekLinks = b => [...b.querySelectorAll('a[data-file]:not(.imgcard)')].filter(a => !a.closest('.fpeek'));
+function peekSpot(a) {
+  const b = a?.closest?.('.fpeek') ? null : a?.closest?.('#msgs .bubble'), at = b?.closest('.msg')?.querySelector('.who time')?.dataset.at;
+  return at ? `${at}:${peekLinks(b).indexOf(a)}` : null;
+}
 function drawPeeks() {
   document.querySelectorAll('#msgs .fpeek').forEach(x => x.remove());
   const id = S.detail?.conversation?.id;
-  for (const [full, k] of S.peeks ?? []) {
-    if (k.conv !== id) { S.peeks.delete(full); continue; }
-    const a = [...document.querySelectorAll('#msgs .bubble a[data-file]')].findLast(x => x.dataset.file === k.ref); if (!a) continue;
-    const at = a.closest('table,pre,blockquote') ?? a.closest('li,p,h1,h2,h3,h4') ?? a.closest('.bubble > *') ?? a;
-    const box = document.createElement('div'); box.className = 'fpeek';
-    box.innerHTML = `<div class="fph">${icon('file')}<b>${esc(k.name)}</b><span class="skh-sp"></span><button class="icon-btn" data-peek-copy aria-label="${_t('复制内容')}" data-tip="${_t('复制内容')}">${icon('copy')}</button><button class="icon-btn" data-peek-x aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('x')}</button></div><div class="fpb">${/\.md$/i.test(k.name) ? md(k.text) : `<pre>${esc(k.text)}</pre>`}</div>`;
-    box.querySelector('[data-peek-x]').onclick = () => { S.peeks.delete(full); drawPeeks(); };
+  for (const [key, k] of S.peeks ?? []) {
+    const [at, n] = key.split(':'), b = k.conv === id && document.querySelector(`#msgs .msg > .who time[data-at="${at}"]`)?.closest('.msg').querySelector('.bubble');
+    const a = b && peekLinks(b)[n];
+    if (!a) { S.peeks.delete(key); continue; }
+    const spot = a.closest('table,pre,blockquote') ?? a.closest('li,p,h1,h2,h3,h4') ?? a.closest('.bubble > *') ?? a;
+    const box = document.createElement('div'), btn = (d, ic, t) => `<button class="icon-btn" ${d} aria-label="${t}" data-tip="${t}">${icon(ic)}</button>`; box.className = 'fpeek';
+    box.innerHTML = `<div class="fph">${icon('file')}<b>${esc(k.name)}</b><span class="skh-sp"></span>${btn('data-peek-copy', 'copy', _t('复制内容'))}${btn('data-peek-big', 'focus', _t('在右边打开'))}${btn('data-peek-x', 'x', _t('收起'))}</div><div class="fpb">${/\.md$/i.test(k.name) ? md(k.text) : `<pre>${esc(k.text)}</pre>`}</div>`;
+    const shut = () => { S.peeks.delete(key); drawPeeks(); };
+    box.querySelector('[data-peek-x]').onclick = shut;
+    box.querySelector('[data-peek-big]').onclick = e => { e.stopPropagation(); shut(); openFile(k.full); };
     box.querySelector('[data-peek-copy]').onclick = () => navigator.clipboard.writeText(k.text).then(() => toast(_t('已复制')), err => toast(String(err), true));
-    at.tagName === 'LI' ? at.append(box) : at.after(box);
+    spot.tagName === 'LI' ? spot.append(box) : spot.after(box);
   }
 }
 // HTML 汇报：宽抽屉里原样打开（脚本、图表都能跑）；还没生成就等着，生成了自动打开，改了自动刷新

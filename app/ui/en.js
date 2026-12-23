@@ -941,3 +941,5 @@ EN["收起"] ??= "Collapse";
 EN["已复制"] ??= "Copied";
 EN["打不开："] ??= "Can’t open: ";
 EN["（文件不在了，或者不在家目录 / 临时目录下）"] ??= " (missing, or outside the home and temp folders)";
+EN["在右边打开"] ??= "Open on the right";
+EN["张，点开图按 → 看"] ??= "more; open one and press →";
