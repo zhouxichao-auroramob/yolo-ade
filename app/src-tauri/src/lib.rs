@@ -278,6 +278,10 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
             let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));
             terminal_status(c, t.alive, quiet, &tasks, app.terminals.started(&t.id), idle_screen);
+            // 说是在干活、其实卡住了：要你看一眼（文字里不带分钟数，不然每分钟都像新的一条，手机会反复提醒）
+            if c.status == "busy" && c.attention.is_none() && live::is_stuck(&t.id) {
+                c.attention = Some(if english(app) { "Stuck: no progress for a while. Tell it to continue".into() } else { "卡住了：好一会儿没动静，点进去让它继续".into() });
+            }
             // 「屏幕定住」只对在干活的算：做完了停在输入框上也是定住的
             if c.status != "busy" && c.attention.as_deref().is_some_and(|a| a.starts_with("屏幕")) {
                 c.attention = None;
@@ -1940,7 +1944,9 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         let Some(cwd) = t.cwd.clone().filter(|c| !c.is_empty()).or_else(|| app.store.project(&t.project).map(|p| p.path)) else { continue };
         // 先记到库里：这会儿 ADE 重启了，起来也接着送
         let _ = app.store.set_setting(&key, &serde_json::json!({"cwd": cwd, "prompt": text, "at": at}).to_string());
-        let working = app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
+        // 真在干活的终端一直在刷新：半分钟没有任何输出，就不管屏幕上那几个字像不像在干活
+        let quiet = app.terminals.activity(&id).map_or(0, |(_, l)| now - l);
+        let working = quiet < 30_000 && app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
         let typed = app.terminals.last_input(&id).unwrap_or(0);
         // 带着话重开、话却丢了，正停在空输入框上：直接打进去，跟你手打一样（再重开一次还会照样丢）。
         // 打进去的按 45 秒接着盯，还没动静才重开

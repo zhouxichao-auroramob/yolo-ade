@@ -370,7 +370,10 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
 pub fn last_real_activity(path: &Path) -> Option<i64> {
     tail_lines(path, 400_000).iter().rev().find_map(|l| {
         let v: Value = serde_json::from_str(l).ok()?;
-        let real = match v.get("type").and_then(Value::as_str)? {
+        // 重开时它自己补的两种占位：「No response requested.」和「没跑完的命令结果没了」，也不算
+        let filler = v.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>") && l.contains("No response requested.")
+            || v.get("toolUseResult").and_then(Value::as_str).is_some_and(|r| r.starts_with("[Tool call interrupted: the session ended"));
+        let real = !filler && match v.get("type").and_then(Value::as_str)? {
             "assistant" | "system" => true,
             "user" => v.pointer("/origin/kind").and_then(Value::as_str) != Some("task-notification"),
             "queue-operation" => v.get("content").and_then(Value::as_str).is_some_and(|c| !c.trim_start().starts_with("<task-notification>")),
@@ -892,6 +895,8 @@ mod tests {
             r#"{"type":"user","origin":{"kind":"task-notification"},"timestamp":"2026-12-22T08:37:01Z","message":{"content":"<task-notification>"}}"#,
             r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-22T08:37:00Z","content":"<task-notification>\n"}"#,
             r#"{"type":"attachment","timestamp":"2026-12-22T08:37:02Z"}"#,
+            r#"{"type":"user","timestamp":"2026-12-22T08:37:03Z","toolUseResult":"[Tool call interrupted: the session ended before this call's result was recorded]","message":{"content":[]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-22T08:37:03Z","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
             r#"{"type":"permission-mode","permissionMode":"auto"}"#,
         ];
         std::fs::write(&p, format!("{old}\n{}\n", noise.join("\n"))).unwrap();

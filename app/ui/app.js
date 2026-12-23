@@ -635,10 +635,12 @@ function attnBanner(c) {
   const todo = $('#todocard'), todoed = todo && !todo.hidden ? todo._todo?.id : null;
   // 「要你定 N 件」说的是它上一条话：你已经回了（在发 / 它又在干活了）就不再提，不等后台重算
   const answered = x => working(convOf(x.id) ?? x) || !!pending[x.id] || (x.id === S.detail?.conversation?.id && S.detail?.messages?.at(-1)?.role === 'user');
+  // 自己卡住了：输入框上面那行已经写着，还带「让它继续」
+  const STUCK = /^卡住了|^Stuck/;
   const DECIDE = /^要你定|^\d+ decisions? for you|^Decisions? for you/i;
   // 刚在卡片上点了确认：后台状态要过几秒才更新，这几秒里横条别再喊同一个确认
   const justPicked = x => S.menuPicked?.[x.id] && Date.now() - S.menuPicked[x.id] < 8000;
-  const list = attnOf(c).filter(x => !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
+  const list = attnOf(c).filter(x => !(x.id === c.id && STUCK.test(x.attention)) && !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -3798,7 +3800,7 @@ function feedHtml(c) {
   const needYou = !busy && !!(c.attention || convOf(c.id)?.attention);
   let head;
   if (L?.problem) {
-    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
+    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
     head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(_tb(L?.status) || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
@@ -3812,6 +3814,11 @@ function feedHtml(c) {
   }
   return `<div class="dock${open ? ' open' : ''}">${head}${earlier}${steps}${jobRow}</div>`;
 }
+// 卡住了，点「让它继续」：把这句直接发给它
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-nudge]'); if (!b || b.disabled) return;
+  b.disabled = true; sendReply(b.dataset.nudge, _t('继续（你刚才停住了，接着做没做完的）'));
+});
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-feed-more]'); if (!b) return;
   const id = b.dataset.feedMore; S.feedOpen ??= new Set();

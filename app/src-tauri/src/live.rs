@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::Shared;
 
@@ -24,6 +24,14 @@ static LATEST: std::sync::Mutex<Option<HashMap<String, Live>>> = std::sync::Mute
 
 pub(crate) fn snapshot(id: &str) -> Option<Live> {
     LATEST.lock().ok()?.as_ref()?.get(id).cloned()
+}
+
+/// 卡住了：说是在干活，其实好一会儿没动静。一条命令跑得久的不算（可能本来就要跑那么久，页面上另有一句）
+fn stuck(l: &Live) -> bool {
+    l.ended.is_none() && l.problem_kind == Some("stall") && !l.problem.as_deref().is_some_and(|p| p.starts_with("命令"))
+}
+pub(crate) fn is_stuck(id: &str) -> bool {
+    snapshot(id).is_some_and(|l| stuck(&l))
 }
 
 #[derive(serde::Serialize, Clone, PartialEq, Default)]
@@ -169,6 +177,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     *c = (shown, now);
                 }
                 let calm_mins = (now - c.1) / 60_000;
+                // 真在转圈的终端一秒刷新好几次；一分钟一个字都没输出，屏幕上写着什么都不是在想
+                let spinning = thinking_on_screen(&tail) && app.terminals.activity(&t.id).is_some_and(|(_, at)| now - at < 60_000);
                 // 屏幕上在问人（选项、确认）：那是「要你处理」，页面另有提示和按钮，这里不再说出错、没动静
                 // 这一轮是出错停下的（Gemini 的出错记在会话里、屏幕上不一定有）：直接说出错了
                 let failed = ended.is_some() && steps.last().is_some_and(|s| s.text.starts_with("出错："));
@@ -194,8 +204,8 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                         // 屏幕还在变（token 数在涨、在输出）：在干活
                         None if calm_mins < STALL_MIN => (None, None),
                         // 它自己的「在干活」提示还在（Working… esc to interrupt）：模型在想，长的一步想几分钟很正常；想过 20 分钟才提
-                        None if thinking_on_screen(&tail) && calm_mins < THINK_MIN => (None, None),
-                        None if thinking_on_screen(&tail) => (Some(format!("已经想了 {calm_mins} 分钟还没有新步骤，可能卡住了")), Some("stall")),
+                        None if spinning && calm_mins < THINK_MIN => (None, None),
+                        None if spinning => (Some(format!("已经想了 {calm_mins} 分钟还没有新步骤，可能卡住了")), Some("stall")),
                         None => {
                             let at = screen_line(&tail).map(|l| format!("，屏幕停在「{l}」")).unwrap_or_default();
                             (Some(format!("已经 {calm_mins} 分钟没动静了{at}")), Some("stall"))
@@ -206,6 +216,12 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 };
                 let interrupted = ended.is_some() && crate::interrupted_at(&t.id).is_some_and(|at| started.is_none_or(|s| at >= s));
                 let live = Live { id: t.id.clone(), status, steps, started, ended, count, interrupted, grew, problem, problem_kind };
+                // 刚发现卡住了，你又没在看 ADE：程序坞图标跳一下（列表上的「要你处理」、手机通知看 attention_of）
+                if stuck(&live) && !last.get(&t.id).is_some_and(stuck) {
+                    if let Some(w) = handle.get_webview_window("main").filter(|w| !w.is_focused().unwrap_or(true)) {
+                        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                    }
+                }
                 let same = last.get(&t.id).is_some_and(|l| l.status == live.status && l.steps == live.steps && l.problem == live.problem && l.started == live.started && l.ended == live.ended && l.interrupted == live.interrupted);
                 if grew || !same {
                     let _ = handle.emit("task-live", &live);
@@ -226,6 +242,10 @@ const STALL_MIN: i64 = 5;
 fn untimed(tail: &str) -> String {
     tail.split_whitespace()
         .filter(|w| {
+            // 转圈的那个小图形每一下都不一样：不去掉就永远「屏幕还在变」，真卡住了也不提醒
+            if w.chars().count() == 1 && w.chars().all(|c| "·✢✳✶✻✽*•◦".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c)) {
+                return false;
+            }
             let w = w.trim_matches(|c: char| "()（）,·•".contains(c));
             let d = w.trim_end_matches(['s', 'm', 'h']);
             !(d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
@@ -276,12 +296,16 @@ pub(crate) fn is_working_line(l: &str) -> bool {
     if low.contains("to be submitted") || low.contains("press esc") {
         return false;
     }
-    let timed = low.split(|c: char| c == '(' || c == ' ' || c == '·' || c == '•' || c == ',').any(|w| {
-        let w = w.trim_matches(|c: char| "()（）,".contains(c));
-        let d = w.trim_end_matches(['s', 'm', 'h']);
-        d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())
+    // 计时要在「…」后面紧跟的括号里（「Pondering… (12s · ↓ 340 tokens)」），或者 Codex 的「Working (12s」。
+    // 底栏的用量「Usage 2% (4h 40m / 5h)」「gemini-5h: 87% (30m)」也有时间和括号：以前当成在干活，丢了的话一直不补送
+    let inside = ["… (", "... ("].iter().find_map(|k| low.split_once(k)).map(|(_, r)| r).or_else(|| low.trim_start_matches(['•', '·', '◦', ' ']).strip_prefix("working ("));
+    let timed = inside.is_some_and(|r| {
+        r.split(|c: char| " ·•,()（）".contains(c)).any(|w| {
+            let d = w.trim_end_matches(['s', 'm', 'h']);
+            d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())
+        })
     });
-    low.contains("esc to interrupt") || low.contains("(esc to cancel") || (timed && l.contains('('))
+    low.contains("esc to interrupt") || low.contains("(esc to cancel") || timed
 }
 
 /// 终端里 Claude「✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)」、Codex「• Working (12s • esc to interrupt)」这一行
@@ -391,7 +415,7 @@ fn retry_note(e: &str, stopped: bool) -> &'static str {
 }
 
 /// 想得久不算卡住：过了这么多分钟还没新步骤才提醒
-const THINK_MIN: i64 = 20;
+const THINK_MIN: i64 = 10;
 
 /// 屏幕最后几行里有 CLI 自己的「在干活」提示：Codex「Working (… esc to interrupt)」、Claude Code「esc to interrupt」、Gemini「esc to cancel」
 fn thinking_on_screen(tail: &str) -> bool {
@@ -416,6 +440,21 @@ mod think_tests {
         assert!(super::thinking_on_screen("> 看一下\n\n• Working (5m 12s • esc to interrupt)\n\n  Context 66% left · 475K window\n"));
         assert!(super::thinking_on_screen("✻ Pondering… (3m · ↓ 1.2k tokens · esc to interrupt)\n"));
         assert!(!super::thinking_on_screen("› 接着说\n\n  Context 66% left\n"));
+    }
+
+    #[test]
+    fn status_bar_is_not_working() {
+        // 停在空输入框上，底栏写着用量和多久后重置
+        let claude = "❯ \n────\n  [Opus 5.6] │ nx-riskcontrol git:(feat/ia…\n  Context █░░ 14% │ Usage ░░░ 2% (4h 40m / 5h) │ Weekly ██░ 22% (4d 20h / 7d)\n  ⏵⏵ auto mode on (shift+tab to cycle)\n";
+        let agy = ">\n────\nGemini Neon (High) | Ctx剩余: 5% | 用量剩余: 3p-5h: 100% | gemini-5h: 87.4% (30m) |\n";
+        for s in [claude, agy] {
+            assert!(!super::working_on_screen(s) && !super::thinking_on_screen(s));
+            assert!(crate::status_idle_prompt(s));
+        }
+        assert!(super::working_on_screen("✻ Pondering… (12s · ↓ 340 tokens)\n") && super::working_on_screen("✻ Thundering… (running SessionStart hooks… 3/4 · 2s)\n"));
+        // 只有小图形和秒数在变：算没变；token 在涨：算在动
+        assert_eq!(super::untimed("✻ Pondering… (3m 2s · ↓ 1.2k tokens)"), super::untimed("✽ Pondering… (9m 40s · ↓ 1.2k tokens)"));
+        assert_ne!(super::untimed("✻ Pondering… (3m 2s · ↓ 1.2k tokens)"), super::untimed("✽ Pondering… (3m 4s · ↓ 1.3k tokens)"));
     }
 
     #[test]
