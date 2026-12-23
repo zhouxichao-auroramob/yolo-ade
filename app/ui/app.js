@@ -2059,7 +2059,7 @@ const PERMS = [
 function permPill(id, cli) {
   if (!['claude', 'codex', 'agy'].includes(cli)) return '';
   const p = PERMS.find(x => x[0] === (S.perm[id] ?? (cli === 'agy' ? 'bypassPermissions' : 'auto')));
-  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}${_t(`" data-tip="权限模式">`)}${icon('shield')}<span class="val">${p[1]}</span></button>`;
+  return `<button class="mpill perm${p[0] === 'bypassPermissions' ? ' warn' : ''}" data-perm="${id}" data-cli="${cli}${_t(`" data-tip="权限模式">`)}${icon('shield-check')}<span class="val">${p[1]}</span></button>`;
 }
 function permMenu(btn) {
   document.querySelector('.menu')?.remove();
@@ -2073,11 +2073,11 @@ function permMenu(btn) {
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
 }
 // 输入框发给谁：默认主 agent；派出去的人正在做的活，可以直接发给他（主 agent 不用再转一遍，省一轮）
 S.sendTo = {};
@@ -2090,7 +2090,7 @@ function sendTarget(id) {
 function tgtPill(id) {
   const kids = liveKids(id); if (!kids.length) return '';
   const k = sendTarget(id);
-  return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('send')}<span class="pre">${_t('发给：')}</span><span class="val">${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</span></button>`;
+  return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('at-sign')}<span class="pre">${_t('发给：')}</span><span class="val">${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</span></button>`;
 }
 // 暂存：写了一半的话先放一边（⌘S 或点「暂存」），输入框空出来说别的；之后点「暂存」挑一条取回。每个任务各存各的，存在本机，重开 ADE 也在
 const stashAll = () => { try { return JSON.parse(localStorage.getItem('stash') || '{}'); } catch { return {}; } };
@@ -2168,8 +2168,8 @@ function tgtMenu(el, id) {
 function taskReceptPill(c) {
   if (!S.bridge || c.host) return '';
   const r = (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
-  return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
-    : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
+  return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
+    : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-open-recept]'); if (b) open(b.dataset.openRecept); });
 
@@ -2177,9 +2177,9 @@ function kidPill(id) {
   // 新任务一个 agent loop、不派角色：没派过人就不放「子任务用什么模型」（老任务派过的照旧能改）
   if (!kidsOf(id).length && !S.kidSpec?.[id]?.forced) return '';
   const s = S.kidSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('users')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${_t('跟主 agent')}</span></button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="kid:${id}${_t(`" data-tip="派出去的人用什么模型">`)}${icon('network')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${_t('跟主 agent')}</span></button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('users')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('network')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
 }
 async function loadTaskOpts(c) {
   loadSlash(c.cli, c.cwd);
@@ -5594,7 +5594,7 @@ const rcNoBot = () => rcBots && !rcBots.length ? `${esc((LANG !== 'en' && S.brid
 const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
-  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
+  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
 }
 // 机器人列表：打开 ADE 时就取好记住
 let rcBots = null; try { rcBots = JSON.parse(localStorage.getItem('rcBots')); } catch {}

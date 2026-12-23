@@ -2155,18 +2155,23 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 .composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
 .composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;height:32px}
 /* 除了模型名，都只放图标：改过默认的图标变蓝，悬停说它是什么、现在选的什么；发给别人时留着名字，免得发错人 */
-.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]){width:30px;padding:0;gap:0;justify-content:center}
-.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]) svg{width:16px;height:16px}
+.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]){width:32px;height:32px;padding:0;gap:0;justify-content:center}
+.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]) svg{width:17px;height:17px}
+/* 改过默认的只把图标变蓝，不垫底色：一排里垫一块太抢眼 */
+.composer .bar .mpill.on:not(:hover){background:transparent}
 .composer .bar :is(.pre,.kidreset,.lbl),.composer .bar .mpill .val{display:none}
 .composer .bar #tgtpick .mpill.on{width:auto;padding:0 8px;gap:5px}
 .composer .bar #tgtpick .mpill.on .val{display:inline;max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .composer .bar .mpill.stashbtn.has{width:auto;padding:0 8px;gap:3px}
-.composer .bar .lp{gap:2px}
+.composer .bar .lp{gap:8px}
+/* 模型名和后面的图标隔开一点 */
+.composer .bar .lp > #tpick,.composer .bar > #mpick{padding-right:8px;margin-right:2px;background:linear-gradient(var(--line),var(--line)) right center/1px 14px no-repeat}
 .composer .bar .lp > *{flex-shrink:0}
 .composer .bar .lp > :empty,.composer .bar .rp > :empty{display:none}
 /* 特别窄时只让模型名变短，图标一个不少 */
 .composer .bar .lp > #tpick{flex-shrink:1;min-width:0;overflow:hidden}
 .composer .bar .lp > #tpick .mpill{max-width:100%;overflow:hidden}
+@container (max-width: 640px){ .composer .bar .lp{gap:2px} }
 @container (max-width: 480px){ .composer .bar .lp{gap:0} .composer .bar .rp{gap:0} .composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]):not(.has){width:26px} .composer .bar .mpill.away{margin-right:0} }
 #pick .pk-foot .link.keep{color:var(--blue)}
 .composer .bar .rp{flex:none;margin-left:auto}
