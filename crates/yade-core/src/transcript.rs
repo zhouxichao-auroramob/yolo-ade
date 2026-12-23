@@ -383,6 +383,31 @@ pub fn last_real_activity(path: &Path) -> Option<i64> {
     })
 }
 
+/// Claude 停在接口报错上（断流、没网、过载…）：最后说的那句是它自己记的报错，之后没人说话、它也没接着做。
+/// 返回（报错, 几点, 是不是得人去处理）。看记录比认屏幕准：报错的写法很多，屏幕上还可能被挤掉
+pub fn stopped_by_error(path: &Path) -> Option<(String, i64, bool)> {
+    for l in tail_lines(path, 400_000).iter().rev() {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        match v.get("type").and_then(Value::as_str) {
+            Some("assistant") if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) => {
+                let text = v.pointer("/message/content/0/text").and_then(Value::as_str).unwrap_or("API Error").trim().to_string();
+                let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms)?;
+                // 登录、授权、付费、型号不对、内容本身不合格：再试也一样
+                let kind = v.get("error").and_then(Value::as_str).unwrap_or("");
+                let human = ["auth", "oauth", "billing", "model_not_found", "invalid_request", "permission"].iter().any(|k| kind.contains(k));
+                return Some((text, at, human));
+            }
+            Some("assistant" | "attachment") => return None,
+            Some("user") if v.get("isMeta").and_then(Value::as_bool) != Some(true) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// 重开以后（since 起）Claude 记了「后台命令没跑完、上次就断了」，之后没人说话、它自己也没接着做
 pub fn cut_off_jobs(path: &Path, since: i64) -> bool {
     let mut cut = false;
@@ -815,6 +840,25 @@ fn last_sentences(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_when_claude_stopped_on_an_api_error() {
+        let dir = std::env::temp_dir().join(format!("yade-apierr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let err = |kind: &str, text: &str| format!(r#"{{"type":"assistant","isApiErrorMessage":true,"error":"{kind}","timestamp":"2026-12-16T10:00:00Z","message":{{"model":"<synthetic>","content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let tail = r#"{"type":"system","subtype":"turn_duration","timestamp":"2026-12-16T10:00:01Z"}
+{"type":"last-prompt"}"#;
+        let see = |s: String| { std::fs::write(&p, s).unwrap(); stopped_by_error(&p).map(|(t, _, h)| (t, h)) };
+        let cut = "API Error: The response stopped arriving. The response above may be incomplete.";
+        assert_eq!(see(format!("{}\n{tail}\n", err("server_error", cut))), Some((cut.into(), false)));
+        assert_eq!(see(format!("{}\n", err("authentication_failed", "Login expired"))), Some(("Login expired".into(), true)));
+        assert_eq!(see(format!("{}\n", err("model_not_found", "x"))).map(|x| x.1), Some(true));
+        // 之后有人说话、它又接着说了：不算停着
+        for next in [r#"{"type":"user","message":{"content":"继续"}}"#, r#"{"type":"assistant","message":{"content":[{"type":"text","text":"好"}]}}"#] {
+            assert_eq!(see(format!("{}\n{next}\n", err("server_error", cut))), None);
+        }
+    }
 
     #[test]
     fn user_message_with_big_pasted_image_is_kept() {

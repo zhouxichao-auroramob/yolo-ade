@@ -2566,3 +2566,17 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .sdiff .rvmore:hover{color:var(--ink)}.sdiff .rvmore svg{width:12px;height:12px}
 .pop.drawer:has(.rvbody){width:min(1240px,80vw)}
 .rvf.open:has(.sdiff){overflow:clip}
+/* 接口报错：一行小字 */
+.msg.apierr{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.msg.apierr svg{width:14px;height:14px;color:var(--orange,#f59e0b)}.msg.apierr em{font-style:normal;color:var(--weak)}
+/* 接待：正在处理的这条，做到哪一步了 */
+.rcw{align-self:flex-end;width:min(78%,620px);border:1px solid var(--line);border-radius:12px 4px 12px 12px;padding:6px 12px 8px;font-size:13px}
+.rcw-h{display:flex;align-items:center;gap:7px;border:0;background:none;padding:3px 0;font:inherit;font-size:12.5px;color:var(--muted);cursor:pointer}
+.rc-m > .rcw-h{align-self:flex-end}
+.rcw-h:hover{color:var(--ink)}.rcw-h b{font-weight:500;color:var(--ink)}.rcw-h svg{width:13px;height:13px}.rcw-h time{font-variant-numeric:tabular-nums}
+.rcw-s{padding:4px 0;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.rcw-r{display:flex;align-items:center;gap:8px;min-height:23px;color:var(--muted)}
+.rcw-r i{width:5px;height:5px;border-radius:50%;background:var(--weak);flex:none}
+.rcw-r span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcw-r em{font-style:normal;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
+.rcw-r.now{color:var(--ink)}.rcw-r.now i{background:var(--blue)}.rcw-r.bad i{background:var(--red)}

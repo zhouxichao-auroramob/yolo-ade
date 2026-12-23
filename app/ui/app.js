@@ -3534,7 +3534,7 @@ function renderMsgs(d, c, fresh) {
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
-    const role = m.role === 'user' && m.text.startsWith('[ADE · ') ? 'note' : m.role;
+    const role = m.role === 'user' && m.text.startsWith('[ADE · ') ? 'note' : m.role === 'assistant' && /^API Error: /.test(m.text) ? 'apierr' : m.role;
     if (g && ((role === 'assistant' && g.role === 'assistant') || (role === 'image' && g.role === 'image') || (role === 'user-image' && g.role === 'user-image'))) { g.parts.push(m); g.key += '|' + keyOf(m); }
     else groups.push({role, at: m.at, parts: [m], key: keyOf(m)});
   }
@@ -3586,6 +3586,11 @@ function renderMsgs(d, c, fresh) {
       return `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon('clock')}<span>${_t('定时到点')}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(t)}</div></details></div>`;
     }
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
+    // 接口报错：不是它说的话，一行小字；停在这里的，ADE 会自己让它接着做
+    if (g.role === 'apierr') {
+      const t = g.parts[0].text, why = /stopped arriving|connection lost/i.test(t) ? _t('回复到一半断了') : /went to sleep/i.test(t) ? _t('电脑睡着，回复断了') : /internet|ENET|ECONN/i.test(t) ? _t('没连上网') : /overloaded|529/i.test(t) ? _t('模型那边太忙') : t.replace(/^API Error: /, '');
+      return `<div class="msg apierr" data-tip="${esc(t)}">${icon('alert')}<span>${esc(why)}</span>${groups.at(-1) === g && c.terminal && !/40[13]|login|auth/i.test(t) ? `<em>${_t('马上自动接着做')}</em>` : ''}</div>`;
+    }
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
     // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
     if (g.role === 'skill') {
@@ -5988,7 +5993,20 @@ document.addEventListener('click', e => {
 
 let receptTimer = null, rcTarget = null, rcTo = [];
 const rcBusy = new Set(), rcGone = new Set(), rcAps = new Map(); // 正在提交的 / 刚批完的 / 眼前这些审批
-const rcOpen = new Set(), rcSay = {};
+const rcOpen = new Set(), rcSay = {}, rcWork = new Map();
+// 它怎么处理这条的：在做时一直摆着最近几步，做完收成一行，点开看
+function rcWorkHtml(x) {
+  if (!x.handler) return '';
+  const key = 'w' + x.id, busy = x.state !== 'done', open = rcOpen.has(key), l = rcWork.get(x.id);
+  if (!busy && !open) return `<button class="rcw-h" data-rc-more="${esc(key)}">${icon('right')}${_t('看它怎么处理的')}</button>`;
+  const rows = (l ?? []).flatMap(m => [...(m.text ? [{at: m.at, said: m.text}] : []), ...(m.ran ?? [])]).sort((p, q) => p.at - q.at);
+  const n = rows.filter(r => !r.said).length, last = rows.at(-1), wait = x.approvals.some(a => !a.stale), run = last && !last.said && !last.done;
+  const few = busy && !open ? rows.slice(-5) : rows, t = rows.length ? Math.max(...rows.map(r => r.done ?? r.at)) : x.at;
+  const head = !busy ? `${icon('down')}${n} ${_t('步')}${x.done_at ? ` · ${dur(x.done_at - x.at)}` : ''}`
+    : `${wait ? icon('clock') : '<span class="spin"></span>'}<b>${wait ? _t('停下来等你批') : run ? _t('正在做') : rows.length ? _t('在想下一步') : _t('刚接手，还没动手')}</b><time data-tick="${run ? last.at : t}">${dur(Date.now() - (run ? last.at : t))}</time><span>${n} ${_t('步')}</span>${rows.length > 5 ? icon(open ? 'up' : 'down') : ''}`;
+  return `<div class="rcw"><button class="rcw-h" data-rc-more="${esc(key)}">${head}</button>${few.map(r => r.said ? `<div class="rcw-s">${esc(r.said)}</div>`
+    : `<div class="rcw-r${r.failed ? ' bad' : ''}${!r.done && busy ? ' now' : ''}" data-tip="${esc((r.cmd ?? '').slice(0, 600))}"><i></i><span>${esc(_tb(r.text))}</span><em>${r.done ? dur(Math.max(0, r.done - r.at)) : ''}</em></div>`).join('')}</div>`;
+}
 // 头像：有照片用照片，没有就用名字最后一个字
 const rcAv = (name, img) => img ? `<img class="rc-av" src="${esc(img)}" alt="">` : `<span class="rc-av" style="--h:${[...(name || '?')].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7)}">${esc([...(name || '?')].slice(-1)[0])}</span>`;
 const rcPic = name => (S.people ?? []).find(p => p.name === name)?.avatar ?? '';
@@ -6024,6 +6042,11 @@ async function renderReception(c) {
   }
   // 刚点过的先收起，不等渠道那边传回来
   for (const x of feed) { x.approvals = rcGroup(x.approvals).filter(a => !rcGone.has(a.id)); for (const a of x.approvals) rcAps.set(a.id, a); }
+  // 正在处理的：把处理它的那个会话说了什么、做了哪几步也拿来；处理完的点开才读
+  await Promise.all(feed.filter(x => x.handler && (x.state !== 'done' || (rcOpen.has('w' + x.id) && !rcWork.has(x.id)))).map(async x => {
+    rcWork.set(x.id, await invoke('reception_steps', {handler: x.handler, from: x.at, to: x.done_at ?? null}).catch(() => []));
+  }));
+  if (b.dataset.key !== k) return;
   const at = $('#rc-feed'), stick = first || b.scrollHeight - b.scrollTop - b.clientHeight < 120;
   setHtml(at, rcTimeline(feed, info.asks ?? [], c.id, f.bot));
   if (stick) b.scrollTop = b.scrollHeight;
@@ -6046,7 +6069,7 @@ function rcTimeline(feed, asks, sub, bot) {
   const askNote = a => note('q' + a.id, `${_t('问了你')}${_t('：')}${cut(a.text)} → ${_t('你定了')}${_t('：')}<b>${cut(a.answer)}</b>`, a.text + (a.why ? '\n' + a.why : ''));
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
-    if (x.from_owner) return {at: x.at, html: `<div class="rc-m">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
+    if (x.from_owner) return {at: x.at, html: `<div class="rc-m">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
     const n = nameOf(x), mine = asks.filter(a => a.from === x.id && a.state === 'done' && a.answer);
     const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '', r.text)})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
@@ -6054,7 +6077,7 @@ function rcTimeline(feed, asks, sub, bot) {
       ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.auto ? _t('已经做了') : d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
     const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi') ? `<span class="rc-bs warn">${_t('等你定')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
     return {at: x.at, html: `<div class="rc-m"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${cp(x.texts.join('\n'))}</div>
-      <div class="rc-bub">${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}</div>`};
+      <div class="rc-bub">${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}${rcWorkHtml(x)}</div>`};
   });
   // 找不到对应消息的（主任务发起的事）也按时间排进去
   for (const a of asks) if (a.state === 'done' && a.answer && !ids.has(a.from)) list.push({at: a.at, html: `<div class="rc-m">${askNote(a)}</div>`});

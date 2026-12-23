@@ -1899,7 +1899,7 @@ fn probe_wait(n: u32, slow: bool, salt: &str) -> i64 {
 /// 只有登录、授权、钥匙不对这类得人去处理的不自动重试；额度、限流、容量、网络、5xx 都一直探
 pub(crate) fn needs_human(err: &str) -> bool {
     let low = err.to_lowercase();
-    ["401", "403", "unauthorized", "forbidden", "not logged in", "please log in", "login required", "invalid api key", "api key not valid", "authentication"].iter().any(|m| low.contains(m))
+    ["401", "403", "unauthorized", "forbidden", "not logged in", "please log in", "login required", "invalid api key", "api key not valid", "authentication", "oauth token", "run /login", "subscription access"].iter().any(|m| low.contains(m))
 }
 
 pub(crate) fn slow_error(err: &str) -> bool {
@@ -1923,7 +1923,14 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
                 .and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()))
                 .and_then(|s| s.strip_prefix("出错：").map(str::to_string))
         };
-        let err = current_error(app, &c.id).or_else(logged).filter(|e| !needs_human(e));
+        // Claude 停在报错上会记在对话记录里：以它为准（太久以前的不翻出来接着做）
+        let stopped = (c.cli == "claude").then(|| transcript_of(&c.id).and_then(|p| yade_core::transcript::stopped_by_error(&p))).flatten().filter(|(_, at, _)| now - at < 6 * 3_600_000);
+        let err = match &stopped {
+            Some((_, _, true)) => None,
+            Some((e, _, _)) => Some(e.clone()),
+            None => current_error(app, &c.id).or_else(logged),
+        }
+        .filter(|e| !needs_human(e));
         let Some(err) = err.filter(|_| c.status != "busy" && !in_menu(app, &c.id)) else {
             // 重试后它真的接着干起来、5 分钟没再出错，才从头算；刚打完「继续」那一会儿在忙不算好了
             if tries.get(&c.id).is_some_and(|(_, last)| now - last > 300_000) {
@@ -1932,9 +1939,13 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
             continue;
         };
         let (n, last) = tries.get(&c.id).copied().unwrap_or((0, 0));
-        let wait = probe_wait(n, slow_error(&err), &c.id);
+        // 断流、断网这种多半一下就好：第一次停稳 10 秒就接着做，还不行才越隔越久
+        let slow = slow_error(&err);
+        let wait = if slow { probe_wait(n, true, &c.id) } else if n == 0 { 10_000 } else { probe_wait(n - 1, false, &c.id) };
         let typed = app.terminals.last_input(&c.id).unwrap_or(0);
-        if now - last.max(typed) < wait {
+        let since = stopped.as_ref().map_or(0, |(_, at, _)| *at);
+        // 你正在终端里打字：不往你的草稿里插话
+        if now - last.max(typed).max(since) < wait || app.terminals.has_draft(&c.id) {
             continue;
         }
         if submit(app, &c.id, "继续（上一轮模型连不上中断了，接着做）") {
@@ -2229,13 +2240,15 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
             revive_hung(&handle, &app);
             rearm_cut_off(&app);
             release_stalled_reviews(&app);
+            let mut ov = app.scanner.overview(&app.store);
+            merge_terminals(&app, &mut ov);
+            retry_model_errors(&app, &ov);
         });
     }
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
         let mut ov = app.scanner.overview(&app.store);
         merge_terminals(&app, &mut ov);
-        retry_model_errors(&app, &ov);
         let now = yade_core::now_ms();
         for c in ov.conversations.iter().filter(|c| c.parent.is_some() && c.terminal && c.status != "busy") {
             let Some((true, last)) = app.terminals.activity(&c.id) else { continue };
@@ -5080,6 +5093,28 @@ async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_jso
     blocking(move || reception::feed(&app, &sub)).await
 }
 
+/// 处理某条消息的那个会话都做了什么（说的话、跑的步骤）：from 到 to 之间的
+#[tauri::command]
+async fn reception_steps(handler: String, from: i64, to: Option<i64>) -> Result<Vec<yade_core::model::Message>, String> {
+    if !handler.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("编号不对".into());
+    }
+    blocking(move || {
+        let Some(p) = transcript_of(&handler) else { return vec![] };
+        let mut l = yade_core::transcript::read_tail(&p, 400).0;
+        l.retain(|m| m.role == "assistant" || !m.ran.is_empty());
+        l.iter_mut().for_each(|m| {
+            m.ran.retain(|s| s.at >= from && to.is_none_or(|t| s.at <= t));
+            if m.role != "assistant" || m.at < from || to.is_some_and(|t| m.at > t + 60_000) {
+                m.text.clear();
+            }
+        });
+        l.retain(|m| !m.ran.is_empty() || !m.text.is_empty());
+        l
+    })
+    .await
+}
+
 /// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
 #[tauri::command]
 async fn send_to_task(app: State<'_, Shared>, id: String, text: String) -> Result<(), String> {
@@ -5262,7 +5297,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, reception_steps, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
