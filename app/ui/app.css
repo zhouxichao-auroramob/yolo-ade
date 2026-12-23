@@ -2473,3 +2473,31 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rvfold{display:flex;align-items:center;gap:6px;margin:14px 0 4px;padding:4px 6px;border-radius:6px;font-size:12.5px;color:var(--muted)}
 .rvfold:hover{background:var(--hover)}
 .rvfold svg{width:13px;height:13px}
+
+/* 看图：在当前页上直接放大 */
+#pic{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.82);display:flex;flex-direction:column}
+.picbox{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:24px 24px 8px;cursor:zoom-out}
+.picbox img,.picbox video{max-width:100%;max-height:100%;object-fit:contain;border-radius:4px}
+.picbox img.can{cursor:zoom-in}
+.picbox.full{display:block;overflow:auto;padding:0}
+.picbox img.full{max-width:none;max-height:none;display:block;margin:auto;cursor:zoom-out;border-radius:0}
+.picbox .empty{color:#ddd}
+.picbar{flex:none;display:flex;align-items:center;justify-content:center;gap:4px;padding:6px 16px 14px;font-size:13px;color:#d5d8de}
+.picbar span{max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:8px}
+.picbar i{font-style:normal;font-variant-numeric:tabular-nums}
+.picbar .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;color:#d5d8de}
+.picbar .icon-btn:hover:not(:disabled){background:rgba(255,255,255,.14);color:#fff}
+.picbar .icon-btn:disabled{opacity:.3}
+/* 只有一张图：不裁，摆大一点（高度固定，加载时不跳） */
+#msgs .imgs .imgcard:only-child{width:auto;max-width:min(520px,100%)}
+#msgs .imgs .imgcard:only-child img{width:auto;max-width:100%;height:260px;object-fit:contain;object-position:center}
+#msgs .imgs.mine .imgcard:only-child img,#msgs .uimgs .imgcard:only-child img{height:200px}
+#msgs .pimgs{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+#msgs .pimgs:empty{display:none}
+/* 小文件原地展开 */
+.fpeek{margin:6px 0 10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px}
+.fph{display:flex;align-items:center;gap:6px;padding:2px 4px 2px 10px;background:var(--side);color:var(--muted)}
+.fph b{font-weight:500;color:var(--ink)}.fph svg{width:14px;height:14px}
+.fph .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0}
+.fpb{max-height:360px;overflow:auto;padding:8px 12px}
+.fpb > pre{margin:0;padding:0;border:0;background:none;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}

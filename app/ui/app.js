@@ -3634,6 +3634,7 @@ function renderMsgs(d, c, fresh) {
   } else box.insertAdjacentHTML('beforeend', parts.join(''));
   box._keys = keys;
   foldTodoSection();
+  if (S.peeks?.size) drawPeeks();
   if (anchor && bodyEl) {
     const i = keys.indexOf(anchor.key), el = i >= 0 ? box.children[i] : null;
     if (el) bodyEl.scrollTop += el.getBoundingClientRect().top - bodyEl.getBoundingClientRect().top - anchor.off;
@@ -4456,33 +4457,90 @@ async function realPath(p) {
   return expandHome(p);
 }
 // 回复里提到的文件在 ADE 里打开：盖在右边工作区上面，.md 按排版显示，Esc 或「返回」关掉
-async function openFile(path) {
+async function openFile(path, from) {
   // file:///Users/… 这种链接：去掉前缀，%E6… 这种编码还原成中文
   if (/^file:\/\//i.test(path)) { path = path.replace(/^file:\/\/(localhost)?/i, ''); try { path = decodeURI(path); } catch {} }
   path = path.trim().replace(/^<(.*)>$/, '$1').replace(/[?#].*$/, '');
   const base = S.detail?.conversation?.cwd || '';
   const full = await realPath(path.startsWith('/') || path.startsWith('~/') ? path : `${base}/${path.replace(/^\.\//, '')}`);
   if (/\.html?$/i.test(full)) return openHtml(full);
-  if (/\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(full)) return openMedia(full);
+  if (/\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(full)) return showPic(full);
+  const spot = from?.closest?.('#msgs .bubble') && from;
+  if (spot && S.peeks?.delete(full)) return drawPeeks();   // 已经展开着：再点收起
   try {
     const f = await invoke('read_text_file', {path: full});
     const name = f.path.split('/').pop();
+    // 短的在那句话下面原地展开，长的才开抽屉
+    if (spot?.isConnected && f.text.trim() && f.text.length <= 6000 && f.text.split('\n').length <= 120) {
+      (S.peeks ??= new Map()).set(full, {ref: from.dataset.file, name, text: f.text, conv: S.detail?.conversation?.id});
+      return drawPeeks();
+    }
     openSide(name, f.path.replace(/^\/Users\/[^/]+/, '~'), /\.md$/i.test(name) ? md(f.text) : `<pre>${esc(f.text)}</pre>`, '', fileUrl(f.path));
   } catch (e) { toast(String(e)); }
 }
-// 图片、视频：宽抽屉里直接看（adefile:// 读本机文件），点图片看原尺寸
-function openMedia(full) {
+// ---------- 看图：在当前页上直接放大，不开抽屉。← → 翻这段对话里的图；点空白、Esc、空格关掉；比窗口大的点一下看原尺寸 ----------
+const PIC = /\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i;
+const absOf = p => { p = expandHome(p.replace(/^file:\/\/(localhost)?/i, '')); return p.startsWith('/') ? p : `${S.detail?.conversation?.cwd || ''}/${p.replace(/^\.\//, '')}`; };
+let pic = null;   // {list, i}
+const picGone = new Set();   // 文件已经不在了的
+function showPic(full) {
   const abs = expandHome(full);
-  const name = abs.split('/').pop(), src = `adefile://localhost${encodeURI(abs)}?t=${Date.now()}`;
-  openSide(name, abs.replace(/^\/Users\/[^/]+/, '~'), '', '', fileUrl(abs));
-  const v = $('#fileview'); v.classList.add('wide', 'mediaview');
-  const body = v.querySelector('.fvbody');
-  body.innerHTML = /\.(mp4|webm|mov)$/i.test(abs)
-    ? `<video src="${esc(src)}" controls autoplay muted loop></video>`
-    : `<img src="${esc(src)}" alt="${esc(name)}">`;
-  const m = body.firstElementChild;
-  m.addEventListener('error', () => { body.innerHTML = `<div class="empty">${_t(`打不开：`)}${esc(abs)}${_t(`（文件不在了，或者不在家目录 / 临时目录下）`)}</div>`; });
-  if (m.tagName === 'IMG') m.addEventListener('click', () => m.classList.toggle('full'));
+  const list = [...new Set([...document.querySelectorAll('#msgs a[data-file]')].map(a => absOf(a.dataset.file)).filter(p => PIC.test(p) && (p === abs || !picGone.has(p))))];
+  if (!list.includes(abs)) list.splice(0, list.length, abs);
+  pic = {list, i: list.indexOf(abs)}; drawPic();
+}
+function closePic() { pic = null; $('#pic')?.remove(); }
+function drawPic() {
+  let v = $('#pic');
+  if (!v) { document.body.insertAdjacentHTML('beforeend', '<div id="pic"></div>'); v = $('#pic'); v.addEventListener('click', picClick); }
+  const p = pic.list[pic.i], src = `adefile://localhost${encodeURI(p)}?t=${Date.now()}`, n = pic.list.length;
+  v.innerHTML = `<div class="picbox">${/\.(mp4|webm|mov)$/i.test(p) ? `<video src="${esc(src)}" controls autoplay muted loop></video>` : `<img src="${esc(src)}" alt="">`}</div>
+    <div class="picbar"><span>${esc(p.split('/').pop())}</span>${n > 1 ? `<button class="icon-btn" data-pic="-1" aria-label="${_t('上一张')}" ${pic.i ? '' : 'disabled'}>${icon('left')}</button><i>${pic.i + 1}/${n}</i><button class="icon-btn" data-pic="1" aria-label="${_t('下一张')}" ${pic.i < n - 1 ? '' : 'disabled'}>${icon('right')}</button>` : ''}
+    <button class="icon-btn" data-pic="copy" data-tip="${_t('复制路径')}" aria-label="${_t('复制路径')}">${icon('copy')}</button><button class="icon-btn" data-pic="x" aria-label="${_t('关闭')}">${icon('x')}</button></div>`;
+  const m = v.querySelector('img,video'), box = v.firstElementChild;
+  m.addEventListener('error', () => { box.innerHTML = `<div class="empty">${_t('打不开：')}${esc(p)}${_t('（文件不在了，或者不在家目录 / 临时目录下）')}</div>`; });
+  m.addEventListener('load', () => { if (m.naturalWidth > m.clientWidth + 2) m.classList.add('can'); });
+}
+function picStep(d) { const i = pic.i + d; if (i >= 0 && i < pic.list.length) { pic.i = i; drawPic(); } }
+function picClick(e) {
+  e.stopPropagation();
+  const b = e.target.closest('[data-pic]');
+  if (b?.dataset.pic === 'copy') { navigator.clipboard.writeText(pic.list[pic.i]).then(() => toast(_t('已复制')), err => toast(String(err), true)); return; }
+  if (b && b.dataset.pic !== 'x') return picStep(+b.dataset.pic);
+  if (!b && (e.target.closest('.picbar') || e.target.tagName === 'VIDEO')) return;
+  if (!b && e.target.matches('img.can')) {   // 点哪儿放大哪儿
+    const m = e.target, r = m.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, box = m.parentElement;
+    if (m.classList.toggle('full')) { box.classList.add('full'); box.scrollLeft = m.offsetWidth * x - box.clientWidth / 2; box.scrollTop = m.offsetHeight * y - box.clientHeight / 2; } else box.classList.remove('full');
+    return;
+  }
+  closePic();
+}
+addEventListener('keydown', e => {
+  if (!pic || e.metaKey || e.ctrlKey) return;
+  const act = {Escape: closePic, ' ': closePic, ArrowLeft: () => picStep(-1), ArrowRight: () => picStep(1)}[e.key];
+  if (act) act();
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+// 回复里提到的图片：直接把图摆在这段话下面（最多 6 张；文件不在了的不显示）
+function picsIn(html) {
+  const L = [...new Set([...html.matchAll(/data-file="([^"]+\.(?:png|jpe?g|gif|webp|svg))"/gi)].map(m => m[1]))].slice(0, 6);
+  return L.length ? `<div class="imgs pimgs">${L.map(p => `<a class="imgcard" href="#" data-file="${p}" data-tip="${p}"><img loading="lazy" src="adefile://localhost${encodeURI(absOf(p.replace(/&amp;/g, '&')))}" alt=""></a>`).join('')}</div>` : '';
+}
+document.addEventListener('error', e => { if (!e.target.matches?.('.pimgs img')) return; const c = e.target.closest('.imgcard'); picGone.add(absOf(c.dataset.file)); c.remove(); }, true);
+// 原地展开的小文件：消息重画后按记着的再放回去
+function drawPeeks() {
+  document.querySelectorAll('#msgs .fpeek').forEach(x => x.remove());
+  const id = S.detail?.conversation?.id;
+  for (const [full, k] of S.peeks ?? []) {
+    if (k.conv !== id) { S.peeks.delete(full); continue; }
+    const a = [...document.querySelectorAll('#msgs .bubble a[data-file]')].findLast(x => x.dataset.file === k.ref); if (!a) continue;
+    const at = a.closest('table,pre,blockquote') ?? a.closest('li,p,h1,h2,h3,h4') ?? a.closest('.bubble > *') ?? a;
+    const box = document.createElement('div'); box.className = 'fpeek';
+    box.innerHTML = `<div class="fph">${icon('file')}<b>${esc(k.name)}</b><span class="skh-sp"></span><button class="icon-btn" data-peek-copy aria-label="${_t('复制内容')}" data-tip="${_t('复制内容')}">${icon('copy')}</button><button class="icon-btn" data-peek-x aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('x')}</button></div><div class="fpb">${/\.md$/i.test(k.name) ? md(k.text) : `<pre>${esc(k.text)}</pre>`}</div>`;
+    box.querySelector('[data-peek-x]').onclick = () => { S.peeks.delete(full); drawPeeks(); };
+    box.querySelector('[data-peek-copy]').onclick = () => navigator.clipboard.writeText(k.text).then(() => toast(_t('已复制')), err => toast(String(err), true));
+    at.tagName === 'LI' ? at.append(box) : at.after(box);
+  }
 }
 // HTML 汇报：宽抽屉里原样打开（脚本、图表都能跑）；还没生成就等着，生成了自动打开，改了自动刷新
 let htmlWatch = null;
@@ -4513,7 +4571,7 @@ const fileUrl = p => 'file://' + p.replace(/[ #?%]/g, encodeURIComponent);
 function openSide(title, sub, html, extra = '', link = '') {
   let v = $('#fileview');
   if (!v) { $('#work').insertAdjacentHTML('beforeend', '<div id="fileview"></div>'); v = $('#fileview'); }
-  v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'mediaview', 'diffview'); S.mate = null;
+  v.classList.remove('mate', 'skill', 'wide', 'htmlview', 'diffview'); S.mate = null;
   $('#scrim') || $('#work').insertAdjacentHTML('beforeend', '<div id="scrim"></div>'); $('#scrim').hidden = false;
   v.innerHTML = `<div class="fvbar"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span>${link ? `<button class="ghost sm fvcopy" data-copy="${esc(link)}" data-tip="${esc(link)}">${icon('copy')}${_t('复制链接')}</button>` : ''}<span style="flex:1"></span>${extra}<button class="icon-btn" data-file-close data-tip="${_t(`关闭`)}" data-tip-sub="Esc">${icon('x')}</button></div>
     <div class="fvbody"><div class="bubble">${html}</div></div>`;
@@ -4548,7 +4606,7 @@ const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
 // 它说的几段话，做过的步骤夹在中间原来的位置
 function saidHtml(parts) {
   let out = '', buf = [];
-  const flush = () => { if (buf.length) out += md(buf.join('\n\n')); buf = []; };
+  const flush = () => { if (buf.length) { const h = md(buf.join('\n\n')); out += h + picsIn(h); } buf = []; };
   for (const p of parts) { buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; } }
   flush();
   // 命令收在整段回复最后一行，不夹在每句话中间；改了文件的留在原位置，点了看改动
@@ -4938,7 +4996,7 @@ document.addEventListener('click', async e => {
   const rp = e.target.closest('[data-report]');
   if (rp) return openReport(rp.dataset.report);
   const fl = e.target.closest('a[data-file]');
-  if (fl) { e.preventDefault(); return openFile(fl.dataset.file); }
+  if (fl) { e.preventDefault(); return openFile(fl.dataset.file, fl); }
   if (e.target.closest('[data-file-close]')) { closeFile(); const o = e.target.closest('[data-open]'); if (o) open(o.dataset.open); return; }
   const edc = e.target.closest('[data-edit]');
   if (edc) { e.preventDefault(); return openEdit(edc.dataset.edit, edc.dataset.steps.split(',')); }
