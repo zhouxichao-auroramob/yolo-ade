@@ -968,3 +968,6 @@ EN["工具装好了。登录完会自动进这一步；登录过但还没有机�
 EN["移到其他项目…"] ??= "Move to another project…";
 EN["移到哪个项目"] ??= "Move to";
 EN["移到「{0}」了，对话都在，还在原来的目录里干活"] ??= "Moved to {0}. The conversation is intact and it keeps working in its original folder";
+EN["原稿"] ??= "Original";
+EN["改完"] ??= "After";
+EN["没改的 {0} 行"] ??= "{0} unchanged lines";

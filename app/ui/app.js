@@ -1497,6 +1497,7 @@ async function loadRules() {
   if (rvLoading) { rvAgain = true; return rvLoading; }
   rvLoading = (async () => { try { S.rules = await invoke('rules_status'); } catch (e) { S.rules = {files: [], history: [], err: String(e)}; } })();
   await rvLoading; rvLoading = null;
+  S.rvText = null;   // 文件可能改过了，全文重新读
   if (rvAgain) { rvAgain = false; return loadRules(); }
   drawRules();
 }
@@ -1535,12 +1536,31 @@ function rvFile(f) {
     <span class="sub">${n ? `${f.drop ? _t('建议整份删掉') : `${n} ${_t('条')}`} · ${_t('省')} ${Math.max(1, Math.round(rvSave(f) / f.bytes * 100))}%` : fmtSize(f.bytes)}</span>
     ${n ? rvIcon('file', _t('看全文'), `${k} data-rv-view`) : S.rules.running ? '' : rvIcon('spark', f.at ? _t('重新检查这份') : _t('只检查这份'), `${k} data-rv-check`)}
     ${n ? rvIcon('check-check', f.drop ? _t('删掉这份') : _t('这份全部接受'), `${k} data-rv-ok`, 'go') : ''}</div>
-    ${open ? (f.drop ? `<div class="rvc"><div class="rvr"><span>${_t('整份删掉：')}${esc(f.drop)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok`, 'go')}</div></div>` : f.edits.map(e => rvEdit(f, e, k)).join('')) : ''}</div>`;
+    ${open ? (f.drop ? `<div class="rvc"><div class="rvr"><span>${_t('整份删掉：')}${esc(f.drop)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok`, 'go')}</div></div>` : rvDiff(f, k)) : ''}</div>`;
 }
-function rvEdit(f, e, k) {
-  const long = e.old.length > 14 && !S.rvLong?.has(e.id), row = (c, n, l) => `<div class="dl ${c}"><i>${n}</i><u>${c === 'a' ? '+' : '−'}</u><code>${esc(l) || ' '}</code></div>`;
-  return `<div class="rvc"><div class="rvr"><b>${e.new.length ? _t('改短') : _t('删掉')}</b><span>${esc(e.reason)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no="${e.id}"`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok="${e.id}"`, 'go')}</div>
-    <div class="dhunk">${(long ? e.old.slice(0, 10) : e.old).map((l, i) => row('d', e.from + i, l)).join('')}${long ? `<button class="rvmore" data-rv-long="${e.id}">${_t('还有')} ${e.old.length - 10} ${_t('行')}</button>` : ''}${e.new.map((l, i) => row('a', e.from + i, l)).join('')}</div></div>`;
+// 左边原稿、右边改完的样子，两边对齐；没改的地方折起来，点了展开
+const rvLine = (l, ln, rt, rn, c = '') => `<div class="sd ${c}"><i>${ln || ''}</i><code class="${l == null ? 'nil' : c && 'del'}">${esc(l ?? '') || ' '}</code><i>${rn || ''}</i><code class="${rt == null ? 'nil' : c && 'ins'}">${esc(rt ?? '') || ' '}</code></div>`;
+function rvDiff(f, k) {
+  const text = (S.rvText ??= new Map()).get(f.path), edits = [...f.edits].sort((a, b) => a.from - b.from);
+  if (text === undefined) { S.rvText.set(f.path, null); invoke('read_text_file', {path: f.path}).then(t => { S.rvText?.set(f.path, t.text.split('\n')); drawRules(); }).catch(() => {}); }
+  // 全文还没读到，或者文件刚被改过对不上：只摆改动的那几行
+  const L = text && edits.every(e => e.old.every((l, i) => l.trimEnd() === (text[e.from - 1 + i] ?? '').trimEnd())) ? text : null, CTX = 3;
+  let at = 1, shift = 0, out = `<div class="sd sdh"><b>${_t('原稿')}</b><b>${_t('改完')}</b></div>`;
+  const same = (to, last) => {   // 两处改动之间没动的行
+    if (!L || to < at) return;
+    const n = to - at + 1, first = at === 1, head = first ? 0 : CTX, tail = last ? 0 : CTX, id = `${f.path}:${at}`, all = S.rvLong?.has(id) || n <= head + tail + 2;
+    const rows = (x, y) => { let h = ''; for (let i = x; i <= y; i++) h += rvLine(L[i - 1], i, L[i - 1], i + shift); return h; };
+    out += all ? rows(at, to) : `${rows(at, at + head - 1)}<button class="rvmore" data-rv-long="${esc(id)}">${icon('chevron')}${_t('没改的 {0} 行', n - head - tail)}</button>${rows(to - tail + 1, to)}`;
+    at = to + 1;
+  };
+  for (const e of edits) {
+    same(e.from - 1);
+    out += `<div class="rvr"><b>${e.new.length ? _t('改短') : _t('删掉')}</b><span>${esc(e.reason)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no="${e.id}"`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok="${e.id}"`, 'go')}</div>`;
+    for (let i = 0; i < Math.max(e.old.length, e.new.length); i++) out += rvLine(e.old[i], i < e.old.length ? e.from + i : 0, e.new[i], i < e.new.length ? e.from + shift + i : 0, 'chg');
+    shift += e.new.length - e.old.length; at = e.from + e.old.length;
+  }
+  if (L) same(L.at(-1) === '' ? L.length - 1 : L.length, true);
+  return `<div class="sdiff">${out}</div>`;
 }
 // 接受一批：[[文件, [哪几条]]]；没改成的说原因，改成的能一起撤
 async function rvApply(list) {
@@ -5347,32 +5367,12 @@ function taskMenu(id, x, y) {
   m.innerHTML = `<button data-task-act="pin" data-id="${id}">${pinnedTask(id) ? _t('取消置顶') : _t('置顶')}</button><button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
     + (c.terminal && working(c) ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
     + (!c.parent && !c.host ? `<button ${S.bridge ? 'data-recept-add' : 'data-rc-setup'}="${id}" data-tip="${_t('机器人收到、分到这个任务的消息，由它查完替你回复')}">${_t('加一个接待')}</button>` : '')
+    + (moveTo(c).length ? `<button data-move-list="${id}">${_t('移到其他项目…')}</button>` : '')
     + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
     + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
   document.body.append(m);
 }
-async function taskAct(act, id, title) {
-  document.querySelector('.menu')?.remove();
-  const c = convOf(id);
-  if (act === 'rename' && title == null) {
-    modal(`<h3>${_t(`重命名任务`)}</h3><input id="trename" value="${esc(c?.title ?? '')}" maxlength="60" autocomplete="off" style="width:100%;margin-top:12px">
-      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" data-task-act="rename" data-id="${id}${_t(`" data-ok>保存`)}</button></div>`);
-    return $('#trename').select();
-  }
-  if (act === 'remove' && title == null) {
-    return modal(`<h3>${_t(`从 ADE 删除「`)}${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">${_t(`它派出去的子任务也一起删。先放进回收站，7 天内能拿回来，之后自动删掉。代码和模型自己的对话记录都不动。`)}</div>
-      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary danger" data-task-act="remove" data-id="${id}${_t(`" data-ok>删除`)}</button></div>`);
-  }
-  try {
-    await invoke('task_action', {id, action: act, title: title ?? null});
-    closeModal();
-    + (moveTo(c).length ? `<button data-move-list="${id}">${_t('移到其他项目…')}</button>` : '')
-    if (act === 'remove') { S.tabs = S.tabs.filter(x => x !== id); if (S.sel === id) S.sel = null; }
-    if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
-    lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
-    if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
-    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了'), move: _t('移到「{0}」了，对话都在，还在原来的目录里干活', projectOf(title)?.name ?? '')}[act]);
 // 能移过去的项目：同一台电脑上的（对话记录和代码都在那台电脑上）；子任务跟着主任务走
 function moveTo(c) {
   const from = projectOf(c.project);
@@ -5390,6 +5390,27 @@ document.addEventListener('click', e => {
   const r = m.getBoundingClientRect();
   m.style.top = Math.max(8, Math.min(r.top, innerHeight - m.offsetHeight - 8)) + 'px'; m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
 }, true);
+async function taskAct(act, id, title) {
+  document.querySelector('.menu')?.remove();
+  const c = convOf(id);
+  if (act === 'rename' && title == null) {
+    modal(`<h3>${_t(`重命名任务`)}</h3><input id="trename" value="${esc(c?.title ?? '')}" maxlength="60" autocomplete="off" style="width:100%;margin-top:12px">
+      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary" data-task-act="rename" data-id="${id}${_t(`" data-ok>保存`)}</button></div>`);
+    return $('#trename').select();
+  }
+  if (act === 'remove' && title == null) {
+    return modal(`<h3>${_t(`从 ADE 删除「`)}${esc(c?.title ?? '')}」？</h3><div class="meta" style="margin-top:8px">${_t(`它派出去的子任务也一起删。先放进回收站，7 天内能拿回来，之后自动删掉。代码和模型自己的对话记录都不动。`)}</div>
+      <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary danger" data-task-act="remove" data-id="${id}${_t(`" data-ok>删除`)}</button></div>`);
+  }
+  try {
+    await invoke('task_action', {id, action: act, title: title ?? null});
+    closeModal();
+    if (act === 'remove') { S.tabs = S.tabs.filter(x => x !== id); if (S.sel === id) S.sel = null; }
+    if (act === 'move' && S.sel === id) S.project = title;   // 正开着它：跟着去新项目
+    if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
+    lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
+    if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
+    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了'), move: _t('移到「{0}」了，对话都在，还在原来的目录里干活', projectOf(title)?.name ?? '')}[act]);
   } catch (e) { toast(String(e)); }
 }
 
@@ -5406,7 +5427,6 @@ const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' 
 let hist = null;   // {id, list, i}
 function sentList(id) {
   const ms = S.detail?.conversation?.id === id ? S.detail.messages ?? [] : [];
-    if (act === 'move' && S.sel === id) S.project = title;   // 正开着它：跟着去新项目
   const out = [];
   for (const t of [...ms.filter(m => m.role === 'user' || m.role === 'command').map(m => m.text), ...(pending[id] ?? []).filter(p => !p.pick).map(p => p.text)]) {
     const x = String(t).replace(/<\/?pasted_content[^>]*>/g, '').trim();

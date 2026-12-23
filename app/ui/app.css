@@ -2549,3 +2549,20 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .movemenu{max-height:min(420px,70vh);overflow-y:auto;min-width:170px}
 .movemenu .mm-h{padding:5px 10px 4px;font-size:12px;color:var(--weak)}
 .movemenu button{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 规则检查：左右对照（原稿 | 改完） */
+.sdiff{font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;border-top:1px solid var(--line)}
+.sdiff .sd{display:grid;grid-template-columns:40px minmax(0,1fr) 40px minmax(0,1fr)}
+.sdiff .sd > i{font-style:normal;text-align:right;padding:0 8px 0 0;color:var(--weak);user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
+.sdiff .sd > i:nth-child(3){border-left:1px solid var(--line)}
+.sdiff .sd > code{font:inherit;background:none;border:0;border-radius:0;padding:0 10px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.sdiff .sd:not(.chg) > code{color:var(--muted)}
+.sdiff code.del,.sdiff .chg > i:has(+ .del){background:color-mix(in srgb,var(--red) 20%,transparent)}
+.sdiff code.ins,.sdiff .chg > i:has(+ .ins){background:color-mix(in srgb,var(--green) 18%,transparent)}
+.sdiff code.nil,.sdiff .chg > i:has(+ .nil){background:color-mix(in srgb,var(--muted) 9%,transparent)}
+.sdiff .sdh{grid-template-columns:1fr 1fr;position:sticky;top:0;z-index:1;background:var(--side);border-bottom:1px solid var(--line);font:600 12px/28px -apple-system,sans-serif;color:var(--muted)}
+.sdiff .sdh b{padding:0 12px;font-weight:600}.sdiff .sdh b + b{border-left:1px solid var(--line)}
+.sdiff .rvr{font-family:-apple-system,"PingFang SC",sans-serif;font-size:13px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.sdiff .rvmore{display:flex;align-items:center;justify-content:center;gap:5px;width:100%;padding:4px 0;font:12px/1.6 -apple-system,"PingFang SC",sans-serif;color:var(--muted);background:var(--hover);border-radius:0}
+.sdiff .rvmore:hover{color:var(--ink)}.sdiff .rvmore svg{width:12px;height:12px}
+.pop.drawer:has(.rvbody){width:min(1240px,80vw)}
+.rvf.open:has(.sdiff){overflow:clip}
