@@ -3577,13 +3577,15 @@ S.subOpen = null;   // {id, name, kind}
 async function showSub(x) {
   S.subOpen = x; renderItems();
   const sub = s => `${x.kind ? x.kind + ' · ' : ''}${s?.running ? _t('在干活') : _t('做完了')}`;
+  let first = true;
   const draw = (msgs, s) => {
     if (S.subOpen?.id !== x.id) return;
+    const end = first || sideAtEnd(); first = false;
     const body = msgs?.length ? msgs.filter(m => m.role === 'user' || m.role === 'assistant').map(m => `<div class="sa-msg ${m.role}"><div class="who">${m.role === 'user' ? _t('交给它的') : _t('它说')}　<time>${when(m.at)}</time></div><div class="sa-b">${m.role === 'user' ? esc(m.text) : md(m.text)}</div></div>`).join('') : `<div class="sub">${msgs ? _t('还没有内容') : _t('读取中…')}</div>`;
     const v = $('#fileview'), keep = v && !v.hidden && v.classList.contains('subag') ? v.querySelector('.fvbody')?.scrollTop : null;
     openSide(x.name, sub(s), body);
     $('#fileview').classList.add('subag');
-    if (keep != null) $('#fileview .fvbody').scrollTop = keep;
+    if (end) sideToEnd(); else if (keep != null) $('#fileview .fvbody').scrollTop = keep;
   };
   draw(null);
   const tick = async () => {
@@ -3751,20 +3753,25 @@ function openMate(id) {
   const k = convOf(id); if (!k) return;
   openSide(`「${k.role || _t('子任务')}」${subTitle(k)}`, _t('和主 agent 的来往'), mateHtml(k),
     `${k.report?.html ? `<button class="primary sm" data-open-report="${esc(k.report.html)}${_t(`">看 HTML 汇报`)}</button>` : ''}<button class="ghost sm" data-pop="review" data-review="${k.id}${_t(`">交叉评审`)}</button><button class="ghost sm" data-file-close data-open="${k.id}${_t(`">进到它的对话`)}</button>`);
-  $('#fileview').classList.add('mate'); S.mate = id;
+  $('#fileview').classList.add('mate'); S.mate = id; sideToEnd();
   loadMateMsgs(id);
   renderItems();
   const main = k.parent; if (main) loadThreads(main, true);
 }
-// 抽屉开着：有新来往或进展就换里面的内容，不动滚动位置
+// 抽屉里按时间排的来往：打开就在最下面（最新的）；停在底部时新内容来了跟着走，往上翻着看就不动
+const sideAtEnd = () => { const b = $('#fileview .fvbody'); return !b || gapOf(b) < 60; };
+const sideToEnd = () => { const b = $('#fileview .fvbody'); if (b) toBottom(b); };
+// 抽屉开着：有新来往或进展就换里面的内容
 function refreshMate() {
   const v = $('#fileview'); if (!S.mate || !v || v.hidden || !v.classList.contains('mate')) return;
   const k = convOf(S.mate); if (!k) return;
   const body = v.querySelector('.fvbody .bubble'); if (!body) return;
   const html = mateHtml(k); if (body.dataset.html === html) return;
   const open = [...body.querySelectorAll('details[open]')].map(d => [...body.querySelectorAll('details')].indexOf(d));
+  const end = sideAtEnd();
   body.dataset.html = html; body.innerHTML = html;
   const ds = body.querySelectorAll('details'); open.forEach(i => ds[i] && (ds[i].open = true));
+  if (end) sideToEnd();
 }
 // 每个主任务各记各的：快速切换两个主任务时，第二个的来往记录不会被跳过
 const threadsAt = {};
