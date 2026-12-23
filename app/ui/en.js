@@ -981,3 +981,5 @@ EN["电脑睡着，回复断了"] ??= "The computer went to sleep mid-reply";
 EN["没连上网"] ??= "No connection";
 EN["模型那边太忙"] ??= "The model is overloaded";
 EN["马上自动接着做"] ??= "Continuing automatically";
+EN["上一版问的，你答了还没发"] ??= "Asked earlier; your answer isn't sent yet";
+EN["之前问的「"] ??= "Earlier question \"";

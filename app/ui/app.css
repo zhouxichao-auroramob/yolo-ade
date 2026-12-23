@@ -2580,3 +2580,4 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rcw-r span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rcw-r em{font-style:normal;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
 .rcw-r.now{color:var(--ink)}.rcw-r.now i{background:var(--blue)}.rcw-r.bad i{background:var(--red)}
+#todocard .trow.was .tt em{display:block;font-style:normal;font-size:12px;color:var(--weak)}

@@ -286,6 +286,69 @@ const fillIn = (v, n) => {
 };
 // 选了、但该写的还没写：不算答完
 const todoDone = (picks, notes) => new Set([...Object.keys(picks).filter(k => !needNote(picks[k]) || notes[k]?.trim()), ...Object.keys(notes).filter(k => notes[k].trim())]);
+// ---------- 卡片上选了、写了还没发的：按任务记着（存在本机，重开也在）。它又出了新回复、问题换了一版，就搬到新卡片里对应的那一条 ----------
+const todoKept = (() => { try { return JSON.parse(localStorage.getItem('todo-kept') || '{}'); } catch { return {}; } })();
+function saveKept() {
+  const l = Object.entries(todoKept).filter(([, x]) => Date.now() - x.t < 7 * 864e5).sort((a, b) => b[1].t - a[1].t).slice(0, 50);
+  try { localStorage.setItem('todo-kept', JSON.stringify(Object.fromEntries(l))); } catch {}
+}
+function keepTodo(td) {
+  if (!td?.items.length) return;
+  const picks = S.todoPicks[td.key] ?? {}, notes = S.todoNotes[td.key] ?? {};
+  if (Object.keys(picks).length || Object.values(notes).some(n => n.trim())) {
+    todoKept[td.id] = {key: td.key, at: td.at, t: Date.now(), items: td.items, slots: todoSlots(td.items).map(({k, item}) => ({k, item})), picks, notes, exp: [...S.todoExp[td.key] ?? []], atts: S.cardAtts[td.key] ?? []};
+  } else if (todoKept[td.id]?.key === td.key) delete todoKept[td.id]; else return;
+  saveKept();
+}
+function dropKept(id) { if (todoKept[id]) { delete todoKept[id]; saveKept(); } }
+// 卡片上每一处能答的地方（和 todoForm 画的一致）：k 是编号，item 是那句问题，opts 是能选的
+function todoSlots(items) {
+  const out = [], add = (k, item) => { const o = optsOf(item); out.push({k, item, opts: o && o.map(x => typeof x === 'string' ? x : x.v)}); };
+  items.forEach((it, i) => {
+    const tag = tagOf(it.text), choice = tag === '单选' || tag === 'choice';
+    if (it.old) return add(`${i}`, it);
+    const qs = choice ? [] : it.subs.filter(q => replyOpts(q)), prev = !qs.length && earlierQs(it.text);
+    if (prev) return prev.items.forEach((p, j) => add(`${i}:${j}`, p));
+    if (qs.length) return it.subs.forEach((q, j) => { if (replyOpts(q)) add(`${i}-${j}`, {n: it.n, text: q, subs: []}); });
+    if (optsOf(it) || !isNotice(it.text)) add(`${i}`, it);
+  });
+  return out;
+}
+// 两句问的是不是同一件事：去掉「回「…」」和标点，按两个字两个字地比
+const askCore = t => untag(t).replace(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*[「“"][\s\S]*$/i, '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
+function askLike(a, b) {
+  const x = askCore(a) || a.trim(), y = askCore(b) || b.trim();
+  if (x === y) return 1;
+  const g = t => { const m = new Map(); for (let i = 0; i < t.length - 1; i++) { const w = t.slice(i, i + 2); m.set(w, (m.get(w) ?? 0) + 1); } return m; };
+  const p = g(x), q = g(y); let hit = 0; for (const [w, n] of p) hit += Math.min(n, q.get(w) ?? 0);
+  return 2 * hit / Math.max(1, x.length + y.length - 2);
+}
+// 旧卡片上答了的搬到新的一版：同一件事搬过去；新的一版里没有了的，原样留一行在最后，不悄悄丢掉
+// answered：之后你已经回过它了，没有了的那几条就不留
+function carryTodo(old, items, answered) {
+  const slots = todoSlots(items), used = new Set(), picks = {}, notes = {}, exp = new Set(), map = {}, all = [...items];
+  const mine = old.slots.filter(s => old.picks[s.k] != null || old.notes[s.k]?.trim());
+  const pairs = mine.flatMap(s => slots.map(n => ({s, n, v: askLike(s.item.text, n.item.text)}))).filter(x => x.v >= .6).sort((a, b) => b.v - a.v);
+  for (const {s, n} of pairs) { if (s.k in map || used.has(n.k)) continue; map[s.k] = n.k; used.add(n.k); }
+  const bare = v => v.replace(/^\d+(?=[A-Za-z])/, '');
+  for (const s of mine) {
+    const v = old.picks[s.k], note = old.notes[s.k];
+    if (!(s.k in map)) {
+      if (answered) continue;
+      map[s.k] = `${all.length}`;
+      all.push({n: s.item.n, text: s.item.text, subs: s.item.subs ?? [], old: true});
+      if (v != null) picks[map[s.k]] = v;
+    } else {
+      const n = slots.find(x => x.k === map[s.k]);
+      const to = v == null ? null : v === OTHER ? OTHER : n.opts?.find(o => o === v) ?? n.opts?.find(o => bare(o) === bare(v));
+      // 原来选的那个没有了、但写了字：算「其他」，字留着
+      if (n.opts && (to || note?.trim())) picks[n.k] = to ?? OTHER;
+      if (n.k.includes(':')) exp.add(+n.k.split(':')[0]);
+    }
+    if (note?.trim()) notes[map[s.k]] = note;
+  }
+  return {items: all, picks, notes, exp, map};
+}
 const noteRows = t => Math.min(8, Math.max(1, (t ?? '').split('\n').length));
 function todoForm(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {};
@@ -311,26 +374,26 @@ function todoForm(key, items) {
     const tag = tagOf(it.text), choice = tag === '单选' || tag === 'choice';
     // 小问题自己写了回法的，各给各的按钮；[单选] 下面那几行是选项，不当小问题
     const qs = choice ? [] : it.subs.filter(q => replyOpts(q));
-    const prev = !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
+    const prev = !it.old && !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
     const o = optsOf(it);
-    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length || (!o && isNotice(it.text)) ? '' : btns(`${i}`, o, it.text);
-    const head = `<div class="trow"><i>${it.n}</i><span class="tt">${md(untag(it.text)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
+    const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length || (!o && !it.old && isNotice(it.text)) ? '' : btns(`${i}`, o, it.text);
+    const head = `<div class="trow${it.old ? ' was' : ''}"><i>${it.old ? '·' : it.n}</i><span class="tt">${it.old ? `<em>${_t('上一版问的，你答了还没发')}</em>` : ''}${md(untag(it.text)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
     // 展开的那几个问题放在这一条下面，各自的选项照样点
     if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p), p.text)}</div>`).join('');
-    const subs = choice ? '' : it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${replyOpts(q) ? btns(`${i}-${j}`, optsOf(q), q) : ''}</div>`).join('');
+    const subs = choice || it.old ? '' : it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${replyOpts(q) ? btns(`${i}-${j}`, optsOf(q), q) : ''}</div>`).join('');
     return head + subs;
   }).join('');
   // 只有一组按钮：点了就发，不用「发送」那一栏
   const one = (rows.match(/class="tbtns/g) ?? []).length === 1 && !rows.includes('class="tnote"');
   const n = todoDone(picks, notes).size;
-  return `<div class="tform">${rows}<div class="tfoot ${one ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
+  return `<div class="tform">${rows}<div class="tfoot ${one && !n ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {}, short = t => t.length > 24 ? t.slice(0, 24) + '…' : t;
   const keys = [...todoDone(picks, notes)];
   // 只答了一条、点的是它写明「回「同意」」的那个按钮：原样发「同意」，不改成「第 1 条：同意」
-  if (keys.length === 1 && !notes[keys[0]]?.trim() && !keys[0].includes(':')) {
+  if (keys.length === 1 && !notes[keys[0]]?.trim() && !keys[0].includes(':') && !items[+keys[0]]?.old) {
     const [i, j] = keys[0].split('-').map(Number), it = items[i], pk = picks[keys[0]];
     const os = j == null ? optsOf(it) : optsOf(it?.subs[j] ?? '');
     if (os?.some(o => o.raw && o.v === pk)) return pk;
@@ -344,6 +407,7 @@ function todoReply(key, items) {
       return `${_t(`第`)} ${items[i].n} ${_t(`条里的`)} ${p?.n ?? j + 1}：${v}`;
     }
     const [i, j] = k.split('-').map(Number), it = items[i];
+    if (it.old) return `${_t('之前问的「')}${short(untag(it.text).split('\n')[0].replace(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*[「“"].*$/i, '').trim())}」：${v}`;
     if (new RegExp(`^${it.n}(?!\\d)`).test(v)) return v;
     // 只有一条要回：直接发回答，不用「第 1 条：」
     if (items.length === 1 && j == null) return v;
@@ -369,7 +433,7 @@ function setTodo(d, c) {
   // 它因为这些又干起活来也不收——你还没选（以前一「在干活」就收，交叉评审一回来卡就没了）
   const msgs = d.messages ?? [], adeNote = x => x.role !== 'user' && x.role !== 'assistant' || x.role === 'user' && /^\s*(\[ADE · |（ADE )/.test(x.text);
   let mi = msgs.length - 1; while (mi >= 0 && adeNote(msgs[mi])) mi--;
-  const m = msgs[mi], key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
+  const m = msgs[mi]; let key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
   const ok = !c.parent && m?.role === 'assistant' && !pending[c.id] && !todoHidden.has(key);
   const body = ok ? todoOf(m.text) : null;
   // 有选项、又在问你（有「要你做的」或者最后一句是问句）：做成能点的选项
@@ -379,24 +443,69 @@ function setTodo(d, c) {
   const lastQ = m?.text.trim().split('\n').filter(l => l.trim()).at(-1) ?? '';
   const asksPick = /[?？]\s*$/.test(lastQ) && /选|哪(个|种|一|套|版|条)|还是|which|choose|prefer|pick/i.test(lastQ);
   const opts = ok && !many && (body || asksPick) ? choicesOf(m.text) : null;
-  box.hidden = !body && !opts;
-  if (box.hidden) { foldTodoSection(); return setHtml(box, ''); }
+  // 正在卡片里打拼音：这会儿重画会把没上屏的字打断，等上屏了再画
+  if (tnoteIme && box.contains(document.activeElement)) { tnoteWait = true; return; }
+  const none = () => { box._sig = null; box.hidden = true; foldTodoSection(); return setHtml(box, ''); };
+  const kept = todoKept[c.id], replied = kept && msgs.some(x => x.role === 'user' && !adeNote(x) && x.at > kept.at);
+  // 新回复里没再提那几件事，你答了一半还没发：那张卡片接着留着
+  const stay = () => { if (!ok || !kept || replied || kept.key === key || todoHidden.has(kept.key)) return none(); key = kept.key; return drawTodo(box, c, key, kept.at, kept.items); };
+  if (!body && !opts) return stay();
   const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`${_t(`选`)} ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? _t('<em>推荐</em>') : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
   const items = !opts && body ? todoItems(body) : [];
   // 列的几条全是「告诉你一声、不用你做」的：不出卡片，话里本来就写着
-  if (!opts && items.length && items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q)))) { box.hidden = true; foldTodoSection(); return setHtml(box, ''); }
+  if (!opts && items.length && items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q)))) return stay();
   // 没编号、整段就是「目前无需操作，等结果即可」：也不出卡片
-  if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) { box.hidden = true; foldTodoSection(); return setHtml(box, ''); }
-  box._todo = {key, items, id: c.id};
-  const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : items.length ? todoForm(key, items) : `<div class="bubble">${md(body)}</div>`;
+  if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) return stay();
+  if (items.length) return drawTodo(box, c, key, m.at, items, replied);
+  box.hidden = false; box._sig = null; box._todo = {key, items, id: c.id, at: m.at};
+  const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : `<div class="bubble">${md(body)}</div>`;
   queueMicrotask(foldTodoSection);
-  setHtml(box, `<div class="todohead">${icon('alert')}<b>${opts ? _t('要你选') : _t('要你做的')}</b><span>${opts ? _t('点一个就发出去，也可以直接在下面写') : ''}</span><button class="link" data-todo-hide="${esc(key)}${_t(`" data-tip="收起">×`)}</button></div>${main}`);
+  setHtml(box, todoHead(key, opts) + main);
 }
+const todoHead = (key, opts) => `<div class="todohead">${icon('alert')}<b>${opts ? _t('要你选') : _t('要你做的')}</b><span>${opts ? _t('点一个就发出去，也可以直接在下面写') : ''}</span><button class="link" data-todo-hide="${esc(key)}${_t(`" data-tip="收起">×`)}</button></div>`;
+// 一条条的那种卡片。内容没变就一点都不动（不重画，正在打的字、光标都不受影响）
+function drawTodo(box, c, key, at, items, replied) {
+  const a = document.activeElement, cur = a?.matches?.('.tnote') && box.contains(a) ? {k: a.dataset.tk, s: a.selectionStart, e: a.selectionEnd} : null;
+  const kept = todoKept[c.id];
+  if (kept?.key === key) {
+    items = kept.items;
+    // 重开 ADE 之后第一次画：把存着的放回来
+    if (!S.todoPicks[key] && !S.todoNotes[key]) { S.todoPicks[key] = {...kept.picks}; S.todoNotes[key] = {...kept.notes}; S.todoExp[key] ??= new Set(kept.exp); S.cardAtts[key] ??= kept.atts; }
+  } else if (kept) {
+    const m = carryTodo(kept, items, replied);
+    items = m.items; S.todoPicks[key] = m.picks; S.todoNotes[key] = m.notes; S.todoExp[key] = m.exp; S.cardAtts[key] = kept.atts;
+    if (cur) cur.k = m.map[cur.k];
+    keepTodo({key, items, id: c.id, at});
+    if (todoKept[c.id]?.key !== key) dropKept(c.id);
+  } else if (box._todo?.key === key) items = box._todo.items;
+  const same = box._todo?.key === key && box._sig === todoSig(key, items) && box.querySelector('.tform')
+    && [...box.querySelectorAll('.tnote')].every(t => t.value === (S.todoNotes[key]?.[t.dataset.tk] ?? ''));
+  box._todo = {key, items, id: c.id, at};
+  box.hidden = false;
+  queueMicrotask(foldTodoSection);
+  if (same) return;
+  delete box.dataset.html;
+  setHtml(box, todoHead(key) + todoForm(key, items));
+  box._sig = todoSig(key, items);
+  if (cur?.k == null) return;
+  const t = box.querySelector(`.tnote[data-tk="${cur.k}"]`);
+  if (t && t !== document.activeElement) { t.focus({preventScroll: true}); t.setSelectionRange(cur.s, cur.e); }
+}
+const todoSig = (key, items) => JSON.stringify([key, items, S.todoPicks[key] ?? {}, [...S.todoExp[key] ?? []]]);
+function redrawTodo(box, td) {
+  const f = box?.querySelector('.tform'); if (!f) return;
+  f.outerHTML = todoForm(td.key, td.items); box._sig = todoSig(td.key, td.items);
+}
+let tnoteIme = false, tnoteWait = false;
+document.addEventListener('compositionstart', e => { if (e.target.matches?.('.tnote')) tnoteIme = true; });
+const imeOver = () => { if (!tnoteIme) return; tnoteIme = false; if (tnoteWait) { tnoteWait = false; setTimeout(() => { if (S.detail) setTodo(S.detail, S.detail.conversation); }, 0); } };
+document.addEventListener('compositionend', imeOver); document.addEventListener('focusout', imeOver);
 document.addEventListener('input', e => {
   const t = e.target; if (!t.matches?.('.tnote')) return;
   (S.todoNotes[t.dataset.tnote] ??= {})[t.dataset.tk] = t.value;
   const box = $('#todocard'), btn = box?.querySelector('[data-tsend]'), notes = S.todoNotes[t.dataset.tnote], picks = S.todoPicks[t.dataset.tnote] ?? {};
   t.rows = noteRows(t.value);
+  keepTodo(box?._todo);
   const n = todoDone(picks, notes).size;
   if (btn) btn.disabled = !n;
   const lab = box?.querySelector('.tfoot > span'); if (lab) lab.textContent = n ? `${_t('选了')} ${n} ${_t('项')}` : _t('点选后发送，也可以直接在下面写');
@@ -4193,7 +4302,7 @@ async function pollMenu(id) {
   // 刚点过的那张：CLI 还没来得及换屏，几秒内照样当它没了，别又冒出来闪一下；过了还在（没点上），再出来
   if (cardMute && cardMute.sig === sig && Date.now() < cardMute.until) { card.hidden = true; return; }
   if (sig === menuSig) return; menuSig = sig;
-  asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: q.questions.map(() => null)} : null;
+  asking = q ? {id: tid, from, tool: q.tool, questions: q.questions, picks: (S.askPicks ??= {})[sig] ??= q.questions.map(() => null), sig} : null;   // 切走再回来、中间换成别的卡片再换回来：选了一半的都还在
   shownMenu = m ? {id: tid, question: m.question} : null;
   card.hidden = !q && !m;
   { const sc = convOf(S.sel); if (sc) renderAttn(sc); }
@@ -4255,7 +4364,7 @@ async function answerAsking(text) {
   asking = null;
   const undo = cardAnswered((a.from ? `${_t('回给「')}${a.from.role || _t('子任务')}」：` : '') + said);
   (S.menuPicked ??= {})[a.id] = Date.now(); renderAttnNow(a.id);
-  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); }
+  try { await invoke('answer_question', {id: a.id, tool: a.tool, answers}); delete S.askPicks[a.sig]; setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); }
   catch (e) { toast(String(e)); undo(); }
 }
 const renderAttnNow = id => { const c = S.detail?.conversation; if (c) renderAttn(c); };
@@ -5243,16 +5352,16 @@ document.addEventListener('click', async e => {
     // 点了马上发、卡片马上收起、你的回答马上上屏（以前要等 2 秒）；没发出去卡片和选的都回来
     if (td && box.querySelectorAll('.tbtns').length === 1 && !box.querySelector('.tnote') && p[d.tk] && !needNote(p[d.tk])) {
       const msg = todoReply(td.key, td.items), keep = {...p};
-      delete S.todoPicks[td.key];
+      delete S.todoPicks[td.key]; dropKept(td.id);
       sendReply(td.id, msg).then(ok => {
         if (ok !== false) return;
-        S.todoPicks[td.key] = keep;
+        S.todoPicks[td.key] = keep; keepTodo(td);
         if (S.detail?.conversation?.id === td.id) setTodo(S.detail, S.detail.conversation);
       });
       return;
     }
     if (td) {
-      const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+      redrawTodo(box, td); keepTodo(td);
       if (needNote(p[d.tk])) box.querySelector(`.tnote[data-tk="${d.tk}"]`)?.focus();
     }
     return;
@@ -5265,14 +5374,14 @@ document.addEventListener('click', async e => {
   if (d.texpand != null) {
     const box = $('#todocard'), td = box?._todo; if (!td) return;
     (S.todoExp[td.key] ??= new Set()).add(+d.texpand);
-    const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+    redrawTodo(box, td); keepTodo(td);
     return;
   }
   if ('tundo' in d) {
     clearTimeout(S.todoTimer);
     const box = $('#todocard'), td = box?._todo; if (!td) return;
     delete S.todoPicks[td.key];
-    const f = box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+    redrawTodo(box, td); keepTodo(td);
     return;
   }
   if (d.tsend) {
@@ -5281,12 +5390,13 @@ document.addEventListener('click', async e => {
     const msg = withCardAtts(td.key, todoReply(td.key, td.items)); if (!msg) return;
     // 发出去了再清；没发出去（终端关了、在等确认…）选的和写的都留着，卡片照原样
     const keep = [S.todoPicks[td.key], S.todoNotes[td.key]];
-    delete S.todoPicks[td.key]; delete S.todoNotes[td.key];
+    delete S.todoPicks[td.key]; delete S.todoNotes[td.key]; dropKept(td.id);
     const ok = await sendReply(td.id, msg);
     if (ok === false) {
       if (keep[0]) S.todoPicks[td.key] = keep[0];
       if (keep[1]) S.todoNotes[td.key] = keep[1];
-      const box = $('#todocard'), f = box?._todo?.key === td.key && box.querySelector('.tform'); if (f) f.outerHTML = todoForm(td.key, td.items);
+      keepTodo(td);
+      const box = $('#todocard'); if (box?._todo?.key === td.key) redrawTodo(box, td);
     }
     return;
   }
@@ -5297,7 +5407,7 @@ document.addEventListener('click', async e => {
   if (d.todoPick) {
     return sendReply(d.id, d.todoPick);
   }
-  if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); const cc = convOf(S.sel); if (cc) renderAttn(cc); return; }
+  if (d.todoHide) { clearTimeout(S.todoTimer); S.todoTimer = null; todoHidden.add(d.todoHide); dropKept(S.sel); const b = $('#todocard'); if (b) { b.hidden = true; b.innerHTML = ''; } foldTodoSection(); const cc = convOf(S.sel); if (cc) renderAttn(cc); return; }
   if (d.menu) return chooseMenu(d.menu, d.key, t.textContent.trim());
   if (d.ask != null && asking) {
     const qi = +d.ask, oi = +d.opt;
