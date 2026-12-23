@@ -1345,7 +1345,7 @@ function popHtml(kind) {
 
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
-    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.bridge?.setup ? `<button class="gd-rc" data-rc-guide>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
@@ -2267,9 +2267,10 @@ function tgtMenu(el, id) {
   });
   setTimeout(() => addEventListener('click', ev => { if (!m.contains(ev.target)) m.remove(); }, {once: true}), 0);
 }
-// 任务底栏的「接待」：本机装了消息桥才有。没开过点了就开一个；开过的点了进它的页面
+// 任务底栏的「接待」：没开过点了就开一个；开过的点了进它的页面。本机还没装消息桥：点了说明怎么接上
 function taskReceptPill(c) {
-  if (!S.bridge || c.host) return '';
+  if (c.host) return '';
+  if (!S.bridge) return rcSetupPill(c.id);
   const r = (S.overview?.conversations ?? []).find(x => x.parent === c.id && x.role === '接待' && !x.archived);
   return r ? `<button class="mpill kid on" data-open-recept="${r.id}" data-tip="${_t('看接待收到的消息、改设置、停止')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${esc(niceTitle(r.title))}</span></button>`
     : `<button class="mpill kid" data-recept-add="${c.id}" data-tip="${_t('开始接待：机器人收到、分到这个任务的消息，由它查完替你回复')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('不开')}</span></button>`;
@@ -2693,7 +2694,7 @@ function composePage() {
   const hints = `<div class="hints">${[_t('看一下这个项目的结构，讲给我听'), _t('排查一个问题：'), _t('整理一下最近的改动，写个说明')].map(h => `<button data-hint="${esc(h)}">${esc(h)}</button>`).join('')}</div>`;
   return `<div class="compose-page"><div class="cp-block"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
-      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${S.bridge ? receptPill() : ''}</span><span style="flex:1"></span>
+      <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${S.bridge ? receptPill() : rcSetupPill('')}</span><span style="flex:1"></span>
         <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
     ${hints}</div>
 </div>`;
@@ -5346,7 +5347,7 @@ function taskMenu(id, x, y) {
   const m = Object.assign(document.createElement('div'), {className: 'menu'});
   m.innerHTML = `<button data-task-act="pin" data-id="${id}">${pinnedTask(id) ? _t('取消置顶') : _t('置顶')}</button><button data-task-act="rename" data-id="${id}${_t(`">重命名`)}</button>`
     + (c.terminal && working(c) ? `<button data-task-act="interrupt" data-id="${id}${_t(`" data-tip="像在终端里按 Esc：停下手上这一步，对话还在，接着跟它说怎么改">打断`)}</button>` : '')
-    + (S.bridge && !c.parent && !c.host ? `<button data-recept-add="${id}" data-tip="${_t('机器人收到、分到这个任务的消息，由它查完替你回复')}">${_t('加一个接待')}</button>` : '')
+    + (!c.parent && !c.host ? `<button ${S.bridge ? 'data-recept-add' : 'data-rc-setup'}="${id}" data-tip="${_t('机器人收到、分到这个任务的消息，由它查完替你回复')}">${_t('加一个接待')}</button>` : '')
     + `<button data-task-act="${c.archived ? 'unarchive' : 'archive'}" data-id="${id}">${c.archived ? _t('取消归档') : _t('归档')}</button>`
     + `<button class="danger" data-task-act="remove" data-id="${id}${_t(`">从 ADE 删除`)}</button>`;
   m.style.left = Math.min(x, innerWidth - 180) + 'px'; m.style.top = Math.min(y, innerHeight - 160) + 'px';
@@ -5823,15 +5824,39 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
 // ---------- 接待子任务：主任务下面一个「接待」子任务。消息桥把别人的消息分过来，每批起独立进程处理、以机器人身份回复；这一页像普通对话一样看经过、定事情、发消息 ----------
 const RECEPT_ROLE = '接待';
 S.newRecept ??= {on: false, name: '', bot: ''};
-S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示接待、@@ 找人这些入口
+S.bridge = null;   // 本机装了消息桥才有：{name, reception}；没有就不显示 @@ 找人；接待的入口一直在，点开说明怎么接上
 const loadBridge = () => invoke('bridge_info').then(v => {
-  S.bridge = v; if (!v) return;
-  loadRcBots(); const c = S.detail?.conversation;
+  S.bridge = v; S.bridgeSeen = true; if (v) loadRcBots();   // 查过了才知道是没装，免得刚打开闪一下
+  const c = S.detail?.conversation;
   if (c && $('#rcpill')) setHtml($('#rcpill'), taskReceptPill(c));
-  if ($('#rcpick') && !$('#rcpick').innerHTML) setHtml($('#rcpick'), receptPill());
+  if ($('#rcpick')) setHtml($('#rcpick'), v ? receptPill() : rcSetupPill(''));
+  if (v && S.pop?.kind === 'guide') renderPop();
 }).catch(() => {});
 loadBridge();
 addEventListener('focus', () => { if (!S.bridge) loadBridge(); });   // 刚在终端装好消息桥，切回来就有，不用重开
+// 还没装消息桥：图标照样在，点开说清楚是什么、怎么接；装好了自动进下一步
+function rcSetupPill(id) { return !S.bridgeSeen ? '' : `<button class="mpill kid" data-rc-setup="${id}" data-tip="${_t('接待：别人发给机器人的消息，由这个任务查完替你回复。这台电脑还没接上，点开看怎么接')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('还没接上')}</span></button>`; }
+function rcSetup(main) {
+  modal(`<h3>${_t('先把机器人接到这台电脑')}</h3>
+    <div class="pop-note">${_t('接待：别人发给机器人的消息，由你的任务查完代码、日志后替你回复。每台电脑要先装一次连接工具。')}</div>
+    <ol class="rc-steps"><li>${_t('向搭机器人的同事要一条安装命令')}</li><li>${_t('打开 Mac 自带的「终端」，粘贴命令、回车，按提示登录')}</li><li>${_t('装好后回到这里，会自动进下一步：选机器人、开始接待。怎么申请机器人、配权限，那时也有说明')}</li></ol>
+    <div class="rc-wait" id="rc-wait"><i class="spin"></i>${_t('在等连接工具装好…')}</div>
+    <div class="foot"><button class="ghost" data-close-modal>${_t('关闭')}</button></div>`);
+  const look = async () => {
+    if (!$('#rc-wait')) return;   // 关掉了
+    await loadBridge();
+    if (!$('#rc-wait')) return;
+    if (!S.bridge) return setTimeout(look, 3000);
+    if (main && convOf(main)) return receptDialog(main, false);
+    closeModal();
+    if ($('#rcpick')) receptDialog('', true); else toast(_t('接上了：打开一个任务，点输入框下面的耳机图标开始接待'));
+  };
+  look();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-rc-setup]'); if (!b) return;
+  document.querySelector('.menu')?.remove(); closePop(); rcSetup(b.dataset.rcSetup);
+});
 // 消息桥自带的说明页：怎么申请机器人、配权限
 const rcGuide = () => S.bridge?.setup ? `<button class="link rc-guide" data-rc-guide>${_t('怎么申请机器人、配权限')}</button>` : '';
 // 每一项是什么意思：桥可以给更具体的（tips），没给就用通用的
