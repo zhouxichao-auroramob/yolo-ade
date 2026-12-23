@@ -25,33 +25,101 @@ pub fn set_habits(text: &str) -> Result<(), String> {
 
 /// 跑一条一次性的命令（$YADE_Q 是问题），超时就杀掉；取最后一段非空输出
 pub(crate) fn run(cmd: &str, prompt: &str, timeout: std::time::Duration) -> Option<String> {
+    run_err(cmd, prompt, timeout).ok()
+}
+
+/// 同上，没成时给出原因。输出边跑边读：长的（几十 KB）不会把管道堵死
+pub(crate) fn run_err(cmd: &str, prompt: &str, timeout: std::time::Duration) -> Result<String, String> {
     use std::io::Read;
     let dir = yade_core::store::workspace_root().join("run/quick");
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut child = std::process::Command::new("/bin/zsh")
         .args(["-l", "-i", "-c", cmd])
         .env("YADE_Q", prompt)
         .current_dir(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
-        .ok()?;
+        .map_err(|e| e.to_string())?;
+    let read = |r: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut b);
+            }
+            let _ = tx.send(String::from_utf8_lossy(&b).trim().to_string());
+        });
+        rx
+    };
+    let out = read(child.stdout.take().map(|r| Box::new(r) as _));
+    let bad = read(child.stderr.take().map(|r| Box::new(r) as _));
+    // 退出后还占着管道的子进程不等它
+    let got = |rx: std::sync::mpsc::Receiver<String>| rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or_default();
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(st)) if st.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
+            Ok(Some(_)) => {
+                let e = got(bad);
+                let last = e.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("没有输出");
+                return Err(last.chars().take(160).collect());
+            }
+            Err(e) => return Err(e.to_string()),
             Ok(None) if started.elapsed() > timeout => {
                 let _ = child.kill();
-                return None;
+                let _ = child.wait();
+                return Err(format!("{} 秒没跑完", timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(150)),
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some(out.trim().to_string()).filter(|s| !s.is_empty())
+    Some(got(out)).filter(|s| !s.is_empty()).ok_or_else(|| "没有输出".into())
+}
+
+/// 要动脑子的一次性活（体检这类）：这一家的命令行。型号写明：agy 不写型号时长一点的问题会直接报错
+fn smart_cmd(app: &Shared, cli: &str) -> Option<String> {
+    let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
+    Some(match cli {
+        "claude" => {
+            let m = if vars.iter().any(|v| v.contains("opus")) { " --model opus" } else { "" };
+            format!(r#"claude -p "$YADE_Q"{m} --settings '{{"disableAllHooks":true}}' --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands"#)
+        }
+        "codex" => r#"codex exec --skip-git-repo-check --ephemeral -s read-only -c model_reasoning_effort="medium" "$YADE_Q""#.to_string(),
+        "agy" => {
+            let m = vars.iter().find(|v| !v.contains("orchestrator")).map(|m| format!(" --model {m}")).unwrap_or_default();
+            format!(r#"agy -p "$YADE_Q"{m} --disable-slash-commands --print-timeout 240s"#)
+        }
+        _ => return None,
+    })
+}
+
+/// 问一次：先用这周剩得最多的那家，没答上来（报错、超时、答得不成样）就换下一家；都不行给出每家的原因
+pub(crate) fn ask<T>(app: &Shared, prompt: &str, timeout: std::time::Duration, ok: impl Fn(&str) -> Option<T>) -> Result<(String, T), String> {
+    let clis: Vec<(String, String)> = by_room(app).into_iter().filter_map(|c| smart_cmd(app, &c).map(|cmd| (c, cmd))).collect();
+    first_ok(&clis, |cmd| run_err(cmd, prompt, timeout), ok)
+}
+
+fn first_ok<T>(clis: &[(String, String)], run: impl Fn(&str) -> Result<String, String>, ok: impl Fn(&str) -> Option<T>) -> Result<(String, T), String> {
+    let mut why = vec![];
+    for (cli, cmd) in clis {
+        match run(cmd).and_then(|o| ok(&o).ok_or_else(|| "答得不对".to_string())) {
+            Ok(v) => return Ok((cli.clone(), v)),
+            Err(e) => why.push(format!("{cli}：{e}")),
+        }
+    }
+    Err(if why.is_empty() { "没有能用的模型（要 Claude、Codex 或 agy）".into() } else { why.join("；") })
+}
+
+/// 几批同时跑，最多 n 个一起
+pub(crate) fn each<T: Sync>(list: &[T], n: usize, f: impl Fn(&T) + Sync) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..n.min(list.len()) {
+            s.spawn(|| while let Some(x) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) { f(x) });
+        }
+    });
 }
 
 /// 这一家最便宜的那个：命令行
@@ -157,14 +225,25 @@ pub fn peek_or_start(app: &Shared, id: &str, busy: bool, last_key: &str) -> Opti
 
 /// 这周剩余用量最多的那家（看不到用量的不算）
 pub(crate) fn roomiest(app: &Shared) -> Option<String> {
+    by_room(app).into_iter().next()
+}
+
+/// 能用的几家：看得到用量的按这周剩余从多到少，看不到的排后面
+fn by_room(app: &Shared) -> Vec<String> {
     let usable: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.kind != "none" && m.works != Some(false)).map(|m| m.cli().to_string()).collect();
-    crate::mobile::cached_usage(app)
+    let mut room: Vec<(String, f64)> = crate::mobile::cached_usage(app)
         .into_iter()
         .filter(|u| usable.contains(&u.cli))
-        .filter_map(|u| u.windows.iter().find(|w| w.label.contains("周")).map(|w| (u.cli.clone(), w.used)))
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|x| x.0)
-        .or_else(|| usable.first().cloned())
+        .filter_map(|u| u.windows.iter().find(|w| w.label.contains("周")).map(|w| (u.cli.clone(), w.used as f64)))
+        .collect();
+    room.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<String> = vec![];
+    for c in room.into_iter().map(|x| x.0).chain(usable) {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// 只是在回答选项（1A、2B、A、是、好、选 2…），不算习惯
@@ -325,6 +404,19 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_one_when_first_fails() {
+        let c: Vec<(String, String)> = ["agy", "claude"].iter().map(|x| (x.to_string(), x.to_string())).collect();
+        let t = std::time::Duration::from_secs(5);
+        let run = |cmd: &str| super::run_err(if cmd == "agy" { "echo 坏了 >&2; exit 3" } else { "head -c 200000 /dev/zero | tr '\\0' x; echo $YADE_Q" }, "END", t);
+        let (cli, out) = super::first_ok(&c, run, |o| Some(o.to_string())).unwrap();
+        assert!(cli == "claude" && out.ends_with("END") && out.len() > 200_000);
+        assert_eq!(super::first_ok(&c[..1], run, |o| Some(o.to_string())).unwrap_err(), "agy：坏了");
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        super::each(&[1usize, 2, 3, 4, 5], 2, |x| { n.fetch_add(*x, std::sync::atomic::Ordering::Relaxed); });
+        assert_eq!(n.into_inner(), 15);
+    }
+
     #[test]
     fn option_answers_are_not_habits() {
         for t in ["1A", "1B", "2", "A", "选 2", "回「1C」", "1A 2B", "是", "好", "ok", "1A，2B"] {

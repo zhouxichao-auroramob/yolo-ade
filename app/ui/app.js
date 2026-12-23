@@ -1475,13 +1475,112 @@ function skillsHtml(c) {
   const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
   if (!S.skillHealth) loadSkillHealth();
   if (!S.skillReview) { S.skillReview = {items: {}}; loadSkillReview(); }
-  return `<div class="pop-title">${_t(`技能`)}<span class="sub">${list.length}</span><input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
+  if (S.skTab === 'rules') return rulesHtml(list.length);
+  return `<div class="pop-title">${skTabs(list.length)}<input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
 }
 // ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
 const SK_WHY = {deprecated: '已废弃', backup: '备份', broken: '坏了', unused: '90 天没用'};
 const SK_CLEAN = ['deprecated', 'backup', 'broken', 'unused'];
 // AI 体检：读每个技能的说明和正文，判断是不是真有用（只给建议，删不删你点）
 const SK_AI = {remove: 'AI：建议删', merge: 'AI：可合并', improve: 'AI：要改', keep: 'AI：有用'};
+// 技能页的两个页签：技能 / 说明文件（CLAUDE.md、AGENTS.md）
+function skTabs(n) {
+  const todo = (S.rules?.files ?? []).reduce((a, f) => a + rvCount(f), 0);
+  return `<div class="sktabs"><button class="${S.skTab === 'rules' ? '' : 'on'}" data-sktab="skills">${_t('技能')}<i>${n}</i></button><button class="${S.skTab === 'rules' ? 'on' : ''}" data-sktab="rules">CLAUDE.md / AGENTS.md${S.rules ? `<i class="${todo ? 'hot' : ''}">${todo || S.rules.files.length}</i>` : ''}</button></div>`;
+}
+// ---------- 说明文件体检：AI 逐份读，给一条条「删掉 / 改短」，像代码评审那样接受或忽略；改之前都有备份，能撤 ----------
+const rvCount = f => f.drop ? 1 : (f.edits?.length ?? 0);
+const rvBytes = L => new TextEncoder().encode(L.join('\n')).length + (L.length ? 1 : 0);
+const rvSave = f => f.drop ? f.bytes : (f.edits ?? []).reduce((a, e) => a + rvBytes(e.old) - rvBytes(e.new), 0);
+let rvLoading = null, rvAgain = false;
+async function loadRules() {
+  if (rvLoading) { rvAgain = true; return rvLoading; }
+  rvLoading = (async () => { try { S.rules = await invoke('rules_status'); } catch (e) { S.rules = {files: [], history: [], err: String(e)}; } })();
+  await rvLoading; rvLoading = null;
+  if (rvAgain) { rvAgain = false; return loadRules(); }
+  drawRules();
+}
+function drawRules() {
+  if (S.pop?.kind !== 'skills') return;
+  const top = $('#pop .rvbody')?.scrollTop; renderPop();
+  if (top != null && $('#pop .rvbody')) $('#pop .rvbody').scrollTop = top;
+}
+T.event.listen('rules-review', () => { if (S.rules) loadRules(); });
+const rvIcon = (ic, tip, attrs, cls = '', sub = '') => `<button class="icon-btn ${cls}" ${attrs} aria-label="${tip}" data-tip="${tip}"${sub ? ` data-tip-sub="${sub}"` : ''}>${icon(ic)}</button>`;
+function rulesHtml(n) {
+  const r = S.rules;
+  if (!r) { loadRules(); return `<div class="pop-title">${skTabs(n)}</div><div class="pop-body skbody rvbody"><div class="sub rvnone">${_t('读取中…')}</div></div>`; }
+  const hot = r.files.filter(rvCount), ok = r.files.filter(f => f.at && !rvCount(f)), raw = r.files.filter(f => !f.at);
+  const rank = {global: 0, parent: 1, project: 2}, by = (a, b) => rank[a.scope] - rank[b.scope] || rvSave(b) - rvSave(a) || a.show.localeCompare(b.show);
+  const total = hot.reduce((a, f) => a + rvCount(f), 0), save = hot.reduce((a, f) => a + rvSave(f), 0), size = r.files.reduce((a, f) => a + f.bytes, 0);
+  const sum = r.running ? `<span class="spin"></span><b>${_t('AI 在看')} ${r.done}/${r.total || '…'}</b><span class="sub">${_t('看完一批出一批，可以先处理下面的')}</span>`
+    : total ? `<b>${total} ${_t('条建议')}</b><span class="sub">${_t('全接受能省')} ${fmtSize(save)}${_t('，现在一共')} ${fmtSize(size)}</span>`
+    : raw.length ? `<b>${r.files.length} ${_t('份')} · ${fmtSize(size)}</b><span class="sub">${_t('每次对话都会带上。让 AI 挑出现在用不着的、过时的、重复的')}</span>`
+    : `<b>${_t('都看过了')}</b><span class="sub">${r.files.length} ${_t('份')} · ${fmtSize(size)}</span>`;
+  const bar = `<div class="skh rvtop"><div class="skh-bar">${sum}<span class="skh-sp"></span>
+    ${r.history.length ? rvIcon('history', _t('改过的，能撤销'), 'data-rv-hist', S.rvHist ? 'on' : '') : ''}
+    ${total ? rvIcon('check-check', _t('全部接受'), 'data-rv-allfiles', 'go', _t('改之前都有备份，能撤销')) : ''}
+    ${r.running ? '' : raw.length ? `<button class="ghost sm" data-rv-check>${icon('spark')}${_t('AI 检查')}</button>` : rvIcon('spark', _t('重新检查'), 'data-rv-check')}</div>
+    ${r.err && !r.running ? `<div class="rverr">${icon('alert')}<span>${_t('有没检查成的：')}${esc(r.err)}</span></div>` : ''}
+    ${S.rvHist && r.history.length ? `<div class="skh-list">${r.history.map(h => `<div class="skh-row"><b>${esc(h.show)}</b><span class="sub">${h.n ? `${h.n} ${_t('条')}` : _t('整份删掉')} · ${when(h.at)}</span><span class="skh-sp"></span>${h.can ? rvIcon('reset', _t('撤销'), `data-rv-undo="${h.id}"`) : `<span class="sub">${_t('后来又改过')}</span>`}</div>`).join('')}</div>` : ''}</div>`;
+  const plain = (title, L, key) => L.length ? `<button class="rvfold${S['rv' + key] ? ' on' : ''}" data-rv-fold="${key}">${icon('right')}${title} ${L.length}</button>${S['rv' + key] ? L.sort(by).map(rvFile).join('') : ''}` : '';
+  S.rvraw ??= !hot.length;
+  return `<div class="pop-title">${skTabs(n)}</div><div class="pop-body skbody rvbody">${bar}${hot.sort(by).map(rvFile).join('')}${plain(_t('还没检查'), raw, 'raw')}${plain(_t('不用改'), ok, 'ok')}</div>`;
+}
+function rvFile(f) {
+  const n = rvCount(f), open = n && S.rvOpen?.has(f.path), k = `data-rvp="${esc(f.path)}"`;
+  const cut = f.show.lastIndexOf('/') + 1, scope = {global: _t('每个项目都带'), parent: _t('下面的项目都带')}[f.scope];
+  return `<div class="rvf${open ? ' open' : ''}"><div class="rvh"><button class="rvname" ${k} ${n ? 'data-rv-open' : 'data-rv-view'}>${icon(n ? 'right' : 'file')}<em>${esc(f.show.slice(0, cut))}</em><span>${esc(f.show.slice(cut))}</span></button>
+    ${scope ? `<span class="rvtag">${scope}</span>` : ''}${f.links.length ? `<span class="rvtag" data-tip="${esc(f.links.join('\n'))}">${_t('几个名字共用')}</span>` : ''}<span class="skh-sp"></span>
+    <span class="sub">${n ? `${f.drop ? _t('建议整份删掉') : `${n} ${_t('条')}`} · ${_t('省')} ${Math.max(1, Math.round(rvSave(f) / f.bytes * 100))}%` : fmtSize(f.bytes)}</span>
+    ${n ? rvIcon('file', _t('看全文'), `${k} data-rv-view`) : S.rules.running ? '' : rvIcon('spark', f.at ? _t('重新检查这份') : _t('只检查这份'), `${k} data-rv-check`)}
+    ${n ? rvIcon('check-check', f.drop ? _t('删掉这份') : _t('这份全部接受'), `${k} data-rv-ok`, 'go') : ''}</div>
+    ${open ? (f.drop ? `<div class="rvc"><div class="rvr"><span>${_t('整份删掉：')}${esc(f.drop)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok`, 'go')}</div></div>` : f.edits.map(e => rvEdit(f, e, k)).join('')) : ''}</div>`;
+}
+function rvEdit(f, e, k) {
+  const long = e.old.length > 14 && !S.rvLong?.has(e.id), row = (c, n, l) => `<div class="dl ${c}"><i>${n}</i><u>${c === 'a' ? '+' : '−'}</u><code>${esc(l) || ' '}</code></div>`;
+  return `<div class="rvc"><div class="rvr"><b>${e.new.length ? _t('改短') : _t('删掉')}</b><span>${esc(e.reason)}</span>${rvIcon('x', _t('忽略'), `${k} data-rv-no="${e.id}"`, '', _t('以后不再提'))}${rvIcon('check', _t('接受'), `${k} data-rv-ok="${e.id}"`, 'go')}</div>
+    <div class="dhunk">${(long ? e.old.slice(0, 10) : e.old).map((l, i) => row('d', e.from + i, l)).join('')}${long ? `<button class="rvmore" data-rv-long="${e.id}">${_t('还有')} ${e.old.length - 10} ${_t('行')}</button>` : ''}${e.new.map((l, i) => row('a', e.from + i, l)).join('')}</div></div>`;
+}
+// 接受一批：[[文件, [哪几条]]]；没改成的说原因，改成的能一起撤
+async function rvApply(list) {
+  if (S.rvBusy || !list.length) return;
+  S.rvBusy = true;
+  try {
+    const n = list.reduce((a, [, e]) => a + (e.length || 1), 0), r = await invoke('rules_apply', {list});
+    await loadRules();
+    if (r.bad.length) toast(r.bad.slice(0, 3).join('\n'), true);
+    if (r.ids.length) toastAct(list.length > 1 ? `${_t('改好了')} ${r.ids.length} ${_t('份')}` : `${_t('接受了')} ${n} ${_t('条')}`, _t('撤销'), () => rvUndo(r.ids));
+  } catch (err) { toast(String(err), true); }
+  finally { S.rvBusy = false; }
+}
+async function rvUndo(ids) {
+  const bad = [];
+  for (const id of [...ids].reverse()) await invoke('rules_undo', {id}).catch(e => bad.push(String(e)));
+  await loadRules(); toast(bad[0] ?? _t('撤销了'), !!bad.length);
+}
+async function rulesClick(e) {
+  const tab = e.target.closest('[data-sktab]');
+  if (tab) { S.skTab = tab.dataset.sktab; if (S.skTab === 'rules') loadRules(); renderPop(); return true; }
+  const b = e.target.closest('.rvbody button'); if (!b) return false;
+  const d = b.dataset, path = d.rvp, f = S.rules?.files.find(x => x.path === path), flip = (s, k) => (s.has(k) ? s.delete(k) : s.add(k), drawRules());
+  if ('rvOpen' in d) flip(S.rvOpen ??= new Set(), path);
+  else if ('rvLong' in d) flip(S.rvLong ??= new Set(), d.rvLong);
+  else if ('rvFold' in d) { S['rv' + d.rvFold] = !S['rv' + d.rvFold]; drawRules(); }
+  else if ('rvHist' in d) { S.rvHist = !S.rvHist; drawRules(); }
+  else if ('rvView' in d) {
+    try { const t = (await invoke('read_text_file', {path})).text; openSide(f.show.split('/').pop(), f.show, md(t)); $('#fileview').classList.add('skill'); } catch (err) { toast(String(err), true); }
+  }
+  else if ('rvCheck' in d) {
+    S.rules = {...S.rules, running: true, done: 0, total: 0, err: ''}; drawRules();
+    invoke('rules_check', {paths: path ? [path] : []}).then(ok => { if (!ok) toast(_t('AI 已经在看了')); }).catch(err => { toast(String(err), true); loadRules(); });
+  }
+  else if ('rvAllfiles' in d) rvApply(S.rules.files.filter(rvCount).map(f => [f.path, f.drop ? [] : f.edits.map(x => x.id)]));
+  else if ('rvOk' in d) rvApply([[path, d.rvOk ? [d.rvOk] : f.drop ? [] : f.edits.map(x => x.id)]]);
+  else if ('rvNo' in d) { try { await invoke('rules_skip', {path, ids: d.rvNo ? [d.rvNo] : []}); } catch (err) { toast(String(err), true); } loadRules(); }
+  else if ('rvUndo' in d) rvUndo([d.rvUndo]);
+  return true;
+}
 async function loadSkillReview() { try { S.skillReview = await invoke('skill_review'); } catch { S.skillReview = {items: {}}; } if ($('#pop .skbody')) renderPop(); }
 T.event.listen('skill-review', () => loadSkillReview());
 async function loadSkillHealth(rescan) {
@@ -1566,7 +1665,7 @@ function skillAiHtml() {
     const dirs = skillDirsOf(n);
     return `<div class="skh-row skai-row"><b>${esc(n)}</b><span class="skai-why">${esc(x.reason)}${x.overlap ? ` · ${_t('跟')} <b>${esc(x.overlap)}</b> ${_t('重了')}` : ''}</span><span class="skh-sp"></span>${dirs.length ? `<button class="ghost sm danger" data-skh-delname="${esc(n)}">${icon('trash')}${_t('删')}</button>` : ''}</div>`;
   }).join('')}</div>` : '';
-  return bar + list;
+  return bar + (r.err && !r.running ? `<div class="rverr">${icon('alert')}<span>${_t('有没检查成的：')}${esc(r.err)}</span></div>` : '') + list;
 }
 document.addEventListener('input', e => {
   if (!e.target.matches?.('[data-skq]')) return;
@@ -3449,10 +3548,15 @@ function renderMsgs(d, c, fresh) {
   const parts = groups.slice(same).map((g, j) => {
     const own = msgHtml(g, j);
     // 你说完它没说话就直接动手的、看图之后接着做的：步骤跟在这条下面
-    return g.role === 'assistant' || !g.parts.some(p => p.ran) ? own : own.replace(/<\/div>\s*$/, () => `${ranOf(g)}</div>`);
+    return g.role === 'assistant' || !g.parts.some(p => p.ran) ? own : /^<div class="msg (compactline|imgs)/.test(own) ? `<div class="msg">${own}${ranOf(g)}</div>` : own.replace(/<\/div>\s*$/, () => `${ranOf(g)}</div>`);
   });
   function msgHtml(g, j) {
     // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
+    // 定时任务到点：一行小字，点开看它要做的事
+    if (g.role === 'command' && g.parts[0].text.startsWith('定时到点：')) {
+      const t = g.parts[0].text.slice(5).trim(), one = t.replace(/^【[^】]*】\s*/, '').split(/\n|(?<=[。；])/)[0].trim() || t;
+      return `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon('clock')}<span>${_t('定时到点')}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(t)}</div></details></div>`;
+    }
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
     // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
@@ -4493,7 +4597,7 @@ function ranHtml(ran) {
   if (!ran?.length) return '';
   const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
   (S.ranSets ??= new Map()).set(key, ran);
-  const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')))].slice(0, 6).join('、');
+  const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')).map(t => t.length > 48 ? t.slice(0, 46).trim() + '…' : t))].slice(0, 6).join('、');
   return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
@@ -4740,6 +4844,7 @@ document.addEventListener('click', async e => {
     try { await invoke('sync_now'); } catch (err) { toast(String(err)); }
     return loadSync();
   }
+  if (S.pop?.kind === 'skills' && await rulesClick(e)) return;
   if (e.target.closest('[data-skh-open]')) { S.skhOpen = !S.skhOpen; S.skhTrashOpen = false; return renderPop(); }
   if (e.target.closest('[data-skh-trashopen]')) { S.skhTrashOpen = !S.skhTrashOpen; S.skhOpen = false; return renderPop(); }
   if (e.target.closest('[data-skai-run]')) {

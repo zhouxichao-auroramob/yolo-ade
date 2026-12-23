@@ -804,6 +804,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
         // 手机上命令只看个大概：每条留开头，流量省一点
         let mut messages = d.messages;
+        // 定时任务要做的事全文很长，手机上只带开头
+        for m in messages.iter_mut().filter(|m| m.role == "command" && m.text.chars().count() > 320) {
+            m.text = m.text.chars().take(300).chain(['…']).collect::<String>().replace('\n', " ");
+        }
         for s in messages.iter_mut().flat_map(|m| m.ran.iter_mut()) {
             // 输出只带没成的那几步，看得出为什么
             s.out = s.out.take().filter(|_| s.failed).map(|o| yade_core::transcript::shorten(&o, 240));

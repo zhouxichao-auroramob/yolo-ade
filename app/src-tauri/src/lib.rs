@@ -9,6 +9,7 @@ mod mobile;
 mod twomac;
 mod stepsum;
 mod suggest;
+mod rules_review;
 mod skill_review;
 mod codex_account;
 mod progress;
@@ -1419,6 +1420,42 @@ async fn skill_health(handle: tauri::AppHandle, rescan: Option<bool>) -> Result<
 }
 
 /// 技能的 AI 体检结果（{items: {名字: {verdict, reason, overlap}}, running, done, total}）
+/// 说明文件（CLAUDE.md、AGENTS.md…）和 AI 给的修改建议
+#[tauri::command]
+async fn rules_status(app: State<'_, Shared>) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || rules_review::status(&app)).await
+}
+#[tauri::command]
+fn rules_check(handle: tauri::AppHandle, app: State<'_, Shared>, paths: Vec<String>) -> bool {
+    let h = handle.clone();
+    rules_review::start(app.inner().clone(), paths, move || {
+        let _ = h.emit("rules-review", ());
+    })
+}
+/// 接受。list：[[文件, [要改的几条]]]，空 = 整份删；一份没改成不影响别的。给出改好的记录号和没改成的原因
+#[tauri::command]
+async fn rules_apply(list: Vec<(String, Vec<String>)>) -> Result<serde_json::Value, String> {
+    blocking(move || {
+        let (mut ids, mut bad) = (vec![], vec![]);
+        for (p, e) in list {
+            match yade_core::rules::apply(&p, &e) {
+                Ok(b) => ids.push(b.id),
+                Err(e) => bad.push(format!("{}：{e}", yade_core::tilde(&p))),
+            }
+        }
+        serde_json::json!({"ids": ids, "bad": bad})
+    })
+    .await
+}
+#[tauri::command]
+fn rules_skip(path: String, ids: Vec<String>) -> Result<(), String> {
+    yade_core::rules::skip(&path, &ids).map_err(err)
+}
+#[tauri::command]
+fn rules_undo(id: String) -> Result<(), String> {
+    yade_core::rules::undo(&id).map_err(err)
+}
 #[tauri::command]
 fn skill_review() -> serde_json::Value {
     skill_review::status()
@@ -5152,7 +5189,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,

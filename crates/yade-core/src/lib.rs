@@ -10,6 +10,7 @@ pub mod model;
 pub mod models;
 pub mod prompts;
 pub mod relay;
+pub mod rules;
 pub mod schedules;
 pub mod sessions;
 pub mod skill_health;

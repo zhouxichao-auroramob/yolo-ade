@@ -214,7 +214,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                         messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at, ..Default::default() });
                     }
                 } else if std::mem::take(&mut fired) {
-                    messages.push(Message { role: "command".into(), text: format!("定时到点：{}", shorten(raw.trim(), 300)), at, ..Default::default() });
+                    messages.push(Message { role: "command".into(), text: format!("定时到点：{}", raw.trim().chars().take(6000).collect::<String>()), at, ..Default::default() });
                 } else if user_text(&v).is_none() {
                     if let Some(p) = last_img.take() {
                         messages.push(Message { role: "image".into(), text: p, at, ..Default::default() });
