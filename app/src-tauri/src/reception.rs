@@ -7,7 +7,7 @@
 //!   给处理方的可公开上下文（白名单），以及把每批经过（`bridge feed`）给页面看。
 //! - 找人：任务里 `ade msg <人> "<话>"`，替你发一条过去（只发，不等回复、不转回任务）。
 //!
-//! 桥的协议：info | bots | listen <sid> <bot> <name> <focus>（常驻；退出码 0 取消 / 2 凭证失效 / 3 没权限 / 4 已在监听）
+//! 桥的协议：info | update（把渠道那边的工具更新到最新，ADE 每次更新后跑一次）| bots | listen <sid> <bot> <name> <focus>（常驻；退出码 0 取消 / 2 凭证失效 / 3 没权限 / 4 已在监听）
 //! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <bot> <to> <text> | people <关键字>（[{name}]）
 //! | owner <sid> <bot> <text> <选项，| 分隔，可空> <原消息，可空>（在渠道里请用户定，输出 {id}）| can-sync <sid>（{sync}：渠道里的卡片能不能跟着这边变成已答）| close-card <sid> <id> <决定>（{answer, changed}）| answer <sid> <原消息> <决定>（把用户的决定回给提问的人）
 
@@ -642,10 +642,33 @@ fn tell_main(app: &Shared, c: &Conf) {
     }
 }
 
+/// ADE 更新后第一次打开：让桥把自己那边的工具也更新一下（bridge update，桥不支持就算了）。
+/// 先更新再接上接待，接待一起来就是新的；最多等半分钟，慢了就让它在后台装完。没成功的下次打开再来
+fn renew_bridge(app: &Shared) {
+    const KEY: &str = "bridge-renewed";
+    let ver = env!("CARGO_PKG_VERSION");
+    if bridge().is_none() || app.store.setting(KEY).as_deref() == Some(ver) {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        match call(&["update"]) {
+            Ok(_) => {
+                let _ = app.store.set_setting(KEY, ver);
+            }
+            Err(e) => eprintln!("消息桥没更新成：{e}"),
+        }
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(30));
+}
+
 /// ADE 起来时把该接待的接上；之后每 15 秒看一眼：进程没了就按退出码处理（取消 / 凭证失效 / 没权限：不再起，标原因；
 /// 别的算异常断开，自动接上，越断越久才重试）
 pub fn supervise(app: Shared) {
     std::thread::spawn(move || {
+        renew_bridge(&app);
         let mut wait: HashMap<String, (i64, u32)> = HashMap::new();
         loop {
             if bridge().is_some() {
