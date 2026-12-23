@@ -2409,3 +2409,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-sh .mcopy:hover{background:var(--hover);color:var(--ink)}
 .rc-sh .mcopy.done{color:var(--green,#2ea043)}
 .rc-sh .mcopy svg{width:14px;height:14px}
+/* 被拦下的命令：全文下面「取消 / 执行」 */
+.denyask{display:flex;align-items:center;gap:8px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
+.denyask span{flex:1;min-width:0}
+.dstep .runbang{margin-left:4px}

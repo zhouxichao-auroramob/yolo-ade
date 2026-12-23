@@ -718,6 +718,8 @@ function oneLine(t) {
 }
 // 代码块：写明是 shell 的都算命令；写明是别的语言的不算；没写的看写法（多行的每一行都得像）
 function blockCmd(code, lang) {
+  // 它自己写了「! 命令」：就是让你跑的，去掉 ! 当 shell 命令，不用再猜像不像
+  if (BANG.test(code)) { code = code.replace(/^\s*!\s*/gm, ''); lang ||= 'sh'; }
   lang = lang.trim().toLowerCase().split(/\s/)[0];
   if (lang && !/^(sh|bash|zsh|shell|console|terminal|shell-session)$/.test(lang)) return '';
   const one = oneLine(code); if (!one || one.length > 4000 || /<[^\s<>|&;]*[\u4e00-\u9fff][^<>]*>/.test(one)) return '';
@@ -725,6 +727,8 @@ function blockCmd(code, lang) {
   const ls = code.replace(/\\\n\s*/g, ' ').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
   return isCmd(one) && (ls.length < 2 || cmdShape(one) && /^(for|while|until|if)\s/.test(one) || ls.every(l => isCmd(l))) ? one : '';
 }
+// 「! 命令 参数」；「!important」「!=」这种不算
+const BANG = /^\s*!\s*[A-Za-z_.\/~][\w.\/~=-]*\s+\S/;
 // 只认真正能跑的一行：常见命令 + 至少一个参数（「bash 3.2」「/bin/bash」「git」这种提到名字的不算）；./xxx 也算
 const isCmd = t => {
   if (t.length > 2000 || t.includes('\n')) return false;
@@ -738,7 +742,7 @@ const isCmd = t => {
 // 句子里夹着的命令（`swift test`、`bash .../start.sh`）多半是在说它，不是让你跑：行内的要带路径 / 参数、不能有省略号才给「!」
 const isInlineCmd = t => isCmd(t) && !/\.\.\.|…/.test(t) && /\s(-{1,2}\w|\.{0,2}\/|~\/)/.test(t);
 const bangBtn = t => t ? `<button class="runbang" data-bang="${esc(t)}" data-tip="${_t('用 ! 在这个任务的终端里跑')}" data-tip-sub="${_t('输出它也看得到')}">!</button>` : '';
-const runBtn = (h, inline) => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); return bangBtn((inline ? isInlineCmd(t) : isCmd(t)) ? t : ''); };
+const runBtn = (h, inline) => { const t = h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim(); if (BANG.test(t)) return bangBtn(t.replace(/^!\s*/, '')); return bangBtn((inline ? isInlineCmd(t) : isCmd(t)) ? t : ''); };
 function md(text) {
   const out = [];
   const langs = [...String(text).matchAll(/```([^\n]*)\n?/g)].map(x => x[1]);
@@ -4480,7 +4484,8 @@ function diffHtml(f) {
 }
 // 一步：做了什么、用了多久、原命令
 function stepHtml(st, cur, end) {
-  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em></div>${st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${editsHtml([st])}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
+  const ask = st.denied && S.denyAsk?.id === st.id ? S.denyAsk : null;
+  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em>${st.denied && !ask ? `<button class="runbang" data-deny="${esc(st.id)}" data-tip="${_t('自己跑这条命令')}" data-tip-sub="${_t('先看全文，再确定')}">!</button>` : ''}</div>${ask ? `<pre class="dcmd all">${esc(ask.cmd)}</pre><div class="denyask"><span>${_t('用 ! 在这个任务的终端里跑，输出它也看得到')}</span><button class="ghost sm" data-deny-no>${_t('取消')}</button><button class="primary sm" data-deny-go>${_t('执行')}</button></div>` : st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${editsHtml([st])}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
 // 对话里：做过的步骤收成一行，写一句总结（ADE 用便宜模型写的），点开看每一步和原命令；总结还没写好先列每步的说明
@@ -4501,6 +4506,24 @@ document.addEventListener('click', e => {
   const ran = S.ranSets?.get(key);
   if (ran) r.parentElement.outerHTML = ranHtml(ran);
 });
+// 被自动权限检查拦下的命令：点「!」先把全文摆出来，再点「执行」才跑（这种多半是动线上、动权限的，免得误点）
+S.denyAsk = null;   // {id, cmd, line}
+function drawDeny() {
+  document.querySelectorAll('.ran.open').forEach(el => { const ran = S.ranSets?.get(el.querySelector('[data-ran-open]')?.dataset.ranOpen); if (ran?.some(s => s.denied)) el.outerHTML = ranHtml(ran); });
+  const c = S.detail?.conversation; if (c && $('#feedbox')) setHtml($('#feedbox'), feedHtml(c));
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-deny],[data-deny-no],[data-deny-go]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = S.detail?.conversation?.id; if (!id) return;
+  if (b.dataset.deny) {
+    try { S.denyAsk = {id: b.dataset.deny, ...await invoke('denied_cmd', {id, step: b.dataset.deny})}; } catch (err) { return toast(String(err), true); }
+    return drawDeny();
+  }
+  const ask = S.denyAsk; S.denyAsk = null;
+  if ('denyGo' in b.dataset && ask) { sendReply(id, '!' + ask.line); toast(_t('在它的终端里跑了：') + ask.cmd.slice(0, 60)); }
+  drawDeny();
+}, true);
 function dur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s} ${_t(`秒`)}` : s < 3600 ? `${Math.floor(s / 60)} ${_t(`分`)} ${s % 60} ${_t(`秒`)}` : `${Math.floor(s / 3600)} ${_t(`小时`)} ${Math.floor(s % 3600 / 60)} ${_t(`分`)}`;

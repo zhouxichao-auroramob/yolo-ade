@@ -114,6 +114,9 @@ pub struct Step {
     pub out: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// 命令被 Claude 的自动权限检查拦下、没跑：页面给「!」让用户自己跑（原命令按 id 去记录里取）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
     /// 这一步改了的文件；改动内容点开时按 id 去记录里取
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<crate::edits::Edited>,
@@ -138,6 +141,9 @@ pub(crate) fn activity_of(steps: &[Step], said: Option<String>) -> Activity {
         recent: steps.iter().rev().filter(|s| now.is_none_or(|n| !std::ptr::eq(*s, n))).take(4).map(|s| s.text.clone()).collect(),
     }
 }
+
+/// 被自动权限检查拦下的一步，输出写成这句开头
+pub(crate) const DENIED: &str = "被 Claude 的自动权限检查拦下了，没有执行";
 
 /// 命令原文：太长的只留开头（heredoc 里整份文件的那种）
 pub(crate) fn clip_cmd(c: &str) -> Option<String> {
@@ -188,6 +194,10 @@ impl Ran {
         let set = |s: &mut Step| {
             s.done = Some(at);
             s.failed = failed;
+            if failed && out.starts_with(DENIED) && s.text.starts_with("运行") {
+                s.denied = true;
+                s.id = Some(id.to_string());
+            }
             if failed && s.out.is_none() && s.text == "修改文件" {
                 s.files.clear();
             }

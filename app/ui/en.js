@@ -884,3 +884,8 @@ EN["改回跟主 agent"] ??= "Use the main agent’s model";
 EN["改回默认"] ??= "Back to default";
 EN["派出去的人跟主 agent 用一样的模型"] ??= "Helpers use the same model as the main agent";
 EN["用和被审的不一样的模型"] ??= "A different model from the one being reviewed";
+EN["自己跑这条命令"] ??= "Run this command yourself";
+EN["先看全文，再确定"] ??= "See the full command first, then confirm";
+EN["用 ! 在这个任务的终端里跑，输出它也看得到"] ??= "Runs with ! in this task’s terminal; the agent sees the output too";
+EN["执行"] ??= "Run";
+EN_RE.push([/^被 Claude 的自动权限检查拦下了，没有执行(?:。原因：)?/, "Blocked by Claude’s automatic permission check, not run. "]);

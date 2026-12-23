@@ -1605,6 +1605,31 @@ async fn step_diff(app: State<'_, Shared>, id: String, steps: Vec<String>) -> Re
     let app = app.inner().clone();
     blocking(move || diff_of(&app, &id, &steps, 6000, 2000)).await
 }
+/// 被自动权限检查拦下的命令，用户要自己跑：给出原命令全文和用「!」跑的那一行。
+/// 「!」只认一行；多行的存成脚本再跑，内容一字不改
+#[tauri::command]
+async fn denied_cmd(app: State<'_, Shared>, id: String, step: String) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || -> Result<serde_json::Value, String> {
+        let cmd = app.scanner.record_of(&app.store, &id).and_then(|p| yade_core::transcript::command_of(&p, &step)).ok_or("记录里找不到这条命令")?;
+        let line = if !cmd.contains('\n') && cmd.len() <= 4000 {
+            cmd.clone()
+        } else {
+            use std::os::unix::fs::OpenOptionsExt;
+            if !step.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                return Err("记录里找不到这条命令".into());
+            }
+            let dir = yade_core::store::workspace_root().join("run/denied");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let f = dir.join(format!("{step}.sh"));
+            let mut w = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&f).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut w, format!("{cmd}\n").as_bytes()).map_err(|e| e.to_string())?;
+            format!("zsh '{}'", f.display())
+        };
+        Ok(serde_json::json!({"cmd": cmd, "line": line}))
+    })
+    .await?
+}
 pub(crate) fn diff_of(app: &App, id: &str, steps: &[String], lines: usize, width: usize) -> serde_json::Value {
     let mut files = app.scanner.record_of(&app.store, id).map(|p| yade_core::edits::of_steps(&p, steps)).unwrap_or_default();
     let cut = yade_core::edits::clip(&mut files, lines, width);
@@ -5114,7 +5139,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

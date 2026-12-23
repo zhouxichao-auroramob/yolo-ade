@@ -609,6 +609,28 @@ fn is_real_prompt(t: &str) -> bool {
         && !t.starts_with("This session is being continued")
 }
 
+/// 一步的原命令全文（步骤里放的是截过的）：按 tool_use 的 id 去记录里找
+pub fn command_of(record: &std::path::Path, id: &str) -> Option<String> {
+    use std::io::BufRead;
+    if id.len() < 6 {
+        return None;
+    }
+    let mut r = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(record).ok()?);
+    let mut line = Vec::new();
+    while { line.clear(); r.read_until(b'\n', &mut line).ok()? > 0 } {
+        let s = String::from_utf8_lossy(&line);
+        if !s.contains(id) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&s) else { continue };
+        let hit = v.pointer("/message/content").and_then(Value::as_array).into_iter().flatten().find(|b| b.get("id").and_then(Value::as_str) == Some(id)).and_then(|b| b.pointer("/input/command")).and_then(Value::as_str);
+        if let Some(c) = hit {
+            return Some(c.trim().to_string());
+        }
+    }
+    None
+}
+
 fn step_of(block: &Value, at: i64) -> crate::model::Step {
     // 有说明的命令，说明当标题、原命令另外放；没说明的标题就是命令，太长才另外放全的
     let cmd = block.pointer("/input/command").and_then(Value::as_str).filter(|c| block.pointer("/input/description").is_some() || c.chars().count() > 100 || c.contains('\n'));
@@ -641,6 +663,11 @@ fn result_of(b: &Value) -> (String, bool) {
     if failed && text.starts_with("The user doesn't want to") {
         let why = text.split_once("the user said:\n").map(|(_, r)| r.trim()).filter(|r| !r.is_empty());
         return (why.map_or("你没同意".to_string(), |w| format!("你没同意，说：{w}")), true);
+    }
+    // 自动模式的检查拦下的：原话是写给模型看的一大段英文，换成一句人话，原因留着
+    if failed && text.starts_with("Permission for this action was denied") {
+        let why = text.split_once("Reason: ").map(|(_, r)| r.split(". If you have").next().unwrap_or(r).trim().chars().take(200).collect::<String>()).filter(|r| !r.is_empty());
+        return (format!("{}{}", crate::model::DENIED, why.map(|w| format!("。原因：{w}")).unwrap_or_default()), true);
     }
     (text.replace("<tool_use_error>", "").replace("</tool_use_error>", ""), failed)
 }
@@ -962,5 +989,22 @@ mod image_note_tests {
         let t = super::user_text(&v).unwrap();
         assert_eq!(t, "第 6、7 关先选哪种调整");
         assert!(super::is_real_prompt(&t));
+    }
+}
+
+#[cfg(test)]
+mod denied_test {
+    use super::*;
+    #[test]
+    fn denied_command() {
+        let b = serde_json::json!({"tool_use_id":"toolu_abc","is_error":true,"content":"Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you have other tasks"});
+        let (out, failed) = result_of(&b);
+        assert!(failed && out.starts_with(crate::model::DENIED) && out.ends_with("[Undermining Oversight]"), "{out}");
+        let p = std::env::temp_dir().join(format!("ade-denied-{}.jsonl", std::process::id()));
+        let l = serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_abc","name":"Bash","input":{"command":"cat <<'E'\nx\nE\n","description":"d"}}]}});
+        std::fs::write(&p, format!("{{\"x\":\"toolu_abc\"}}\n{l}\n")).unwrap();
+        assert_eq!(command_of(&p, "toolu_abc").as_deref(), Some("cat <<'E'\nx\nE"));
+        assert_eq!(command_of(&p, "toolu_zzz"), None);
+        let _ = std::fs::remove_file(&p);
     }
 }
