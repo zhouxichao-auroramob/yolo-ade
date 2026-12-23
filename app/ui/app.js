@@ -4646,7 +4646,6 @@ function closeFile() {
   if (v?.classList.contains('skill') && S.skillOpen) { S.skillOpen = null; if (S.pop?.kind === 'skills') renderPop(); }
   if (v) { v.hidden = true; v.classList.remove('mate', 'skill'); }
   if ($('#scrim')) $('#scrim').hidden = true; if (S.mate) { S.mate = null; renderItems(); } }
-addEventListener('keydown', e => { if (e.key === 'Escape' && $('#fileview') && !$('#fileview').hidden) { closeFile(); e.stopPropagation(); } }, true);
 
 // 时长：12 秒、3 分 5 秒、1 小时 12 分
 // 眼下在做的那一步：同时发了几步时，先发的可能还在跑，不能只看最后一步
@@ -4793,7 +4792,7 @@ function editTags(btn, id) {
     lastOverview = ''; lastDetail = ''; $('#body').dataset.key = '';
     await refreshOverview(); refreshDetail();
   };
-  input.addEventListener('keydown', e => { e.stopPropagation(); if (composing(e)) return; if (e.key === 'Enter') save(true); if (e.key === 'Escape') save(false); });
+  input.addEventListener('keydown', e => { e.stopPropagation(); if (composing(e)) return; if (e.key === 'Enter') save(true); if (e.key === 'Escape') { e.preventDefault(); save(false); } });
   input.addEventListener('blur', () => save(true));
 }
 
@@ -4875,7 +4874,7 @@ function editDivider(id) {
   el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}${_t(`" placeholder="分割线上的字（可以不写）" maxlength="20">`)}`;
   const inp = el.querySelector('input'); inp.focus(); inp.select();
   const done = keep => { if (inp._done) return; inp._done = true; saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) done(true); if (e.key === 'Escape') done(false); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) done(true); if (e.key === 'Escape') { e.preventDefault(); done(false); } });
   inp.addEventListener('blur', () => done(true));
 }
 function dividerMenu(id, x, y) {
@@ -5417,6 +5416,29 @@ function histKey(e) {
   return true;
 }
 
+// Esc 一次只退一层：先收最上面的弹层，再取消正在编辑的，最后才是收起右边、退出专注。
+// 不管有没有东西可退都要接住：漏给系统的话，全屏时会变成退出全屏、窗口缩小
+function escBack(e) {
+  if (e.defaultPrevented) return;   // 看图、语音、@ 和 / 的列表、改标签自己处理过了
+  e.preventDefault();
+  if (!$('#modal').hidden) return closeModal();
+  const menu = document.querySelector('.menu'); if (menu) return menu.remove();
+  const quote = $('#qbox'); if (quote) return quote.remove();
+  if (pk) return closePick();
+  const file = $('#fileview'), open = file && !file.hidden, el = document.activeElement;
+  // 设置里正在填的表单：和点「取消」一样，回到列表
+  if (S.pop) { if (open && file.classList.contains('skill')) return closeFile(); const no = $('#pop').querySelector('[data-role-cancel],[data-cancel-host]'); return no ? no.click() : closePop(); }
+  if (el?.matches?.('input,textarea,[contenteditable="true"]')) {
+    const no = el.id === 'rc-say' ? $('#rc-to [data-rc-to-x]') : null;
+    if (no && rcTarget) return no.click();   // 接待里「自己写 / 回复某条」：先取消对着谁写
+    if (hist && el.value === hist.list[hist.i]) { hist = null; el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); return; }   // ↑ 翻出来的旧话：回到空的
+    return el.blur();   // 写了一半的字都留着
+  }
+  const deny = document.querySelector('[data-deny-no]'); if (deny) return deny.click();
+  if (open) return closeFile();
+  if (document.body.classList.contains('focus')) toggleFocus(false);
+}
+
 document.addEventListener('keydown', e => {
   if (composing(e)) return;
   if (slashKey(e)) return;
@@ -5436,12 +5458,7 @@ document.addEventListener('keydown', e => {
     if (!k || k !== S.sel) return;
     return sendReply(k);
   }
-  if (e.key === 'Escape' && !inTerm) {
-    if (!$('#modal').hidden) return closeModal();
-    if (pk) return closePick();
-    if (S.pop) return closePop();
-    if (document.body.classList.contains('focus')) return toggleFocus(false);
-  }
+  if (e.key === 'Escape' && !inTerm) return escBack(e);
   if (e.key === 'Enter' && e.target.id === 'rename') $('[data-rename-ok]')?.click();
   if (e.key === 'Enter' && !composing(e) && e.target.id === 'trename') $('[data-task-act="rename"][data-ok]')?.click();
   if (e.key === 'Enter' && (e.target.id === 'pname' || e.target.id === 'pdir')) createProject();
@@ -5570,7 +5587,6 @@ document.addEventListener('change', e => {
   });
   document.addEventListener('mousedown', e => { if (!e.target.closest('#qbox')) hide(); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') return hide();
     if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
       const p = picked(); if (!p) return;
       e.preventDefault(); e.stopPropagation(); put(p.text);
