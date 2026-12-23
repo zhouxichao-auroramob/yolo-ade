@@ -253,7 +253,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&log_dir);
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join(format!("{sub}.log"))).map_err(|e| e.to_string())?;
     let (name, f) = (shown_name(app, &c), focus(&c));
-    let child = cmd(&["listen", sub, &c.bot, &name, &f])
+    let child = cmd(&["listen", sub, &c.bot, &name, &f, &c.main])
         .ok_or("没有装消息桥")?
         .current_dir(&dir)
         .env("YADE_RECEPTION", sub)

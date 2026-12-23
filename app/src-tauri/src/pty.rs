@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// 每个终端保留最近这么多输出，界面重新打开时用来重放。
 const SCROLLBACK: usize = 512 * 1024;
@@ -120,7 +120,11 @@ fn command(l: &Launch) -> CommandBuilder {
 }
 
 impl Terminals {
-    pub fn start(&self, app: AppHandle, l: Launch) -> anyhow::Result<()> {
+    pub fn start(&self, app: AppHandle, mut l: Launch) -> anyhow::Result<()> {
+        // 派出去的人替哪个主任务干活：它往外发的消息，回信要回到主任务那边
+        if let Some(main) = app.state::<crate::Shared>().store.tasks().into_iter().find(|t| t.id == l.id).and_then(|t| t.parent) {
+            l.env.push(("YADE_MAIN".into(), main));
+        }
         let pty = native_pty_system().openpty(PtySize { rows: 32, cols: 110, pixel_width: 0, pixel_height: 0 })?;
         let child = pty.slave.spawn_command(command(&l))?;
         drop(pty.slave);
