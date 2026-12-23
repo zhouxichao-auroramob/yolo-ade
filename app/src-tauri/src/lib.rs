@@ -1642,6 +1642,13 @@ async fn step_diff(app: State<'_, Shared>, id: String, steps: Vec<String>) -> Re
     let app = app.inner().clone();
     blocking(move || diff_of(&app, &id, &steps, 6000, 2000)).await
 }
+/// 复制一步的命令 / 输出：页面上是截过的，这里给全文
+#[tauri::command]
+async fn step_text(app: State<'_, Shared>, id: String, step: String, out: bool, shown: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || app.scanner.step_text(&app.store, &id, &step, out, &shown)).await?.ok_or_else(|| "记录里找不到这一步".into())
+}
+
 /// 被自动权限检查拦下的命令，用户要自己跑：给出原命令全文和用「!」跑的那一行。
 /// 「!」只认一行；多行的存成脚本再跑，内容一字不改
 #[tauri::command]
@@ -5176,7 +5183,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

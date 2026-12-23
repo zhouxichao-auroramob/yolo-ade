@@ -74,7 +74,7 @@ fn groups(messages: &[Message]) -> Vec<Vec<(usize, usize)>> {
 
 /// 认一段靠它的最后一步：往前翻、最前面的被截掉时，记号不变
 fn key_of(last: &Step, en: bool) -> String {
-    format!("{}{}:{}", if en { "en:" } else { "" }, last.at, last.id.clone().unwrap_or_else(|| last.text.chars().take(40).collect()))
+    format!("{}{}:{}", if en { "en:" } else { "" }, last.at, last.id.clone().filter(|_| last.denied || !last.files.is_empty()).unwrap_or_else(|| last.text.chars().take(40).collect()))
 }
 
 fn bare(t: &str) -> &str {

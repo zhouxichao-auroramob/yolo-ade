@@ -870,6 +870,11 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             // 输出只带没成的那几步，看得出为什么
             s.out = s.out.take().filter(|_| s.failed).map(|o| yade_core::transcript::shorten(&o, 240));
         }
+        for s in messages.iter_mut().flat_map(|m| m.ran.iter_mut()) {
+            // 编号只给用得上的：看改动、复制截过的命令 / 报错
+            let cut = s.out.is_some() || s.cmd.as_ref().is_some_and(|c| c.chars().count() > 300);
+            s.id = s.id.take().filter(|_| cut || s.denied || !s.files.is_empty());
+        }
         for c in messages.iter_mut().flat_map(|m| m.ran.iter_mut()).filter_map(|s| s.cmd.as_mut()) {
             if let Some((i, _)) = c.char_indices().nth(300) {
                 c.truncate(i);
@@ -931,6 +936,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     if action == "people" {
         return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))}));
+    }
+    if action == "step_text" {
+        let g = |k: &str| req[k].as_str().unwrap_or("");
+        let t = app.scanner.step_text(&app.store, id, g("step"), req["out"] == true, g("shown")).ok_or("记录里找不到这一步")?;
+        let n = t.chars().count();
+        return Ok(json!({"text": t.chars().take(100_000).collect::<String>(), "cut": n > 100_000}));
     }
     if action == "step_diff" {
         let steps: Vec<String> = req["steps"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();

@@ -245,6 +245,15 @@ impl Scanner {
         crate::codex_log::find(id, &c.cwd, t.created_at, &t.title)
     }
 
+    /// 一步的命令 / 输出全文，给「复制」用；shown 是页面上那段（截过的）
+    pub fn step_text(&self, store: &Store, id: &str, step: &str, out: bool, shown: &str) -> Option<String> {
+        if step.starts_with("agy-") {
+            let t = store.tasks().into_iter().find(|t| t.id == id)?;
+            return crate::agy_log::command_of(&crate::agy_log::find(id, t.created_at, &t.title)?, step, shown).filter(|_| !out);
+        }
+        crate::transcript::step_text(&self.record_of(store, id)?, step, out)
+    }
+
     pub fn detail_n(&self, store: &Store, id: &str, limit: usize) -> Option<ConversationDetail> {
         let limit = limit.clamp(1, 5000);
         let conversation = self.overview(store).conversations.into_iter().find(|c| c.id == id)?;

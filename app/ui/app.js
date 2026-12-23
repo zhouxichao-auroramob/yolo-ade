@@ -4691,10 +4691,21 @@ function diffHtml(f) {
     }).join('')}</div>`;
   }).join('')}</div>`;
 }
+// 命令、输出旁边的复制：页面上是截过的，按编号去记录里取全文；取不到就复制看得见的这段，并说清楚
+const stepCopy = (st, out) => `<button class="cpy" data-step-copy="${esc(st.id ?? '')}"${out ? ' data-out' : ''} aria-label="${_t('复制')}" data-tip="${out ? _t('复制全部输出') : _t('复制命令')}">${icon('copy')}</button>`;
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-step-copy]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const pre = b.parentElement.querySelector('pre'), shown = pre?.textContent ?? b.closest('.dstep').querySelector('span').textContent.replace(/^(运行|Run) /, ''), step = b.dataset.stepCopy, out = 'out' in b.dataset;
+  const full = step ? await invoke('step_text', {id: S.detail?.conversation?.id, step, out, shown}).catch(() => null) : null;
+  await copy(full ?? shown);
+  if (full == null && shown.trimEnd().endsWith('…')) toast(_t('只复制到看得见的这段，全文在记录里没找到'));
+  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200);
+});
 // 一步：做了什么、用了多久、原命令
 function stepHtml(st, cur, end) {
   const ask = st.denied && S.denyAsk?.id === st.id ? S.denyAsk : null;
-  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em>${st.denied && !ask ? `<button class="runbang" data-deny="${esc(st.id)}" data-tip="${_t('自己跑这条命令')}" data-tip-sub="${_t('先看全文，再确定')}">!</button>` : ''}</div>${ask ? `<pre class="dcmd all">${esc(ask.cmd)}</pre><div class="denyask"><span>${_t('用 ! 在这个任务的终端里跑，输出它也看得到')}</span><button class="icon-btn" data-deny-no aria-label="${_t('取消')}" data-tip="${_t('取消')}">${icon('x')}</button><button class="icon-btn go" data-deny-go aria-label="${_t('执行')}" data-tip="${_t('执行')}">${icon('play')}</button></div>` : st.cmd ? `<pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>` : ''}${editsHtml([st])}${st.out ? `<pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>` : ''}`;
+  return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em>${!st.cmd && /^(运行|Run) /.test(st.text) ? stepCopy(st) : ''}${st.denied && !ask ? `<button class="runbang" data-deny="${esc(st.id)}" data-tip="${_t('自己跑这条命令')}" data-tip-sub="${_t('先看全文，再确定')}">!</button>` : ''}</div>${ask ? `<pre class="dcmd all">${esc(ask.cmd)}</pre><div class="denyask"><span>${_t('用 ! 在这个任务的终端里跑，输出它也看得到')}</span><button class="icon-btn" data-deny-no aria-label="${_t('取消')}" data-tip="${_t('取消')}">${icon('x')}</button><button class="icon-btn go" data-deny-go aria-label="${_t('执行')}" data-tip="${_t('执行')}">${icon('play')}</button></div>` : st.cmd ? `<div class="stepbox"><pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>${stepCopy(st)}</div>` : ''}${editsHtml([st])}${st.out ? `<div class="stepbox"><pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>${stepCopy(st, true)}</div>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
 // 对话里：做过的步骤收成一行，写一句总结（ADE 用便宜模型写的），点开看每一步和原命令；总结还没写好先列每步的说明

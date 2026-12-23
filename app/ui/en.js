@@ -943,3 +943,6 @@ EN["打不开："] ??= "Can’t open: ";
 EN["（文件不在了，或者不在家目录 / 临时目录下）"] ??= " (missing, or outside the home and temp folders)";
 EN["在右边打开"] ??= "Open on the right";
 EN["张，点开图按 → 看"] ??= "more; open one and press →";
+EN["复制全部输出"] ??= "Copy full output";
+EN["复制命令"] ??= "Copy command";
+EN["只复制到看得见的这段，全文在记录里没找到"] ??= "Copied only the visible part; the full text was not found in the record";

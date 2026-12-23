@@ -141,7 +141,17 @@ fn step_of(r: &Row) -> Option<Step> {
     let text = if r.kind == 17 { error_of(r) } else { describe(r) }?;
     let args: Value = r.str(&[5, 4, 3]).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     let cmd = args.get("CommandLine").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
-    Some(Step { text, at: r.at(), cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() })
+    let id = args.get("CommandLine").map(|_| format!("agy-{}", r.at()));
+    Some(Step { text, at: r.at(), cmd: cmd.and_then(crate::model::clip_cmd), id, done: None, ..Default::default() })
+}
+
+/// 一步的原命令全文。记录里没有编号，按「几点做的 + 页面上那段开头」找
+pub fn command_of(db: &Path, id: &str, shown: &str) -> Option<String> {
+    let shown = shown.trim_end_matches('…');
+    rows(db).iter().filter(|r| r.kind == 132 && format!("agy-{}", r.at()) == id).find_map(|r| {
+        let args: Value = serde_json::from_str(r.str(&[5, 4, 3])?).ok()?;
+        args.get("CommandLine")?.as_str().map(|c| c.trim().to_string()).filter(|c| c.starts_with(shown))
+    })
 }
 
 /// Gemini 一步一步来：下一步开始就是上一步做完了

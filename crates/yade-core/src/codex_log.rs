@@ -190,10 +190,68 @@ fn call_id(p: &Value) -> &str {
 }
 
 fn step_of(p: &Value, at: i64) -> Option<crate::model::Step> {
-    let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     // 标题里已经是命令了，放不下的才另外放全的
-    let cmd = args.get("cmd").and_then(Value::as_str).filter(|c| c.chars().count() > 100 || c.contains('\n'));
-    describe(p).map(|text| crate::model::Step { text, at, cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() })
+    let full = command(p);
+    let cmd = full.as_deref().filter(|c| c.chars().count() > 100 || c.contains('\n'));
+    let id = full.as_ref().map(|_| call_id(p).to_string()).filter(|i| !i.is_empty());
+    describe(p).map(|text| crate::model::Step { text, at, cmd: cmd.and_then(crate::model::clip_cmd), id, done: None, ..Default::default() })
+}
+
+/// 这一步跑的命令原文：直接跑的、写在小脚本（exec）里的都认
+fn command(p: &Value) -> Option<String> {
+    let args: Value = p.get("arguments").and_then(Value::as_str).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    match p.get("name").and_then(Value::as_str)? {
+        "exec_command" => args.get("cmd").and_then(Value::as_str).map(str::to_string),
+        "shell" => args.get("command").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
+        "exec" => p.get("input").and_then(Value::as_str).filter(|i| i.contains("tools.exec_command")).map(|i| script_arg(i, "cmd").filter(|c| !c.trim().is_empty()).unwrap_or_else(|| i.trim().to_string())),
+        _ => None,
+    }
+}
+
+/// 一条记录里的全文：命令，或者（out）命令的输出
+pub(crate) fn text_of(p: &Value, out: bool) -> Option<String> {
+    let kind = p.get("type").and_then(Value::as_str)?;
+    match (out, kind.ends_with("_output")) {
+        (true, true) => Some(output(p)).map(|o| o.split_once("Output:\n").map_or(o.clone(), |(_, r)| r.to_string())),
+        (false, false) => command(p),
+        _ => None,
+    }
+}
+
+fn output(p: &Value) -> String {
+    match p.get("output") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// 脚本里 key:"…" / key:'…' / key:`…` 的值（Codex 三种引号都用），转义还原
+fn script_arg(input: &str, key: &str) -> Option<String> {
+    let mut rest = input;
+    while let Some(i) = rest.find(&format!("{key}:")) {
+        rest = &rest[i + key.len() + 1..];
+        let r = rest.trim_start();
+        let Some(q) = r.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else { continue };
+        let (mut out, mut it) = (String::new(), r[1..].chars());
+        while let Some(c) = it.next() {
+            match c {
+                '\\' => match it.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => {}
+                    Some('\n') => {}
+                    Some(x @ ('"' | '\'' | '`' | '\\' | '$' | '/')) => out.push(x),
+                    Some(x) => out.extend(['\\', x]),
+                    None => {}
+                },
+                c if c == q => break,
+                c => out.push(c),
+            }
+        }
+        return Some(out);
+    }
+    None
 }
 
 fn describe(p: &Value) -> Option<String> {
@@ -215,20 +273,7 @@ fn describe(p: &Value) -> Option<String> {
 
 /// 脚本里第一个 tools.xxx 调用写成一步：搜索 xx、在网页里找 xx、运行 xx、等命令输出
 fn exec_step(input: &str) -> String {
-    // 取 key:"…" / key:'…' / key:`…` 里的值（Codex 三种引号都用）
-    let arg = |key: &str| {
-        let mut rest = input;
-        while let Some(i) = rest.find(&format!("{key}:")) {
-            rest = &rest[i + key.len() + 1..];
-            let r = rest.trim_start();
-            if let Some(q) = r.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) {
-                let body = &r[1..];
-                let end = body.find(q).unwrap_or(body.len());
-                return Some(shorten(&body[..end].replace("\\\"", "\""), 100));
-            }
-        }
-        None
-    };
+    let arg = |key: &str| script_arg(input, key).map(|v| shorten(&v, 100));
     let names: Vec<&str> = input.split("tools.").skip(1).filter_map(|r| r.split_once('(').map(|(n, _)| n)).filter(|n| !n.starts_with("clock")).collect();
     let web = || match (arg("q"), arg("pattern")) {
         (Some(q), _) => format!("搜索 {q}"),
@@ -237,7 +282,7 @@ fn exec_step(input: &str) -> String {
         _ => "查网页".to_string(),
     };
     match names.first().copied() {
-        _ if names.contains(&"exec_command") => format!("运行 {}", arg("cmd").unwrap_or_default()),
+        _ if names.contains(&"exec_command") => format!("运行 {}", arg("cmd").filter(|c| !c.is_empty()).unwrap_or_else(|| "一段脚本".into())),
         Some(n) if n.starts_with("web") => web(),
         Some("write_stdin") => "等命令输出".to_string(),
         Some(n) => n.replace("__", " ").replace('_', " "),
@@ -374,11 +419,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 }
             }
             Some("function_call_output") | Some("custom_tool_call_output") => {
-                let out = match p.get("output") {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(Value::Array(a)) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
-                    _ => String::new(),
-                };
+                let out = output(p);
                 let failed = out.split_once("exited with code ").is_some_and(|(_, r)| !r.starts_with('0')) || out.contains("apply_patch verification failed");
                 steps.finish_with(&mut messages, call_id(p), at, out.split_once("Output:\n").map_or(out.as_str(), |(_, o)| o), failed)
             }

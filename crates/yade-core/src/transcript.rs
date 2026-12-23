@@ -609,6 +609,34 @@ fn is_real_prompt(t: &str) -> bool {
         && !t.starts_with("This session is being continued")
 }
 
+/// 一步的全文（页面上放的是截过的）：out = 输出，不然是原命令。Claude、Codex 的记录都认
+pub fn step_text(record: &std::path::Path, id: &str, out: bool) -> Option<String> {
+    use std::io::BufRead;
+    if id.len() < 6 {
+        return None;
+    }
+    let mut r = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(record).ok()?);
+    let mut line = Vec::new();
+    while { line.clear(); r.read_until(b'\n', &mut line).ok()? > 0 } {
+        let s = String::from_utf8_lossy(&line);
+        if !s.contains(id) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&s) else { continue };
+        let hit = if v.pointer("/payload/call_id").and_then(Value::as_str) == Some(id) {
+            crate::codex_log::text_of(&v["payload"], out)
+        } else if out {
+            result_blocks(&v).find(|b| b.get("tool_use_id").and_then(Value::as_str) == Some(id)).map(|b| result_of(b).0)
+        } else {
+            v.pointer("/message/content").and_then(Value::as_array).into_iter().flatten().find(|b| b.get("id").and_then(Value::as_str) == Some(id)).and_then(|b| b.pointer("/input/command")?.as_str().map(str::to_string))
+        };
+        if let Some(t) = hit {
+            return Some(strip_esc(&t).trim_matches('\n').to_string());
+        }
+    }
+    None
+}
+
 /// 一步的原命令全文（步骤里放的是截过的）：按 tool_use 的 id 去记录里找
 pub fn command_of(record: &std::path::Path, id: &str) -> Option<String> {
     use std::io::BufRead;
@@ -634,7 +662,9 @@ pub fn command_of(record: &std::path::Path, id: &str) -> Option<String> {
 fn step_of(block: &Value, at: i64) -> crate::model::Step {
     // 有说明的命令，说明当标题、原命令另外放；没说明的标题就是命令，太长才另外放全的
     let cmd = block.pointer("/input/command").and_then(Value::as_str).filter(|c| block.pointer("/input/description").is_some() || c.chars().count() > 100 || c.contains('\n'));
-    crate::model::Step { text: describe_tool(block), at, cmd: cmd.and_then(crate::model::clip_cmd), done: None, ..Default::default() }
+    // 命令带上编号：复制时按它去记录里取全文
+    let id = block.pointer("/input/command").and_then(|_| block.get("id")).and_then(Value::as_str).map(str::to_string);
+    crate::model::Step { text: describe_tool(block), at, cmd: cmd.and_then(crate::model::clip_cmd), id, done: None, ..Default::default() }
 }
 
 /// ! 命令的输出：正常的和报错的接在一起，太长只留开头
@@ -1005,6 +1035,21 @@ mod denied_test {
         std::fs::write(&p, format!("{{\"x\":\"toolu_abc\"}}\n{l}\n")).unwrap();
         assert_eq!(command_of(&p, "toolu_abc").as_deref(), Some("cat <<'E'\nx\nE"));
         assert_eq!(command_of(&p, "toolu_zzz"), None);
+        // 复制：Claude、Codex 的命令和输出都是全文，不是页面上截过的那段
+        let long = "行\n".repeat(400);
+        let rows = [
+            serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_abc","content":long}]}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_12345","arguments":"{\"cmd\":\"ls\\npwd\"}"}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"call_12345","output":format!("Exit code: 0\nOutput:\n{long}")}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"call_67890","input":"await tools.exec_command({cmd:\"echo \\\"a\\\"\\nls\"})"}}),
+        ];
+        std::fs::write(&p, std::iter::once(l.to_string()).chain(rows.iter().map(|r| r.to_string())).collect::<Vec<_>>().join("\n")).unwrap();
+        assert_eq!(step_text(&p, "toolu_abc", false).as_deref(), Some("cat <<'E'\nx\nE"));
+        assert_eq!(step_text(&p, "toolu_abc", true).as_deref(), Some(long.trim_end()));
+        assert_eq!(step_text(&p, "call_12345", false).as_deref(), Some("ls\npwd"));
+        assert_eq!(step_text(&p, "call_12345", true).as_deref(), Some(long.trim_end()));
+        assert_eq!(step_text(&p, "call_67890", false).as_deref(), Some("echo \"a\"\nls"));
+        assert_eq!(step_text(&p, "call_zzzzz", false), None);
         let _ = std::fs::remove_file(&p);
     }
 }
