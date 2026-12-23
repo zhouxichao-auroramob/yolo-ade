@@ -4232,6 +4232,12 @@ fn esc_in_parens(low: &str) -> bool {
     low.split('(').skip(1).any(|r| r.split(')').next().is_some_and(|x| x.contains("esc to ")))
 }
 
+/// agy 1.6 的底栏「esc to cancel        auto · Gemini Neon · high」：干活时一直在，单独一句、右边隔很远是模式和模型。
+/// 菜单的提示后面还跟着别的键（「Esc to cancel · Tab to amend」），或者上面有选项
+fn is_esc_footer(low: &str) -> bool {
+    low.trim().strip_prefix("esc to cancel").is_some_and(|r| r.is_empty() || r.starts_with("  "))
+}
+
 fn parse_menu(tail: &str) -> Option<Menu> {
     let lines: Vec<&str> = tail.lines().map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│╭╮╰╯─".contains(c))).collect();
     let mut options = vec![];
@@ -4283,7 +4289,7 @@ fn parse_menu(tail: &str) -> Option<Menu> {
     let low = tail.to_lowercase();
     // CLI 自己在干活的那行也写着「esc to cancel」，不算菜单的提示：
     // 「⠋ Thinking… (esc to cancel, 5s)」「Compacting conversation… (1m 34s · esc to cancel)」——都在括号里，菜单的提示不带括号
-    let low_hints: String = low.lines().filter(|l| !esc_in_parens(l)).collect::<Vec<_>>().join("\n");
+    let low_hints: String = low.lines().filter(|l| !esc_in_parens(l) && !is_esc_footer(l)).collect::<Vec<_>>().join("\n");
     let known = ["do you trust", "do you want to proceed", "would you like to run", "trust this folder", "enter to confirm", "esc to cancel"].iter().any(|k| low_hints.contains(k));
     // 真菜单在屏幕最底下，下面最多是「Enter to confirm · Esc to cancel」这类提示、状态栏。
     // 下面还有它接着输出的话：那是屏幕上一段带编号的文字（比如用户发的「> 1. … 2. …」被 agy 原样显示），不是菜单
@@ -5413,6 +5419,15 @@ mod menu_tests {
         // Gemini 在想的那行不是菜单
         assert_eq!(parse_menu("✦ 正在看代码\n⠋ Thinking… (esc to cancel, 5s)\nGemini 4 Neon (High) | Ctx剩余: 95%"), None);
         assert!(!menu_on_screen("⠋ Thinking… (esc to cancel, 5s)\n"));
+        // agy 1.6.3 没装状态栏时的真实画面：干活时底栏就是这句，不是在问
+        let busy = "> 先看一下怎么弄？\n● Running (sleep 4) (ctrl+o to expand)\n⣷ Running command... 4s\n────\n>\n────\nesc to cancel                                        auto · Gemini Neon · high\n";
+        assert_eq!(parse_menu(busy), None);
+        assert!(!menu_on_screen(busy));
+        // 同一个底栏，上面真有确认框的照样认得出
+        let ask = "Requesting permission for:\n   touch a.txt\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with 'touch'\n  3. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel                                        Gemini Neon · high\n";
+        assert_eq!(parse_menu(ask).unwrap().options.len(), 3);
+        let trust = "Do you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and execute files here.\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n                                        auto · Gemini Neon · high\n";
+        assert!(menu_on_screen(trust));
         // Gemini 压缩上下文：时间写在前面；下面是空输入框和状态栏
         let compact = "结论：pass？没有 Must Fix。\n> /compact\n⣽ Compacting conversation… (1m 34s · esc to cancel)\n────\n>\n────\nGemini Neon (High) | Ctx剩余: 5% | 用量剩余: 3p-5h: 100% | gemini-5h: 87.4% (30m) |\n";
         assert_eq!(parse_menu(compact), None);

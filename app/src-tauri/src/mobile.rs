@@ -979,6 +979,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     // 手机说完一段：跟电脑上一样交给模型读（整理全文、看是不是指令、说完了没有）
     if action == "voice_end" {
         crate::asr::session_end();
+        // 手机这次听写的经过（什么时候停的、识别报了什么错、为什么发）：只留在这台电脑上，排查用
+        if let Some(l) = req["log"].as_str().filter(|l| !l.is_empty()) {
+            note("voice.log", &l.chars().take(20_000).collect::<String>());
+        }
         return Ok(json!({"ok": true}));
     }
     if action == "voice_read" {
@@ -1043,8 +1047,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     let request =
         Uuid::parse_str(req["requestId"].as_str().unwrap_or("")).map_err(|_| "缺少请求编号")?;
     // 在写终端前落盘。若进程中断导致结果未知，重试只返回状态，不冒险再打一次。
+    // 要做很久的（更新工具、传文件）单独排队，不让新建、发消息在后面干等
     static WRITE: Mutex<()> = Mutex::new(());
-    let _guard = WRITE.lock().map_err(err)?;
+    static SLOW: Mutex<()> = Mutex::new(());
+    let slow = matches!(action, "update_cli" | "upload" | "upload_part" | "codex_reset");
+    let _guard = if slow { &SLOW } else { &WRITE }.lock().unwrap_or_else(|e| e.into_inner());
+    let began = std::time::Instant::now();
     let key = format!("mobile-receipt:{request}");
     if let Some(reply) = app.store.setting(&key) {
         return serde_json::from_str(&reply).map_err(err);
@@ -1057,7 +1065,18 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         .set_setting(&key, &result.to_string())
         .map_err(err)?;
     let _ = handle.emit("tasks-changed", ());
+    note("mobile.log", &format!("{} {action} {}ms {}", yade_core::now_ms(), began.elapsed().as_millis(), result["error"].as_str().unwrap_or("ok")));
     Ok(result)
+}
+
+/// 记一笔到 ~/.yolo/ade/run 下，超过 300KB 就从头记
+fn note(name: &str, line: &str) {
+    use std::io::Write;
+    let p = yade_core::store::workspace_root().join("run").join(name);
+    let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 300_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(&p) {
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 /// 任务在电脑上的目录（主任务看项目目录，子任务看它自己的 cwd）

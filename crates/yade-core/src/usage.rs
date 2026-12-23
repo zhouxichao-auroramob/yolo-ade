@@ -251,8 +251,10 @@ fn refresh_agy(f: &Path) {
         let before = modified_ms(&f);
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         // script 给它一个终端，agy 才会画界面、跑状态栏；单独一个进程组，好整组关掉
-        let child = std::process::Command::new("/usr/bin/script")
-            .args(["-q", "/dev/null", &shell, "-l", "-i", "-c", "cd /tmp && agy"])
+        // ADE 正好在这十几秒里退出的话没人关它：以前会一直留在后台。到 40 秒自己结束（alarm 过了 exec 还在），以前留下的顺手清掉
+        let _ = std::process::Command::new("/usr/bin/pkill").args(["-P", "1", "-f", "^/usr/bin/script -q /dev/null .* -l -i -c cd /tmp && agy$"]).status();
+        let child = std::process::Command::new("/usr/bin/perl")
+            .args(["-e", "alarm 40; exec @ARGV", "/usr/bin/script", "-q", "/dev/null", &shell, "-l", "-i", "-c", "cd /tmp && agy"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
