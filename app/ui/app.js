@@ -3348,7 +3348,7 @@ function follow() { const b = $('#body'); if (stick && b) toBottom(b); }
 // 往上翻着看的时候来了新内容：输入框上面出一个「有新内容」，点了回到底部、接着贴底
 function showNewBtn() {
   const b = $('#body'), rb = $('#resume .rbox'); if (!b || !rb) return;
-  const away = gapOf(b) > 120;
+  const away = gapOf(b) > (stick ? 120 : 40);   // 没在跟着最新的走、下面又有东西被挡住：就给「回到最新」
   let n = $('#newbtn');
   if (!away) { n?.remove(); return; }
   if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}${_t(`回到最新`)}</button>`); n = $('#newbtn'); n.onclick = () => { stick = true; toBottom(b); n.remove(); }; }
@@ -3356,9 +3356,12 @@ function showNewBtn() {
 {
   const b = $('#body');
   // 只有人自己滚（滚轮、触控板、按键、拖滚动条）才改「贴底」；页面重画时内容一缩一涨引起的滚动不算，不然新内容来了不往下跟
-  let touched = 0, holding = false;
+  // 停止跟随只认「往上翻」：往下滑、点一下的同时来了新内容，离底一下子变远，那不是人要离开底部
+  let touched = 0, holding = false, upAt = 0, lastTop = 0;
   const mark = () => { touched = Date.now(); };
-  ['wheel', 'touchmove', 'keydown'].forEach(ev => b.addEventListener(ev, mark, {passive: true}));
+  b.addEventListener('wheel', e => { mark(); if (e.deltaY < 0) upAt = touched; else if (e.deltaY > 0) upAt = 0; }, {passive: true});
+  b.addEventListener('touchmove', () => { mark(); upAt = touched; }, {passive: true});
+  b.addEventListener('keydown', e => { mark(); if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) upAt = touched; }, {passive: true});
   b.addEventListener('pointerdown', () => { holding = true; mark(); }, {passive: true});
   window.addEventListener('pointerup', () => { if (holding) { holding = false; mark(); } }, {passive: true});
   // 上一次看到的离底距离：下面的状态框 / 卡片 / 输入框变高把对话区挤矮之前，人是不是在最底下
@@ -3366,7 +3369,10 @@ function showNewBtn() {
   // 不是人在滚、人又停在最底下：不管是谁把它挪开了（内容一缩一涨、尺寸通知晚一拍），这一帧就拉回去，不等下面的兜底（晚了就看得见一跳）
   b.addEventListener('scroll', () => {
     const own = holding || Date.now() - touched < 800;
-    if (own) stick = gapOf(b) <= 40;
+    const up = Date.now() - upAt < 800 || (holding && b.scrollTop < lastTop - 2);
+    lastTop = b.scrollTop;
+    if (own && gapOf(b) <= 40) stick = true;
+    else if (own && up) stick = false;
     else if (stick && gapOf(b) > 4) toBottom(b);
     lastGap = gapOf(b); showNewBtn();
   });
