@@ -568,10 +568,20 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
     let _g = ASKS.lock().unwrap();
     let mut list = asks(app, &c.sub);
     let before = list.clone();
+    // 卡片上没点按钮、直接回复了一句话：也是答了
+    let waiting = list.iter().any(|a| !a.card.is_empty() && matches!(a.state.as_str(), "open" | "sent"));
+    let said = if waiting { call_json(&["inbox", &c.sub, "0"]).map(|v| v["items"].clone()).unwrap_or_default() } else { serde_json::Value::Null };
     for a in list.iter_mut() {
         let there = a.state == "sent" || (a.state == "open" && !a.card.is_empty());
         if there {
-            if let Some(v) = choice_for(feed, a) {
+            let v = choice_for(feed, a).or_else(|| {
+                let t = reply_for(&said, a)?;
+                // 那边的卡片也收成已答；要是按钮已经先点了，以按钮为准。没收成也不耽误这边
+                let r: serde_json::Value = call(&["close-card", &c.sub, &a.card, &t]).ok().and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default();
+                let theirs = r["answer"].as_str().filter(|v| r["changed"] == false && !v.is_empty()).map(str::to_string);
+                Some(theirs.unwrap_or(t))
+            });
+            if let Some(v) = v {
                 a.state = "done".into();
                 a.answer = v;
                 a.done_at = now;
@@ -589,6 +599,23 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
     if list != before {
         let _ = save_asks(app, &c.sub, &list);
     }
+}
+
+/// 你「回复」那张卡片写的话。写的是选项就算选了它，别的话原样算你的决定；反问、说等会儿的不算定，卡片留着
+fn reply_for(said: &serde_json::Value, a: &Ask) -> Option<String> {
+    if a.card.is_empty() {
+        return None;
+    }
+    let mine = said.as_array()?.iter().rev().filter(|m| m["from_owner"] == true && m["reply_to"] == a.card.as_str());
+    let t = mine.filter_map(|m| m["content"].as_str()).map(str::trim).find(|t| !t.is_empty() && !undecided(t))?;
+    Some(if a.options.is_empty() { t.to_string() } else { pick(&a.options, t).unwrap_or_else(|_| t.to_string()) })
+}
+
+/// 反问，或者说回头再看
+fn undecided(t: &str) -> bool {
+    let t = t.trim().trim_end_matches(['。', '.', '!', '！', '~', ' ']);
+    let asks = t.ends_with(['?', '？', '吗', '呢', '么']) || ["为什么", "为啥", "什么意思", "啥意思"].iter().any(|w| t.starts_with(w));
+    asks || (t.chars().count() <= 10 && ["等下", "等一下", "稍等", "等会", "我看看", "我想想", "晚点", "回头"].iter().any(|w| t.contains(w)))
 }
 
 /// 渠道那边对这件事的选择
@@ -846,7 +873,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, from_ade, last_in, parse_ask, pick, state_of, Ask};
+    use super::{choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, Ask};
     use serde_json::json;
 
     #[test]
@@ -885,6 +912,23 @@ mod tests {
         assert!(from_ade("[ADE · 子任务进展，ADE 自动发的，不是用户的话] x"));
         assert!(!from_ade("[ADE · Updated instructions. x]\n\n---\n1B"));
         assert!(!from_ade("1B"));
+    }
+
+    #[test]
+    fn a_written_reply_to_the_card_settles_it() {
+        let a = Ask { card: "c1".into(), options: vec!["先试一周".into(), "明天就开".into()], ..Default::default() };
+        let say = |t: &str| json!({"reply_to": "c1", "from_owner": true, "content": t});
+        let get = |l: Vec<serde_json::Value>| reply_for(&json!(l), &a);
+        assert_eq!(get(vec![say("先把顾虑告诉小王，他都接受就照做")]).as_deref(), Some("先把顾虑告诉小王，他都接受就照做"));
+        assert_eq!(get(vec![say("先试一周，别拖")]).as_deref(), Some("先试一周"));
+        // 反问、等会儿：还没定；反问之后又定了的算定
+        for t in ["你能自己弄吗?", "可以换个办法吗？", "为啥要试", "我看看", "等下说", " "] {
+            assert_eq!(get(vec![say(t)]), None, "{t}");
+        }
+        assert_eq!(get(vec![say("你能自己弄吗?"), say("明天就开")]).as_deref(), Some("明天就开"));
+        // 别人说的、回的是别的消息、没有卡片编号的都不算
+        assert_eq!(get(vec![json!({"reply_to": "c1", "from_owner": false, "content": "好"}), json!({"reply_to": "c2", "from_owner": true, "content": "好"}), json!({"reply_to": null, "from_owner": true, "content": "好"})]), None);
+        assert_eq!(reply_for(&json!([{"reply_to": "", "from_owner": true, "content": "好"}]), &Ask::default()), None);
     }
 
     #[test]
