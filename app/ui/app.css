@@ -2412,4 +2412,8 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 /* 被拦下的命令：全文下面「取消 / 执行」 */
 .denyask{display:flex;align-items:center;gap:8px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
 .denyask span{flex:1;min-width:0}
+.denyask .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;color:var(--muted)}
+.denyask .icon-btn:hover{background:var(--hover);color:var(--ink)}
+.denyask .icon-btn.go{color:var(--blue);background:color-mix(in srgb,var(--blue) 14%,transparent)}
+.denyask .icon-btn.go:hover{background:var(--blue);color:#fff}
 .dstep .runbang{margin-left:4px}
