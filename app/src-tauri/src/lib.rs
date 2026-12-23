@@ -2981,7 +2981,11 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         Prompt::Type => String::new(),
     };
     // 关联目录：每个 CLI 都认 --add-dir；路径走环境变量，不怕空格和引号
-    let dirs = if host.is_none() { app.store.project_dirs(&pid) } else { vec![] };
+    // 移过项目的任务再派人：原来关联的那些目录也一起给
+    if let Some(v) = r.parent.as_ref().and_then(|p| app.store.setting(&format!("moved-dirs:{p}"))) {
+        let _ = app.store.set_setting(&format!("moved-dirs:{id}"), &v);
+    }
+    let dirs = if host.is_none() { app.store.tasks().iter().find(|t| t.id == id).map(|t| task_dirs(app, t)).unwrap_or_default() } else { vec![] };
     let add_dirs: String = (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect();
     // 权限模式：自己选了用选的，子任务跟主任务，都没有就 auto
     // Gemini 跟着主任务的「自动」时也用它自己的默认（完全放开）：Codex / Claude 的自动有审核，Gemini 的自动会一条条问
