@@ -997,3 +997,6 @@ EN["这个任务没有定时了"] ??= "No schedules left in this task";
 EN["看所有任务的定时"] ??= "See schedules from all tasks";
 EN["打开这个任务"] ??= "Open this task";
 EN["终端里的对话"] ??= "Terminal session";
+EN["个任务两边都有新内容，等它停下来就合："] ??= "tasks have new messages on both sides and will merge once they stop:";
+EN["每 2 分钟、或任务有改动时同步一次。在哪台聊都算数：一边多就补到另一边，两边都聊了就接成一份；正在干活的等它停下来再合。"] ??= "Syncs every 2 minutes or when tasks change. Chat on either Mac: the shorter copy is filled in, and if both moved on they are joined into one. Tasks that are working merge once they stop.";
+EN["下面这些任务两边都有新内容，等它停下来就自动合："] ??= "These tasks have new messages on both Macs and will merge once they stop:";

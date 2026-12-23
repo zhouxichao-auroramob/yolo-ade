@@ -520,7 +520,7 @@ fn unwrap_pasted(t: &str) -> String {
 /// 用户的话里 ADE 加的东西去掉：前面带的说明更新（「[ADE · Updated instructions…] … --- 你的话」）只留你的话
 pub fn own_words(t: &str) -> String {
     let t = t.trim();
-    if t.starts_with("[ADE · Updated instructions") {
+    if t.starts_with("[ADE · Updated instructions") || t.starts_with(crate::sync_talk::CARRY_HEAD) {
         return t.rsplit_once("\n---\n").map_or("", |(_, r)| r).trim().to_string();
     }
     t.to_string()

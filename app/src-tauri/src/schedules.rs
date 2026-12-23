@@ -28,6 +28,11 @@ fn list(app: &App) -> Vec<Sched> {
     schedules::all(ix, &dirs, yade_core::now_ms(), |id| app.terminals.activity(id).is_some_and(|(alive, _)| alive))
 }
 
+/// 这个任务在会话里定的（终端一关就没了的那种）
+pub(crate) fn in_session(app: &App, id: &str) -> Vec<Sched> {
+    list(app).into_iter().filter(|s| s.task.as_deref() == Some(id) && s.on && matches!(s.kind.as_str(), "claude" | "wake")).collect()
+}
+
 /// 各任务的对话记录在哪：Claude 的（含 ADE 之外开的）和 ADE 开的 Codex
 fn records(app: &App) -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(yade_core::home().join(".claude/projects"))

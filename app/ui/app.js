@@ -1300,12 +1300,12 @@ function twomacHtml() {
       : st?.running ? _t('正在同步…')
       : st ? (st.ok ? `${_t('上次同步')} ${when(st.at)}${_t('：拿回')} ${st.pulled + st.files_down} ${_t('条，推过去')} ${st.pushed + st.files_up} ${_t('条')}` : `<span class="cu-bad">${_t('同步失败：')}${esc(st.err || '')}</span>`)
       : _t('还没同步过');
-    const conf = st?.conflicts?.length ? `<div class="pop-note"><span class="cu-bad">${st.conflicts.length} ${_t('个任务两边都接着聊了，对话没合（两边各留一份）：')}</span>${st.conflicts.map(id => esc(convOf(id)?.title ?? id.slice(0, 8))).join('、')}</div>` : '';
+    const conf = st?.waiting?.length ? `<div class="pop-note"><span>${st.waiting.length} ${_t('个任务两边都有新内容，等它停下来就合：')}</span>${st.waiting.map(id => esc(convOf(id)?.title ?? id.slice(0, 8))).join('、')}</div>` : '';
     return `<div class="pop-title">${_t('两台电脑')}</div>
       <div class="pop-body">${S.hosts.map(h => `<label class="sy-row"><input type="checkbox" data-sync-peer="${esc(h.id)}" ${sy.peer === h.id ? 'checked' : ''}><b>${esc(h.name)}</b><span class="sub">${esc(h.target)}</span></label>`).join('')}
         <div class="sy-st">${line}${peer ? `<button class="ghost sm" data-sync-now ${st?.running ? 'disabled' : ''}>${_t('立即同步')}</button>` : ''}</div>
         ${peer ? `<div class="sub">${_t('主：')}${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}${_t('（两边都改了同一处时听主的）')}</div>` : ''}</div>${conf}
-      <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。那边正在跑的任务不往它的对话里写；两边都接着聊了的不合并，各留一份。')}</div>`;
+      <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。在哪台聊都算数：一边多就补到另一边，两边都聊了就接成一份；正在干活的等它停下来再合。')}</div>`;
 }
 
 // ---------- 多设备：一个大抽屉，左边手机、右边另一台电脑，两张卡片 ----------
@@ -1347,14 +1347,14 @@ function multiHtml() {
         <div class="md-line"><span>${_t('上次同步')} <b>${st ? when(st.at) : '—'}</b></span><span>${_t('拿回')} <b>${st ? st.pulled + st.files_down : 0}</b></span><span>${_t('推过去')} <b>${st ? st.pushed + st.files_up : 0}</b></span>
           <button class="ghost sm" data-sync-now ${st?.running ? 'disabled' : ''}>${st?.running ? _t('正在同步…') : _t('立即同步')}</button></div>
         <div class="md-kv"><span>${_t('以谁为准')}</span><b>${sy.primary === 'remote' ? esc(peer.name) : _t('这台')}</b><small>${_t('两边改了同一个设置时用它的')}</small></div>
-        ${st?.conflicts?.length ? `<div class="md-conf"><p>${_t('下面这些任务两边都接着聊了，对话没法合在一起，两边各留了一份（任务列表里会看到两个）：')}</p>${st.conflicts.map(id => `<button class="md-ct" data-open="${esc(id)}">${esc(niceTitle(convOf(id)?.title ?? id.slice(0, 8)))}</button>`).join('')}</div>` : ''}`
+        ${st?.waiting?.length ? `<div class="md-conf"><p>${_t('下面这些任务两边都有新内容，等它停下来就自动合：')}</p>${st.waiting.map(id => `<button class="md-ct" data-open="${esc(id)}">${esc(niceTitle(convOf(id)?.title ?? id.slice(0, 8)))}</button>`).join('')}</div>` : ''}`
       : `<div class="md-empty">${_t('勾上一台：项目、任务、对话记录两边自动同步，各用各的 AI 登录')}</div>`}
     </section>`;
   return `<div class="pop-title">${_t('多设备')}</div>
     <div class="pop-body md-grid${pc ? '' : ' one'}">
       <section class="md-card"><div class="md-h">${icon('phone')}<b>${_t('手机')}</b>${pst}</div>${phone}</section>${pc}
     </div>
-    <div class="md-notes"><p>${_t('手机和电脑之间端到端加密，中转服务器看不到内容；手机「设置」里的安全码跟这里一样才是你的电脑。')}</p>${pc ? `<p>${_t('每 2 分钟、或任务有改动时同步一次；那边正在跑的任务不往它的对话里写，两边都接着聊了的不合并。')}</p>` : ''}</div>`;
+    <div class="md-notes"><p>${_t('手机和电脑之间端到端加密，中转服务器看不到内容；手机「设置」里的安全码跟这里一样才是你的电脑。')}</p>${pc ? `<p>${_t('每 2 分钟、或任务有改动时同步一次。在哪台聊都算数：一边多就补到另一边，两边都聊了就接成一份；正在干活的等它停下来再合。')}</p>` : ''}</div>`;
 }
 
 // ---------- 我的习惯：一页 HTML（ADE 总结的），右上角「重新总结」；猜下一句用的短文字收在下面 ----------

@@ -2,7 +2,8 @@
 //!
 //! 一轮：SSH 过去让那边的 ADE 导出快照（`ade sync-export`）→ 跟这边的快照、上次同步的基准三方合并 →
 //! 这边的改动自己应用，那边的改动传过去让那边的 ADE 自己应用（`ade sync-apply`）→ 会话文件按哪边长了往哪边补。
-//! 不从外面直写对方的库；对方那边正在跑的任务，不往它的会话文件里写。
+//! 不从外面直写对方的库；对方那边正在干活的任务，不往它的会话文件里写，等它停下来。
+//! 两边都有新内容时比对话本身定用哪份、怎么合：规则在 yade_core::sync_talk。
 
 use crate::Shared;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use std::sync::{Condvar, Mutex};
 use tauri::Emitter;
 use yade_core::models::Host;
 use yade_core::sync::{self, Changes, Snap};
+use yade_core::sync_talk::{self, Verdict};
 
 fn dir() -> PathBuf {
     yade_core::store::workspace_root().join("run/sync")
@@ -58,6 +60,7 @@ struct Base {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
     pub host: String,
     pub at: i64,
@@ -67,7 +70,8 @@ pub struct Status {
     pub pushed: usize,
     pub files_up: usize,
     pub files_down: usize,
-    pub conflicts: Vec<String>,
+    /// 两边都有新内容、要写的那台还在用：等它停下来再合
+    pub waiting: Vec<String>,
     /// 那边正在跑的任务（这边显示「在那边跑」）
     pub remote_live: Vec<String>,
     pub running: bool,
@@ -90,7 +94,8 @@ fn read_map(cli: &str) -> BTreeMap<String, String> {
 
 fn file_info(cli: &str, p: &Path, home: &str) -> Option<FileInfo> {
     let m = std::fs::metadata(p).ok()?;
-    let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+    // Gemini 的库开着时新内容先写在 -wal 里，主文件不变：时间取两个里新的
+    let mtime = if cli == "agy" { yade_core::agy_log::modified_ms(p) } else { m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64 };
     let s = p.to_string_lossy();
     let path = s.strip_prefix(&format!("{home}/")).map(|r| format!("~/{r}"))?;
     Some(FileInfo { cli: cli.into(), path, size: m.len(), mtime })
@@ -146,17 +151,12 @@ pub fn export_file(app: &Shared) -> Result<String, String> {
 }
 
 fn apply_maps(maps: &BTreeMap<String, (String, String)>, home: &str) {
-    for cli in ["codex", "agy"] {
-        let mine: Vec<_> = maps.iter().filter(|(_, (c, _))| c == cli).collect();
-        if mine.is_empty() {
-            continue;
-        }
-        let mut m = read_map(cli);
-        for (task, (_, p)) in mine {
-            m.insert(task.clone(), p.strip_prefix("~/").map(|r| format!("{home}/{r}")).unwrap_or_else(|| p.clone()));
-        }
-        if let (Some(f), Ok(t)) = (mapping_file(cli), serde_json::to_string(&m)) {
-            let _ = std::fs::write(f, t);
+    for (task, (cli, p)) in maps {
+        let p = PathBuf::from(p.strip_prefix("~/").map(|r| format!("{home}/{r}")).unwrap_or_else(|| p.clone()));
+        match cli.as_str() {
+            "codex" => yade_core::codex_log::remember(task, p),
+            "agy" => yade_core::agy_log::remember(task, p),
+            _ => {}
         }
     }
 }
@@ -224,122 +224,357 @@ fn target_path(f: &FileInfo, task: &serde_json::Value, id: &str, to_home: &str) 
     }
 }
 
+#[derive(Default)]
 struct FileSync {
     up: usize,
     down: usize,
-    conflicts: Vec<String>,
+    waiting: Vec<String>,
     remote_maps: BTreeMap<String, (String, String)>,
     local_maps: BTreeMap<String, (String, String)>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sync_files(h: &Host, merged: &Snap, me: &Export, them: &Export, base: &mut Base) -> FileSync {
-    let mut r = FileSync { up: 0, down: 0, conflicts: vec![], remote_maps: BTreeMap::new(), local_maps: BTreeMap::new() };
+/// 等对方停下来的，隔几分钟再比一次：比内容要读完整份对话，不每轮都做
+static WAIT: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+
+fn later(id: &str) {
+    WAIT.lock().unwrap().insert(id.to_string(), yade_core::now_ms() + 5 * 60_000);
+}
+
+/// 一轮里一个任务要用的东西
+struct Pair<'a> {
+    handle: &'a tauri::AppHandle,
+    app: &'a Shared,
+    h: &'a Host,
+    id: &'a str,
+    a: &'a FileInfo,
+    b: &'a FileInfo,
+    ha: &'a str,
+    hb: &'a str,
+    live_a: bool,
+    live_b: bool,
+}
+
+impl Pair<'_> {
+    fn mark(&self, f: &FileInfo) -> u64 {
+        if f.cli == "agy" { sig(f) } else { f.size }
+    }
+
+    /// 那边开着终端：请那边看看能不能先关（闲着才关）。关不了就这轮不写
+    fn free_b(&self) -> Result<bool, String> {
+        if !self.live_b {
+            return Ok(true);
+        }
+        let out = remote(self.h, &format!("\"$HOME/.yolo/ade/bin/ade\" sync-quiet {}", self.id), None)?;
+        Ok(String::from_utf8_lossy(&out).trim() == "ok")
+    }
+
+    /// 要往这边写：开着的终端闲着就先关掉，写完马上重开，页面上还是原来那样
+    fn write_a(&self, f: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+        if !self.live_a {
+            return f().map(|_| true);
+        }
+        let Ok(timers) = quiet(self.app, self.id, true) else { return Ok(false) };
+        let r = f();
+        let cwd = self.app.store.tasks().into_iter().find(|t| t.id == self.id).and_then(|t| t.cwd.clone().or_else(|| self.app.store.project(&t.project).map(|p| p.path)));
+        // 会话里的定时跟着终端没了：让它照原样建回来
+        let say = (!timers.is_empty()).then(|| {
+            let l: Vec<String> = timers.iter().map(|s| format!("- {}：{}", s.cron.clone().unwrap_or_else(|| "一次性".into()), s.detail)).collect();
+            format!("（ADE 把另一台电脑上接着聊的内容同步过来，重开了你的终端。你在会话里定的定时先用 CronList 看还在不在，没了的按原样建回来，别的不用做：\n{}）", l.join("\n"))
+        });
+        if let Some(cwd) = cwd {
+            if let Err(e) = crate::resume_tracked(self.handle, self.app, self.id, cwd, say, false) {
+                eprintln!("同步后重开 {} 失败：{e}", self.id);
+            }
+        }
+        r.map(|_| true)
+    }
+
+    /// 写之前再看一眼：导出以后这份又变了，就放到下一轮，不盖掉刚说的话
+    fn same_a(&self) -> Result<(), String> {
+        let now = file_info(&self.a.cli, &local_path(&self.a.path), self.ha).map(|f| f.size);
+        if now == Some(self.a.size) { Ok(()) } else { Err("这边刚又变了，下一轮再写".into()) }
+    }
+
+    fn a_to_b(&self, keep_old: bool) -> Result<(u64, u64), String> {
+        if keep_old {
+            backup_b(self.h, self.id, self.b)?;
+        }
+        let r = push_whole(self.h, self.a, &self.b.path, self.ha, self.hb, Some(self.b.size))?;
+        Ok(if self.a.cli == "agy" { (sig(self.a), remote_sig(self.h, &self.b.path).ok_or("看不到那边写完的文件")?) } else { r })
+    }
+
+    fn b_to_a(&self, keep_old: bool) -> Result<(u64, u64), String> {
+        self.same_a()?;
+        if keep_old {
+            backup_a(self.id, self.a)?;
+        }
+        let r = pull_whole(self.h, self.b, &self.a.path, self.hb, self.ha)?;
+        Ok(if self.a.cli == "agy" { (file_info("agy", &local_path(&self.a.path), self.ha).map(|f| sig(&f)).ok_or("写完看不到文件")?, sig(self.b)) } else { r })
+    }
+
+    /// 那边的整份取到这边的一个临时文件
+    fn fetch_b(&self) -> Result<PathBuf, String> {
+        let tmp = dir().join(format!("other-{}", if self.b.cli == "agy" { "agy.db" } else { "talk.jsonl" }));
+        let get = if self.b.cli == "agy" { "T=$(mktemp); sqlite3 \"$P\" \".backup '$T'\" && cat \"$T\"; rm -f \"$T\"" } else { "cat \"$P\"" };
+        let data = remote(self.h, &format!("{}; {get}", remote_path_var(&self.b.path)), None)?;
+        std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        Ok(tmp)
+    }
+
+    /// 两边都变了（或者第一次对上）：比内容定用哪份，真的两边都聊了就合起来。返回新的基准；None = 这轮先等着
+    fn settle(&self, primary_here: bool) -> Result<Option<(u64, u64)>, String> {
+        if WAIT.lock().unwrap().get(self.id).is_some_and(|t| *t > yade_core::now_ms()) {
+            return Ok(None);
+        }
+        let homes = [self.ha, self.hb];
+        let ka = sync_talk::keys(&self.a.cli, &local_path(&self.a.path), &homes)?;
+        let raw = remote(self.h, &format!("\"$HOME/.yolo/ade/bin/ade\" sync-keys {} \"{}\"", self.id, self.ha), None)?;
+        let kb: Vec<sync_talk::Key> = serde_json::from_slice(&raw).map_err(|_| format!("那边读不出对话：{}", String::from_utf8_lossy(&raw).trim().chars().take(80).collect::<String>()))?;
+        let agy = self.a.cli == "agy";
+        let mut new = None;
+        match sync_talk::decide(&ka, &kb) {
+            Verdict::Same => return Ok(Some((self.mark(self.a), self.mark(self.b)))),
+            Verdict::TakeA { lost } => {
+                if self.free_b()? {
+                    new = Some(self.a_to_b(lost || agy)?);
+                }
+            }
+            Verdict::TakeB { lost } => {
+                let ok = self.write_a(|| {
+                    new = Some(self.b_to_a(lost || agy)?);
+                    Ok(())
+                })?;
+                if !ok {
+                    new = None;
+                }
+            }
+            Verdict::Fork => {
+                if self.free_b()? {
+                    self.write_a(|| {
+                        new = Some(self.merge_fork(primary_here)?);
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+        if new.is_none() {
+            later(self.id);
+        }
+        Ok(new)
+    }
+
+    fn merge_fork(&self, primary_here: bool) -> Result<(u64, u64), String> {
+        self.same_a()?;
+        let mine = local_path(&self.a.path);
+        let other = self.fetch_b()?;
+        backup_a(self.id, self.a)?;
+        if self.a.cli != "agy" {
+            let ours = std::fs::read(&mine).map_err(|e| e.to_string())?;
+            let (theirs, _) = sync::rewrite_chunk(&std::fs::read(&other).map_err(|e| e.to_string())?, self.hb, self.ha);
+            let (main, rest) = if primary_here { (&ours, &theirs) } else { (&theirs, &ours) };
+            if let Some(out) = sync_talk::join(&self.a.cli, main, rest, &[self.ha, self.hb]) {
+                // 先写那边再写这边：那边没写成就两边都没动，下一轮重来
+                backup_b(self.h, self.id, self.b)?;
+                let (sent, _) = sync::rewrite_chunk(&out, self.ha, self.hb);
+                write_b(self.h, &self.b.path, &sent, Some(self.b.size))?;
+                self.same_a()?;
+                write_atomic(&mine, &out)?;
+                let _ = std::fs::remove_file(&other);
+                return Ok((out.len() as u64, sent.len() as u64));
+            }
+        }
+        // 接不起来（压缩过、Gemini 的库）：留主的，另一边的话整理成一段，下次说话时带给它
+        let (ma, mb) = (messages(&self.a.cli, &mine), messages(&self.a.cli, &other));
+        let _ = std::fs::remove_file(&other);
+        let (kept, lost) = if primary_here { (ma, mb) } else { (mb, ma) };
+        let r = if primary_here { self.a_to_b(true)? } else { self.b_to_a(false)? };
+        if let Some(t) = sync_talk::carry_text(&kept, &lost) {
+            let key = format!("carry:{}", self.id);
+            let had = self.app.store.setting(&key).filter(|s| !s.is_empty()).map(|s| s + "\n\n").unwrap_or_default();
+            self.app.store.set_setting(&key, &(had + &t)).map_err(|e| e.to_string())?;
+        }
+        Ok(r)
+    }
+}
+
+fn messages(cli: &str, p: &Path) -> Vec<yade_core::model::Message> {
+    match cli {
+        "codex" => yade_core::codex_log::read(p, 400).0,
+        "agy" => yade_core::agy_log::read(p, 400).0,
+        _ => yade_core::transcript::read_tail(p, 400).0,
+    }
+}
+
+fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, me: &Export, them: &Export, base: &mut Base, primary_here: bool) -> FileSync {
+    let mut r = FileSync::default();
     let (ha, hb) = (me.home.as_str(), them.home.as_str());
     for (key, task) in &merged.items {
         let Some(id) = key.strip_prefix("task:") else { continue };
         let (a, b) = (me.files.get(id), them.files.get(id));
         let (live_a, live_b) = (me.live.iter().any(|x| x == id), them.live.iter().any(|x| x == id));
-        let res: Result<(), String> = (|| {
-            match (a, b) {
-                (None, None) => {}
+        let was = base.files.get(id).copied();
+        let res: Result<Option<(u64, u64)>, String> = (|| {
+            Ok(match (a, b) {
                 // 只有这边有：整份传过去
                 (Some(a), None) if !live_b => {
                     let to = target_path(a, task, id, hb);
-                    let size = push_whole(h, a, &to, ha, hb)?;
-                    base.files.insert(id.into(), (if a.cli == "agy" { sig(a) } else { a.size }, size));
+                    let n = push_whole(h, a, &to, ha, hb, None)?;
                     if a.cli != "claude" {
-                        r.remote_maps.insert(id.into(), (a.cli.clone(), to));
+                        r.remote_maps.insert(id.into(), (a.cli.clone(), to.clone()));
                     }
                     r.up += 1;
+                    Some(if a.cli == "agy" { (sig(a), remote_sig(h, &to).ok_or("看不到那边写完的文件")?) } else { n })
                 }
                 (None, Some(b)) if !live_a => {
                     let to = target_path(b, task, id, ha);
-                    let size = pull_whole(h, b, &to, hb, ha)?;
-                    base.files.insert(id.into(), (size, if b.cli == "agy" { sig(b) } else { b.size }));
+                    let n = pull_whole(h, b, &to, hb, ha)?;
                     if b.cli != "claude" {
-                        r.local_maps.insert(id.into(), (b.cli.clone(), to));
+                        r.local_maps.insert(id.into(), (b.cli.clone(), to.clone()));
                     }
                     r.down += 1;
+                    Some(if b.cli == "agy" { (file_info("agy", &local_path(&to), ha).map(|f| sig(&f)).ok_or("写完看不到文件")?, sig(b)) } else { n })
                 }
-                (Some(a), Some(b)) if a.cli == "agy" => {
-                    let (sa, sb) = (sig(a), sig(b));
-                    match base.files.get(id).copied() {
-                        None => {
-                            base.files.insert(id.into(), (sa, sb));
-                        }
-                        Some((ba, bb)) => {
-                            let (ca, cb) = (sa != ba, sb != bb);
-                            if ca && cb {
-                                r.conflicts.push(id.into());
-                            } else if ca && !live_b {
-                                push_whole(h, a, &b.path, ha, hb)?;
-                                base.files.insert(id.into(), (sa, remote_sig(h, &b.path).unwrap_or(sb)));
-                                r.up += 1;
-                            } else if cb && !live_a {
-                                pull_whole(h, b, &a.path, hb, ha)?;
-                                let now = file_info("agy", &local_path(&a.path), ha).map(|f| sig(&f)).unwrap_or(sa);
-                                base.files.insert(id.into(), (now, sb));
-                                r.down += 1;
+                (Some(a), Some(b)) if a.cli == b.cli => {
+                    let p = Pair { handle, app, h, id, a, b, ha, hb, live_a, live_b };
+                    let (na, nb) = (p.mark(a), p.mark(b));
+                    let (ga, gb) = was.map_or((true, true), |(ba, bb)| (na != ba, nb != bb));
+                    // 要写的那边开着终端、或者整份变短了：也先比内容，只是多了设置之类的就不去打扰它
+                    let short = a.cli != "agy" && was.is_some_and(|(ba, bb)| a.size < ba || b.size < bb);
+                    if !ga && !gb {
+                        None
+                    } else if ga && gb || ga && live_b || gb && live_a || short {
+                        let new = p.settle(primary_here)?;
+                        match new {
+                            None => r.waiting.push(id.into()),
+                            Some((x, y)) => {
+                                r.up += (y != nb) as usize;
+                                r.down += (x != na) as usize;
                             }
                         }
+                        new
+                    } else if ga {
+                        r.up += 1;
+                        Some(if a.cli == "agy" { p.a_to_b(false)? } else {
+                            let (ba, bb) = was.unwrap_or_default();
+                            let (out, used) = sync::rewrite_chunk(&read_from(&local_path(&a.path), ba)?, ha, hb);
+                            if used > 0 {
+                                remote(h, &format!("{}; {}; cat >> \"$P\"", remote_path_var(&b.path), guard(Some(b.size))), Some(&out))?;
+                            }
+                            (ba + used as u64, bb + out.len() as u64)
+                        })
+                    } else {
+                        r.down += 1;
+                        Some(if a.cli == "agy" { p.b_to_a(false)? } else {
+                            let (ba, bb) = was.unwrap_or_default();
+                            let bytes = remote(h, &format!("{}; tail -c +{} \"$P\"", remote_path_var(&b.path), bb + 1), None)?;
+                            let (out, used) = sync::rewrite_chunk(&bytes, hb, ha);
+                            p.same_a()?;
+                            std::fs::OpenOptions::new().append(true).open(local_path(&a.path)).and_then(|mut f| f.write_all(&out)).map_err(|e| e.to_string())?;
+                            (ba + out.len() as u64, bb + used as u64)
+                        })
                     }
                 }
-                (Some(a), Some(b)) => match base.files.get(id).copied() {
-                    // 第一次：两边都有（之前拷过一次）。这边比那边新（拷过去以后这边又聊了）就整份传过去；
-                    // 否则当成一样，记下长度，以后按长了多少补
-                    None => {
-                        if a.mtime > b.mtime + 5_000 && !live_b {
-                            let size = push_whole(h, a, &b.path, ha, hb)?;
-                            base.files.insert(id.into(), (a.size, size));
-                            r.up += 1;
-                        } else {
-                            base.files.insert(id.into(), (a.size, b.size));
-                        }
-                    }
-                    Some((ba, bb)) => {
-                        let (ga, gb) = (a.size != ba, b.size != bb);
-                        if ga && gb {
-                            r.conflicts.push(id.into());
-                        } else if ga && !live_b {
-                            if a.size < ba {
-                                // 这边变短了（/compact 之类重写了）：整份重传
-                                let size = push_whole(h, a, &b.path, ha, hb)?;
-                                base.files.insert(id.into(), (a.size, size));
-                            } else {
-                                let bytes = read_from(&local_path(&a.path), ba)?;
-                                let (out, used) = sync::rewrite_chunk(&bytes, ha, hb);
-                                if used > 0 {
-                                    remote(h, &format!("{}; cat >> \"$P\"", remote_path_var(&b.path)), Some(&out))?;
-                                    base.files.insert(id.into(), (ba + used as u64, bb + out.len() as u64));
-                                    r.up += 1;
-                                }
-                            }
-                        } else if gb && !live_a {
-                            if b.size < bb {
-                                let size = pull_whole(h, b, &a.path, hb, ha)?;
-                                base.files.insert(id.into(), (size, b.size));
-                            } else {
-                                let bytes = remote(h, &format!("{}; tail -c +{} \"$P\"", remote_path_var(&b.path), bb + 1), None)?;
-                                let (out, used) = sync::rewrite_chunk(&bytes, hb, ha);
-                                if used > 0 {
-                                    std::fs::OpenOptions::new().append(true).open(local_path(&a.path)).and_then(|mut f| f.write_all(&out)).map_err(|e| e.to_string())?;
-                                    base.files.insert(id.into(), (ba + out.len() as u64, bb + used as u64));
-                                    r.down += 1;
-                                }
-                            }
-                        }
-                    }
-                },
-                _ => {}
-            }
-            Ok(())
+                _ => None,
+            })
         })();
-        if let Err(e) = res {
-            eprintln!("同步会话 {id} 失败：{e}");
+        match res {
+            Ok(Some(n)) => {
+                base.files.insert(id.into(), n);
+                // 写完一个记一个：中途断了，下一轮不会把同一段再追加一遍
+                if Some(n) != was {
+                    save_base(&h.id, base);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("同步会话 {id} 失败：{e}"),
         }
     }
     r
+}
+
+fn save_base(host: &str, base: &Base) {
+    if let Ok(t) = serde_json::to_vec(base) {
+        let _ = write_atomic(&base_path(host), &t);
+    }
+}
+
+fn write_atomic(p: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = PathBuf::from(format!("{}.ade-tmp", p.display()));
+    std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())
+}
+
+/// 那边的文件还是导出时那么大才写
+fn guard(size: Option<u64>) -> String {
+    size.map_or("true".into(), |n| format!("[ \"$(stat -f %z \"$P\")\" = {n} ] || {{ echo '那边刚又变了，下一轮再写' >&2; exit 5; }}"))
+}
+
+fn write_b(h: &Host, to: &str, data: &[u8], size: Option<u64>) -> Result<(), String> {
+    remote(h, &format!("{}; mkdir -p \"$(dirname \"$P\")\"; cat > \"$P.ade-tmp\" && {{ {}; }} && mv \"$P.ade-tmp\" \"$P\"", remote_path_var(to), guard(size)), Some(data)).map(|_| ())
+}
+
+/// 覆盖、合并前留一份（压缩过的），每个任务留最近 3 份：在 run/sync/backup
+fn backup_script(id: &str, cli: &str) -> String {
+    let src = if cli == "agy" { "T=$(mktemp); sqlite3 \"$P\" \".backup '$T'\" && gzip -c \"$T\" > \"$F\" && rm -f \"$T\"" } else { "gzip -c \"$P\" > \"$F\"" };
+    format!("D=\"$HOME/.yolo/ade/run/sync/backup\"; mkdir -p \"$D\"; F=\"$D/{id}-$(date +%Y%m%d-%H%M%S).{}.gz\"; {{ {src}; }} || {{ rm -f \"$F\"; echo '备份没成' >&2; exit 6; }}; ls -t \"$D/{id}-\"* | tail -n +4 | while read -r O; do rm -f \"$O\"; done", if cli == "agy" { "db" } else { "jsonl" })
+}
+
+fn backup_b(h: &Host, id: &str, f: &FileInfo) -> Result<(), String> {
+    remote(h, &format!("{}; {}", remote_path_var(&f.path), backup_script(id, &f.cli)), None).map(|_| ())
+}
+
+fn backup_a(id: &str, f: &FileInfo) -> Result<(), String> {
+    let o = Command::new("/bin/bash").arg("-c").arg(backup_script(id, &f.cli)).env("P", local_path(&f.path)).output().map_err(|e| e.to_string())?;
+    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+}
+
+/// 要往这个任务的会话文件里写：它的终端闲着就关掉、等它真的退干净。在干活、有后台命令、停在确认框、
+/// 有没发的字、3 分钟内动过的都不关。`timers`：有会话里的定时时也关（返回它们，重开后建回来）
+fn quiet(app: &Shared, id: &str, timers: bool) -> Result<Vec<yade_core::schedules::Sched>, String> {
+    let mut ov = app.scanner.overview(&app.store);
+    crate::merge_terminals(app, &mut ov);
+    let c = ov.conversations.iter().find(|c| c.id == id);
+    let Some((true, last)) = app.terminals.activity(id) else {
+        return if c.is_some_and(|c| c.live) { Err("在 ADE 外面开着".into()) } else { Ok(vec![]) };
+    };
+    if c.is_some_and(|c| c.status == "busy" || !c.jobs.is_empty()) || ov.conversations.iter().any(|k| k.parent.as_deref() == Some(id) && k.status == "busy") {
+        return Err("在干活".into());
+    }
+    let last = last.max(app.terminals.last_input(id).unwrap_or(0));
+    if yade_core::now_ms() - last < 180_000 || app.terminals.has_draft(id) || crate::in_menu(app, id) {
+        return Err("刚用过，或者在等你确认".into());
+    }
+    let sched = crate::schedules::in_session(app, id);
+    if !sched.is_empty() && !timers {
+        return Err("会话里有定时".into());
+    }
+    let chain = app.terminals.pid(id).map(crate::process_tree).unwrap_or_default();
+    crate::mark_reaped(id);
+    app.terminals.kill(id);
+    for _ in 0..40 {
+        if chain.iter().all(|p| !crate::process_alive(p)) {
+            return Ok(sched);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    // 没退干净：不写，下一轮再看
+    Err("终端还没退干净".into())
+}
+
+/// 那边调的：能不能往这个任务里写（能就先把闲着的终端关掉）
+pub fn quiet_for_peer(app: &Shared, id: &str) -> String {
+    match quiet(app, id, false) {
+        Ok(_) => "ok".into(),
+        Err(e) => e,
+    }
+}
+
+/// 那边调的：这台上这个任务说过的话
+pub fn keys_for_peer(app: &Shared, id: &str, other_home: &str) -> Result<String, String> {
+    let home = home();
+    let snap = app.store.sync_snapshot(&home).map_err(|e| e.to_string())?;
+    let f = session_files(&snap, &home).remove(id).ok_or("这台上没有这个会话文件")?;
+    let k = sync_talk::keys(&f.cli, &local_path(&f.path), &[&home, other_home])?;
+    serde_json::to_string(&k).map_err(|e| e.to_string())
 }
 
 fn read_from(p: &Path, offset: u64) -> Result<Vec<u8>, String> {
@@ -351,16 +586,22 @@ fn read_from(p: &Path, offset: u64) -> Result<Vec<u8>, String> {
     Ok(v)
 }
 
+/// 跟那边自己导出时算的一样：大小 + 毫秒的修改时间
 fn remote_sig(h: &Host, tilde: &str) -> Option<u64> {
-    let out = remote(h, &format!("{}; stat -f '%z %m' \"$P\"", remote_path_var(tilde)), None).ok()?;
-    let t = String::from_utf8_lossy(&out);
-    let mut it = t.split_whitespace();
-    let (size, m): (u64, i64) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    Some(size ^ ((m * 1000) as u64).rotate_left(20))
+    let out = remote(h, &format!("{}; stat -f '%z %Fm' \"$P\"", remote_path_var(tilde)), None).ok()?;
+    parse_sig(&String::from_utf8_lossy(&out))
 }
 
-/// 整份传过去，返回那边的大小（jsonl 改写后长度会变）
-fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) -> Result<u64, String> {
+fn parse_sig(t: &str) -> Option<u64> {
+    let (size, m) = t.trim().split_once(' ')?;
+    let (sec, frac) = m.split_once('.').unwrap_or((m, "0"));
+    let ms: String = format!("{frac}000").chars().take(3).collect();
+    let mtime = sec.parse::<i64>().ok()? * 1000 + ms.parse::<i64>().ok()?;
+    Some(size.parse::<u64>().ok()? ^ (mtime as u64).rotate_left(20))
+}
+
+/// 整份传过去，返回（这边读到哪, 那边写了多少）：读的时候可能又长了，按真读到的算。`old`：那边现在该有多大
+fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, old: Option<u64>) -> Result<(u64, u64), String> {
     let src = local_path(&f.path);
     if f.cli == "agy" {
         // Gemini 的库：先做一份一致的快照，那边校验过、删掉旧的 -wal -shm 再换上；那边 agy 正开着就不换
@@ -371,21 +612,22 @@ fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) 
         let _ = std::fs::remove_file(&tmp);
         let script = format!(
             "{}; mkdir -p \"$(dirname \"$P\")\"; lsof -t \"$P\" >/dev/null 2>&1 && {{ echo busy >&2; exit 3; }}; cat > \"$P.incoming\" && \
-             [ \"$(sqlite3 \"$P.incoming\" 'PRAGMA quick_check' 2>/dev/null)\" = ok ] || {{ rm -f \"$P.incoming\"; echo bad >&2; exit 4; }}; \
+             [ \"$(sqlite3 \"$P.incoming\" 'PRAGMA quick_check' 2>/dev/null)\" = ok ] || {{ rm -f \"$P.incoming\"; echo bad >&2; exit 4; }}; {{ {}; }}; \
              rm -f \"$P-wal\" \"$P-shm\"; mv \"$P.incoming\" \"$P\"; stat -f %z \"$P\"",
-            remote_path_var(to)
+            remote_path_var(to),
+            guard(old)
         );
-        let out = remote(h, &script, Some(&data))?;
-        return Ok(String::from_utf8_lossy(&out).trim().parse().unwrap_or(data.len() as u64));
+        remote(h, &script, Some(&data))?;
+        return Ok((f.size, data.len() as u64));
     }
     let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
-    let (out, _) = sync::rewrite_chunk(&bytes, from_home, to_home);
-    remote(h, &format!("{}; mkdir -p \"$(dirname \"$P\")\"; cat > \"$P.ade-tmp\" && mv \"$P.ade-tmp\" \"$P\"", remote_path_var(to)), Some(&out))?;
-    Ok(out.len() as u64)
+    let (out, used) = sync::rewrite_chunk(&bytes, from_home, to_home);
+    write_b(h, to, &out, old)?;
+    Ok((used as u64, out.len() as u64))
 }
 
-/// 整份拉回来，返回这边的大小
-fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) -> Result<u64, String> {
+/// 整份拉回来，返回（这边写了多少, 那边读到哪）
+fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) -> Result<(u64, u64), String> {
     let dst = local_path(to);
     if let Some(d) = dst.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -406,14 +648,12 @@ fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) 
             let _ = std::fs::remove_file(dst.with_extension(ext));
         }
         std::fs::rename(&inc, &dst).map_err(|e| e.to_string())?;
-        return Ok(data.len() as u64);
+        return Ok((data.len() as u64, f.size));
     }
     let bytes = remote(h, &format!("{}; cat \"$P\"", remote_path_var(&f.path)), None)?;
-    let (out, _) = sync::rewrite_chunk(&bytes, from_home, to_home);
-    let tmp = dst.with_extension("jsonl.ade-tmp");
-    std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
-    Ok(out.len() as u64)
+    let (out, used) = sync::rewrite_chunk(&bytes, from_home, to_home);
+    write_atomic(&dst, &out)?;
+    Ok((out.len() as u64, used as u64))
 }
 
 fn snapshot_db(src: &Path, dst: &Path) -> Result<(), String> {
@@ -442,7 +682,7 @@ fn round(handle: &tauri::AppHandle, app: &Shared, h: &Host) -> Result<Status, St
     let (to_me, to_them, merged) = sync::merge(&base.snap, &me.snap, &them.snap, primary_here);
     let home = home();
     app.store.sync_apply(&to_me, &home).map_err(|e| e.to_string())?;
-    let fs = sync_files(h, &merged, &me, &them, &mut base);
+    let fs = sync_files(handle, app, h, &merged, &me, &them, &mut base, primary_here);
     apply_maps(&fs.local_maps, &home);
     if !to_them.is_empty() || !fs.remote_maps.is_empty() {
         let inc = Incoming { changes: to_them.clone(), maps: fs.remote_maps.clone() };
@@ -467,7 +707,7 @@ fn round(handle: &tauri::AppHandle, app: &Shared, h: &Host) -> Result<Status, St
         pushed: to_them.len(),
         files_up: fs.up,
         files_down: fs.down,
-        conflicts: fs.conflicts,
+        waiting: fs.waiting,
         remote_live: them.live,
         running: false,
     })
@@ -524,4 +764,29 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sig_from_stat_is_the_same_as_the_exported_one() {
+        let p = std::env::temp_dir().join(format!("ade-sig-{}", std::process::id()));
+        std::fs::write(&p, "abc").unwrap();
+        let out = Command::new("stat").args(["-f", "%z %Fm"]).arg(&p).output().unwrap();
+        let home = p.parent().unwrap().to_string_lossy().trim_end_matches('/').to_string();
+        let f = file_info("agy", &p, &home).unwrap();
+        assert_eq!(parse_sig(&String::from_utf8_lossy(&out.stdout)), Some(sig(&f)));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn guard_stops_a_write_when_the_file_moved_on() {
+        let p = std::env::temp_dir().join(format!("ade-guard-{}", std::process::id()));
+        std::fs::write(&p, "abc").unwrap();
+        let run = |n| Command::new("bash").arg("-c").arg(format!("{{ {}; }}; echo wrote", guard(n))).env("P", &p).output().unwrap().status.success();
+        assert!(run(None) && run(Some(3)) && !run(Some(4)));
+        let _ = std::fs::remove_file(&p);
+    }
 }

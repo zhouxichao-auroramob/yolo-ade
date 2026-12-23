@@ -17,6 +17,7 @@ pub mod sessions;
 pub mod skill_health;
 pub mod store;
 pub mod sync;
+pub mod sync_talk;
 pub mod tokens;
 pub mod transcript;
 pub mod trust;

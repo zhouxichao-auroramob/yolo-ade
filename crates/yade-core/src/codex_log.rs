@@ -77,6 +77,14 @@ fn candidates(cwd: &str, since_ms: i64) -> Vec<(i64, PathBuf)> {
     cands
 }
 
+/// 另一台同步过来的对应关系：内存里那份一起改，不然下次存的时候把它盖掉
+pub fn remember(task: &str, file: PathBuf) {
+    let mut found = FOUND.lock().unwrap();
+    let map = load(&mut found);
+    map.insert(task.to_string(), file);
+    save(map);
+}
+
 /// 已经记下的这个任务的 Codex 记录（不去找，便宜）
 pub fn known(task: &str) -> Option<PathBuf> {
     let mut found = FOUND.lock().unwrap();

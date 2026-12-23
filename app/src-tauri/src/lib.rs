@@ -181,8 +181,25 @@ pub(crate) fn stop_job(app: &App, id: &str, pid: u32) -> Result<(), String> {
     if !terminal_jobs(app).get(id).is_some_and(|l| l.iter().any(|j| j.pid == pid)) {
         return Err("这条命令已经不在跑了".into());
     }
-    let out = std::process::Command::new("/bin/ps").args(["-axo", "pid=,ppid="]).output().map_err(err)?;
-    let all: Vec<(i32, i32)> = String::from_utf8_lossy(&out.stdout)
+    let ids = process_tree(pid);
+    let kill = |sig: &str, ids: &[String]| std::process::Command::new("/bin/kill").arg(sig).args(ids).stderr(std::process::Stdio::null()).status();
+    let _ = kill("-TERM", &ids);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let left: Vec<String> = ids.into_iter().filter(|p| process_alive(p)).collect();
+    if !left.is_empty() {
+        let _ = kill("-KILL", &left);
+    }
+    Ok(())
+}
+
+pub(crate) fn process_alive(pid: &String) -> bool {
+    std::process::Command::new("/bin/kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// 一个进程和它下面的所有进程
+pub(crate) fn process_tree(pid: u32) -> Vec<String> {
+    let out = std::process::Command::new("/bin/ps").args(["-axo", "pid=,ppid="]).output().map(|o| o.stdout).unwrap_or_default();
+    let all: Vec<(i32, i32)> = String::from_utf8_lossy(&out)
         .lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
@@ -196,15 +213,7 @@ pub(crate) fn stop_job(app: &App, id: &str, pid: u32) -> Result<(), String> {
         chain.extend(all.iter().filter(|x| x.1 == p).map(|x| x.0));
         i += 1;
     }
-    let ids: Vec<String> = chain.iter().map(|p| p.to_string()).collect();
-    let kill = |sig: &str, ids: &[String]| std::process::Command::new("/bin/kill").arg(sig).args(ids).stderr(std::process::Stdio::null()).status();
-    let _ = kill("-TERM", &ids);
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    let left: Vec<String> = ids.into_iter().filter(|p| kill("-0", std::slice::from_ref(p)).is_ok_and(|s| s.success())).collect();
-    if !left.is_empty() {
-        let _ = kill("-KILL", &left);
-    }
-    Ok(())
+    chain.iter().map(|p| p.to_string()).collect()
 }
 
 #[tauri::command]
@@ -1917,6 +1926,11 @@ fn is_lead(app: &App, id: &str) -> bool {
 /// 闲着关掉的子任务终端：它关了不算「终端关了」，不用告诉主 agent；再有活时接上对话
 static REAPED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
 /// 终端又开起来了：之前「闲着被关」的记号作废，这次要是真关了得告诉主 agent
+/// 这个终端是 ADE 自己关的，不是它崩了
+pub(crate) fn mark_reaped(id: &str) {
+    REAPED.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_string());
+}
+
 pub(crate) fn unreap(id: &str) {
     if let Some(s) = REAPED.lock().unwrap().as_mut() {
         s.remove(id);
@@ -2536,8 +2550,18 @@ fn main_brief(app: &App, id: &str) -> String {
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 const BRIEF_VERSION: u32 = 7;
 
+/// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
+fn with_carry(app: &App, id: &str, text: &str) -> String {
+    let key = format!("carry:{id}");
+    let Some(c) = app.store.setting(&key).filter(|c| !c.is_empty()) else { return text.to_string() };
+    let _ = app.store.set_setting(&key, "");
+    format!("{c}\n\n---\n{text}")
+}
+
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
+    let text = with_carry(app, id, text);
+    let text = text.as_str();
     let key = format!("brief-ver:{id}");
     let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
     let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
@@ -3428,6 +3452,12 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         if path == "sync-export" {
             return twomac::export_file(&app);
         }
+        if path == "sync-keys" {
+            return twomac::keys_for_peer(&app, &get("id").ok_or("要给编号")?, &get("home").unwrap_or_default());
+        }
+        if path == "sync-quiet" {
+            return Ok(twomac::quiet_for_peer(&app, &get("id").ok_or("要给编号")?));
+        }
         if path == "sync-apply" {
             return twomac::apply_file(&handle, &app, &get("file").ok_or("要给文件")?);
         }
@@ -3862,6 +3892,7 @@ fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
 /// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
 fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     unreap(id);
+    let prompt = prompt.map(|p| if p.is_empty() || p.starts_with("（ADE") || bang_cmd(&p).is_some() { p } else { with_carry(app, id, &p) });
     let before = yade_core::now_ms();
     let r = resume_inner(handle, app, id, cwd, prompt.clone(), fresh)?;
     // 接着做时带的话，弹过确认框后没收到也补打一次

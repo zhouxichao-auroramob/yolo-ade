@@ -184,6 +184,30 @@ fn error_of(r: &Row) -> Option<String> {
     Some(format!("出错：{}", shorten(e, 80)))
 }
 
+/// 两台电脑比对用：第几步 + 哪种 + 几点。不比原文：agy 压缩后会把旧步骤的内容瘦身，同一步两边对不上
+pub fn sync_keys(db: &Path) -> Result<Vec<crate::sync_talk::Key>, String> {
+    use crate::sync_talk::{Key, COMPACT as ZIP, USER, WORK};
+    if !db.is_file() {
+        return Err("没有这个会话文件".into());
+    }
+    Ok(rows(db)
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let f = match r.kind {
+                14 => {
+                    let t = user_words(r.str(&[19, 2]).unwrap_or(""));
+                    if t.starts_with("（ADE") { 0 } else { USER }
+                }
+                15 | 132 => WORK,
+                COMPACT => ZIP,
+                _ => 0,
+            };
+            Key(format!("{i}:{}:{}", r.kind, r.at()), f)
+        })
+        .collect())
+}
+
 /// 用户的话：ADE 放在前面的说明不算，只留「用户的需求：」后面那段
 fn user_words(t: &str) -> String {
     let t = ["User request:\n", "Your task:\n", "用户的需求：\n", "要做的事：\n"].iter().find_map(|m| t.split_once(m).map(|(_, r)| r)).unwrap_or(t);
@@ -334,6 +358,16 @@ pub fn turn_done(db: &Path) -> bool {
 pub fn modified_ms(db: &Path) -> i64 {
     let m = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     m(db).max(m(&PathBuf::from(format!("{}-wal", db.display()))))
+}
+
+/// 另一台同步过来的对应关系：内存里那份一起改，不然下次存的时候把它盖掉
+pub fn remember(task: &str, db: PathBuf) {
+    let mut found = FOUND.lock().unwrap();
+    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    map.insert(task.to_string(), db);
+    if let Ok(t) = serde_json::to_string(map) {
+        let _ = std::fs::write(map_file(), t);
+    }
 }
 
 /// 这个任务对应的 Gemini 会话：记过就用记下的；没记过按开始时间（第一句话的时间）和第一句话里的标题对，对上了记下来
