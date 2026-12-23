@@ -5367,11 +5367,29 @@ async function taskAct(act, id, title) {
   try {
     await invoke('task_action', {id, action: act, title: title ?? null});
     closeModal();
+    + (moveTo(c).length ? `<button data-move-list="${id}">${_t('移到其他项目…')}</button>` : '')
     if (act === 'remove') { S.tabs = S.tabs.filter(x => x !== id); if (S.sel === id) S.sel = null; }
     if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
     lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
     if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
-    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了')}[act]);
+    toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了'), move: _t('移到「{0}」了，对话都在，还在原来的目录里干活', projectOf(title)?.name ?? '')}[act]);
+// 能移过去的项目：同一台电脑上的（对话记录和代码都在那台电脑上）；子任务跟着主任务走
+function moveTo(c) {
+  const from = projectOf(c.project);
+  return c.parent ? [] : (S.overview?.projects ?? []).filter(p => p.id !== c.project && (p.host ?? null) === (from?.host ?? null));
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-move-list],[data-move-to]'); if (!b) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const m = b.closest('.menu');
+  if (b.dataset.moveTo) { m?.remove(); return taskAct('move', b.dataset.id, b.dataset.moveTo); }
+  const id = b.dataset.moveList, c = convOf(id); if (!c || !m) return m?.remove();
+  // 还在原地，换成项目列表
+  m.classList.add('movemenu');
+  m.innerHTML = `<div class="mm-h">${_t('移到哪个项目')}</div>` + moveTo(c).map(p => `<button data-move-to="${esc(p.id)}" data-id="${id}" data-tip="${esc(p.path_display ?? '')}">${esc(p.name)}</button>`).join('');
+  const r = m.getBoundingClientRect();
+  m.style.top = Math.max(8, Math.min(r.top, innerHeight - m.offsetHeight - 8)) + 'px'; m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+}, true);
   } catch (e) { toast(String(e)); }
 }
 
@@ -5388,6 +5406,7 @@ const composing = e => e.isComposing || e.keyCode === 229 || (e.key === 'Enter' 
 let hist = null;   // {id, list, i}
 function sentList(id) {
   const ms = S.detail?.conversation?.id === id ? S.detail.messages ?? [] : [];
+    if (act === 'move' && S.sel === id) S.project = title;   // 正开着它：跟着去新项目
   const out = [];
   for (const t of [...ms.filter(m => m.role === 'user' || m.role === 'command').map(m => m.text), ...(pending[id] ?? []).filter(p => !p.pick).map(p => p.text)]) {
     const x = String(t).replace(/<\/?pasted_content[^>]*>/g, '').trim();

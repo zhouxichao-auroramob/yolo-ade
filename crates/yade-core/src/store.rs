@@ -251,6 +251,30 @@ impl Store {
         Ok(self.conn.lock().unwrap().execute("UPDATE task SET parent = ?2 WHERE parent = ?1", params![from, to])?)
     }
 
+    /// 移到另一个项目：连同它派出去的人（不管隔几层、在不在回收站）。只换归属，活还在原来的目录里干——
+    /// 各家的对话记录都跟着目录走，换了目录就接不上。返回一共动了哪几个
+    pub fn move_task(&self, id: &str, to: &str) -> Result<Vec<String>> {
+        let (all, rows) = (self.all_tasks(), self.projects());
+        let mut ids = vec![id.to_string()];
+        let mut i = 0;
+        while i < ids.len() {
+            ids.extend(all.iter().filter(|t| t.parent.as_deref() == Some(ids[i].as_str()) && !ids.contains(&t.id)).map(|t| t.id.clone()).collect::<Vec<_>>());
+            i += 1;
+        }
+        let path = |p: &str| rows.iter().find(|r| r.id == p).map(|r| r.path.clone());
+        let home = path(to).unwrap_or_default();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for t in all.iter().filter(|t| ids.contains(&t.id)) {
+            let cwd = t.cwd.clone().or_else(|| path(&t.project)).unwrap_or_default();
+            // 搬回原来的项目：和没搬过一样
+            let cwd = if cwd == home && t.host.is_none() { String::new() } else { cwd };
+            tx.execute("UPDATE task SET project = ?2, cwd = ?3 WHERE id = ?1", params![t.id, to, cwd])?;
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
     pub fn rename_task(&self, id: &str, title: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("UPDATE task SET title = ?2 WHERE id = ?1", params![id, title])?;
         Ok(())
@@ -476,6 +500,28 @@ mod tests {
         migrate(&conn).unwrap();
         let s = Store { conn: Mutex::new(conn) };
         assert_eq!(s.projects(), vec![ProjectRow { id: "/old".into(), path: "/old".into(), name: "老项目".into(), host: None, added_at: 1 }]);
+    }
+
+    #[test]
+    fn moving_a_task_keeps_its_directory_and_takes_its_team() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch("INSERT INTO proj(id, path, name, added_at) VALUES('a', '/a', 'A', 1), ('b', '/b', 'B', 2), ('c', '/c', 'C', 3);").unwrap();
+        let s = Store { conn: Mutex::new(conn) };
+        let add = |id: &str, parent: Option<&str>| s.add_task(&Task { id: id.into(), project: "a".into(), cli: "claude".into(), parent: parent.map(Into::into), ..Default::default() }).unwrap();
+        add("m", None); add("k", Some("m")); add("h", Some("k")); add("other", None);
+        s.remove_task("k").unwrap();
+        let mut moved = s.move_task("m", "b").unwrap();
+        moved.sort();
+        assert_eq!(moved, ["h", "k", "m"]);
+        let at = |id: &str| s.all_tasks().into_iter().find(|t| t.id == id).map(|t| (t.project, t.cwd)).unwrap();
+        for id in ["m", "k", "h"] { assert_eq!(at(id), ("b".into(), Some("/a".into())), "{id}"); }
+        assert_eq!(at("other"), ("a".into(), None));
+        // 再搬一次，目录还是最初那个；搬回去就和没搬过一样
+        s.move_task("m", "c").unwrap();
+        assert_eq!(at("m"), ("c".into(), Some("/a".into())));
+        s.move_task("m", "a").unwrap();
+        assert_eq!(at("h"), ("a".into(), None));
     }
 
     #[test]

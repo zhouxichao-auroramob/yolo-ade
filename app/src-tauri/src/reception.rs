@@ -217,7 +217,7 @@ pub fn create(app: &Shared, main: &str, name: &str, bot: &str, duty: &str) -> Re
             title: name.clone(),
             created_at: yade_core::now_ms(),
             host: None,
-            cwd: None,
+            cwd: m.cwd.clone(),
             parent: Some(main.to_string()),
             role: Some(ROLE.into()),
             model: None,

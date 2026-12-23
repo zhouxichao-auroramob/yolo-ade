@@ -1018,6 +1018,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "upload"
             | "upload_part"
             | "rename"
+            | "move"
             | "pin"
             | "set_order"
             | "archive"
@@ -1204,6 +1205,11 @@ fn mutate(
         }
         let _ = app.store.set_setting(&format!("named:{id}"), "1");
         app.store.rename_task(id, &t).map_err(err)?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "move" {
+        crate::move_task_of(app, id, req["project"].as_str().unwrap_or(""))?;
+        let _ = handle.emit("tasks-changed", ());
         return Ok(json!({"id": id}));
     }
     if action == "archive" {

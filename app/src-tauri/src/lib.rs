@@ -1311,6 +1311,7 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
             coordinate: false,
             perm: None,
             lead: true,
+            cwd: None,
         },
     )?;
     let _ = app.store.set_setting(&format!("lead:{}", started.id), "1");
@@ -1741,6 +1742,44 @@ struct StartReq {
     /// 主 agent 派出的「人」：这个任务里这个角色的负责人，主 agent 的活都交给他，他自己决定要不要找帮手
     #[serde(default)]
     lead: bool,
+    /// 在哪个目录里干；不填：上级任务移过项目就跟它一个目录，否则用项目的目录
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+/// 这个任务除了工作目录还能用哪些目录：项目关联的；移过项目的，再加上新项目的目录、原来关联的那些
+fn task_dirs(app: &App, t: &Task) -> Vec<String> {
+    let mut dirs = app.store.project_dirs(&t.project);
+    if let (Some(cwd), None) = (&t.cwd, &t.host) {
+        dirs.extend(app.store.project(&t.project).filter(|p| p.host.is_none()).map(|p| p.path));
+        dirs.extend(app.store.setting(&format!("moved-dirs:{}", t.id)).and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).unwrap_or_default());
+        dirs.retain(|d| d != cwd && std::path::Path::new(d).is_dir());
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    dirs
+}
+
+/// 移到另一个项目（电脑和手机都走这里）
+pub(crate) fn move_task_of(app: &App, id: &str, to: &str) -> Result<(), String> {
+    let tasks = app.store.tasks();
+    let t = tasks.iter().find(|t| t.id == id).ok_or("没有这个任务")?;
+    if t.parent.is_some() {
+        return Err("子任务跟着主任务走，移主任务就行".into());
+    }
+    if t.project == to {
+        return Ok(());
+    }
+    let row = app.store.project(to).ok_or("那个项目已经不在了")?;
+    // 对话记录和代码在哪台电脑上，任务就只能归到那台电脑的项目下
+    if app.store.project(&t.project).and_then(|p| p.host) != row.host {
+        return Err("两个项目不在同一台电脑上，移不过去".into());
+    }
+    let dirs = serde_json::to_string(&task_dirs(app, t)).unwrap_or_default();
+    for id in app.store.move_task(id, to).map_err(err)? {
+        let _ = app.store.set_setting(&format!("moved-dirs:{id}"), &dirs);
+    }
+    Ok(())
 }
 
 fn hand_to(handle: &tauri::AppHandle, app: &App, lead: &Task, title: &str, prompt: &str) -> Result<(), String> {
@@ -2822,7 +2861,9 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     let (model, effort) = (model.filter(|m| models::safe_arg(m)), effort.filter(|e| models::safe_arg(e)));
     let row = app.store.project(&r.project).ok_or("项目不存在")?;
     // project 传进来的是项目 id；下面用到的工作目录是项目的目录
-    let (pid, project) = (row.id.clone(), row.path.clone());
+    let up = r.parent.as_ref().and_then(|p| app.store.tasks().into_iter().find(|t| &t.id == p));
+    let moved = r.cwd.clone().or_else(|| up.as_ref().filter(|t| t.host.is_none()).and_then(|t| t.cwd.clone())).filter(|d| row.host.is_none() && r.host.is_none() && *d != row.path);
+    let (pid, project) = (row.id.clone(), moved.clone().unwrap_or_else(|| row.path.clone()));
     // 在哪跑：选的机器，没选就看项目在哪
     let host = match r.host.as_ref().or(row.host.as_ref()) {
         Some(id) => Some(app.store.host(id).ok_or("那台远程机器已经移除了")?),
@@ -2906,7 +2947,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             title: title.clone(),
             created_at: yade_core::now_ms(),
             host: host.as_ref().map(|h| h.id.clone()),
-            cwd: remote_cwd.clone(),
+            cwd: remote_cwd.clone().or(moved),
             parent: r.parent.clone(),
             role: role.as_ref().map(|r| r.name.clone()).or(role_name),
             model: model.clone(),
@@ -3496,6 +3537,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                         coordinate: false,
                         perm: None,
                         lead: me.parent.is_none(),
+                        cwd: None,
                     },
                 )?;
                 if me.parent.is_none() {
@@ -3772,7 +3814,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     if task.as_ref().is_some_and(|t| t.host.is_some()) || row.as_ref().is_some_and(|p| p.host.is_some()) {
         return Err("远程机器上的任务，暂时不能在这里接着做".into());
     }
-    let dirs = row.map(|p| app.store.project_dirs(&p.id)).unwrap_or_default();
+    let dirs = task.as_ref().map(|t| task_dirs(app, t)).unwrap_or_default();
     let cli = task.as_ref().map_or("claude", |t| t.cli.as_str());
     yade_core::trust::ensure(cli, &cwd);
     dirs.iter().for_each(|d| yade_core::trust::ensure(cli, d));
@@ -4597,6 +4639,8 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
             let _ = app.store.set_setting(&format!("named:{id}"), "1");
             app.store.rename_task(&id, &t).map_err(err)
         }
+        // title 里是目标项目的编号
+        "move" => move_task_of(app.inner(), &id, title.as_deref().unwrap_or("")),
         "archive" => app.store.set_task_archived(&id, true).map_err(err),
         "unarchive" => app.store.set_task_archived(&id, false).map_err(err),
         // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
@@ -4707,8 +4751,10 @@ pub(crate) fn switch_vendor_of(handle: &tauri::AppHandle, app: &Shared, id: Stri
                 coordinate: true,
                 perm: None,
                 lead: false,
+                cwd: old.cwd.clone(),
             },
         )?;
+        let _ = app.store.set_setting(&format!("moved-dirs:{}", started.id), &app.store.setting(&format!("moved-dirs:{id}")).unwrap_or_default());
         let _ = app.store.set_setting(&format!("ask:{}", started.id), &asked);
         let _ = app.store.rename_task(&started.id, &old.title);
         if app.store.setting(&format!("named:{id}")).is_some() {

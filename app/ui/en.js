@@ -965,3 +965,6 @@ EN["下一步"] ??= "Next";
 EN["我想在 YOLO ADE 里开接待，麻烦把连接工具的安装命令发我一下（curl 开头的那一行）"] ??= "I want to turn on Reception in YOLO ADE. Could you send me the install command for the connector (the line starting with curl)?";
 EN["只要那一行命令"] ??= "Just the one command line";
 EN["工具装好了。登录完会自动进这一步；登录过但还没有机器人，点「下一步」看怎么申请"] ??= "Installed. This opens by itself after you sign in. Signed in but no bot yet? Click Next to see how to get one";
+EN["移到其他项目…"] ??= "Move to another project…";
+EN["移到哪个项目"] ??= "Move to";
+EN["移到「{0}」了，对话都在，还在原来的目录里干活"] ??= "Moved to {0}. The conversation is intact and it keeps working in its original folder";
