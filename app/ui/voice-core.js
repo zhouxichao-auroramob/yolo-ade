@@ -18,10 +18,19 @@
   // 停顿之后单独说的一句「发了」：不用问模型，马上发
   const GO = /^(发|发了|发吧|发送|发出去|发出去吧|直接发|就这样发|发送吧)$/;
 
+  // 前后都一样、中间差不超过 3 个字，也没变长：是改字，不是又说了话
+  function small(a, b) {
+    if (b.length > a.length + 1 || b.length < a.length - 3) return false;
+    let i = 0, j = 0; const n = Math.min(a.length, b.length);
+    while (i < n && a[i] === b[i]) i++;
+    while (j < n - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+    return Math.max(a.length, b.length) - i - j <= 3;
+  }
+
   class VoiceCore {
     constructor(h, now = () => performance.now()) {
       this.h = h; this.now = now; const t = now();
-      Object.assign(this, {raw: '', key: '', skip: 0, clean: null, seen: 0, lines: [], t0: t, on: false, onAt: t, offAt: t, textAt: t,
+      Object.assign(this, {raw: '', key: '', skip: 0, clean: null, seen: 0, lines: [], t0: t, on: false, real: false, onAt: t, offAt: t, textAt: t,
         busy: false, readKey: null, fails: 0, decision: null, ringAt: 0, done: false, over: false, status: ''});
     }
     // ---- 进 ----
@@ -29,12 +38,16 @@
       if (this.over) return;
       const s = cut(full, this.skip)[1].replace(this.skip ? PUNCT : /^\s+/, ''), k = norm(s), t = this.now();
       if (!k && this.key) return;               // 收尾时偶尔来个空的：不能把字抹掉
-      if (k !== this.key) {
+      if (k !== this.key && this.key && small(this.key, k)) {
+        // 没多说字，只是识别器回头改了一两个字：判断照用、倒计时不停，后台再整理一次把字改对
+        this.readKey = null; this.fails = 0;
+      } else if (k !== this.key) {
         // 停过再出的字另起一行，模型看得到停顿
         if (this.gap && this.key) { this.lines.push({at: this.key.length, t: this.onAt - this.t0, pause: this.gap}); }
         this.gap = 0; this.textAt = t; this.fails = 0;
         // 音量没听出来（声音小）但字在长：你还在说
         if (!this.on && k.length >= this.key.length + 2 && t - this.offAt > 800) this.offAt = t - 300;
+        if (this.on) this.real = true;
         this.decision = null; this.unring();
       }
       this.raw = s; this.key = k; this.h.show(this.shown());
@@ -42,9 +55,12 @@
     voice(on) {
       if (this.over || on === this.on) return;
       const t = this.now(); this.on = on;
-      if (on) { if (t - this.offAt >= 400) this.gap = t - this.offAt; this.onAt = t; this.unring(); }   // 一开口就停下倒计时；没出新字（咳嗽、关门声）停了会接着转
-      else this.offAt = t - 300;                // 停了 0.3 秒才报的
+      // 有声音不等于你在说：出了新字才算（敲键盘、关门、旁边有人都不算），不打断倒计时、不重新数停了多久
+      if (on) { if (t - this.offAt >= 400) this.gap = t - this.offAt; this.onAt = t; this.real = false; }
+      else if (this.real || !this.key) this.offAt = t - 300;                // 停了 0.3 秒才报的
     }
+    // 刚有声音、还没等到字：可能是你又开口了，先别发，等 0.9 秒看出不出字
+    maybe() { return this.on && !this.real && this.now() - this.onAt < 900; }
     finish(full) { if (this.done || this.over) return; if (full != null) this.text(full); this.done = true; this.doneAt = this.now(); if (!this.key) return this.end(); this.tick(); }
     end() { if (this.over) return; this.unring(); this.over = true; this.h.end?.(); }
 
@@ -52,19 +68,20 @@
     silence() {
       if (this.done) return 1e9;
       const t = this.now();
-      if (this.on) return t - Math.max(this.textAt, this.onAt) >= 1200 ? t - this.textAt : 0;
+      if (this.on && this.real) return t - this.textAt >= 1000 ? t - this.textAt : 0;
       return t - this.offAt;   // 停下后识别器回头改字，不重新数
     }
     tick() {
       if (this.over) return;
       const t = this.now(), quiet = this.silence();
-      if (this.ringAt) { if (t >= this.ringEnd) { this.ringAt = 0; this.send(); } return; }
+      if (this.ringAt) { if (t >= this.ringEnd && !this.maybe()) { this.ringAt = 0; this.send(); return; } }
       if (!this.key) return;
-      if (!this.done && quiet >= 350 && this.go()) return;
+      if (!this.done && !this.ringAt && quiet >= 350 && this.go()) return;
       if (!this.busy && this.key !== this.readKey && this.fails < 2) {
         if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
         else if (this.key.length - (this.readKey ?? '').length >= 18) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
       }
+      if (this.ringAt) return;
       let d = this.decision;
       // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等
       const late = this.done ? t - this.doneAt : quiet;
@@ -78,7 +95,7 @@
       if (d.send === 'now') return this.send();
       if (d.send === 'hold' || (d.send === 'wait' && this.done)) { this.say('wait'); if (this.done) this.end(); return; }
       const {after, ring: ms} = SEND[d.send] ?? SEND.slow;
-      if (quiet < after) return this.say(d.send === 'wait' ? 'wait' : 'judging');
+      if (quiet < after || this.maybe()) return this.say(d.send === 'wait' ? 'wait' : 'judging');
       if (!this.h.canSend()) { if (this.done) this.end(); return; }
       this.ringAt = t; this.ringEnd = t + ms; this.say('ring'); this.h.ring(true, ms);
     }
@@ -103,7 +120,7 @@
       if (this.over) return;
       if (!res) { this.fails++; if (this.key === key) this.readKey = null; return this.tick(); }
       this.fails = 0;
-      const fresh = this.key === key;
+      const fresh = this.key === key || small(key, this.key);
       if (fresh || this.key.startsWith(key)) { this.clean = {n: key.length, tail: key.slice(-4), text: res.clean}; this.h.show(this.shown()); }
       if (!fresh || trigger === 'speaking') { if (fresh) this.readKey = null; return this.tick(); }
       // 指令、「发了」必须真是刚说的原话，防止把正文当指令

@@ -41,7 +41,7 @@ struct VoiceGate {
         if above < 0 { floor += above * Float(min(1, dt / 0.08)) } else { floor += Float(dt) * (on ? 1.5 : 4) }
         floor = max(-75, min(-22, floor))
         if above > (on ? 6 : 10) && db > -58 { loud += dt; quiet = 0 } else { quiet += dt; if quiet > 0.05 { loud = 0 } }
-        if !on && loud >= 0.09 { on = true; return true }
+        if !on && loud >= 0.14 { on = true; return true }
         if on && quiet >= 0.3 { on = false; return false }
         return nil
     }
