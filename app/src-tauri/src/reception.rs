@@ -164,7 +164,7 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
     let log = if dir.is_empty() { String::new() } else { git(&["log", "-5", "--format=- %h %s（%cr）"]) };
     let or_none = |s: &str| if s.trim().is_empty() { "无".to_string() } else { s.trim().to_string() };
     format!(
-        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「需要主人处理」，不替主人定）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n{ASK_RULE}",
+        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「这个我还没定，定了告诉你」，不替主人定）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n{ASK_RULE}",
         main_title,
         or_none(&c.duty),
         or_none(&c.now),
@@ -177,16 +177,16 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
 }
 
 /// 要用户定的事先递到 ADE（写在给处理方的上下文里；递不到它就走原来的渠道，不会丢）
-const ASK_RULE: &str = "\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
+const ASK_RULE: &str = "\n## 对外说话\n你就是主人在说话：发给别人的每句话都用第一人称「我」，不写主人的名字，也不写「主人」「某某让我转告」。要 @ 群里的人就写 @姓名。\n\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
 主人在用 ADE 看这个接待，凡是要「私聊主人 / 发卡片给主人」的，一律改用这条命令，不要再用你说明里那条直接发给主人的命令（两边都发会让主人看到重复的）：\n\
-`ade owner \"<一个问题>\" --options \"<推荐的>=<选了会怎样>|<另一个>=<选了会怎样>\" --why \"<背景>\" --from <提问人那条的 message_id> --who <提问人真名>`\n\
+`ade owner \"<一个问题>\" --options \"<推荐的>=<选了会怎样>|<另一个>=<选了会怎样>\" --why \"<背景>\" --from <提问人那条的 message_id> --who <提问人真名> --reply \"<已经查清、要一起回给对方的内容>\"`\n\
 例：`ade owner \"没有展示时间时，用收到回调的时间代替吗？\" --options \"先不代替=这两路收入暂不参与调额，等上游补齐|代替=马上能调额，回调延迟时可能算错时段\" --why \"对方复验时提的；设计文档写明不能代替，上游的展示时间已在测试环境\" …`\n\
 - 主人没看过原消息，只看这一条就要能定。一次只问一件事，问题是一句话（40 字以内）、能直接选；几件事就分几次问。\n\
 - 必须给 2–4 个选项，每项 12 字以内，第一个放你推荐的，= 后面写选了会怎样。要排期、要先后顺序的，你先拟出具体方案当选项，不要让主人从零写。\n\
 - 背景两三句：谁提的、你查到的关键事实、为什么推荐第一个。少用缩写和内部代号，不写消息编号、命令。\n\
 - 能自己查清、照已定的结论就能答的，直接答，不要问。已经给对方回了结论的，不要再来问主人；主人不定你就没法往下答的才问。知道提问人真名才写 --who，不写「同事」这类。\n\
 - 只是说一声、不用主人答的加 --fyi；没有新信息就不要发。\n\
-- 主人定了，ADE 会直接把决定回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
+- 有要主人定的，先等主人定完再给对方回结论：这批只回一句「收到，我看一下，稍后回你」结案，不把没定的事列给对方，也不先发一半。已经查清的部分写进 --reply（第一人称，写给对方看的）；同一条消息问了几件事，都定完 ADE 才会合成一条回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
 - 这条命令报错（退出码不是 0）时，才用原来的办法。\n";
 
 fn write_context(app: &Shared, c: &Conf) {
@@ -355,6 +355,38 @@ pub struct Ask {
     /// 消息渠道里那张卡片的编号；空 = 没发，或那边的卡片同步不了
     #[serde(default)]
     pub card: String,
+    /// 已经查清、等定完一起回给对方的内容
+    #[serde(default)]
+    pub reply: String,
+    /// 这个决定已经回给对方了（或由处理方去回）
+    #[serde(default = "before")]
+    pub told: bool,
+}
+
+/// 旧版本存下来的没有这一项：那时定一件回一件，已经定了的都回过了
+fn before() -> bool {
+    true
+}
+
+/// 同一条消息问了你几件事：都定完了才回，和已经查清的内容合成一条。还有没定的返回 None
+fn whole_reply(list: &[Ask], from: &str) -> Option<String> {
+    let same: Vec<&Ask> = list.iter().filter(|a| a.from == from && a.state != "fyi").collect();
+    if same.iter().any(|a| matches!(a.state.as_str(), "open" | "sent")) {
+        return None;
+    }
+    let new: Vec<&&Ask> = same.iter().filter(|a| !a.told && !a.answer.is_empty()).collect();
+    let mut known: Vec<&str> = vec![];
+    for a in &new {
+        if !a.reply.is_empty() && !known.contains(&a.reply.as_str()) {
+            known.push(&a.reply);
+        }
+    }
+    let said = match new.as_slice() {
+        [] => return None,
+        [a] if known.is_empty() => a.answer.clone(),
+        l => l.iter().map(|a| format!("{} {}", a.text, a.answer)).collect::<Vec<_>>().join("\n"),
+    };
+    Some(if known.is_empty() { said } else { format!("{}\n\n{said}", known.join("\n")) })
 }
 
 /// 在 ADE 里放多久没人答就转到消息渠道
@@ -409,7 +441,7 @@ fn parse_ask(text: &str, options: &str, fyi: bool) -> Result<(Vec<String>, Vec<S
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: &str, who: &str, fyi: bool) -> Result<String, String> {
+pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: &str, who: &str, reply: &str, fyi: bool) -> Result<String, String> {
     get(app, sub).ok_or("这不是接待")?;
     let text = text.replace("\\n", "\n");
     let (options, effects) = parse_ask(&text, options, fyi)?;
@@ -419,7 +451,7 @@ pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: 
     let mut list = asks(app, sub);
     // 同一件事重试了一遍：不重复显示
     if !list.iter().any(|a| a.text == text && a.from == from && a.state != "done") {
-        list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, effects, why, from: from.into(), who: who.into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
+        list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, effects, why, from: from.into(), who: who.into(), reply: reply.replace("\\n", "\n").trim().into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
         save_asks(app, sub, &list)?;
         let c = get(app, sub).unwrap_or_default();
         if let Some(a) = list.last_mut().filter(|a| a.state == "open" && !a.options.is_empty() && can_sync(sub)) {
@@ -537,6 +569,7 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
             a.state = "done".into();
             a.answer = theirs.clone();
             a.done_at = yade_core::now_ms();
+            a.told = true;
             save_asks(app, sub, &list)?;
             return Ok(format!("那边已经选过「{theirs}」，按那个办"));
         }
@@ -548,17 +581,26 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
         "sent" if !text.is_empty() && !a.options.is_empty() => return Err("已经转到消息渠道了，在那边答".into()),
         _ => {}
     }
-    if !text.is_empty() && !a.from.is_empty() {
-        call(&["answer", sub, &a.from, text])?;
-    }
     a.state = "done".into();
     a.answer = text.into();
     a.done_at = yade_core::now_ms();
+    a.told = false;
     let a = a.clone();
+    let mut left = 0;
+    if !a.from.is_empty() {
+        if let Some(all) = whole_reply(&list, &a.from) {
+            call(&["answer", sub, &a.from, &all])?; // 没发出去就不算定了，还能再点
+            list.iter_mut().filter(|x| x.from == a.from && x.state == "done").for_each(|x| x.told = true);
+        }
+        left = list.iter().filter(|x| x.from == a.from && matches!(x.state.as_str(), "open" | "sent")).count();
+    }
     save_asks(app, sub, &list)?;
     if !text.is_empty() && tell {
-        let told = if a.from.is_empty() { "" } else { "，这个决定已经回给对方了" };
+        let told = if a.from.is_empty() { "" } else if left > 0 { "，同一条消息还有别的事没定，都定完再一起回给对方" } else { "，这个决定已经回给对方了" };
         crate::progress::tell_now(&c.main, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
+    }
+    if left > 0 {
+        return Ok(format!("记下了，还有 {left} 件，定完一起回给对方"));
     }
     Ok(match (text.is_empty(), a.from.is_empty()) { (true, _) => "好", (_, true) => "记下了", _ => "已经回给对方了" }.into())
 }
@@ -585,6 +627,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                 a.state = "done".into();
                 a.answer = v;
                 a.done_at = now;
+                a.told = true; // 在那边答的，由处理方去回
             }
         } else if a.state == "open" && now - a.at > ASK_WAIT {
             if let Ok(id) = send_card(c, a) {
@@ -594,6 +637,13 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                     a.state = "sent".into();
                 }
             }
+        }
+    }
+    // 同一条消息的几件事，有的在 ADE 里定、最后一件在那边答的：ADE 里定的那几件这时补回
+    let last: Vec<String> = list.iter().zip(&before).filter(|(a, b)| a.state == "done" && b.state != "done" && !a.from.is_empty()).map(|(a, _)| a.from.clone()).collect();
+    for from in last {
+        if whole_reply(&list, &from).is_some_and(|t| call(&["answer", &c.sub, &from, &t]).is_ok()) {
+            list.iter_mut().filter(|x| x.from == from && x.state == "done").for_each(|x| x.told = true);
         }
     }
     if list != before {
@@ -873,7 +923,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, Ask};
+    use super::{choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -929,6 +979,29 @@ mod tests {
         // 别人说的、回的是别的消息、没有卡片编号的都不算
         assert_eq!(get(vec![json!({"reply_to": "c1", "from_owner": false, "content": "好"}), json!({"reply_to": "c2", "from_owner": true, "content": "好"}), json!({"reply_to": null, "from_owner": true, "content": "好"})]), None);
         assert_eq!(reply_for(&json!([{"reply_to": "", "from_owner": true, "content": "好"}]), &Ask::default()), None);
+    }
+
+    #[test]
+    fn decisions_saved_by_older_versions_are_not_sent_again() {
+        let old: Ask = serde_json::from_str(r#"{"id":"a","at":1,"text":"开吗？","from":"m1","state":"done","answer":"明天开"}"#).unwrap();
+        let new = Ask { from: "m1".into(), text: "几点？".into(), state: "done".into(), answer: "十点".into(), ..Default::default() };
+        assert_eq!(whole_reply(&[old, new], "m1").unwrap(), "十点");
+    }
+
+    #[test]
+    fn the_asker_gets_one_reply_after_everything_is_decided() {
+        let ask = |text: &str, state: &str, answer: &str, reply: &str| Ask { from: "m1".into(), text: text.into(), state: state.into(), answer: answer.into(), reply: reply.into(), ..Default::default() };
+        let mut l = vec![ask("先上哪个？", "done", "先上甲", "接口已经查过，没有问题。"), ask("哪天上？", "open", "", "")];
+        assert_eq!(whole_reply(&l, "m1"), None);
+        l[1] = ask("哪天上？", "done", "周三", "接口已经查过，没有问题。");
+        assert_eq!(whole_reply(&l, "m1").unwrap(), "接口已经查过，没有问题。\n\n先上哪个？ 先上甲\n哪天上？ 周三");
+        // 另一件点了「不用管」：定了的照样回
+        l[1] = ask("哪天上？", "done", "", "");
+        assert_eq!(whole_reply(&l, "m1").unwrap(), "接口已经查过，没有问题。\n\n先上哪个？ 先上甲");
+        // 已经回过的不再回；只有一件、没有别的内容，就回那个决定
+        l[0].told = true;
+        assert_eq!(whole_reply(&l, "m1"), None);
+        assert_eq!(whole_reply(&[ask("开吗？", "done", "明天开", "")], "m1").unwrap(), "明天开");
     }
 
     #[test]

@@ -3427,7 +3427,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         }
         // 接待的处理进程请用户拍板 / 说一声
         if path == "owner" {
-            let r = reception::ask(&app, &me.id, &get("text").ok_or("要写什么事")?, &get("options").unwrap_or_default(), &get("why").unwrap_or_default(), &get("from").unwrap_or_default(), &get("who").unwrap_or_default(), get("fyi").is_some())?;
+            let r = reception::ask(&app, &me.id, &get("text").ok_or("要写什么事")?, &get("options").unwrap_or_default(), &get("why").unwrap_or_default(), &get("from").unwrap_or_default(), &get("who").unwrap_or_default(), &get("reply").unwrap_or_default(), get("fyi").is_some())?;
             let _ = handle.emit("tasks-changed", ());
             return Ok(r);
         }

@@ -37,10 +37,10 @@ case "$1" in
   ask) [ -n "$2" ] || { echo '用法：ade ask "<问题>"'; exit 1; }
     call ask --data-urlencode "text=$2" ;;
   # 接待的处理进程请用户拍板 / 告诉用户一声：先在 ADE 里显示。没递到就报错退出，让它改走原来的渠道
-  owner) shift; pos=(); options=; why=; from=; who=; fyi=
-    while [ $# -gt 0 ]; do case "$1" in --options) options=$2; shift 2 ;; --why) why=$2; shift 2 ;; --from) from=$2; shift 2 ;; --who) who=$2; shift 2 ;; --fyi) fyi=1; shift ;; -*) pos=(); break ;; *) pos+=("$1"); shift ;; esac; done
-    [ -n "${pos[0]:-}" ] || { echo '用法：ade owner "<要主人定的一个问题>" --options "<推荐的选项>=<选了会怎样>|<另一个>=<选了会怎样>" [--why "<背景>"] [--from <消息编号>] [--who <提问人真名>]；只是说一声：ade owner "<话>" --fyi'; exit 1; }
-    r=$(YADE_TASK="${YADE_RECEPTION:-}" call owner --data-urlencode "text=${pos[0]}" --data-urlencode "options=$options" --data-urlencode "why=$why" --data-urlencode "from=$from" --data-urlencode "who=$who" --data-urlencode "fyi=$fyi")
+  owner) shift; pos=(); options=; why=; from=; who=; fyi=; reply=
+    while [ $# -gt 0 ]; do case "$1" in --options) options=$2; shift 2 ;; --why) why=$2; shift 2 ;; --from) from=$2; shift 2 ;; --who) who=$2; shift 2 ;; --reply) reply=$2; shift 2 ;; --fyi) fyi=1; shift ;; -*) pos=(); break ;; *) pos+=("$1"); shift ;; esac; done
+    [ -n "${pos[0]:-}" ] || { echo '用法：ade owner "<要主人定的一个问题>" --options "<推荐的选项>=<选了会怎样>|<另一个>=<选了会怎样>" [--why "<背景>"] [--from <消息编号>] [--who <提问人真名>] [--reply "<已经查清、定完后要一起回给对方的内容>"]；只是说一声：ade owner "<话>" --fyi'; exit 1; }
+    r=$(YADE_TASK="${YADE_RECEPTION:-}" call owner --data-urlencode "text=${pos[0]}" --data-urlencode "options=$options" --data-urlencode "why=$why" --data-urlencode "from=$from" --data-urlencode "who=$who" --data-urlencode "reply=$reply" --data-urlencode "fyi=$fyi")
     echo "$r"; case "$r" in 已交给*) ;; *) exit 1 ;; esac ;;
   decided) [ $# -ge 3 ] || { echo '用法：ade decided <编号> "<用户选的那个选项>"'; exit 1; }
     call decided --data-urlencode "id=$2" --data-urlencode "text=$3" ;;
@@ -106,7 +106,7 @@ ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
 ade progress "<阶段成果>"          报一下这一阶段做成了什么（不用停下）
 都能用：
-ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人（只发，不等回复）
+ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人（只发，不等回复）。话用第一人称「我」写，不写你的名字，也不写「某某让我转告」
 H
   ;;
 esac
