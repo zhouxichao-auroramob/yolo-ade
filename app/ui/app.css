@@ -2507,3 +2507,6 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .fph .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0}
 .fpb{max-height:360px;overflow:auto;padding:8px 12px}
 .fpb > pre{margin:0;padding:0;border:0;background:none;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+/* 展开的步骤：最底下右边也能收起；一行的命令不出滚动条 */
+.ranlist .ranfold{display:flex;margin:0 0 0 auto}
+.bubble pre.dcmd:not(.all),.ran pre.dcmd:not(.all){overflow:hidden}

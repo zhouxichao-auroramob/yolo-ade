@@ -4703,7 +4703,7 @@ function ranHtml(ran) {
   const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
   (S.ranSets ??= new Map()).set(key, ran);
   const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')).map(t => t.length > 48 ? t.slice(0, 46).trim() + '…' : t))].slice(0, 6).join('、');
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}</div>` : ''}</div>`;
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}<button class="icon-btn ranfold" data-ran-open="${esc(key)}" aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('up')}</button></div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');
@@ -4713,7 +4713,12 @@ document.addEventListener('click', e => {
   open ? set.add(key) : set.delete(key);
   if (k) return k.classList.toggle('all', open);
   const ran = S.ranSets?.get(key);
-  if (ran) r.parentElement.outerHTML = ranHtml(ran);
+  if (!ran) return;
+  const box = r.closest('.ran'), low = r.matches('.ranfold') && r.getBoundingClientRect().bottom, b = box.closest('#body'), hold = document.createComment('');
+  box.before(hold); box.outerHTML = ranHtml(ran);
+  // 从底下收起：标题停在你刚点的地方，后面的内容不跳
+  if (low !== false && b) b.scrollTop += hold.nextElementSibling.getBoundingClientRect().bottom - low;
+  hold.remove();
 });
 // 被自动权限检查拦下的命令：点「!」先把全文摆出来，再点「执行」才跑（这种多半是动线上、动权限的，免得误点）
 S.denyAsk = null;   // {id, cmd, line}
