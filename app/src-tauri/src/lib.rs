@@ -303,6 +303,9 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     for c in ov.conversations.iter_mut().filter(|c| c.role.as_deref() == Some(reception::ROLE)) {
         let (status, note, approve) = reception::now_of(app, &c.id);
         c.status = status;
+        if let Some(at) = reception::last_of(&c.id) {
+            c.last_at = c.last_at.max(at);
+        }
         if approve {
             c.attention = Some(note.clone());
         }

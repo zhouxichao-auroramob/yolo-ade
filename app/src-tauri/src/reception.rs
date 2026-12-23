@@ -769,18 +769,43 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
     ("listen".into(), "在等消息".into(), false)
 }
 
+/// 各个接待最近一次有动静的时间：它不开终端、没有自己的对话记录，不这样算就一直显示创建那天
+static LAST: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+
+pub fn last_of(sub: &str) -> Option<i64> {
+    LAST.lock().unwrap().as_ref()?.get(sub).copied().filter(|t| *t > 0)
+}
+
+/// 收到消息、回了话、处理完，哪个最晚算哪个
+fn last_in(feed: &serde_json::Value) -> i64 {
+    feed.as_array().into_iter().flatten().flat_map(|b| {
+        let said = b["replies"].as_array().into_iter().flatten().filter_map(|r| r["at"].as_i64());
+        [b["at"].as_i64(), b["done_at"].as_i64()].into_iter().flatten().chain(said).collect::<Vec<_>>()
+    }).max().unwrap_or(0)
+}
+
 /// 每 4 秒看一眼各个接待在忙什么，变了就让页面刷新
 pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
     std::thread::spawn(move || loop {
         if bridge().is_some() {
+            // 停着的接待不会再有新动静：读一次就够
+            for c in all(&app).into_iter().filter(|c| !(c.on && running(&c.sub))) {
+                if !LAST.lock().unwrap().get_or_insert_with(HashMap::new).contains_key(&c.sub) {
+                    let at = last_in(&feed(&app, &c.sub));
+                    LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub, at);
+                }
+            }
+            let mut moved = false;
             let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| {
                 let (f, now) = (feed(&app, &c.sub), yade_core::now_ms());
                 settle_asks(&app, &c, &f, now);
+                let at = last_in(&f);
+                moved |= LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), at) != Some(at);
                 let s = state_of(&f, &asks(&app, &c.sub), now);
                 (c.sub, s)
             }).collect();
             let mut g = NOW.lock().unwrap();
-            if g.as_ref() != Some(&next) {
+            if moved || g.as_ref() != Some(&next) {
                 *g = Some(next);
                 drop(g);
                 changed();
@@ -797,13 +822,15 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, from_ade, parse_ask, pick, state_of, Ask};
+    use super::{choice_for, from_ade, last_in, parse_ask, pick, state_of, Ask};
     use serde_json::json;
 
     #[test]
     fn says_what_reception_is_doing() {
         let now = 100_000_000;
         assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), &[], now).0, "listen");
+        assert_eq!(last_in(&json!([{"at": 10, "done_at": 40, "replies": [{"at": 30}]}, {"at": 20, "done_at": null, "replies": [{"at": 50}]}])), 50);
+        assert_eq!(last_in(&json!([])), 0);
         let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
         assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), &[], now).2);
