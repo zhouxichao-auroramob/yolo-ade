@@ -2520,7 +2520,22 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .stepbox .cpy svg,.dstep .cpy svg{width:13px;height:13px}
 .stepbox .cpy.done,.dstep .cpy.done{color:var(--green,#22c55e);border-color:currentColor;opacity:1}
 .diffview .empty img{max-width:100%;max-height:70vh;object-fit:contain}
-/* 接待还没接上：三步说明 */
-.rc-steps{margin:12px 0;padding-left:20px;line-height:1.7;font-size:13.5px}
-.rc-steps li{margin:6px 0}
-.rc-wait{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+/* 接待还没接上：三步，每步一个动作 */
+.rcs{list-style:none;margin:16px 0 4px;padding:0}
+.rcs li{display:flex;gap:12px;padding-bottom:18px;position:relative}
+.rcs li:not(:last-child)::before{content:'';position:absolute;left:12px;top:28px;bottom:4px;width:1px;background:var(--line)}
+.rcs li > i{flex:none;width:25px;height:25px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;font-weight:600;background:var(--blue);color:var(--on-blue,#fff)}
+.rcs li.done > i{background:var(--green,#22c55e);color:#fff}
+.rcs li > div{flex:1;min-width:0}
+.rcs b{display:block;font-size:14.5px;line-height:25px}
+.rcs p{margin:2px 0 8px;font-size:12.5px;line-height:1.6;color:var(--muted)}
+.rcs button{display:inline-flex;align-items:center;gap:6px}
+.rcs button svg{width:13px;height:13px}
+.rcs-run{display:flex;gap:8px;margin-top:6px}
+.rcs-run input{flex:1;min-width:0;background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:7px 10px;outline:none;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+#rcs-term{height:210px;margin:10px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;padding:6px 8px;background:var(--bg)}
+#rcs-key{color:var(--ink)}
+.rcs.ran #rcs-1 p,.rcs.ran #rcs-1 button{display:none}
+#rcs-term .termbox{height:100%;box-sizing:border-box;border:0;padding:0;background:none}
+.dialog:has(.rcs){width:min(680px,94vw);max-height:92vh;overflow-y:auto}
+.rcs-run input:focus{border-color:var(--blue)}

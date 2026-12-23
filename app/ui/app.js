@@ -5837,21 +5837,46 @@ addEventListener('focus', () => { if (!S.bridge) loadBridge(); });   // 刚在�
 // 还没装消息桥：图标照样在，点开说清楚是什么、怎么接；装好了自动进下一步
 function rcSetupPill(id) { return !S.bridgeSeen ? '' : `<button class="mpill kid" data-rc-setup="${id}" data-tip="${_t('接待：别人发给机器人的消息，由这个任务查完替你回复。这台电脑还没接上，点开看怎么接')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('还没接上')}</span></button>`; }
 function rcSetup(main) {
+  const step = (n, t, body) => `<li id="rcs-${n}"><i>${n}</i><div><b>${t}</b>${body}</div></li>`;
   modal(`<h3>${_t('先把机器人接到这台电脑')}</h3>
-    <div class="pop-note">${_t('接待：别人发给机器人的消息，由你的任务查完代码、日志后替你回复。每台电脑要先装一次连接工具。')}</div>
-    <ol class="rc-steps"><li>${_t('向搭机器人的同事要一条安装命令')}</li><li>${_t('打开 Mac 自带的「终端」，粘贴命令、回车，按提示登录')}</li><li>${_t('装好后回到这里，会自动进下一步：选机器人、开始接待。怎么申请机器人、配权限，那时也有说明')}</li></ol>
-    <div class="rc-wait" id="rc-wait"><i class="spin"></i>${_t('在等连接工具装好…')}</div>
-    <div class="foot"><button class="ghost" data-close-modal>${_t('关闭')}</button></div>`);
-  const look = async () => {
-    if (!$('#rc-wait')) return;   // 关掉了
-    await loadBridge();
-    if (!$('#rc-wait')) return;
-    if (!S.bridge) return setTimeout(look, 3000);
-    if (main && convOf(main)) return receptDialog(main, false);
-    closeModal();
-    if ($('#rcpick')) receptDialog('', true); else toast(_t('接上了：打开一个任务，点输入框下面的耳机图标开始接待'));
+    <div class="pop-note">${_t('接待：别人发给机器人的消息，由你的任务查完代码、日志后替你回复。每台电脑只要装一次。')}</div>
+    <ol class="rcs">${step(1, _t('拿到安装命令'), `<p>${_t('一行以 curl 开头的命令，找搭机器人的同事要')}</p><button class="ghost sm" id="rcs-ask">${icon('copy')}${_t('复制一句话去问')}</button>`)}
+    ${step(2, _t('粘贴命令，点运行'), `<div class="rcs-run"><input id="rcs-cmd" placeholder="curl -fsSL https://…/install.sh | sh" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="primary sm" id="rcs-go" disabled>${icon('play')}${_t('运行')}</button></div><div id="rcs-term" hidden></div><p id="rcs-key" hidden>${_t('终端停下来要你粘贴 Key 时：按它写的地方生成一个，粘贴后回车（粘贴时屏幕上不显示，是正常的）')}</p>`)}
+    ${step(3, _t('选机器人，开始接待'), `<p id="rcs-st">${_t('装好并登录后自动进这一步')}</p>`)}</ol>
+    <div class="foot"><button class="ghost" data-close-modal>${_t('关闭')}</button><button class="primary" id="rcs-next" disabled>${_t('下一步')}</button></div>`);
+  $('#modal .dialog').classList.add('wide');
+  let sid = null;
+  const cmd = $('#rcs-cmd'), go = $('#rcs-go'), list = $('#modal .rcs'), mark = (n, on) => $('#rcs-' + n)?.classList.toggle('done', on);
+  $('#rcs-ask').onclick = () => copy(_t('我想在 YOLO ADE 里开接待，麻烦把连接工具的安装命令发我一下（curl 开头的那一行）'));
+  cmd.oninput = () => { go.disabled = !cmd.value.trim(); mark(1, !!cmd.value.trim()); };
+  cmd.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); go.click(); } };
+  go.onclick = async () => {
+    const line = cmd.value.trim().replace(/^[$%]\s+/, '');
+    if (line.includes('\n')) return toast(_t('只要那一行命令'), true);
+    go.disabled = true;
+    try {
+      const first = !sid;
+      sid = await invoke('open_shell', {project: S.home, n: 99});
+      if (!list.isConnected) return invoke('close_shell', {id: sid}).catch(() => {});
+      $('#rcs-term').hidden = $('#rcs-key').hidden = false; $('#modal .rcs').classList.add('ran');
+      if (first) mountTerm(sid, $('#rcs-term'));
+      // 终端刚开要等它准备好再输
+      setTimeout(() => invoke('pty_write', {id: sid, data: line + '\r'}).catch(err => toast(String(err), true)), first ? 1200 : 0);
+    } catch (err) { toast(_t('打不开终端：') + err, true); }
+    setTimeout(() => { go.disabled = false; }, 3000);   // 没成可以再跑一次
   };
-  look();
+  const next = () => { if (main && convOf(main)) return receptDialog(main, false); closeModal(); if ($('#rcpick')) receptDialog('', true); else toast(_t('接上了：打开一个任务，点输入框下面的耳机图标开始接待')); };
+  $('#rcs-next').onclick = next;
+  const look = async () => {
+    if (list.isConnected) await loadBridge();
+    // 工具装好了还要登录：查得到机器人才算接上；没有机器人的，点「下一步」看怎么申请
+    const bots = list.isConnected && S.bridge ? await invoke('reception_bots').catch(() => []) : [];
+    if (list.isConnected && bots.length) { rcBots = bots; next(); }
+    if (!list.isConnected) { if (sid) { terms.get(sid)?.term.dispose(); terms.delete(sid); invoke('close_shell', {id: sid}).catch(() => {}); } return; }
+    if (S.bridge) { $('#rcs-next').disabled = false; $('#rcs-st').textContent = _t('工具装好了。登录完会自动进这一步；登录过但还没有机器人，点「下一步」看怎么申请'); }
+    setTimeout(look, 2500);
+  };
+  look(); cmd.focus();
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-rc-setup]'); if (!b) return;
