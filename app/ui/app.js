@@ -3729,7 +3729,7 @@ function roleLine(role, g) {
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   const hs = helpersOf(g), fold = hs.length && helpersFolded(g);
   const hbtn = hs.length ? `<span class="hfold" data-hfold="${g[0].id}" data-tip="${fold ? _t('展开帮手') : _t('收起帮手')}">${icon(fold ? 'right' : 'chevron')}${hs.length} ${_t('个帮手')}</span>` : '';
-  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIconOf(cur, shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}">${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${hbtn}${time}</button>`;
+  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIconOf(cur, shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}"${String(f.state).length > 8 ? ` data-tip="${esc(f.state)}"` : ''}>${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${hbtn}${time}</button>`;
 }
 // 角色自己派的帮手（ade dispatch）：缩进挂在角色下面。在干活、在问、6 小时内做完的列出来，早做完的收成一行
 // 所有主任务下的角色分组（点帮手开关时按编号找回那一组）

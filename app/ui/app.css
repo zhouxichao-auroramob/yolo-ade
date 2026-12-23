@@ -2539,3 +2539,9 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 #rcs-term .termbox{height:100%;box-sizing:border-box;border:0;padding:0;background:none}
 .dialog:has(.rcs){width:min(680px,94vw);max-height:92vh;overflow-y:auto}
 .rcs-run input:focus{border-color:var(--blue)}
+/* 左边任务列表：状态可能是一整句（接待：谁的事要你定…），放不下就省略，不冲出卡片；时间一直看得到 */
+.rline .kst,.item.kid .l2 > .kst,.item.kid.role .l1 .kst,.item .l1 .kst{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rline b{flex:0 1 auto;min-width:3em;max-width:50%;overflow:hidden;text-overflow:ellipsis}
+.rline .kst + .rw{flex:1 1000 0}
+.rline{min-width:0;overflow:hidden}
+.rline.helper{overflow:visible}

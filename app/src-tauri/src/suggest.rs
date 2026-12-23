@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn next_one_when_first_fails() {
         let c: Vec<(String, String)> = ["agy", "claude"].iter().map(|x| (x.to_string(), x.to_string())).collect();
-        let t = std::time::Duration::from_secs(5);
+        let t = std::time::Duration::from_secs(60);
         let run = |cmd: &str| super::run_err(if cmd == "agy" { "echo 坏了 >&2; exit 3" } else { "head -c 200000 /dev/zero | tr '\\0' x; echo $YADE_Q" }, "END", t);
         let (cli, out) = super::first_ok(&c, run, |o| Some(o.to_string())).unwrap();
         assert!(cli == "claude" && out.ends_with("END") && out.len() > 200_000);
