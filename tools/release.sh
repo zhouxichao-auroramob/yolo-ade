@@ -1,7 +1,7 @@
 #!/bin/bash
 # 发 Mac 新版：改版本号 → 提交 → 干净目录里出包 → 签版本说明 → GitHub Releases → 官网 → 从官网下回来核对。
 # 安卓那份原样保留。用法：tools/release.sh <版本号> <签名私钥.pem> <说明.json>
-# 说明.json：{"notes":["中文…"],"notes_en":["…"]}
+# 说明.json：{"notes":["标题：说明","修复：…"],"notes_en":["Title: detail","Fixed: …"]}（写法见 tools/notes.mjs）
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 v=$1 pem=$2 notes=$3 repo=https://github.com/zhouxichao-auroramob/yolo-ade web=https://zhouxichao-auroramob.github.io/yolo-ade
@@ -41,8 +41,8 @@ a.pop('sha256'); a.pop('size'); a['file'] = apk
 n = json.load(open(notes))
 json.dump({'version': v, 'date': str(datetime.date.today()), 'notes': n['notes'], 'notes_en': n['notes_en'],
   'mac': {'file': f'{tmp}/out/YOLO-ADE-arm64.dmg', 'url': f'{web}/dl/YOLO-ADE-arm64.dmg', 'mirror': f'{repo}/releases/download/v{v}/YOLO-ADE-arm64.dmg'}, 'android': a}, open(f'{tmp}/spec.json', 'w'), ensure_ascii=False)
-open(f'{tmp}/notes.md', 'w').write('\n'.join('- ' + x for x in n['notes']))
 PY
+node tools/notes.mjs mac "$v" "$notes" > "$tmp/notes.md"
 node tools/release.mjs "$tmp/spec.json" "$pem" >/dev/null
 git add site/latest.json; ci "Version feed for $v"; again git push -q origin HEAD:main
 gh release view "v$v" >/dev/null 2>&1 || again gh release create "v$v" "$tmp/out/YOLO-ADE-arm64.dmg" "$tmp/out/YOLO-ADE-android.apk" site/latest.json --target "$(git rev-parse HEAD)" --title "YOLO ADE $v" --notes-file "$tmp/notes.md"

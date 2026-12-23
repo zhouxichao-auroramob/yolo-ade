@@ -984,3 +984,4 @@ EN["马上自动接着做"] ??= "Continuing automatically";
 EN["上一版问的，你答了还没发"] ??= "Asked earlier; your answer isn't sent yet";
 EN["之前问的「"] ??= "Earlier question \"";
 EN["定完会一起回给对方"] ??= "Sent with your decision";
+EN["修好的问题"] ??= "Fixed";

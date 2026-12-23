@@ -1096,13 +1096,20 @@ async function loadUpdate() {
 }
 T.event.listen('ade-update', loadUpdate);
 setTimeout(loadUpdate, 1500);
+// 一条说明「标题：说明」拆成两行；「修复：…」归到一起（写法见 tools/notes.mjs）
+function relNotes(list) {
+  const fix = /^(修复：|Fixed: )/, sep = LANG === 'en' ? ': ' : '：';
+  const news = list.filter(n => !fix.test(n)), fixes = list.filter(n => fix.test(n)).map(n => n.replace(fix, ''));
+  const row = n => { const i = n.indexOf(sep); return i < 0 ? `<li><b>${esc(n)}</b></li>` : `<li><b>${esc(n.slice(0, i))}</b><span>${esc(n.slice(i + sep.length))}</span></li>`; };
+  return `${news.length ? `<ul class="un">${news.map(row).join('')}</ul>` : ''}${fixes.length ? `<div class="uf"><b>${_t('修好的问题')}</b>${fixes.map(n => `<p>${esc(n)}</p>`).join('')}</div>` : ''}`;
+}
 function updateHtml() {
   const u = S.upd ?? {}, busy = u.phase === 'downloading' || u.phase === 'installing';
   if (!u.next) return `<div class="pop-title">${_t('更新')}</div><div class="pop-body"><div class="empty">${_t('已经是最新的')} v${esc(u.now ?? '')}</div></div>`;
   const notes = (LANG === 'en' ? u.notes?.en : u.notes?.zh) ?? [];
   const run = (S.overview?.conversations ?? []).filter(c => !c.host && working(c)).length;
   return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('现在是')} ${esc(u.now)}</span></div><div class="pop-body updbox">
-    ${notes.length ? `<ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    ${relNotes(notes)}
     ${busy ? `<div class="updbar"><i style="width:${u.phase === 'installing' ? 100 : u.pct}%"></i></div><p class="hint">${u.phase === 'installing' ? _t('正在安装，马上重开') : `${_t('正在下载')} ${u.pct}%`}</p>`
       : `${u.phase === 'failed' ? `<p class="bad">${esc(_tb(u.error))}</p>` : ''}<p class="hint">${run ? `${_t('有')} ${run} ${_t('个任务在干活：更新时会停一下，重开后接着做')}` : _t('更新完自动重开，任务都还在')}</p>
       <div class="acts"><button class="primary" data-upd-go>${u.phase === 'failed' ? _t('再试一次') : _t('更新并重开')}</button><button class="ghost" data-url="https://github.com/zhouxichao-auroramob/yolo-ade/releases">${_t('到网页下载')}</button></div>`}</div>`;

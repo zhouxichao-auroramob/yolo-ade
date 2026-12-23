@@ -2347,7 +2347,14 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .pop-title .hint{font-size:12px;font-weight:400;color:var(--weak);margin-left:8px}
 .pop-title [data-upd-check]{font-size:12px;font-weight:400;margin-left:10px}
 .updbox{padding:4px 18px 18px}
-.updbox ul{margin:0 0 12px;padding-left:18px;line-height:1.8;font-size:13.5px}
+.updbox .un{list-style:none;margin:0;padding:0}
+.updbox .un li{padding:10px 0;border-bottom:1px solid var(--line)}
+.updbox .un li:last-child{border-bottom:0}
+.updbox .un b,.updbox .un span{display:block}
+.updbox .un b{font-size:14px;font-weight:600;line-height:1.5}
+.updbox .un span{color:var(--muted);font-size:13px;line-height:1.6;margin-top:2px}
+.updbox .uf{margin:4px 0 12px;padding:12px 0 0;border-top:1px solid var(--line);font-size:13px;line-height:1.6}
+.updbox .uf p{margin:4px 0 0;color:var(--muted)}
 .updbox .hint{color:var(--muted);font-size:12.5px;margin:8px 0}
 .updbox .bad{color:var(--red);font-size:13px}
 .updbox .acts{display:flex;gap:8px;margin-top:12px}
