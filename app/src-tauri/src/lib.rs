@@ -470,13 +470,15 @@ struct TaskTokens {
     all: yade_core::tokens::Tokens,
     today: yade_core::tokens::Tokens,
     week: yade_core::tokens::Tokens,
+    d14: yade_core::tokens::Tokens,
 }
 
-/// 一组的用量：今天、近 7 天、全部
+/// 一组的用量：今天、近 7 天（老版手机端还在用）、近 14 天、全部
 #[derive(serde::Serialize, Default)]
 struct Span {
     today: yade_core::tokens::Tokens,
     week: yade_core::tokens::Tokens,
+    d14: yade_core::tokens::Tokens,
     all: yade_core::tokens::Tokens,
 }
 
@@ -487,7 +489,7 @@ pub(crate) struct AdeStats {
     days: Vec<(i64, yade_core::tokens::Tokens)>,
     /// 今天每小时的：[(这个小时开始的毫秒数, 用量)]
     hours: Vec<(i64, yade_core::tokens::Tokens)>,
-    /// 最近 7 天每小时的（168 个点，画折线用）
+    /// 最近 7 天每小时的（168 个点，老版手机端画折线用）
     week_hours: Vec<(i64, yade_core::tokens::Tokens)>,
     tools: Vec<(String, Span)>,
     /// 按模型：[(模型 id, 用量)]
@@ -513,7 +515,7 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
     use yade_core::tokens::{day_of, hour_of, Usage};
     {
         let today = day_of(yade_core::now_ms(), tz_ms);
-        let span = |u: &Usage| Span { today: u.since(today), week: u.since(today - 6), all: u.all };
+        let span = |u: &Usage| Span { today: u.since(today), week: u.since(today - 6), d14: u.since(today - 13), all: u.all };
         let mut out = AdeStats::default();
         let (mut total, mut tools, mut projects, mut by_model) =
             (Usage::default(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new(), std::collections::HashMap::<String, Usage>::new());
@@ -550,7 +552,7 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
             tools.entry(t.cli.clone()).or_default().add(&u);
             let project = names.get(&t.project).cloned().unwrap_or_default();
             projects.entry(t.project.clone()).or_default().add(&u);
-            out.top.push(TaskTokens { id: t.id, title: t.title, cli: t.cli, project, parent: t.parent, all: u.all, today: u.since(today), week: u.since(today - 6) });
+            out.top.push(TaskTokens { id: t.id, title: t.title, cli: t.cli, project, parent: t.parent, all: u.all, today: u.since(today), week: u.since(today - 6), d14: u.since(today - 13) });
         }
         let sum = |t: &yade_core::tokens::Tokens| t.input + t.output + t.cache_read + t.cache_write;
         out.days = (today - 29..=today).map(|d| (d * 86_400_000 - tz_ms, total.days.get(&d).copied().unwrap_or_default())).collect();

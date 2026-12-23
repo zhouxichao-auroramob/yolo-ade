@@ -2402,11 +2402,11 @@ const tokSum = t => t.input + t.output + t.cache_read + t.cache_write;
 // 用量弹窗顶上：在 ADE 里开的任务今天、全部用了多少 token，点进统计面板
 function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
-  return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 7 天`)} ${tok(tokSum(a.total.week))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
+  return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 14 天`)} ${tok(tokSum(a.total.d14))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
-// 用量统计面板：顶上切 今天 / 近 7 天 / 全部，下面所有数字跟着变
-const RANGES = [['today', _t('今天')], ['week', _t('近 7 天')], ['all', _t('全部')]];
-function statsRange() { try { return localStorage.getItem('statsRange') || 'today'; } catch { return 'today'; } }
+// 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
+const RANGES = [['today', _t('今天')], ['d14', _t('近 14 天')], ['all', _t('全部')]];
+function statsRange() { try { const k = localStorage.getItem('statsRange'); return k === 'week' ? 'd14' : k || 'today'; } catch { return 'today'; } }
 const PARTS = [['input', _t('输入')], ['output', _t('输出')], ['cache_write', _t('写缓存')], ['cache_read', _t('读缓存')]];
 function statsHtml() {
   const a = S.stats, r = statsRange();
@@ -2421,41 +2421,45 @@ function statsHtml() {
     <div class="kpi"><span class="kl">${_t(`缓存`)}</span><b>${tok(T.cache_read + T.cache_write)}</b><span class="ks">${_t(`读`)} ${tok(T.cache_read)} · ${_t(`写`)} ${tok(T.cache_write)}，${_t(`占`)} ${pct(T.cache_read + T.cache_write)}%</span></div></div>`;
   const mix = `<div class="mix">${PARTS.map(([k]) => `<i class="p-${k}" style="width:${pct(T[k])}%"></i>`).join('')}</div>
     <div class="mixl">${PARTS.map(([k, l]) => `<span><i class="p-${k}"></i>${l} ${tok(T[k])}<em>${pct(T[k])}%</em></span>`).join('')}</div>`;
-  // 趋势：折线。今天按小时（24 个点），近 7 天按小时（168 个点），全部按天（30 个点）
+  // 趋势：折线。今天按小时（24 个点，还没到的钟点不画），近 14 天、全部按天（14 / 30 个点）
   // 读缓存占了九成以上，跟「新算的」放一个刻度上新算的就是一条贴地的线：两条线各用各的刻度（左边合计、右边新算的）
-  const series = r === 'today' ? a.hours : r === 'week' ? (a.week_hours?.length ? a.week_hours : a.days.slice(-7)) : a.days;
-  const byHour = r === 'today' || (r === 'week' && a.week_hours?.length);
+  const series = r === 'today' ? a.hours : r === 'd14' ? a.days.slice(-14) : a.days;
+  const byHour = r === 'today';
   const fr = t => t.input + t.output + t.cache_write;
   const max = Math.max(1, ...series.map(([, t]) => tokSum(t))), fmax = Math.max(1, ...series.map(([, t]) => fr(t)));
-  const label = at => { const d = new Date(at); return byHour && r === 'today' ? `${d.getHours()} ${_t(`点`)}` : byHour ? `${d.getMonth() + 1}-${d.getDate()} ${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`; };
+  const label = at => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()}`; };
   const W = 1000, H = 200, n = series.length, x = i => n > 1 ? i / (n - 1) * W : W / 2;
   const ya = v => (H - v / max * (H - 8)).toFixed(1), yf = v => (H - v / fmax * (H - 8)).toFixed(1);
-  const line = f => series.map(([, t], i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${f(t)}`).join('');
+  const drawn = series.filter(([at]) => at <= Date.now()), lastX = x(drawn.length - 1).toFixed(1);
+  const line = f => drawn.map(([, t], i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${f(t)}`).join('');
   const totalPath = line(t => ya(tokSum(t))), freshPath = line(t => yf(fr(t)));
-  // 横轴：按天的分隔线 + 日期（7 天的按小时也是每天一格）
+  // 每个点画个圆点（svg 是拉伸的，圆点用 html 放上去才不会变扁）
+  const dots = drawn.map(([, t], i) => [[ya(tokSum(t)), ''], [yf(fr(t)), ' f']].map(([y, c]) => `<i class="ld${c}" style="left:${(x(i) / W * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%"></i>`).join('')).join('');
+  // 横轴：分隔线 + 钟点或日期
   const ticks = [];
   series.forEach(([at], i) => {
     const d = new Date(at);
-    if (r === 'today' ? d.getHours() % 3 === 0 : byHour ? d.getHours() === 0 : (r === 'all' ? i % 5 === 0 || i === n - 1 : true)) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`]);
+    if (byHour ? d.getHours() % 3 === 0 : r === 'all' ? i % 5 === 0 || i === n - 1 : true) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`]);
   });
   const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
     + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
-  const hits = series.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
+  const hits = drawn.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
   const chart = `<div class="lchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
-      <path d="${totalPath}L${W} ${H}L0 ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
+      <path d="${totalPath}L${lastX} ${H}L${x(0).toFixed(1)} ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
+      <div class="lds">${dots}</div>
       <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div>
       <div class="ly l">${[1, 0.75, 0.5, 0.25, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(max * f) : '0'}</span>`).join('')}</div>
       <div class="ly r">${[1, 0.5, 0].map(f => `<span style="top:${((1 - f) * 100).toFixed(1)}%">${f ? tok(fmax * f) : ''}</span>`).join('')}</div></div>`;
-  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'week' ? _t('最近 7 天（每小时）') : _t('最近 30 天')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('不算缓存（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('不算缓存最高')} ${tok(fmax)}</span></div>${chart}</div>`;
+  const trend = `<div class="card"><div class="ctitle">${r === 'today' ? _t('今天每小时') : r === 'd14' ? _t('最近 14 天（每天）') : _t('最近 30 天（每天）')}<span class="legend"><i class="lt"></i>${_t('合计')}<i class="lf"></i>${_t('不算缓存（右边刻度）')}</span><span class="cmax">${_t('最高')} ${tok(max)} · ${_t('不算缓存最高')} ${tok(fmax)}</span></div>${chart}</div>`;
   // 按工具、按项目：份额条
   const share = (title, rows, name) => {
     const list = rows.map(([k, v]) => [k, tokSum(v[r])]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]);
     return `<div class="card"><div class="ctitle">${title}</div>${list.length ? list.map(([k, n]) => `<div class="share"><span class="sn">${name(k)}</span><span class="sbar"><i style="width:${(n / all * 100).toFixed(1)}%"></i></span><b>${tok(n)}</b><em>${pct(n)}%</em></div>`).join('') : _t('<div class="empty sm">没有</div>')}</div>`;
   };
   // 按项目在下面的「按项目、任务」里，这里只放按工具
-  // 这段时间没用、但近 7 天用过的工具也写出来，免得以为没统计
-  const idleTools = r === 'week' || r === 'all' ? [] : a.tools.filter(([, v]) => !tokSum(v[r]) && tokSum(v.week)).map(([k]) => modelName(k));
-  const grid = share(_t('按工具'), a.tools, k => `${brand(k)}${esc(modelName(k))}`).replace(/<\/div>$/, idleTools.length ? `<div class="sub snote">${_t(`今天没用：`)}${esc(idleTools.join('、'))}${_t(`（看近 7 天有）`)}</div></div>` : '</div>');
+  // 这段时间没用、但近 14 天用过的工具也写出来，免得以为没统计
+  const idleTools = r !== 'today' ? [] : a.tools.filter(([, v]) => !tokSum(v[r]) && tokSum(v.d14)).map(([k]) => modelName(k));
+  const grid = share(_t('按工具'), a.tools, k => `${brand(k)}${esc(modelName(k))}`).replace(/<\/div>$/, idleTools.length ? `<div class="sub snote">${_t(`今天没用：`)}${esc(idleTools.join('、'))}${_t(`（看近 14 天有）`)}</div></div>` : '</div>');
   // 按模型：哪个模型花了多少（Claude 每条回复记着模型，Codex 每一轮记着）
   const mrows = (a.models ?? []).map(([k, v]) => [k, v[r]]).filter(([, u]) => tokSum(u)).sort((x, y) => tokSum(y[1]) - tokSum(x[1]));
   const byModel = `<div class="card"><div class="ctitle">${_t(`按模型`)}</div>

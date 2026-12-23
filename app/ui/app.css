@@ -1784,6 +1784,9 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .lchart .la{fill:color-mix(in srgb,var(--blue) 14%,transparent);stroke:none}
 .lchart .lt{fill:none;stroke:var(--blue);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .lchart .lf{fill:none;stroke:var(--green,#34c27a);stroke-width:1.6;stroke-dasharray:5 3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.lchart .lds{position:absolute;left:0;right:0;top:6px;height:200px;pointer-events:none}
+.lchart .ld{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--blue)}
+.lchart .ld.f{width:5px;height:5px;margin:-2.5px 0 0 -2.5px;background:var(--green,#34c27a)}
 .lchart .hit{fill:transparent}
 .lchart .hit:hover{fill:color-mix(in srgb,var(--blue) 12%,transparent)}
 .lchart .lx{position:absolute;left:0;right:0;bottom:0;height:18px;font-size:11px;color:var(--weak)}
@@ -2051,7 +2054,7 @@ body.rail-min #app{--rail:52px}
 .lchart .ly span{position:absolute;transform:translateY(-50%);white-space:nowrap}
 .lchart .ly.l{left:0;text-align:right}.lchart .ly.l span{right:4px}
 .lchart .ly.r{right:0}.lchart .ly.r span{left:6px;color:color-mix(in srgb,var(--green) 80%,var(--weak))}
-.lchart .lx{left:52px;right:56px}
+.lchart .lx,.lchart .lds{left:52px;right:56px}
 /* 技能：行高 40，名字一列 220 */
 .skrow{min-height:40px}
 .skrow b{flex-basis:220px}
