@@ -1313,6 +1313,24 @@ function twomacHtml() {
       <div class="pop-note">${_t('每 2 分钟、或任务有改动时同步一次。在哪台聊都算数：一边多就补到另一边，两边都聊了就接成一份；正在干活的等它停下来再合。')}</div>`;
 }
 
+// 允许连这台电脑的手机。没见过的手机来连：列在最上面，核对安全码后点允许
+function phonesHtml(p) {
+  if (!p?.list?.length) return '';
+  const l = [...p.list].sort((a, b) => (b.state === 'ask') - (a.state === 'ask') || b.at - a.at);
+  return `<div class="md-phones">${l.map(x => `<div class="md-phone ${x.state}"><div><b>${esc(x.name)}</b>${x.state === 'ask' ? `<span class="md-ask">${p.locked ? _t('想连这台电脑') : _t('在用，还没确认是你的')}</span><code class="md-code">${esc(x.code)}</code><small>${_t('跟这部手机「设置」里的安全码一样，再点允许')}</small>` : `<small>${_t('可以连 · ')}${when(x.at)}</small>`}</div>
+    ${x.state === 'ask' ? `<button class="ibtn ok" data-phone-ok="${esc(x.fp)}" data-tip="${_t('允许这部手机')}" data-tip-sub="${_t('以后只有允许过的手机连得上，另一台电脑也认')}">${icon('check')}</button>` : ''}<button class="ibtn" data-phone-no="${esc(x.fp)}" data-tip="${x.state === 'ask' ? _t('不是我的，不让连') : _t('移除这部手机')}" data-tip-sub="${_t('马上断开，要再连得重新扫码')}">${icon('x')}</button></div>`).join('')}</div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-phone-ok],[data-phone-no]'); if (!b) return;
+  e.stopPropagation(); b.disabled = true;
+  try { await invoke('phone_decide', {fp: b.dataset.phoneOk ?? b.dataset.phoneNo, ok: b.dataset.phoneOk != null}); toast(b.dataset.phoneOk != null ? _t('允许了，以后只有允许过的手机连得上') : _t('这部手机连不上了')); } catch (err) { toast(String(err)); }
+  mobileAccess('status');
+}, true);
+T.event.listen('phones', async () => {
+  await mobileAccess('status');
+  if (S.mobile?.phones?.list?.some(x => x.state === 'ask')) toast(_t('有一部手机在连这台电脑，到「多设备」里确认是不是你的'));
+});
+
 // ---------- 多设备：一个大抽屉，左边手机、右边另一台电脑，两张卡片 ----------
 function multiHtml() {
   const m = S.mobile;
@@ -1328,7 +1346,8 @@ function multiHtml() {
       svg = `<div class="md-qr"><svg class="login-qr" viewBox="0 0 ${qr.width + 8} ${qr.width + 8}" shape-rendering="crispEdges"><path d="${dots}" fill="black"/></svg><span>${_t('在手机上点「扫码登录」，90 秒内有效，只给自己用')}</span></div>`;
     }
     phone = `<div class="md-kv"><span>${_t('账号')}</span><b>${esc(m.email)}</b></div>
-      ${m.safety ? `<div class="md-kv"><span>${_t('安全码')}</span><code class="md-code">${esc(m.safety)}</code></div>` : ''}
+      ${m.safety && !m.phones?.list?.length ? `<div class="md-kv"><span>${_t('安全码')}</span><code class="md-code">${esc(m.safety)}</code></div>` : ''}
+      ${phonesHtml(m.phones)}
       ${svg}
       <div class="md-acts"><button class="primary" data-mobile="qr">${svg ? _t('刷新登录二维码') : _t('生成登录二维码')}</button><button class="ghost" data-mobile="logout">${_t('退出登录')}</button></div>`;
   }

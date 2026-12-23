@@ -42,10 +42,15 @@ struct Export {
     /// 这台上开着终端、正在跑的任务
     live: Vec<String>,
     files: BTreeMap<String, FileInfo>,
+    /// 允许连的手机：在一台上点了允许，另一台也认（走 SSH，不经过中转）
+    #[serde(default)]
+    phones: crate::phones::Book,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Incoming {
+    #[serde(default)]
+    phones: crate::phones::Book,
     changes: Changes,
     /// 任务 → (cli, `~/…` 会话文件)：Codex、Gemini 的任务和会话文件的对照，那边记上才认得
     maps: BTreeMap<String, (String, String)>,
@@ -139,7 +144,7 @@ fn export(app: &Shared) -> Result<Export, String> {
     let snap = app.store.sync_snapshot(&home).map_err(|e| e.to_string())?;
     let live = app.terminals.list().into_iter().filter(|r| r.alive).map(|r| r.id).collect();
     let files = session_files(&snap, &home);
-    Ok(Export { version: sync::VERSION, home, snap, live, files })
+    Ok(Export { version: sync::VERSION, home, snap, live, files, phones: crate::phones::book() })
 }
 
 pub fn export_file(app: &Shared) -> Result<String, String> {
@@ -169,6 +174,9 @@ pub fn apply_file(handle: &tauri::AppHandle, app: &Shared, file: &str) -> Result
     let inc: Incoming = serde_json::from_slice(&std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let n = app.store.sync_apply(&inc.changes, &home()).map_err(|e| e.to_string())?;
     apply_maps(&inc.maps, &home());
+    if crate::phones::merge(&inc.phones) {
+        let _ = handle.emit("phones", ());
+    }
     let _ = std::fs::remove_file(&p);
     let _ = handle.emit("tasks-changed", ());
     Ok(n.to_string())
@@ -684,8 +692,13 @@ fn round(handle: &tauri::AppHandle, app: &Shared, h: &Host) -> Result<Status, St
     app.store.sync_apply(&to_me, &home).map_err(|e| e.to_string())?;
     let fs = sync_files(handle, app, h, &merged, &me, &them, &mut base, primary_here);
     apply_maps(&fs.local_maps, &home);
-    if !to_them.is_empty() || !fs.remote_maps.is_empty() {
-        let inc = Incoming { changes: to_them.clone(), maps: fs.remote_maps.clone() };
+    if crate::phones::merge(&them.phones) {
+        let _ = handle.emit("phones", ());
+    }
+    let phones = crate::phones::book();
+    let phones_new = them.phones.clone().merge(&phones);
+    if !to_them.is_empty() || !fs.remote_maps.is_empty() || phones_new {
+        let inc = Incoming { phones, changes: to_them.clone(), maps: fs.remote_maps.clone() };
         let data = serde_json::to_vec(&inc).map_err(|e| e.to_string())?;
         remote(
             h,

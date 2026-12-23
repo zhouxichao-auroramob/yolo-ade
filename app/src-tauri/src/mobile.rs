@@ -164,17 +164,7 @@ fn start(
         .unwrap_or_else(|| "Mac".into());
     let offer = json!({"action":"offer","device":device,"token":token,"name":name,
         "cert":base64::engine::general_purpose::STANDARD.encode(&cert)});
-    let config = Arc::new(
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(err)?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert],
-                PrivatePkcs8KeyDer::from(key_der).into(),
-            )
-            .map_err(err)?,
-    );
+    let config = server_config(cert.to_vec(), key_der)?;
     let service = Arc::new(Service {
         stopped: AtomicBool::new(false),
         waiting: AtomicUsize::new(0),
@@ -213,6 +203,21 @@ fn start(
         });
     }
     Ok(service)
+}
+
+/// 内层 TLS：电脑出示固定证书，也要手机出示自己的（见 phones.rs）
+fn server_config(cert: Vec<u8>, key: Vec<u8>) -> Result<Arc<ServerConfig>, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(err)?
+        .with_client_cert_verifier(Arc::new(crate::phones::AnyPhone(provider)))
+        .with_single_cert(vec![CertificateDer::from(cert)], PrivatePkcs8KeyDer::from(key).into())
+        .map_err(err)?;
+    // 每次都重新握手、重新证明身份，不走会话复用
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.send_tls13_tickets = 0;
+    Ok(Arc::new(config))
 }
 
 fn login_path() -> std::path::PathBuf {
@@ -303,7 +308,7 @@ fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud
 fn status(slot: &Option<Arc<Service>>) -> Value {
     match slot.as_ref().filter(|s| !s.stopped.load(Ordering::Acquire)) {
         Some(s) => {
-            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0,"safety":safety_code()})
+            json!({"enabled":true,"email":s.email,"online":s.waiting.load(Ordering::Relaxed)>0 || s.clients.load(Ordering::Relaxed)>0,"safety":safety_code(),"phones":identity().map(|(c, _)| crate::phones::list(&fingerprint(&c))).unwrap_or_default()})
         }
         None => json!({"enabled":false}),
     }
@@ -364,7 +369,9 @@ pub(super) async fn mobile_login(
             let ticket = result["ticket"].as_str().ok_or("二维码生成失败")?;
             // v2：后面带上这台电脑证书的指纹，手机扫码时直接记住（不经过服务器）
             let fp = identity().map(|(c, _)| fingerprint(&c)).unwrap_or_default();
-            let qr = qrcode::QrCode::new(format!("ade-login:v2:{ticket}:{fp}")).map_err(err)?;
+            // v3：再带一个一次性密钥（中转不知道），手机连上后交回来，这台电脑就认下这部手机
+            let secret = crate::phones::new_secret()?;
+            let qr = qrcode::QrCode::new(format!("ade-login:v3:{ticket}:{fp}:{secret}")).map_err(err)?;
             return Ok(json!({"width":qr.width(),"pixels":qr.to_colors().iter().map(|c| *c==qrcode::Color::Dark).collect::<Vec<_>>() }));
         }
         if !matches!(action.as_str(),"register"|"login"|"mail"|"code") || status(&slot)["enabled"] == true {
@@ -403,6 +410,7 @@ fn respond(
         let mut limit = 60usize;
         let mut have = None;
         let mut zip = false;
+        let mut name = String::new();
         loop {
             let mut header = String::new();
             input.read_line(&mut header)?;
@@ -416,21 +424,63 @@ fn respond(
                 if let Ok(n) = value.trim().parse::<usize>() {
                     limit = n.clamp(60, 600);
                 }
+            } else if let Some(value) = header.strip_prefix("X-ADE-Phone: ") {
+                name = value.trim().to_owned();
             } else if header.starts_with("X-ADE-Zip: ") {
                 zip = true;
             } else if let Some(value) = header.strip_prefix("X-ADE-Have: ") {
                 have = serde_json::from_str(value.trim()).ok();
             }
         }
+        let fp = phone_of(&secure);
+        if let Some(e) = refuse(handle, fp.as_deref(), &name) {
+            return say(&mut secure, json!({"error": e}));
+        }
         write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
-        return watch(&mut secure, svc, handle, app, &id, limit, have, zip);
+        return watch(&mut secure, svc, handle, app, &id, limit, have, zip, fp.as_deref());
     }
     let req: Value = serde_json::from_str(&first)?;
+    let fp = phone_of(&secure);
+    let name = req["phone"].as_str().unwrap_or("");
+    if req["action"] == "pair" {
+        let r = crate::phones::pair(fp.as_deref(), name, req["secret"].as_str().unwrap_or(""));
+        if r.is_ok() {
+            crate::twomac::kick();
+            let _ = handle.emit("phones", ());
+        }
+        return say(&mut secure, r.map(|_| json!({"ok": true})).unwrap_or_else(|e| json!({"error": e})));
+    }
+    if let Some(e) = refuse(handle, fp.as_deref(), name) {
+        return say(&mut secure, json!({"error": e}));
+    }
     let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
-    secure.write_all(format!("{value}\n").as_bytes())?;
+    say(&mut secure, value)
+}
+
+type Secure<'a, 'b> = rustls::Stream<'a, ServerConnection, Relay<'b>>;
+
+fn say(secure: &mut Secure, v: Value) -> anyhow::Result<()> {
+    secure.write_all(format!("{v}\n").as_bytes())?;
     secure.conn.send_close_notify();
     secure.flush()?;
     Ok(())
+}
+
+/// 连进来的手机的证书指纹（它已经证明了手里有对应的私钥）；老版本手机没有
+fn phone_of(secure: &Secure) -> Option<String> {
+    secure.conn.peer_certificates().and_then(|c| c.first()).map(|c| fingerprint(c))
+}
+
+/// 不让进就给原因；刚冒出来一部没见过的，叫页面提示
+fn refuse(handle: &tauri::AppHandle, fp: Option<&str>, name: &str) -> Option<String> {
+    let (gate, new) = crate::phones::enter(fp, name);
+    if new {
+        let _ = handle.emit("phones", ());
+    }
+    match gate {
+        crate::phones::Gate::No(e) => Some(e),
+        _ => None,
+    }
 }
 
 struct Relay<'a>(&'a mut BufReader<Cloud>);
@@ -551,12 +601,20 @@ fn watch(
     limit: usize,
     mut have: Option<Value>,
     zip: bool,
+    phone: Option<&str>,
 ) -> anyhow::Result<()> {
+    let mut book = crate::phones::REV.load(Ordering::Acquire);
     let mut revision = None;
     let mut last = Value::Null;
     let mut checked = Instant::now();
     let mut sent = Instant::now();
     while !svc.stopped.load(Ordering::Acquire) {
+        // 名单变了：刚被移除的手机马上断开
+        let now_book = crate::phones::REV.load(Ordering::Acquire);
+        if now_book != book {
+            book = now_book;
+            anyhow::ensure!(crate::phones::still(phone), "这部手机不能再连了");
+        }
         let next = CHANGES.load(Ordering::Acquire);
         // 终端变化时立即刷新，还要覆盖其他程序直接修改会话记录的情况。
         if revision != Some(next) || checked.elapsed() >= Duration::from_millis(1500) {
@@ -1609,6 +1667,88 @@ mod tests {
             println!("slash {} B, list tasks {} B", serde_json::to_string(&s).unwrap().len(), serde_json::to_string(&ov.conversations).unwrap().len());
             t("perm", || perm_of(&app, &c.id));
             t("review_off", || review_off(&app, &c.id));
+        }
+    }
+}
+
+#[cfg(test)]
+mod phone_tls_tests {
+    use super::*;
+
+    fn id() -> (Vec<u8>, Vec<u8>) {
+        let id = rcgen::generate_simple_self_signed(vec!["desktop.local".to_owned()]).unwrap();
+        (id.cert.der().to_vec(), id.key_pair.serialize_der())
+    }
+    #[derive(Debug)]
+    struct Me(Arc<rustls::sign::CertifiedKey>);
+    impl rustls::client::ResolvesClientCert for Me {
+        fn resolve(&self, _: &[&[u8]], _: &[rustls::SignatureScheme]) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            Some(self.0.clone())
+        }
+        fn has_certs(&self) -> bool {
+            true
+        }
+    }
+    /// 真握一次手：me 是手机的证书和私钥；回来的是电脑看到的指纹
+    fn shake(me: Option<(Vec<u8>, Vec<u8>)>) -> Result<Option<String>, String> {
+        let (c, k) = id();
+        let conf = server_config(c.clone(), k).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut roots = RootCertStore::empty();
+            roots.add(CertificateDer::from(c)).unwrap();
+            let b = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots);
+            let cfg = match me {
+                Some((c, k)) => {
+                    // 不检查证书和私钥配不配：要能装成「拿着别人的证书」
+                    let k = rustls::crypto::ring::sign::any_supported_type(&PrivatePkcs8KeyDer::from(k).into()).unwrap();
+                    b.with_client_cert_resolver(Arc::new(Me(Arc::new(rustls::sign::CertifiedKey::new(vec![CertificateDer::from(c)], k)))))
+                }
+                None => b.with_no_client_auth(),
+            };
+            let mut s = StreamOwned::new(ClientConnection::new(Arc::new(cfg), "desktop.local".try_into().unwrap()).unwrap(), TcpStream::connect(addr).unwrap());
+            s.write_all(b"hi\n").map_err(err)?;
+            let mut line = String::new();
+            BufReader::new(&mut s).read_line(&mut line).map_err(err)?;
+            Ok::<_, String>(())
+        });
+        let mut s = StreamOwned::new(ServerConnection::new(conf).unwrap(), l.accept().unwrap().0);
+        let mut line = String::new();
+        let r = BufReader::new(&mut s).read_line(&mut line).map_err(err).map(|_| s.conn.peer_certificates().and_then(|c| c.first()).map(|c| fingerprint(c)));
+        let _ = s.write_all(b"ok\n");
+        drop(s);
+        let _ = t.join();
+        r
+    }
+
+    #[test]
+    fn a_phone_proves_who_it_is() {
+        let me = id();
+        let fp = fingerprint(&me.0);
+        assert_eq!(shake(Some(me.clone())), Ok(Some(fp)));
+        assert_eq!(shake(None), Ok(None));
+        // 拿着别人的证书、没有它的私钥：握手就过不去
+        assert!(shake(Some((me.0, id().1))).is_err());
+    }
+
+    /// 给真手机连的：cargo test real_phone -- --ignored --nocapture；证书写到 $YADE_T/cert.b64
+    #[test]
+    #[ignore]
+    fn real_phone() {
+        use base64::Engine;
+        let (c, k) = id();
+        std::fs::write(std::env::var("YADE_T").unwrap() + "/cert.b64", base64::engine::general_purpose::STANDARD.encode(&c)).unwrap();
+        let conf = server_config(c, k).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:8931").unwrap();
+        for _ in 0..std::env::var("YADE_N").unwrap().parse().unwrap() {
+            let mut s = StreamOwned::new(ServerConnection::new(conf.clone()).unwrap(), l.accept().unwrap().0);
+            let mut line = String::new();
+            let r = BufReader::new(&mut s).read_line(&mut line);
+            println!("得到 {:?} {:?} {:?} {:?}", r, line, s.conn.protocol_version(), s.conn.peer_certificates().and_then(|c| c.first()).map(|c| fingerprint(c)));
+            let _ = s.write_all(b"ok\n");
+            s.conn.send_close_notify();
+            let _ = s.flush();
         }
     }
 }

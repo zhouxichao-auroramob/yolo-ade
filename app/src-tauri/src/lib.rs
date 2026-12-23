@@ -6,6 +6,7 @@ mod reception;
 mod schedules;
 mod asr;
 mod mobile;
+mod phones;
 mod twomac;
 mod stepsum;
 mod suggest;
@@ -957,35 +958,13 @@ fn apply_compact_env(pct: Option<u8>) {
 
 /// 上下文到了设定的比例、它又闲着：替它打 /compact（Claude、Codex、Gemini 都有这个命令）。
 /// 已经开着的终端没带上环境变量、Codex 和 Gemini 没有按比例的开关，都靠这个；同一个任务 10 分钟内只压一次
-/// 用 Claude Code 的 Haiku 跑一句话（起任务名这种小事）。在 ADE 自己的目录里跑，不混进用户的项目
-fn quick_model(prompt: &str) -> Option<String> {
-    use std::io::Read;
-    let dir = yade_core::store::workspace_root().join("run/quick");
-    std::fs::create_dir_all(&dir).ok()?;
-    let mut child = std::process::Command::new("/bin/zsh")
-        // 只做文本：不给工具、不加载 MCP 和技能，系统提示也换掉（不然它会当成任务去查，回一大段，名字就取不到）
-        .args(["-l", "-i", "-c", r#"claude -p --model haiku --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --system-prompt "你是一个只做文本处理的工具：按要求直接输出结果，不调用工具、不解释、不提问。" "$YADE_Q""#])
-        .env("YADE_Q", prompt)
-        .current_dir(&dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(st)) if st.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() > std::time::Duration::from_secs(120) => {
-                let _ = child.kill();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(300)),
-        }
-    }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
+/// 跑一句话（起任务名这种小事）：用这周剩得最多的那家最便宜的型号，没答上来换下一家
+fn quick_model(app: &Shared, prompt: &str) -> Option<String> {
+    suggest::by_room(app).into_iter().filter_map(|c| suggest::cheap_cmd(app, &c)).find_map(|cmd| one_line(&suggest::run(&cmd, prompt, std::time::Duration::from_secs(60))?))
+}
+
+/// 模型答的那一行名字
+fn one_line(out: &str) -> Option<String> {
     let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
     let line = line.split_once(['：', ':']).filter(|(k, _)| k.chars().count() <= 4).map_or(line, |(_, v)| v.trim());
     let t = line.trim_matches(|c| matches!(c, '"' | '“' | '”' | '「' | '」' | '《' | '》' | '*' | '`')).trim().to_string();
@@ -1033,18 +1012,10 @@ fn log_retitle(line: &str) {
     }
 }
 
-/// 上次看过名字以后又聊了不少（用户说过话、它也回了一大段，且隔了 10 分钟）：可能已经换了事情，该再看一眼名字还对不对
+/// 上次看过名字以后又聊了不少（它回了一大段，且隔了 10 分钟；你说的、子任务交回来的都算）：可能已经换了事情，该再看一眼名字还对不对
 fn talked_since(messages: &[yade_core::model::Message], since: i64, now: i64) -> bool {
-    let new = messages.iter().rev().take_while(|m| m.at > since);
-    let (mut asked, mut said) = (false, 0);
-    for m in new {
-        match m.role.as_str() {
-            "user" => asked |= !m.text.starts_with("[ADE · "),
-            "assistant" => said += m.text.chars().count(),
-            _ => {}
-        }
-    }
-    asked && said >= 400 && now - since >= 600_000
+    let said: usize = messages.iter().rev().take_while(|m| m.at > since).filter(|m| m.role == "assistant").map(|m| m.text.chars().count()).sum();
+    said >= 400 && now - since >= 600_000
 }
 
 /// 主任务的名字跟着它在做的事走：名字还是原话的补起一个；之后压缩过上下文、或者又聊了不少，就按最近的对话看名字还对不对，
@@ -1079,11 +1050,14 @@ fn start_retitler(app: Shared, handle: tauri::AppHandle) {
                 continue;
             }
             let recent = recent_talk(&d.messages);
-            if !has_substance(&recent) {
+            if !has_substance(&recent) || tried.get(&t.id).is_some_and(|at| now - at < 600_000) {
                 continue;
             }
-            let _ = app.store.set_setting(&key, &now.to_string());
-            retitle(&app, &handle, &t, &recent, "换了事情改名");
+            tried.insert(t.id.clone(), now);
+            // 模型没答上来：这次不算看过，10 分钟后再看
+            if retitle(&app, &handle, &t, &recent, "换了事情改名") {
+                let _ = app.store.set_setting(&key, &now.to_string());
+            }
         }
     });
 }
@@ -1102,21 +1076,23 @@ fn retitle_ask(en: bool, title: &str, recent: &str) -> String {
     }
 }
 
-fn retitle(app: &Shared, handle: &tauri::AppHandle, t: &Task, recent: &str, why: &str) {
+/// 看过了（改没改都算）是 true；模型没答上来是 false
+fn retitle(app: &Shared, handle: &tauri::AppHandle, t: &Task, recent: &str, why: &str) -> bool {
     let ask = retitle_ask(english(app), &t.title, recent);
-    let Some(name) = quick_model(&ask) else {
+    let Some(name) = quick_model(app, &ask) else {
         log_retitle(&format!("{} {why}没成：模型没给出能用的名字", short(&t.id)));
-        return;
+        return false;
     };
     let name = without_note(&name);
     if name == t.title {
-        return;
+        return true;
     }
     // 起名字的这一会儿用户可能刚好自己改了名：那就不覆盖
     if app.store.setting(&format!("named:{}", t.id)).is_none() && app.store.rename_task(&t.id, &name).is_ok() {
         log_retitle(&format!("{} {why}：{} → {name}", short(&t.id), t.title));
         let _ = handle.emit("tasks-changed", ());
     }
+    true
 }
 
 fn start_compactor(app: Shared) {
@@ -3049,7 +3025,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             } else {
                 format!("根据用户给任务的第一句话，给这个任务起个名字：10~20 个字的简体中文，说清楚要做什么（对象 + 事），比如「排查上线后仍有报警的原因」。不要引号、不要句号，只输出名字。\n\n<任务的第一句话>\n{ask_src}\n</任务的第一句话>")
             };
-            if let Some(name) = quick_model(&ask) {
+            if let Some(name) = quick_model(&app2, &ask) {
                 if app2.store.setting(&format!("named:{id2}")).is_none() && app2.store.rename_task(&id2, &name).is_ok() {
                     let _ = handle2.emit("tasks-changed", ());
                 }
@@ -4946,6 +4922,14 @@ fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, 
     set_task_model_of(handle, app.inner().clone(), id, model, effort)
 }
 
+/// 多设备：允许 / 移除一部手机。只有界面上的按钮走得到这里
+#[tauri::command]
+fn phone_decide(fp: String, ok: bool) -> Result<(), String> {
+    phones::decide(&fp, ok)?;
+    twomac::kick();
+    Ok(())
+}
+
 /// 语音输入：开始录 / 说完了 / 不要了 / 改错字
 #[tauri::command]
 fn asr_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
@@ -5380,7 +5364,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, reception_steps, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
@@ -5565,10 +5549,12 @@ mod title_tests {
         let long = "改好了".repeat(200);
         let talk = vec![m("compact", "", 100), m("user", "1A 你来改", 200), m("assistant", &long, 300)];
         assert!(super::talked_since(&talk, 100, 700_000));
-        assert!(!super::talked_since(&talk, 250, 700_000));
+        // 它自己接着说了一大段也算
+        assert!(super::talked_since(&talk, 250, 700_000));
         assert!(!super::talked_since(&talk, 100, 500_000));
         assert!(!super::talked_since(&talk[..2], 100, 700_000));
-        assert!(!super::talked_since(&[m("user", "[ADE · 子任务进展] x", 200), m("assistant", &long, 300)], 100, 700_000));
+        // 子任务、接待交回来以后聊的也算
+        assert!(super::talked_since(&[m("user", "[ADE · 子任务进展] x", 200), m("assistant", &long, 300)], 100, 700_000));
         // 收下话没动静：45 秒后重开；在干活、有确认框、你在打字、有后台命令、对话里有了新内容的都不动
         assert!(super::hung(100_000, 50_000, 0, false, false, 0, false));
         assert!(!super::hung(80_000, 50_000, 0, false, false, 0, false));
