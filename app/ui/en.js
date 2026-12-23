@@ -946,3 +946,6 @@ EN["张，点开图按 → 看"] ??= "more; open one and press →";
 EN["复制全部输出"] ??= "Copy full output";
 EN["复制命令"] ??= "Copy command";
 EN["只复制到看得见的这段，全文在记录里没找到"] ??= "Copied only the visible part; the full text was not found in the record";
+EN["记录和 git 里都没找到具体改了哪几行"] ??= "Neither the record nor git shows which lines changed";
+EN["看现在的文件"] ??= "See the file as it is now";
+EN["改动来自"] ??= "Changes from";

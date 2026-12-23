@@ -26,6 +26,9 @@ pub struct FileDiff {
     /// new / deleted / 空
     pub kind: String,
     pub hunks: Vec<Hunk>,
+    /// 不是 CLI 记录里的、从 git 里取的：写明是哪来的
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 pub fn summary(d: &[FileDiff]) -> Vec<Edited> {
@@ -55,7 +58,7 @@ pub fn of_claude(v: &Value) -> Vec<FileDiff> {
             .flatten()
             .map(|f| {
                 let is = |k: &str| f.get(k).and_then(Value::as_bool) == Some(true);
-                FileDiff { path: path(f), kind: if is("deleted") { "deleted" } else if is("created") { "new" } else { "" }.into(), hunks: hunks(f.get("hunks")) }
+                FileDiff { path: path(f), kind: if is("deleted") { "deleted" } else if is("created") { "new" } else { "" }.into(), hunks: hunks(f.get("hunks")), ..Default::default() }
             })
             .collect();
         // 文件太多时后面的只记了名字
@@ -77,7 +80,7 @@ pub fn of_claude(v: &Value) -> Vec<FileDiff> {
     if hs.is_empty() {
         return vec![];
     }
-    vec![FileDiff { path: path(r), kind: if new { "new" } else { "" }.into(), hunks: hs }]
+    vec![FileDiff { path: path(r), kind: if new { "new" } else { "" }.into(), hunks: hs, ..Default::default() }]
 }
 
 /// Codex：apply_patch 的补丁原文（可能裹在一小段脚本的字符串里）
@@ -96,7 +99,7 @@ pub fn of_codex(p: &Value) -> Vec<FileDiff> {
             if let Some(path) = head("*** Update File: ") {
                 out.push(FileDiff { path, ..Default::default() });
             } else if let Some(path) = head("*** Add File: ") {
-                out.push(FileDiff { path, kind: "new".into(), hunks: vec![Hunk { old: Some(0), new: Some(1), lines: vec![] }] });
+                out.push(FileDiff { path, kind: "new".into(), hunks: vec![Hunk { old: Some(0), new: Some(1), lines: vec![] }], ..Default::default() });
             } else if let Some(path) = head("*** Delete File: ") {
                 out.push(FileDiff { path, kind: "deleted".into(), ..Default::default() });
             } else if l.starts_with("*** ") {
@@ -151,6 +154,22 @@ pub fn of_steps(record: &Path, ids: &[String]) -> Vec<FileDiff> {
             out.extend(d);
             left.retain(|i| *i != id);
         }
+    }
+    out
+}
+
+/// 这几步从几点到几点（毫秒）：按编号在记录里头一次、最后一次出现算
+pub fn span_of(record: &Path, ids: &[String]) -> Option<(i64, i64)> {
+    let mut r = BufReader::with_capacity(1 << 20, std::fs::File::open(record).ok()?);
+    let (mut line, mut out) = (Vec::new(), None::<(i64, i64)>);
+    let ids: Vec<&String> = ids.iter().filter(|i| i.len() >= 6).collect();
+    while { line.clear(); r.read_until(b'\n', &mut line).unwrap_or(0) > 0 } {
+        let s = String::from_utf8_lossy(&line);
+        if !ids.iter().any(|i| s.contains(i.as_str())) {
+            continue;
+        }
+        let Some(at) = serde_json::from_str::<Value>(&s).ok().and_then(|v| crate::transcript::parse_rfc3339_ms(v.get("timestamp")?.as_str()?)) else { continue };
+        out = Some(out.map_or((at, at), |(a, b)| (a.min(at), b.max(at))));
     }
     out
 }

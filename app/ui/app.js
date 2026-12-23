@@ -4675,14 +4675,15 @@ async function openEdit(path, steps) {
   openSide(name, path, `<div class="sub">${_t('在读改动…')}</div>`);
   const v = $('#fileview'); v.classList.add('wide', 'diffview');
   const seq = openEdit.seq = (openEdit.seq ?? 0) + 1;
-  const r = await invoke('step_diff', {id, steps}).catch(e => ({err: String(e)}));
+  const r = await invoke('step_diff', {id, steps, path}).catch(e => ({err: String(e)}));
   if (seq !== openEdit.seq || v.hidden || !v.classList.contains('diffview')) return;
   const fs = (r.files ?? []).filter(f => f.path === path);
-  v.querySelector('.fvbody').innerHTML = fs.some(f => f.hunks.length) ? fs.map(diffHtml).join('') + (r.cut ? `<div class="sub">${_t('改动太长，后面的没显示')}</div>` : '')
-    : `<div class="empty">${r.err ? esc(r.err) : fs.some(f => f.kind === 'deleted') ? _t('这个文件被删掉了') : _t('记录里没留下具体改了哪几行')}</div>`;
+  v.querySelector('.fvbody').innerHTML = fs.some(f => f.hunks.length) ? fs.filter(f => f.hunks.length).map(diffHtml).join('') + (r.cut ? `<div class="sub">${_t('改动太长，后面的没显示')}</div>` : '')
+    : `<div class="empty">${r.err ? esc(r.err) : fs.some(f => f.kind === 'deleted') ? _t('这个文件被删掉了') : PIC.test(path) ? `<img src="${esc(fileSrc(path))}" alt="">` : _t('记录和 git 里都没找到具体改了哪几行')}</div>${r.err ? '' : `<div class="empty"><button class="icon-btn" data-edit-open="${esc(path)}" aria-label="${_t('看现在的文件')}" data-tip="${_t('看现在的文件')}">${icon('file')}</button></div>`}`;
+  const o = v.querySelector('[data-edit-open]'); if (o) o.onclick = () => { v.classList.remove('diffview'); openFile(path); };
 }
 function diffHtml(f) {
-  return `<div class="dfile">${f.kind ? `<div class="sub">${f.kind === 'new' ? _t('新建的文件') : _t('这个文件被删掉了')}</div>` : ''}${f.hunks.map(h => {
+  return `<div class="dfile">${f.from ? `<div class="sub">${_t('改动来自')} ${esc(_tb(f.from))}</div>` : ''}${f.kind ? `<div class="sub">${f.kind === 'new' ? _t('新建的文件') : _t('这个文件被删掉了')}</div>` : ''}${f.hunks.map(h => {
     let a = h.old, b = h.new;
     return `<div class="dhunk">${h.lines.map(l => {
       const c = l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : '', n = c === 'd' ? a : b;

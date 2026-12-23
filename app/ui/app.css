@@ -2519,3 +2519,4 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .stepbox .cpy:hover,.dstep .cpy:hover{color:var(--ink)}
 .stepbox .cpy svg,.dstep .cpy svg{width:13px;height:13px}
 .stepbox .cpy.done,.dstep .cpy.done{color:var(--green,#22c55e);border-color:currentColor;opacity:1}
+.diffview .empty img{max-width:100%;max-height:70vh;object-fit:contain}

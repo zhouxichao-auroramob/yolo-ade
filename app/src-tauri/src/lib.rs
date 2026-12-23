@@ -1638,9 +1638,9 @@ async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Stri
 
 /// 点开一步改过的文件：改了哪几行。steps 是同一个文件前后改过的几步
 #[tauri::command]
-async fn step_diff(app: State<'_, Shared>, id: String, steps: Vec<String>) -> Result<serde_json::Value, String> {
+async fn step_diff(app: State<'_, Shared>, id: String, steps: Vec<String>, path: Option<String>) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
-    blocking(move || diff_of(&app, &id, &steps, 6000, 2000)).await
+    blocking(move || diff_of(&app, &id, &steps, path.as_deref(), 6000, 2000)).await
 }
 /// 复制一步的命令 / 输出：页面上是截过的，这里给全文
 #[tauri::command]
@@ -1674,8 +1674,23 @@ async fn denied_cmd(app: State<'_, Shared>, id: String, step: String) -> Result<
     })
     .await?
 }
-pub(crate) fn diff_of(app: &App, id: &str, steps: &[String], lines: usize, width: usize) -> serde_json::Value {
-    let mut files = app.scanner.record_of(&app.store, id).map(|p| yade_core::edits::of_steps(&p, steps)).unwrap_or_default();
+pub(crate) fn diff_of(app: &App, id: &str, steps: &[String], path: Option<&str>, lines: usize, width: usize) -> serde_json::Value {
+    let record = app.scanner.record_of(&app.store, id);
+    let mut files = record.as_ref().map(|p| yade_core::edits::of_steps(p, steps)).unwrap_or_default();
+    // 点的是哪个文件就只给哪个；记录里只有名字、没有内容的去 git 里取（旧手机不说点了哪个，最多补 6 个）
+    if let Some(p) = path {
+        files.retain(|f| f.path == p);
+    }
+    if files.iter().any(|f| f.hunks.is_empty()) && (path.is_none() || files.iter().all(|f| f.hunks.is_empty())) {
+        if let Some((a, b)) = record.and_then(|r| yade_core::edits::span_of(&r, steps)) {
+            files.dedup_by(|x, y| x.path == y.path && x.hunks.is_empty() && y.hunks.is_empty());
+            for f in files.iter_mut().filter(|f| f.hunks.is_empty()).take(if path.is_some() { 1 } else { 6 }) {
+                if let Some(d) = yade_core::gitdiff::of_file(std::path::Path::new(&f.path), a, b) {
+                    *f = d;
+                }
+            }
+        }
+    }
     let cut = yade_core::edits::clip(&mut files, lines, width);
     serde_json::json!({"files": files, "cut": cut})
 }
