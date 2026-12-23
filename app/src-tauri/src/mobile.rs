@@ -24,32 +24,48 @@ static SLASH_CACHE: Mutex<Option<std::collections::HashMap<(String, String), (In
 static USAGE_CACHE: Mutex<Option<(Instant, Vec<yade_core::usage::Usage>)>> = Mutex::new(None);
 type Cloud = StreamOwned<ClientConnection, TcpStream>;
 
-pub(crate) fn cached_usage(app: &App) -> Vec<yade_core::usage::Usage> {
-    if let Ok(mut guard) = USAGE_CACHE.lock() {
-        if let Some((at, list)) = guard.as_ref() {
-            if at.elapsed() < Duration::from_secs(60) {
-                return list.clone();
+/// 算起来慢的（扫所有对话记录要好几秒）：过期了先给上次的，在后台重算，算好叫一声手机。
+/// 手机打开任务等的就是第一屏，不能让它等这些。还没算过 = None
+fn behind<T: Clone + Send>(cache: &'static Mutex<Option<(Instant, T)>>, busy: &'static AtomicBool, ttl: u64, make: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let cur = cache.lock().unwrap().clone();
+    if cur.as_ref().is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(ttl)) && !busy.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(move || {
+            struct Done(&'static AtomicBool);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
             }
-        }
-        let list = usage_of(app);
-        *guard = Some((Instant::now(), list.clone()));
-        return list;
+            let _done = Done(busy);
+            let v = make();
+            *cache.lock().unwrap() = Some((Instant::now(), v));
+            changed();
+        });
     }
-    vec![]
+    cur.map(|x| x.1)
 }
 
-fn cached_quick_prompts() -> Vec<String> {
-    if let Ok(mut guard) = QUICK_CACHE.lock() {
-        if let Some((at, list)) = guard.as_ref() {
-            if at.elapsed() < Duration::from_secs(300) {
-                return list.clone();
-            }
+fn usage_soon(app: &Shared) -> Option<Vec<yade_core::usage::Usage>> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let app = app.clone();
+    behind(&USAGE_CACHE, &BUSY, 60, move || usage_of(&app))
+}
+
+fn quick_prompts_soon() -> Option<Vec<String>> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    behind(&QUICK_CACHE, &BUSY, 300, || yade_core::prompts::top(5))
+}
+
+/// 要拿它做决定的（挑剩得最多的那家）：没有新鲜的就等它算完
+pub(crate) fn cached_usage(app: &App) -> Vec<yade_core::usage::Usage> {
+    if let Some((at, list)) = USAGE_CACHE.lock().unwrap().as_ref() {
+        if at.elapsed() < Duration::from_secs(120) {
+            return list.clone();
         }
-        let list = yade_core::prompts::top(5);
-        *guard = Some((Instant::now(), list.clone()));
-        return list;
     }
-    vec![]
+    let list = usage_of(app);
+    *USAGE_CACHE.lock().unwrap() = Some((Instant::now(), list.clone()));
+    list
 }
 
 fn cached_slash_commands(cli: &str, cwd: &str) -> Vec<SlashCmd> {
@@ -386,6 +402,7 @@ fn respond(
         let mut id = String::new();
         let mut limit = 60usize;
         let mut have = None;
+        let mut zip = false;
         loop {
             let mut header = String::new();
             input.read_line(&mut header)?;
@@ -399,12 +416,14 @@ fn respond(
                 if let Ok(n) = value.trim().parse::<usize>() {
                     limit = n.clamp(60, 600);
                 }
+            } else if header.starts_with("X-ADE-Zip: ") {
+                zip = true;
             } else if let Some(value) = header.strip_prefix("X-ADE-Have: ") {
                 have = serde_json::from_str(value.trim()).ok();
             }
         }
         write!(secure, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
-        return watch(&mut secure, svc, handle, app, &id, limit, have);
+        return watch(&mut secure, svc, handle, app, &id, limit, have, zip);
     }
     let req: Value = serde_json::from_str(&first)?;
     let value = dispatch(handle, app, &req).unwrap_or_else(|e| json!({"error":e}));
@@ -490,6 +509,39 @@ fn changes_from(have: &Value, next: &Value) -> (Value, Value) {
     (delta, now)
 }
 
+/// 同一条连接里，跟上一次比没变的就不重发：任务、项目没变的那行写成「上次的第几行」，
+/// 对话里除消息外没变的几项只写名字（same）。一个任务在跑时每秒都有更新，整份列表一百多 KB 不能每次都带
+fn slim(update: &mut Value, last: &Value, next: &Value) {
+    for key in ["projects", "tasks"] {
+        let (Some(old), Some(rows)) = (last[key].as_array(), update.get_mut(key).and_then(Value::as_array_mut)) else { continue };
+        let at: std::collections::HashMap<&str, usize> = old.iter().enumerate().filter_map(|(i, r)| Some((r["id"].as_str()?, i))).collect();
+        for r in rows {
+            if let Some(i) = r["id"].as_str().and_then(|id| at.get(id)).filter(|i| old[**i] == *r) {
+                *r = json!(i);
+            }
+        }
+    }
+    let (Some(old), Some(new), Some(d)) = (last["detail"].as_object(), next["detail"].as_object(), update.get_mut("detail").and_then(Value::as_object_mut)) else { return };
+    let same: Vec<&String> = new.iter().filter(|(k, v)| *k != "messages" && old.get(*k) == Some(v)).map(|x| x.0).collect();
+    for k in &same {
+        d.remove(*k);
+    }
+    d.insert("same".into(), json!(same));
+}
+
+/// 发给手机的一行：大一点的压缩了再发（对话大约能压到三成）
+fn packed(update: &Value) -> String {
+    let t = update.to_string();
+    if t.len() < 1024 {
+        return format!("data: {t}");
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+    match z.write_all(t.as_bytes()).and_then(|_| z.finish()) {
+        Ok(b) => format!("dataz: {}", base64::engine::general_purpose::STANDARD.encode(b)),
+        Err(_) => format!("data: {t}"),
+    }
+}
+
 fn watch(
     stream: &mut impl Write,
     svc: &Service,
@@ -498,6 +550,7 @@ fn watch(
     id: &str,
     limit: usize,
     mut have: Option<Value>,
+    zip: bool,
 ) -> anyhow::Result<()> {
     let mut revision = None;
     let mut last = Value::Null;
@@ -516,7 +569,7 @@ fn watch(
                         .unwrap_or(Value::Null);
             }
             if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
-                let update = match &mut have {
+                let mut update = match &mut have {
                     Some(h) => {
                         let (mut delta, now) = changes_from(h, &snapshot);
                         if !last.is_null() && last["detail"] == snapshot["detail"] {
@@ -528,7 +581,12 @@ fn watch(
                     None => changes_since(&last, &snapshot),
                 };
                 // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
-                stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+                if zip {
+                    slim(&mut update, &last, &snapshot);
+                    stream.write_all(format!("{}\n\n", packed(&update)).as_bytes())?;
+                } else {
+                    stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+                }
                 stream.flush()?;
                 last = snapshot;
                 sent = Instant::now();
@@ -759,10 +817,10 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         return Ok(json!({
             "projects": projects,
             "tasks": tasks,
-            "quickPrompts": cached_quick_prompts(),
+            "quickPrompts": quick_prompts_soon(),
             "models": models,
             "badModels": bad_models,
-            "usage": cached_usage(app),
+            "usage": usage_soon(app),
             "hosts": hosts,
         }));
     }
@@ -1442,6 +1500,39 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_rows_and_fields_are_not_sent_again() {
+        let old = json!({"tasks":[{"id":"a","t":1},{"id":"b","t":1}],"detail":{"perm":"x","slash":["s"],"messages":["1"]}});
+        let next = json!({"tasks":[{"id":"b","t":1},{"id":"c","t":1},{"id":"a","t":2}],"detail":{"perm":"y","slash":["s"],"messages":["1","2"]}});
+        let mut up = changes_since(&old, &next);
+        slim(&mut up, &old, &next);
+        assert_eq!(up, json!({"tasks":[1,{"id":"c","t":1},{"id":"a","t":2}],"detail":{"perm":"y","same":["slash"],"keep":1,"messages":["2"]}}));
+        // 刚连上：没有上一次，全发
+        let mut up = changes_since(&Value::Null, &next);
+        slim(&mut up, &Value::Null, &next);
+        assert_eq!(up, next);
+        let big = json!({"a": "很长的一段话。".repeat(200)});
+        let line = packed(&big);
+        let mut t = String::new();
+        flate2::read::ZlibDecoder::new(&base64::engine::general_purpose::STANDARD.decode(line.strip_prefix("dataz: ").unwrap()).unwrap()[..]).read_to_string(&mut t).unwrap();
+        assert!(t == big.to_string() && line.len() * 5 < t.len());
+        assert_eq!(packed(&json!({"a":1})), "data: {\"a\":1}");
+    }
+
+    #[test]
+    fn slow_parts_never_hold_up_the_first_screen() {
+        static C: Mutex<Option<(Instant, u8)>> = Mutex::new(None);
+        static B: AtomicBool = AtomicBool::new(false);
+        let slow = |n: u8| move || { std::thread::sleep(Duration::from_millis(300)); n };
+        let t = Instant::now();
+        assert_eq!(behind(&C, &B, 0, slow(1)), None);
+        assert_eq!(behind(&C, &B, 0, slow(9)), None);
+        assert!(t.elapsed() < Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(500));
+        // 过期了：先给上次的
+        assert_eq!(behind(&C, &B, 0, slow(2)), Some(1));
+    }
+
+    #[test]
     fn list_shows_the_actual_question_instead_of_a_count() {
         assert_eq!(
             decision_preview("已完成。\n**要你做的**\n\n1. 请确认发布范围。").as_deref(),
@@ -1451,5 +1542,29 @@ mod tests {
             decision_preview("**要你做的**：请核对截图").as_deref(),
             Some("请核对截图")
         );
+    }
+
+    /// 量手机打开一个任务时电脑这边每一步要多久：cargo test phone_open_time -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn phone_open_time() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: Shared = Arc::new(App { store, scanner: Default::default(), terminals: Default::default() });
+        fn t<T>(n: &str, f: impl FnOnce() -> T) -> T { let a = Instant::now(); let r = f(); println!("{n:>16} {:?}", a.elapsed()); r }
+        for round in 0..2 {
+            println!("-- {round}");
+            let ov = t("overview", || app.scanner.overview(&app.store));
+            t("usage", || usage_soon(&app));
+            t("prompts", quick_prompts_soon);
+            let mut v: Vec<_> = ov.conversations.iter().filter(|c| c.host.is_none() && c.cli == "claude").filter_map(|c| Some((app.scanner.record_of(&app.store, &c.id)?.metadata().ok()?.len(), c.clone()))).collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.0));
+            let c = &v[0].1;
+            t("detail", || app.scanner.detail_n(&app.store, &c.id, 60));
+            t("prompt", || active_prompt_for(&app, &c.id, true));
+            let s = t("slash", || cached_slash_commands(&c.cli, &c.cwd));
+            println!("slash {} B, list tasks {} B", serde_json::to_string(&s).unwrap().len(), serde_json::to_string(&ov.conversations).unwrap().len());
+            t("perm", || perm_of(&app, &c.id));
+            t("review_off", || review_off(&app, &c.id));
+        }
     }
 }
