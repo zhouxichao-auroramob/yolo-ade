@@ -136,7 +136,7 @@ body.rail-min .row{width:40px}
 .tabs .spacer{flex:1}
 .tabs .tool{align-self:center;padding:6px;color:var(--weak);border-bottom:0}
 .tabs .tool:hover{color:var(--ink)}
-#body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+#body{flex:1;min-height:0;overflow:hidden auto;display:flex;flex-direction:column}
 .page{padding:20px 28px;max-width:calc(var(--readw) + 56px);width:100%}
 body.focus .page{margin:0 auto}
 body.focus #live{margin:0 auto 8px;width:calc(100% - 56px);max-width:var(--readw)}
