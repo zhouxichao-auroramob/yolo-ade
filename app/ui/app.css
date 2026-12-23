@@ -2399,3 +2399,8 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .dl code{white-space:pre;font:inherit;color:var(--ink);background:none;padding:0;border:0}
 .dl.a{background:rgba(46,160,67,.17)}.dl.a u{color:#3fb950}
 .dl.d{background:rgba(229,83,75,.16)}.dl.d u{color:var(--red,#e5534b)}
+/* 接待里每条消息名字旁边的复制 */
+.rc-sh .mcopy{display:inline-flex;padding:2px 3px;border:0;border-radius:4px;background:none;color:var(--muted);cursor:pointer}
+.rc-sh .mcopy:hover{background:var(--hover);color:var(--ink)}
+.rc-sh .mcopy.done{color:var(--green,#2ea043)}
+.rc-sh .mcopy svg{width:14px;height:14px}

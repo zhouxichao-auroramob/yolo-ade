@@ -1305,7 +1305,7 @@ fn mutate(
             Some(serde_json::from_value(req["spec"].clone()).map_err(|_| "模型写得不对")?)
         };
         let focus = req["focus"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-        let kid = start_review(handle, app, id, spec, focus, true)?;
+        let kid = start_review(handle, app, id, spec, focus, crate::ReviewBy::User)?;
         return Ok(json!({"id": kid}));
     }
     if action == "set_compact_at" {

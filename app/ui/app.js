@@ -5683,20 +5683,22 @@ function rcTimeline(feed, asks, sub, bot) {
   const nameOf = x => x.sender || names[x.sender_id] || _t('同事');
   const chose = {}; for (const x of feed) if (x.choice?.from) chose[x.choice.from] = {text: x.choice.answer, at: x.at};
   // 左边是提问的人，右边是回复（机器人回的、你亲自回的）；问你、你定、你批的收成中间一行小字，点开看全文
-  const right = (who, label, t, body, cls = '') => `<div class="rc-r ${cls}"><div class="rc-sh"><b>${who}</b>${label ? `<span>${label}</span>` : ''}${t ? `<time>${when(t)}</time>` : ''}</div><div class="rc-bub">${body}</div></div>`;
+  const cp = t => `<button class="mcopy" data-msg-copy="${esc(t)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>`;
+  // raw：复制用的原文
+  const right = (who, label, t, body, cls = '', raw = '') => `<div class="rc-r ${cls}"><div class="rc-sh"><b>${who}</b>${label ? `<span>${label}</span>` : ''}${t ? `<time>${when(t)}</time>` : ''}${raw ? cp(raw) : ''}</div><div class="rc-bub">${body}</div></div>`;
   const note = (key, line, full) => `<div class="rc-n"><button data-rc-more="${esc(key)}">${line}</button>${rcOpen.has(key) ? `<div class="rc-tx">${esc(full)}</div>` : ''}</div>`;
   const cut = t => { const l = t.split('\n')[0]; return esc(l.length > 36 ? l.slice(0, 36) + '…' : l); };
   const askNote = a => note('q' + a.id, `${_t('问了你')}${_t('：')}${cut(a.text)} → ${_t('你定了')}${_t('：')}<b>${cut(a.answer)}</b>`, a.text + (a.why ? '\n' + a.why : ''));
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
-    if (x.from_owner) return {at: x.at, html: `<div class="rc-m">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me')}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text))).join('')}</div>`};
+    if (x.from_owner) return {at: x.at, html: `<div class="rc-m">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
     const n = nameOf(x), mine = asks.filter(a => a.from === x.id && a.state === 'done' && a.answer);
-    const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '')})),
+    const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '', r.text)})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
       ...(!mine.length && chose[x.id] ? [{at: chose[x.id].at, html: note('c' + x.id, `${_t('你定了')}${_t('：')}<b>${cut(chose[x.id].text)}</b>`, chose[x.id].text)}] : []),
       ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.auto ? _t('已经做了') : d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
     const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi') ? `<span class="rc-bs warn">${_t('等你定')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-    return {at: x.at, html: `<div class="rc-m"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button></div>
+    return {at: x.at, html: `<div class="rc-m"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${cp(x.texts.join('\n'))}</div>
       <div class="rc-bub">${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}</div>`};
   });
   // 找不到对应消息的（主任务发起的事）也按时间排进去

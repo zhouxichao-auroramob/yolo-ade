@@ -1205,17 +1205,37 @@ async fn review_preview(app: State<'_, Shared>, target: String) -> Result<Review
     .await?
 }
 
+/// 评审是谁开的：用户点的、主 agent 跑 ade review、ADE 自动开的
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) enum ReviewBy {
+    User,
+    Agent,
+    Auto,
+}
+
+/// `ade review` 的前两个参数：第一个不像编号就是重点（说明里教的就是 `ade review "<重点>"`，以前当成编号报「没有这个子任务」）
+fn review_args(id: Option<String>, focus: Option<String>) -> (Option<String>, Option<String>) {
+    let id = id.filter(|s| !s.trim().is_empty());
+    let focus = focus.filter(|s| !s.trim().is_empty());
+    match id {
+        Some(x) if !(x.len() >= 4 && x.len() <= 36 && x.chars().all(|c| c.is_ascii_hexdigit() || c == '-')) => (None, Some(focus.map_or(x.clone(), |f| format!("{x}\n{f}")))),
+        id => (id, focus),
+    }
+}
+
 /// 交叉评审：用另一个模型独立审某个任务（主任务或某个人）的产出。交给主任务下面的「交叉评审」这个人（同一个工具的评审只开一个，之后的评审都交给他），审完交回给主 agent。
 /// spec 不填：用主任务里指定的评审模型，没指定就用和被审的不一样的
-fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option<ModelSpec>, focus: Option<String>, by_user: bool) -> Result<String, String> {
+fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option<ModelSpec>, focus: Option<String>, by: ReviewBy) -> Result<String, String> {
+    let by_user = by == ReviewBy::User;
     let tasks = app.store.tasks();
     let t = tasks.iter().find(|x| x.id == target).ok_or("找不到这个任务")?;
     if t.host.is_some() {
         return Err("远程机器上的任务，暂时不能在这里交叉评审".into());
     }
     let main = t.parent.clone().unwrap_or_else(|| t.id.clone());
-    // 同一件活最多审两轮（ADE 自己卡住，不靠说明）：从派这件活起算；用户自己点的不算
-    if !by_user {
+    // ADE 自动开的：同一件活最多审两轮，从派这件活起算。用户点的、主 agent 用 ade review 开的不卡
+    // （以前也卡主 agent，用户明明说了要评审它却开不出来，只好在后台偷偷找别家看，用户看不见）
+    if by == ReviewBy::Auto {
         // 主任务自己做的活：从你最后一次说话算一件活（不然一个主任务一辈子只能自动审两回）
         let job = if t.parent.is_none() {
             app.scanner.detail(&app.store, &t.id).and_then(|d| d.messages.iter().rev().find(|m| m.role == "user" && !m.text.starts_with("[ADE ·")).map(|m| m.at)).unwrap_or(t.created_at)
@@ -1305,7 +1325,7 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
 async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: String, spec: Option<ModelSpec>, focus: Option<String>) -> Result<String, String> {
     let app = app.inner().clone();
     let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
-    blocking(move || start_review(&handle, &app, &target, spec, focus, true)).await?
+    blocking(move || start_review(&handle, &app, &target, spec, focus, ReviewBy::User)).await?
 }
 
 /// 技能补齐：一边有一边没有的，链接过去，Claude Code 和 Codex 都能用
@@ -2285,7 +2305,7 @@ fn coordinator_brief(app: &App) -> String {
          - Never answer permission or option prompts for a role; tell the user to confirm in that role's terminal.\n\
          Checking hand-backs: compare the result and its reported test evidence with the done criteria; open the diff or rerun tests only if the evidence is missing or doubtful, or after you combine changes. \
          Answer role questions you can; decisions you can't make go to the user in your reply's decision section.\n\
-         Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model: only when the user asks. Never call other model CLIs or review scripts directly. \
+         Cross-review (`ade review <id> \"<focus>\"`, optional `--by claude|codex|gemini`) runs on another model: only when the user asks. When the user asks for a review, start it right away with what exists now, even if their message arrives mid-turn and your work is unfinished: put the plan, the alternatives and trade-offs, and the files or diff in the focus, then carry on; don't put it off until you're done. Use `ade review` for every review, never `ade call` or your own subagent: it uses the reviewer the user picked and the user can watch it. Never call other model CLIs or review scripts directly. \
          Max two review rounds on the same thing, then take the disagreement and your recommendation to the user.\n\
          Report only verified results. Intermediate replies are short text. When a substantial task is finished, write the final summary also as a self-contained HTML report in ~/.yolo/ade/reports/ (local only, never publish it): \
          conclusion first, more visuals than text (archify for flows, tables for comparisons), what changed, how it was verified, remaining risks.\n\
@@ -2305,7 +2325,7 @@ fn solo_brief() -> String {
      Use your own CLI's subagents for that; they return a summary and end. If your CLI has none, a fresh-context call to your own vendor through `ade call` does the same.\n\
      Cross-review is the one helper that runs beside you, because a review needs a fresh context and another model: \
 `ade review \"<focus>\"` (optional `--by claude|codex|gemini`) starts a reviewer in its own terminal; keep working meanwhile, its verdict arrives in your input as an \"[ADE · …]\" notice and the user can read the original. \
-Run it when the user asks, or before calling a high-risk change done (data migration, security, money, production config, a large refactor). \
+Run it when the user asks, or before calling a high-risk change done (data migration, security, money, production config, a large refactor). When the user asks for a review, start it right away with what exists now, even if their message arrives mid-turn and your work is unfinished: put the plan, the alternatives and trade-offs, and the files or diff in the focus, then carry on; don't put it off until you're done. Use `ade review` for every review, never `ade call` or your own subagent: it uses the reviewer the user picked and the user can watch it. \
 Report each finding and what you did about it; don't water it down. Max two review rounds on the same thing, then take the disagreement and your recommendation to the user.\n\
      For a quick second opinion or a fact check, `ade call --by claude|codex|gemini \"<question>\"` runs one read-only call in this directory with a fresh context and prints the start of its answer and the file with the full text. \
 It sees only what you give it: name the files, the diff or the commit to read, and pass long context with --prompt-file <file> (or `-` to read stdin). \
@@ -2331,7 +2351,7 @@ fn main_brief(app: &App, id: &str) -> String {
 }
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 6;
+const BRIEF_VERSION: u32 = 7;
 
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
@@ -2521,7 +2541,7 @@ fn watch_main_reviews(handle: tauri::AppHandle, app: Shared) {
                     continue;
                 }
                 let focus = format!("This turn's changes since the last review: {n_commits} commits, about {n_lines} changed lines in {n_files} files (all branches/worktrees of the project's repos). Review the actual diffs against what the user asked.");
-                match start_review(&handle, &app, &c.id, None, Some(focus), false) {
+                match start_review(&handle, &app, &c.id, None, Some(focus), ReviewBy::Auto) {
                     Ok(_) => {
                         let _ = app.store.set_setting(&key, &now.to_string());
                         let _ = handle.emit("tasks-changed", ());
@@ -3241,7 +3261,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             if path == "done" && auto_review(&app, me, &tasks) && big {
                 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard = LOCK.lock().unwrap();
-                match start_review(&handle, &app, &me.id, None, None, false) {
+                match start_review(&handle, &app, &me.id, None, None, ReviewBy::Auto) {
                     Ok(rid) => {
                         r.held_for = Some(rid);
                         app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
@@ -3461,7 +3481,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 if me.parent.is_some() {
                     return Err("交叉评审由主 agent 安排".into());
                 }
-                let target = match get("id") {
+                let (id, focus) = review_args(get("id"), get("focus"));
+                let target = match id {
                     Some(id) => child(Some(id))?.id.clone(),
                     None => me.id.clone(),
                 };
@@ -3497,7 +3518,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     }
                 }
                 let label = spec_label(&spec.clone().unwrap_or_else(|| review_spec(&app, &me.id, &tasks.iter().find(|x| x.id == target).map(|x| x.cli.clone()).unwrap_or_default())));
-                let id = start_review(&handle, &app, &target, spec, get("focus"), false)?;
+                let id = start_review(&handle, &app, &target, spec, focus, ReviewBy::Agent)?;
                 Ok(format!("已交给交叉评审（编号 {}），用 {label}，审完会交回给你", short(&id)))
             }
             "send" => {
@@ -5314,5 +5335,19 @@ mod bare_cmd_tests {
         assert_eq!(super::bare_cmd(&w("'for i in 1 2; do\\012  echo '\"'\"'a'\"'\"'; done'")), "for i in 1 2; do echo 'a'; done");
         assert_eq!(super::bare_cmd(&w("ls")), "ls");
         assert_eq!(super::bare_cmd("npm run dev && eval x"), "npm run dev && eval x");
+    }
+}
+
+#[cfg(test)]
+mod review_args_test {
+    use super::review_args;
+    #[test]
+    fn focus_first() {
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(review_args(s("评审方案 /a/b.md"), None), (None, s("评审方案 /a/b.md")));
+        assert_eq!(review_args(s("check the plan"), s("more")), (None, s("check the plan\nmore")));
+        assert_eq!(review_args(s("d8883182"), s("重点")), (s("d8883182"), s("重点")));
+        assert_eq!(review_args(s(""), s("重点")), (None, s("重点")));
+        assert_eq!(review_args(None, None), (None, None));
     }
 }

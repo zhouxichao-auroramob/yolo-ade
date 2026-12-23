@@ -23,9 +23,10 @@ case "$1" in
     [ ${#pos[@]} -ge 2 ] || { echo '用法：ade dispatch <角色> "<要做的事>" "<短标题>" [--model <型号>] [--effort <档位>]'; exit 1; }
     call dispatch --data-urlencode "role=${pos[0]}" --data-urlencode "prompt=${pos[1]}" --data-urlencode "title=${pos[2]:-}" --data-urlencode "model=$model" --data-urlencode "effort=$effort" ;;
   models) call models ;;
-  review) shift; pos=(); by=; model=; effort=
-    while [ $# -gt 0 ]; do case "$1" in --by) by=$2; shift 2 ;; --model) model=$2; shift 2 ;; --effort) effort=$2; shift 2 ;; *) pos+=("$1"); shift ;; esac; done
-    call review --data-urlencode "id=${pos[0]:-}" --data-urlencode "focus=${pos[1]:-}" --data-urlencode "by=$by" --data-urlencode "model=$model" --data-urlencode "effort=$effort" ;;
+  review) shift; pos=(); by=; model=; effort=; pf=
+    while [ $# -gt 0 ]; do case "$1" in -h|--help) echo '用法：ade review [<编号>] ["<重点>"] [--prompt-file <文件>] [--by claude|codex|gemini] [--model <型号>] [--effort <档位>]；不写编号就是审你自己这个任务，不写 --by 就用用户选的评审模型'; exit 0 ;; --prompt-file) pf=$2; shift 2 ;; --by) by=$2; shift 2 ;; --model) model=$2; shift 2 ;; --effort) effort=$2; shift 2 ;; *) pos+=("$1"); shift ;; esac; done
+    f=${pos[1]:-}; if [ -n "$pf" ]; then [ -r "$pf" ] || { echo "读不到 $pf"; exit 1; }; f="$f"$'\n'"$(cat "$pf")"; fi
+    call review --data-urlencode "id=${pos[0]:-}" --data-urlencode "focus=$f" --data-urlencode "by=$by" --data-urlencode "model=$model" --data-urlencode "effort=$effort" ;;
   tasks) call tasks ;;
   read) [ -n "$2" ] || { echo '用法：ade read <编号> [行数]'; exit 1; }
     call read --data-urlencode "id=$2" --data-urlencode "lines=${3:-40}" ;;
@@ -93,7 +94,7 @@ ade dispatch <角色> "<要做的事>" "<短标题>" [--model <型号>] [--effor
 ade models                        子任务能用哪些型号、档位
 ade call --by claude|codex|gemini "<问题>" [--prompt-file <文件>] [--timeout <秒>] [-]
                                   让另一家模型只读地看一次、给结论（新上下文；全文存在 ~/.yolo/ade/calls/）
-ade review [<编号>] ["<重点>"] [--by claude|codex|gemini] [--model <型号>] [--effort <档位>]
+ade review [<编号>] ["<重点>"] [--prompt-file <文件>] [--by claude|codex|gemini] [--model <型号>] [--effort <档位>]
                                   让另一个模型交叉评审这个人（不写编号就是审主任务自己）的产出；
                                   用户点名让哪个模型审就加 --by，不写按用户在 ADE 里选的
 ade tasks                         派出去的子任务和状态
