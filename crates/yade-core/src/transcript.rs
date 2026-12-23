@@ -400,7 +400,9 @@ pub fn stopped_by_error(path: &Path) -> Option<(String, i64, bool)> {
                 let human = ["auth", "oauth", "billing", "model_not_found", "invalid_request", "permission"].iter().any(|k| kind.contains(k));
                 return Some((text, at, human));
             }
-            Some("assistant" | "attachment") => return None,
+            // 附件里只有排队的话算「有人说话」；hook、诊断的记录不算（报错之后常跟着一条）
+            Some("attachment") if v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command") => return None,
+            Some("assistant") => return None,
             Some("user") if v.get("isMeta").and_then(Value::as_bool) != Some(true) => return None,
             _ => {}
         }
@@ -854,6 +856,8 @@ mod tests {
         assert_eq!(see(format!("{}\n{tail}\n", err("server_error", cut))), Some((cut.into(), false)));
         assert_eq!(see(format!("{}\n", err("authentication_failed", "Login expired"))), Some(("Login expired".into(), true)));
         assert_eq!(see(format!("{}\n", err("model_not_found", "x"))).map(|x| x.1), Some(true));
+        let hook = r#"{"type":"attachment","attachment":{"type":"hook_success"}}"#;
+        assert!(see(format!("{}\n{hook}\n", err("server_error", cut))).is_some());
         // 之后有人说话、它又接着说了：不算停着
         for next in [r#"{"type":"user","message":{"content":"继续"}}"#, r#"{"type":"assistant","message":{"content":[{"type":"text","text":"好"}]}}"#] {
             assert_eq!(see(format!("{}\n{next}\n", err("server_error", cut))), None);
