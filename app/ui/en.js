@@ -880,3 +880,7 @@ EN["没有能用的机器人"] ??= "No bot available";
 EN["接待"] ??= "Reception";
 EN["接待："] ??= "Reception: ";
 EN["收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。"] ??= "messages routed to this task: each batch is handled by its own process, which checks code and logs, then replies for you. It reads this project. When someone asks for changes or for something to be sent out, you are asked to approve under that channel's rules.";
+EN["改回跟主 agent"] ??= "Use the main agent’s model";
+EN["改回默认"] ??= "Back to default";
+EN["派出去的人跟主 agent 用一样的模型"] ??= "Helpers use the same model as the main agent";
+EN["用和被审的不一样的模型"] ??= "A different model from the one being reviewed";

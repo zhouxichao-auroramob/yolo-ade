@@ -1024,7 +1024,7 @@ function tipTarget(el) {
 }
 function showTip(el) {
   // 收成图标的按钮：先说它是什么、现在选的什么
-  const now = el.closest('.io') ? [...el.querySelectorAll('.pre,.val,.lbl')].filter(x => !x.querySelector('.lbl')).map(x => x.textContent).join('') : '';
+  const now = el.matches('.composer .bar .mpill') ? [...el.querySelectorAll('.pre,.val,.lbl')].filter(x => !x.offsetWidth).map(x => x.textContent).join('') : '';
   const text = (now ? now + ' · ' : '') + (el.dataset.tip ?? el.dataset.tipMin), sub = el.dataset.tipSub;
   const tip = $('#tip');
   tip.innerHTML = esc(text) + (sub ? `<span>${esc(sub)}</span>` : '');
@@ -2073,11 +2073,11 @@ function permMenu(btn) {
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
+  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
-  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
+  return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('eye')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
 }
 // 输入框发给谁：默认主 agent；派出去的人正在做的活，可以直接发给他（主 agent 不用再转一遍，省一轮）
 S.sendTo = {};
@@ -2221,7 +2221,9 @@ function renderPick() {
   const el = $('#pick'), s = pk && specTarget(pk.key);
   if (!s) return closePick();
   el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
-    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '');
+    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
+    // 工具条上只有图标，改回默认放在这里
+    + (s.forced && /^(kid|rev):/.test(pk.key) ? `<div class="pk-foot"><button class="link keep" data-${pk.key.slice(0, 3)}-reset="${pk.key.slice(4)}">${pk.key.startsWith('kid:') ? _t('改回跟主 agent') : _t('改回默认')}</button><span>${pk.key.startsWith('kid:') ? _t('派出去的人跟主 agent 用一样的模型') : _t('用和被审的不一样的模型')}</span></div>` : '');
   el.hidden = false;
   // 贴着胶囊放：下面放得下放下面，放不下放上面
   const a = (pk.anchor.isConnected ? pk.anchor : $(`[data-pick="${pk.key}"]`) ?? pk.anchor).getBoundingClientRect();
@@ -4796,9 +4798,9 @@ document.addEventListener('click', async e => {
     return;
   }
   const rr = e.target.closest('[data-rev-reset]');
-  if (rr) { const id = rr.dataset.revReset; delete S.revSpec[id]; invoke('set_review_spec', {id, spec: null}).catch(err => toast(String(err))); const el = $('#rvpick'); if (el) el.innerHTML = revPill(id); return; }
+  if (rr) { const id = rr.dataset.revReset; closePick(); delete S.revSpec[id]; invoke('set_review_spec', {id, spec: null}).catch(err => toast(String(err))); const el = $('#rvpick'); if (el) el.innerHTML = revPill(id); return; }
   const kr = e.target.closest('[data-kid-reset]');
-  if (kr) { const id = kr.dataset.kidReset; delete S.kidSpec[id]; invoke('set_kid_spec', {id, spec: null}).catch(err => toast(String(err))); const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(id); return; }
+  if (kr) { const id = kr.dataset.kidReset; closePick(); delete S.kidSpec[id]; invoke('set_kid_spec', {id, spec: null}).catch(err => toast(String(err))); const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(id); return; }
   const mt = e.target.closest('[data-mate]');
   if (mt) { e.stopPropagation(); return S.mate === mt.dataset.mate && !$('#fileview')?.hidden ? closeFile() : openMate(mt.dataset.mate); }
   const rv = e.target.closest('[data-review]');
@@ -5592,7 +5594,7 @@ const rcNoBot = () => rcBots && !rcBots.length ? `${esc((LANG !== 'en' && S.brid
 const rcDefault = () => S.bridge?.reception || _t('接待');
 function receptPill() {
   const r = S.newRecept;
-  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('users')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
+  return `<button class="mpill kid ${r.on ? 'on' : ''}" data-recept-new data-tip="${_t('建任务时顺手开一个接待子任务：机器人分到这个任务的消息由它处理、替你回复')}">${icon('chat')}<span class="pre">${_t('接待：')}</span><span class="val">${r.on ? esc(r.name || rcDefault()) : _t('不开')}</span></button>`;
 }
 // 机器人列表：打开 ADE 时就取好记住
 let rcBots = null; try { rcBots = JSON.parse(localStorage.getItem('rcBots')); } catch {}
@@ -5845,21 +5847,3 @@ async function sendToPeople(id, ta) {
 }
 // 双击远程机器的标签：编辑名字和地址
 document.addEventListener('dblclick', e => { const b = e.target.closest?.('[data-machine]'); if (b?.dataset.machine) { const h = hostOf(b.dataset.machine); if (!h) return; S.addingHost = true; S.hostDraft = {name: h.name, target: h.target, port: String(h.port || 22), edit: h.id}; S.hostError = null; renderPop(); $('#hname')?.focus(); $('#hname')?.select(); } });
-
-// ---------- 输入框底栏：永远一行，放不下就一个个收成图标，不藏按钮（以前多出来的被裁掉，接待、定时看着像没了） ----------
-const FIT_ORDER = ['#schedpick', '#kpick', '#tgtpick', '.mpill.away', '.mpill.stashbtn', '#ppick', '#rvpick', '#rcpill'];
-function fitBar(bar) {
-  const lp = bar.querySelector('.lp'); if (!lp || !bar.offsetWidth) return;
-  const over = () => { const k = [...lp.children].filter(x => x.offsetWidth).at(-1); return k && k.getBoundingClientRect().right > lp.getBoundingClientRect().right + 1; };
-  bar.classList.remove('t1'); bar.querySelectorAll('.io').forEach(x => x.classList.remove('io'));
-  if (!over()) return;
-  bar.classList.add('t1');
-  for (const q of FIT_ORDER) { if (!over()) return; bar.querySelector(q)?.classList.add('io'); }
-}
-{
-  let due = 0;
-  const fit = () => { due ||= requestAnimationFrame(() => { due = 0; document.querySelectorAll('.composer .bar').forEach(fitBar); }); };
-  new ResizeObserver(fit).observe(document.getElementById('work'));
-  // 只看节点增减，不看 class：自己加的 t1 / t2 不会又触发一遍
-  new MutationObserver(l => { if (l.some(m => m.target.closest?.('.composer') || [...m.addedNodes].some(n => n.querySelector?.('.composer .bar')))) fit(); }).observe(document.getElementById('work'), {childList: true, subtree: true});
-}

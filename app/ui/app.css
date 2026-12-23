@@ -2154,14 +2154,22 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 .composer{container-type:inline-size}
 .composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
 .composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;height:32px}
-/* 永远一行。放不下时 fitBar 先收「发给：」这类字，再从最不要紧的开始一个个收成图标，够放就停；一个都不藏 */
-.composer .bar.t1 .pre{display:none}
-.composer .bar.t1 #rcpill .mpill:not(.on) .pre{display:inline}
-.composer .bar .io .mpill,.composer .bar .mpill.io{padding:0 7px;gap:0}
-.composer .bar .io .pre,.composer .bar .io .val,.composer .bar.t1 #rcpill.io .pre,.composer .bar .io .kidreset,.composer .bar .mpill.io .lbl{display:none}
+/* 除了模型名，都只放图标：改过默认的图标变蓝，悬停说它是什么、现在选的什么；发给别人时留着名字，免得发错人 */
+.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]){width:30px;padding:0;gap:0;justify-content:center}
+.composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]) svg{width:16px;height:16px}
+.composer .bar :is(.pre,.kidreset,.lbl),.composer .bar .mpill .val{display:none}
+.composer .bar #tgtpick .mpill.on{width:auto;padding:0 8px;gap:5px}
+.composer .bar #tgtpick .mpill.on .val{display:inline;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.composer .bar .mpill.stashbtn.has{width:auto;padding:0 8px;gap:3px}
+.composer .bar .lp{gap:2px}
 .composer .bar .lp > *{flex-shrink:0}
+.composer .bar .lp > :empty,.composer .bar .rp > :empty{display:none}
+/* 特别窄时只让模型名变短，图标一个不少 */
+.composer .bar .lp > #tpick{flex-shrink:1;min-width:0;overflow:hidden}
+.composer .bar .lp > #tpick .mpill{max-width:100%;overflow:hidden}
+@container (max-width: 480px){ .composer .bar .lp{gap:0} .composer .bar .rp{gap:0} .composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]):not(.has){width:26px} .composer .bar .mpill.away{margin-right:0} }
+#pick .pk-foot .link.keep{color:var(--blue)}
 .composer .bar .rp{flex:none;margin-left:auto}
-@container (max-width: 720px){ .composer .bar .stashbtn .lbl,.composer .bar .ctxhud .lbl{display:none} }
 /* 快捷短语：只一行、只放得下的整颗按钮，不折第二行 */
 .qprompts{flex-wrap:wrap;max-height:24px;overflow:hidden;row-gap:24px;max-width:56%}
 .qprompts button.sugchip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
