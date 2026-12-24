@@ -3908,7 +3908,9 @@ function roleLine(role, g) {
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   const hs = helpersOf(g), fold = hs.length && helpersFolded(g);
   const hbtn = hs.length ? `<span class="hfold" data-hfold="${g[0].id}" data-tip="${fold ? _t('展开帮手') : _t('收起帮手')}">${icon(fold ? 'right' : 'chevron')}${hs.length} ${_t('个帮手')}</span>` : '';
-  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}">${stIconOf(cur, shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}"${String(f.state).length > 8 ? ` data-tip="${esc(f.state)}"` : ''}>${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(subTitle(cur))}</span>${hbtn}${time}</button>`;
+  // 接待：写最近一条是谁说的什么；闲着时「在等消息」前面的图标已经说了，把地方让给消息
+  const quietRc = cur.brief && cur.status === 'listen' && !cur.attention;
+  return `<button class="rline ${ids.has(S.sel) ? 'on' : ''} ${roleHot(cur) ? '' : 'quiet'}" data-open="${cur.id}"${cur.brief ? ` data-tip="${esc(cur.brief)}"` : ''}>${stIconOf(cur, shownStatus(cur, all))}<b>${esc(role)}</b><span class="kst ${f.cls}"${quietRc ? ' hidden' : ''}${String(f.state).length > 8 ? ` data-tip="${esc(f.state)}"` : ''}>${f.state}${busy > 1 ? ` ${busy} ${_t(`件`)}` : ''}</span>${probBadge(cur.id)}<span class="rw">${esc(cur.brief || subTitle(cur))}</span>${hbtn}${time}</button>`;
 }
 // 角色自己派的帮手（ade dispatch）：缩进挂在角色下面。在干活、在问、6 小时内做完的列出来，早做完的收成一行
 // 所有主任务下的角色分组（点帮手开关时按编号找回那一组）
@@ -3943,7 +3945,7 @@ function roleRow(main, role, g) {
   const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
     <div class="l1">${stIconOf(cur, shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
-    <div class="l2"><span class="t">${esc(subTitle(cur))}</span></div>
+    <div class="l2"><span class="t">${esc(cur.brief || subTitle(cur))}</span></div>
   </button>`;
 }
 // 一个角色派了好几件（以前一件活开一个子任务）：并成一行，点了右边抽屉列出这几件

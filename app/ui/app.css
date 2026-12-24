@@ -1335,6 +1335,7 @@ button.ctxhud:hover{color:var(--ink)}
 .rline .kst.busy{color:var(--blue)}.rline .kst.ask{color:var(--amber)}.rline .kst.attn{color:var(--red)}
 .rline .rw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--weak)}
 .rline .rw:before{content:"· ";color:var(--weak)}
+.rline .kst[hidden] + .rw:before{content:none}
 .rline time{flex:none;color:var(--weak);font-variant-numeric:tabular-nums}
 .menu .rchip{margin-right:8px}
 .menu .mstate{margin-left:auto;font-size:12px;color:var(--weak)}

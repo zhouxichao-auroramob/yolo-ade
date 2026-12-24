@@ -401,6 +401,7 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
             c.attention = Some(note.clone());
         }
         c.note = Some(note);
+        c.brief = reception::brief_of(&c.id);
     }
     // 终端已经关了、命令还在跑的（ADE 重启前开的）
     for (id, j) in jobs {

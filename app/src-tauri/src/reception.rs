@@ -946,6 +946,37 @@ pub fn last_of(sub: &str) -> Option<i64> {
     LAST.lock().unwrap().as_ref()?.get(sub).copied().filter(|t| *t > 0)
 }
 
+/// 各个接待最近收到的一条：「谁：说了什么」
+static BRIEF: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+pub fn brief_of(sub: &str) -> Option<String> {
+    BRIEF.lock().unwrap().as_ref()?.get(sub).cloned()
+}
+
+/// 记下最近一条，返回变没变
+fn keep_brief(sub: &str, feed: &serde_json::Value) -> bool {
+    let mut g = BRIEF.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    match latest(feed) {
+        Some(t) => m.insert(sub.to_string(), t.clone()) != Some(t),
+        None => false,
+    }
+}
+
+/// 别人发来的优先；只有你自己跟它说过话，就写你那句
+fn latest(feed: &serde_json::Value) -> Option<String> {
+    let list = feed.as_array()?;
+    let words = |b: &serde_json::Value| b["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+    let newest = |owner: bool| list.iter().filter(|b| b["from_owner"].as_bool().unwrap_or(false) == owner && !words(b).is_empty()).max_by_key(|b| b["at"].as_i64());
+    let named = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let (b, who) = match newest(false) {
+        // 这条没带名字：同一个人别的消息里有就用
+        Some(b) => (b, named(b).or_else(|| list.iter().filter(|x| x["sender_id"].is_string() && x["sender_id"] == b["sender_id"]).find_map(named)).unwrap_or("同事".into())),
+        None => (newest(true)?, "你".into()),
+    };
+    Some(format!("{who}：{}", yade_core::transcript::shorten(&words(b), 80)))
+}
+
 /// 收到消息、回了话、处理完，哪个最晚算哪个
 fn last_in(feed: &serde_json::Value) -> i64 {
     feed.as_array().into_iter().flatten().flat_map(|b| {
@@ -961,7 +992,9 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
             // 停着的接待不会再有新动静：读一次就够
             for c in all(&app).into_iter().filter(|c| !(c.on && running(&c.sub))) {
                 if !LAST.lock().unwrap().get_or_insert_with(HashMap::new).contains_key(&c.sub) {
-                    let at = last_in(&feed(&app, &c.sub));
+                    let f = feed(&app, &c.sub);
+                    keep_brief(&c.sub, &f);
+                    let at = last_in(&f);
                     LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub, at);
                 }
             }
@@ -971,6 +1004,7 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
                 settle_asks(&app, &c, &f, now);
                 let at = last_in(&f);
                 moved |= LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), at) != Some(at);
+                moved |= keep_brief(&c.sub, &f);
                 let s = state_of(&f, &asks(&app, &c.sub), now);
                 (c.sub, s)
             }).collect();
@@ -992,7 +1026,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{latest, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1001,6 +1035,11 @@ mod tests {
         assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), &[], now).0, "listen");
         assert_eq!(last_in(&json!([{"at": 10, "done_at": 40, "replies": [{"at": 30}]}, {"at": 20, "done_at": null, "replies": [{"at": 50}]}])), 50);
         assert_eq!(last_in(&json!([])), 0);
+        // 最近一条是谁说的什么：没带名字的用同一个人别的消息里的名字；你自己跟它说的排在别人后面
+        let f = json!([{"at": 1, "sender": "小王", "sender_id": "a", "texts": ["早"]}, {"at": 5, "sender": "", "sender_id": "a", "texts": ["导出\n 又失败了", "看下"]}, {"at": 9, "from_owner": true, "texts": ["好"]}]);
+        assert_eq!(latest(&f).as_deref(), Some("小王：导出 又失败了 看下"));
+        assert_eq!(latest(&json!([{"at": 9, "from_owner": true, "texts": ["好"]}])).as_deref(), Some("你：好"));
+        assert_eq!(latest(&json!([{"at": 9, "texts": [""]}])), None);
         let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
         assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), &[], now).2);

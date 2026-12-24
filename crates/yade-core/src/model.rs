@@ -45,6 +45,9 @@ pub struct Conversation {
     /// 状态那几个字换成更具体的一句（接待：正在处理谁的消息 / 在等消息 / 为什么停了）
     #[serde(default)]
     pub note: Option<String>,
+    /// 接待最近收到的那条：「谁：说了什么」
+    #[serde(default)]
+    pub brief: Option<String>,
     /// 它在后台跑着的命令（模型那一轮已经说完了，命令还在跑）
     #[serde(default)]
     pub jobs: Vec<Job>,

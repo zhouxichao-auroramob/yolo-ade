@@ -828,7 +828,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let pins = crate::pins_of(app);
         let pin_of = |kind: &str, id: &str| pins[kind].get(id).and_then(|v| v.as_i64()).unwrap_or(0);
         let tasks: Vec<_> = ov.conversations.iter().filter(|c| !c.archived && !moved.iter().any(|(k,_)| k == &c.id))
-            .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,"note":c.note,"attention":c.attention,
+            .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,
+                // 接待闲着时写最近一条是谁说的什么，比「在等消息」有用
+                "note":c.brief.as_ref().filter(|_| c.status == "listen" && c.attention.is_none()).or(c.note.as_ref()),"attention":c.attention,
                 "lastAt":c.last_at,"createdAt":c.created_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,
                 "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
                 "report":c.report,"pinned":pin_of("tasks", &c.id),
