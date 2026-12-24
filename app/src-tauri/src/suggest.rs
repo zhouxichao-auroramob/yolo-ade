@@ -168,7 +168,7 @@ pub fn next_for(app: &Shared, id: &str) -> Option<String> {
     if let Some(g) = app.terminals.ghost(id) {
         return Some(g);
     }
-    let d = app.scanner.detail_n(&app.store, id, 40)?;
+    let mut d = app.scanner.detail_n(&app.store, id, 40)?;
     let cli = d.conversation.cli.clone();
     let last = d.messages.iter().rev().find(|m| m.role == "assistant")?;
     let key = format!("{}:{}", last.at, last.text.len());
@@ -177,6 +177,9 @@ pub fn next_for(app: &Shared, id: &str) -> Option<String> {
             return v.clone();
         }
     }
+    // 开着转翻译的，按你看到的中文来猜（上面那个 key 还按原文算，译文晚到不重猜）
+    let _ = crate::translate::put(app, &mut d);
+    let last = d.messages.iter().rev().find(|m| m.role == "assistant")?;
     let mine: Vec<String> = d.messages.iter().filter(|m| m.role == "user").map(|m| own(&m.text)).filter(|t| !t.is_empty()).map(|t| t.chars().take(160).collect()).collect();
     let mine = mine[mine.len().saturating_sub(12)..].join("\n- ");
     let tail: String = { let c: Vec<char> = last.text.chars().collect(); c[c.len().saturating_sub(1800)..].iter().collect() };

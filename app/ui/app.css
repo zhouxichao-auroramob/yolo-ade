@@ -2632,3 +2632,39 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .md-ask{color:var(--amber);font-size:12px}
 .md-phone .ibtn{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;border:0;background:none;color:var(--muted)}
 .md-phone .ibtn:hover{background:var(--hover);color:var(--ink)}.md-phone .ibtn.ok{color:var(--green)}
+
+/* 转翻译 */
+.trmenu{min-width:280px}
+.trmenu button{gap:16px;text-align:left}
+.trmenu .trn{display:flex;flex-direction:column;gap:2px;min-width:0}
+.trmenu .trn b{font-weight:500}
+.trmenu .trn em{font-style:normal;font-size:12px;color:var(--weak)}
+.trmenu .trsw{flex:none;width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
+.trmenu .trsw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.trmenu .on .trsw{background:var(--blue)}
+.trmenu .on .trsw::after{transform:translateX(12px)}
+.trraw.on{color:var(--blue);opacity:1}
+.trspin{width:11px;height:11px}
+
+/* 接待：左边一人一个会话，右边是选中的那个 */
+.rc-cols{display:flex;gap:20px;flex:1;min-width:0}
+.rc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px}
+.rc-side{flex:none;width:232px;align-self:flex-start;position:sticky;top:0;max-height:calc(100vh - 150px);overflow:hidden auto;display:flex;flex-direction:column;gap:2px;padding:2px 0 14px}
+.rc-side[hidden]{display:none}
+.rc-chat{display:flex;gap:10px;align-items:center;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;box-sizing:border-box}
+.rc-chat:hover{background:var(--hover)}
+.rc-chat.on{background:color-mix(in srgb,var(--blue) 14%,transparent)}
+.rc-av.grp{background:var(--line);color:var(--muted)}
+.rc-av.grp svg{width:16px;height:16px}
+.rc-cb{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rc-cn,.rc-ct{display:flex;align-items:center;gap:6px;min-width:0}
+.rc-cn b{font-weight:500;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-cn i{flex:none;font-style:normal;font-size:11px;color:var(--muted);background:var(--hover);border-radius:4px;padding:0 4px}
+.rc-cn time{margin-left:auto;flex:none;font-size:11.5px;color:var(--weak)}
+.rc-ct{font-size:12px;color:var(--muted)}
+.rc-ct>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-ct em{flex:none;font-style:normal;min-width:16px;height:16px;line-height:16px;text-align:center;border-radius:8px;padding:0 4px;box-sizing:border-box;font-size:11px;background:var(--amber,#d4a72c);color:#1b1b1b}
+.rc-ct .spin{flex:none;width:10px;height:10px}
+@media (max-width:1100px){.rc-side{width:180px}.rc-cols{gap:12px}}
+.msg .mcopy.trraw{opacity:.8!important;visibility:visible}
+.rc-chip .rc-av.grp svg{width:12px;height:12px}

@@ -935,6 +935,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         // 猜的下一句（跟电脑上同一份；一轮做完才有）
         let last_key = d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| format!("{}:{}", m.at, m.text.len())).unwrap_or_default();
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
+        crate::translate::attach(app, handle, &mut d);
         // 手机上命令只看个大概：每条留开头，流量省一点
         let mut messages = d.messages;
         // 定时任务要做的事全文很长，手机上只带开头
@@ -1002,9 +1003,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     // 接待：别人的消息、怎么回的、等你定的
     if action == "reception" {
         let c = crate::reception::get(app, id).ok_or("找不到这个接待")?;
-        let mut feed = crate::reception::feed(app, id);
+        let mut feed = crate::reception::feed_all(app, id);
         if let Some(l) = feed.as_array_mut() {
-            l.drain(..l.len().saturating_sub(40));
+            l.drain(..l.len().saturating_sub(60));
         }
         return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
             "running": crate::reception::running(id), "asks": crate::reception::asks(app, id), "feed": feed}));
@@ -1548,6 +1549,9 @@ fn mutate(
     if in_menu(app, id) || asking_now(app, id).is_some() {
         return Err("请在电脑端处理当前终端确认，再发送消息".into());
     }
+    // 开着「我说的转英文」：翻好再发。手机等 12 秒就当断了，这里别拖过去
+    let english = crate::translate::outgoing(app, id, text, std::time::Duration::from_secs(9))?;
+    let text = english.as_str();
     if req["direct"].as_bool() == Some(true) && task.parent.is_some() {
         if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
             return Err("它的终端已经关了，没发出去".into());

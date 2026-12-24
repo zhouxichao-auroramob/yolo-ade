@@ -2175,7 +2175,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="trpill">${trPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -2479,7 +2479,63 @@ function kidPill(id) {
   const {eff, name} = specInfo(s);
   return `<span class="kidwrap"><button class="mpill kid on" data-pick="kid:${id}${_t(`" data-tip="派出去的人一律用这个">`)}${icon('network')}<span class="pre">${_t(`子任务：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-kid-reset="${id}${_t(`" data-tip="改回跟主 agent">`)}${icon('x')}</button></span>`;
 }
+// ---------- 转翻译：我说的转成英文发出去，它说的转成中文给我看；两头各开各的，每个任务一份 ----------
+S.tr = {};
+const trRoot = id => convOf(id)?.parent || id;
+const trConf = id => S.tr[trRoot(id)] ?? {};
+const trOut = () => LANG === 'en' ? 'English' : '中文';
+function trPill(id) {
+  if (convOf(id)?.host) return '';
+  const t = trConf(id), on = t.in || t.out;
+  const now = [t.in && _t('我说的转英文'), t.out && _t('它说的转') + trOut()].filter(Boolean).join('，');
+  return `<button class="mpill kid ${on ? 'on' : ''}" data-tr-menu="${esc(id)}" data-tip="${on ? now : _t('转翻译：没开')}">${icon('languages')}<span class="pre">${_t('转翻译：')}</span><span class="val">${on ? now : _t('关')}</span></button>`;
+}
+async function trSave(id, patch) {
+  const k = trRoot(id), old = S.tr[k] ?? {};
+  S.tr[k] = {...old, ...patch}; setHtml($('#trpill'), trPill(id));
+  const {forced, ...spec} = S.tr[k].spec ?? {};
+  try { S.tr[k] = await invoke('translate_set', {id, conf: {in: !!S.tr[k].in, out: !!S.tr[k].out, spec: S.tr[k].spec && forced !== false ? {...spec, host: null} : null}}); }
+  catch (e) { S.tr[k] = old; toast(String(e)); }
+  setHtml($('#trpill'), trPill(id));
+  lastDetail = ''; refreshDetail();
+}
+function trMenu(el, id) {
+  document.querySelector('.menu')?.remove();
+  const r = el.getBoundingClientRect(), m = Object.assign(document.createElement('div'), {className: 'menu ctxmenu trmenu'});
+  const row = (k, name, sub) => `<button data-tr-on="${k}" role="switch" aria-checked="${!!trConf(id)[k]}" class="${trConf(id)[k] ? 'on' : ''}"><span class="trn"><b>${name}</b><em>${sub}</em></span><i class="trsw"></i></button>`;
+  const draw = () => {
+    const t = trConf(id);
+    m.innerHTML = `<div class="mhead">${_t('转翻译')}</div>${row('in', _t('我说的转英文'), _t('你照常打中文，发给它的是英文'))}${row('out', _t('它说的转') + trOut(), _t('点消息上的翻译图标能看原文'))}<div class="msep"></div>
+      <button data-tr-model><span class="trn"><b>${_t('用哪个模型翻')}</b><em>${t.spec && t.spec.forced !== false ? esc(shortSpec(t.spec)) : _t('自动：剩得最多那家的小模型，最快')}</em></span>${icon('right')}</button>`;
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+    m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
+  };
+  document.body.append(m); draw();
+  m.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.trOn) { trSave(id, {[b.dataset.trOn]: !trConf(id)[b.dataset.trOn]}); draw(); return; }
+    m.remove(); openPick('trn:' + trRoot(id), $('#trpill button') ?? el);
+  });
+  setTimeout(() => { const off = ev => { if (m.contains(ev.target)) return; m.remove(); removeEventListener('click', off); }; addEventListener('click', off); }, 0);
+}
+document.addEventListener('click', e => {
+  const x = e.target.closest?.('[data-trn-reset]'); if (x) { closePick(); trSave(x.dataset.trnReset, {spec: null}); return; }
+  const w = e.target.closest?.('[data-tr-raw]'); if (!w) return;
+  // 译文和原文来回换
+  const ks = w.dataset.trRaw.split(','), on = ks.every(k => S.trRaw.has(k));
+  for (const k of ks) on ? S.trRaw.delete(k) : S.trRaw.add(k);
+  if (S.detail) renderBody();
+});
+S.trRaw = new Set();
+// 要发的话先翻成英文；没开、本来就是英文、是命令的原样发。按发的先后排队，前一句没翻完后一句不会抢先
+async function trSend(id, text) {
+  if (!trConf(id).in || !/[\u3400-\u9fff]/.test(text) || /^\s*!/.test(text) || isSlash(text)) return text;
+  const q = S.trQ ??= {}, go = () => invoke('translate_in', {id, text});
+  return q[id] = (q[id] ?? Promise.resolve()).then(go, go);
+}
 async function loadTaskOpts(c) {
+  invoke('translate_get', {id: c.id}).then(t => { S.tr[trRoot(c.id)] = t ?? {}; if (S.sel === c.id) setHtml($('#trpill'), trPill(c.id)); }).catch(() => {});
   loadSlash(c.cli, c.cwd);
   try {
     const [perm, kid, rev] = await Promise.all([invoke('task_perm', {id: c.id}), c.parent ? null : invoke('get_kid_spec', {id: c.id}), c.parent ? null : invoke('get_review_spec', {id: c.id})]);
@@ -2502,6 +2558,7 @@ function specTarget(key) {
   // 子任务一律用的模型：第一次点开从主 agent 的模型起步
   if (key.startsWith('rev:')) { const id = key.slice(4), c = convOf(id); return S.revSpec[id] ??= {...reviewDefault(c?.cli ?? 'claude')}; }
   if (key.startsWith('kid:')) { const id = key.slice(4), c = convOf(id); return S.kidSpec[id] ??= c ? {cli: c.cli, model: c.model ?? null, effort: c.effort ?? null, host: null} : {cli: 'claude', model: null, effort: null, host: null}; }
+  if (key.startsWith('trn:')) { const t = S.tr[key.slice(4)] ??= {}; return t.spec ??= {cli: 'claude', model: 'haiku', effort: null, host: null, forced: false}; }
   if (key === 'review') return S.review?.spec;
   if (key.startsWith('task:')) return S.taskSpec[key.slice(5)];
   if (key.startsWith('role:')) return S.editRole?.models[+key.slice(5)];
@@ -2520,6 +2577,7 @@ function renderPick() {
   if (!s) return closePick();
   el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
     + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
+    + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
     // 工具条上只有图标，改回默认放在这里
     + (s.forced && /^(kid|rev):/.test(pk.key) ? `<div class="pk-foot"><button class="link keep" data-${pk.key.slice(0, 3)}-reset="${pk.key.slice(4)}">${pk.key.startsWith('kid:') ? _t('改回跟主 agent') : _t('改回默认')}</button><span>${pk.key.startsWith('kid:') ? _t('派出去的人跟主 agent 用一样的模型') : _t('用和被审的不一样的模型')}</span></div>` : '');
   el.hidden = false;
@@ -2593,6 +2651,12 @@ function pickChanged() {
     const {forced, ...spec} = S.revSpec[id];
     invoke('set_review_spec', {id, spec: {...spec, host: null}}).catch(e => toast(String(e)));
     document.querySelectorAll('#rvpick').forEach(el => { el.innerHTML = revPill(id); });
+    return renderPick();
+  }
+  if (pk.key.startsWith('trn:')) {
+    const id = pk.key.slice(4);
+    delete S.tr[id].spec.forced;
+    trSave(id, {});
     return renderPick();
   }
   if (pk.key.startsWith('kid:')) {
@@ -3701,9 +3765,9 @@ function noteWho(t) {
 }
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
-  d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
+  d = {...d, messages: (d.messages ?? []).map(m => m.raw && S.trRaw.has(m.role + m.at) ? {...m, text: m.raw, israw: true} : m).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
-  const keyOf = m => m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
+  const keyOf = m => (m.trwait ? 'w' : m.raw ? 't' : '') + m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
   picShown = new Set(d.messages.filter(m => m.role === 'image' || m.role === 'user-image').map(m => absOf(m.text)));
   const groups = [];
   for (const m of d.messages) {
@@ -3830,7 +3894,7 @@ function renderMsgs(d, c, fresh) {
     // 子任务的对话里，你直接发给它的话照常写「你」；主任务派的才写「主任务派的活」
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
-    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div>
+    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>${trMark(g)}</div>
       <div class="bubble">${g.role === 'user' ? userBubble(text) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
   }
   if (inPlace) {
@@ -4231,10 +4295,11 @@ function pendHtml(id) {
     // 终端起来又关了（多半是 CLI 报错退出）：写明没送到、为什么，ADE 还在隔一会儿重试；不想等就取回来
     const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${p.stuck.hung ? esc(p.stuck.why) : _t('还没送到：它的终端起来又关了') + (p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : '') + _t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
       : p.pick ? `<time>${p.ok ? _t('已选') : _t('已选，正在交给它…')}</time>`
+      : p.tr && trConf(id).in ? `<time>${_t('正在翻成英文…')}</time>`
       : p.running ? `<time>${_t('正在跑，跑完把输出发给它')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
-    const now = !p.stuck && !p.pick && !p.running && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
+    const now = !p.stuck && !p.pick && !p.running && !p.tr && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
       ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
     return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
@@ -4336,7 +4401,7 @@ async function sendReply(id, fixed, viaTarget) {
   }
   if (to) {
     clear();
-    try { await invoke('send_to_task', {id: to.id, text}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); return true; }
+    try { await invoke('send_to_task', {id: to.id, text: await trSend(to.id, text)}); toast(`${_t('已发给「')}${to.role || _t('子任务')}」`); return true; }
     catch (e) { restore(); toast(String(e)); return false; }
   }
   // 回车后马上上屏、拉到底，不等终端和对话记录
@@ -4345,10 +4410,13 @@ async function sendReply(id, fixed, viaTarget) {
   // 话发出去了，「要你做的」卡片马上收起（不等对话记录刷新）
   { const tc = $('#todocard'); if (tc && S.sel === id && !tc.hidden) { tc.hidden = true; foldTodoSection(); } }
   try {
-    if (c?.terminal) { await invoke('send_to_task', {id, text}); if (mine.running) { mine.running = false; showPending(id); } }
+    mine.tr = true; showPending(id);
+    const say = await trSend(id, text);
+    mine.tr = false; showPending(id);
+    if (c?.terminal) { await invoke('send_to_task', {id, text: say}); if (mine.running) { mine.running = false; showPending(id); } }
     else {
       // 停了：接上之前的对话，这句话作为第一句
-      const note = await invoke('resume_conversation', {id, cwd: c.cwd, prompt: text});
+      const note = await invoke('resume_conversation', {id, cwd: c.cwd, prompt: say});
       ensureTerm(id); if (note) toast(note);
       lastOverview = ''; await refreshOverview();
     }
@@ -4598,7 +4666,7 @@ async function withMentions(text, cur) {
         const ta = st.ta, from = st.from; ta.value = ta.value.slice(0, from) + ta.value.slice(ta.selectionStart); ta.setSelectionRange(from, from);
         rcTarget = null; if (!rcTo.includes(p.name)) rcTo.push(p.name);
         if (p.avatar && !rcPic(p.name)) (S.people ??= []).push(p);
-        rcSay[S.sel] = ta.value; hide(); rcDrawTo(); ta.focus(); return;
+        rcSay[rcKey(S.sel)] = ta.value; hide(); rcDrawTo(); ta.focus(); return;
       }
       const ta = st.ta, ins = `@@「${p.name.replace(/[」\n]/g, ' ')}」 `;
       ta.value = ta.value.slice(0, st.from) + ins + ta.value.slice(ta.selectionStart);
@@ -4872,6 +4940,13 @@ function closeFile() {
 // 眼下在做的那一步：同时发了几步时，先发的可能还在跑，不能只看最后一步
 const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
 // 它说的几段话，做过的步骤夹在中间原来的位置
+// 翻过的消息：一个翻译图标，点了看原文、再点看译文；正在翻的转圈
+function trMark(g) {
+  if (g.parts.some(p => p.trwait)) return `<i class="spin trspin" data-tip="${_t('正在翻译')}"></i>`;
+  const l = g.parts.filter(p => p.raw); if (!l.length) return '';
+  const raw = l.every(p => p.israw);
+  return `<button class="mcopy trraw ${raw ? 'on' : ''}" data-tr-raw="${l.map(p => p.role + p.at).join(',')}" data-tip="${raw ? _t('看译文') : g.role === 'user' ? _t('看发出去的英文') : _t('看原文')}">${icon('languages')}</button>`;
+}
 function saidHtml(parts) {
   let out = '', buf = [];
   const flush = () => { if (buf.length) { const h = md(buf.join('\n\n')); out += h + picsIn(h); } buf = []; };
@@ -5294,6 +5369,8 @@ document.addEventListener('click', async e => {
   if (kf) { e.stopPropagation(); return toggleKids(kf.dataset.kfold); }
   const pb = e.target.closest('[data-perm]');
   if (pb) { e.stopPropagation(); return permMenu(pb); }
+  const trb = e.target.closest('[data-tr-menu]');
+  if (trb) { e.stopPropagation(); return trMenu(trb, trb.dataset.trMenu); }
   const ps = e.target.closest('[data-perm-set]');
   if (ps) {
     const id = ps.dataset.permId, perm = ps.dataset.permSet;
@@ -6289,6 +6366,61 @@ const rcText = (key, t, cls = '') => {
   const long = t.length > 260 || t.split('\n').length > 7, open = rcOpen.has(key);
   return `<div class="rc-tx ${cls} ${long && !open ? 'cut' : ''}">${esc(t)}</div>${long ? `<button class="rc-more" data-rc-more="${esc(key)}">${open ? _t('收起') : _t('展开全文')}</button>` : ''}`;
 };
+// 一个人一个会话、一个群一个会话，跟消息软件里一样。会话 key：p:名字 / g:群 / me（你跟接待说的、主任务发起的）
+const rcChat = new Map(), rcChatList = new Map();   // 接待 → 正看着哪个会话 / 有哪些会话
+const rcKey = sub => sub + '|' + (rcChat.get(sub) ?? '');
+function rcChats(feed, asks) {
+  const names = {}, byId = new Map(feed.map(x => [x.id, x])), chats = new Map();
+  for (const x of feed) if (x.sender) names[x.sender_id] = x.sender;
+  for (const a of asks) { const x = byId.get(a.from); if (a.who && x && !x.from_owner && !names[x.sender_id]) names[x.sender_id] = a.who; }
+  const nameOf = x => x.sender || names[x.sender_id] || _t('同事');
+  const get = (key, name, group) => { if (!chats.has(key)) chats.set(key, {key, name, group, who: new Set(), feed: [], asks: [], at: 0, text: '', wait: 0, busy: false}); return chats.get(key); };
+  const of = x => {
+    const src = x.choice?.from && byId.get(x.choice.from);
+    if (src && src !== x) return of(src);
+    if (x.from_owner) return x.to ? get('p:' + x.to, x.to) : get('me', _t('你和接待'));
+    if (x.chat_type === 'group') { const g = get('g:' + (x.chat_id ?? ''), '', true); g.who.add(nameOf(x)); return g; }
+    return get('p:' + nameOf(x), nameOf(x));
+  };
+  const seen = (h, at, text) => { if (at >= h.at) { h.at = at; if (text) h.text = text; } };
+  for (const x of feed) {
+    const h = of(x); h.feed.push(x);
+    seen(h, x.at, x.texts.join(' ').trim());
+    for (const y of x.replies) seen(h, y.at || x.at, y.text);
+    h.wait += x.approvals.filter(a => !a.stale).length;
+    if (!x.from_owner && x.state !== 'done') h.busy = true;
+  }
+  for (const a of asks) {
+    const x = byId.get(a.from), who = a.who && !/^(主人|用户|你|同事)$/.test(a.who) ? a.who : '';
+    const h = x ? of(x) : who ? chats.get('p:' + who) ?? [...chats.values()].find(g => g.who.has(who)) ?? get('p:' + who, who) : get('me', _t('你和接待'));
+    h.asks.push(a);
+    if (a.state !== 'done') { if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.text); } else if (!h.text) seen(h, a.at, a.text);
+  }
+  for (const h of chats.values()) if (h.group) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
+  return [...chats.values()].sort((a, b) => b.at - a.at);
+}
+// 输入框默认对着正看的这个会话：他有没回完的就接着那条回，回完了就是新发一条；群里接着最近那条回
+function rcAim(sub) {
+  rcTarget = null; rcTo = [];
+  const h = (rcChatList.get(sub) ?? []).find(x => x.key === rcChat.get(sub));
+  const last = h?.feed.filter(x => !x.from_owner && x.id.startsWith('om_')).at(-1);
+  if (h && h.key !== 'me') {
+    if (last && (h.group || last.state !== 'done')) rcTarget = {kind: 'msg', id: last.id, name: h.name, group: h.group};
+    else if (!h.group && h.name !== _t('同事')) rcTo = [h.name];
+  }
+  rcDrawTo();
+}
+function rcSide(chats, cur) {
+  return chats.map(h => `<button class="rc-chat ${h.key === cur ? 'on' : ''}" data-rc-chat="${esc(h.key)}">${h.group ? `<span class="rc-av grp">${icon('users')}</span>` : rcAv(h.name, rcPic(h.name))}<span class="rc-cb"><span class="rc-cn"><b>${esc(h.name)}</b>${h.group ? `<i>${_t('群')}</i>` : ''}<time>${h.at ? when(h.at) : ''}</time></span><span class="rc-ct"><span>${esc(h.text.replace(/\s+/g, ' ').slice(0, 60))}</span>${h.wait ? `<em data-tip="${_t('等你处理')}">${h.wait}</em>` : h.busy ? `<span class="spin" data-tip="${_t('处理中')}"></span>` : ''}</span></span></button>`).join('');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-rc-chat]'), sub = $('#rc-feed')?.dataset.sub; if (!b || !sub) return;
+  rcChat.set(sub, b.dataset.rcChat); rcAim(sub);
+  const ta = $('#rc-say'); if (ta) { ta.value = rcSay[rcKey(sub)] ?? ''; autoGrow(ta); }
+  rcJump = true;
+  const c = convOf(sub); if (c) renderReception(c);
+});
+let rcJump = false;
 async function renderReception(c) {
   const b = $('#body'), resume = $('#resume'), live = $('#live');
   resume.hidden = true; live.hidden = true; $('#drawer') && !$('#drawer').hidden && toggleDrawer(false);
@@ -6298,9 +6430,9 @@ async function renderReception(c) {
   b.dataset.key = k;
   if (first) {
     rcTarget = null; rcTo = [];
-    b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div id="rc-feed" class="rc-feed" data-sub="${c.id}"></div>
-      <div class="composer rc-box"><div id="rc-to" class="rc-to"></div><textarea id="rc-say" rows="2" placeholder="${_t('写要说的话，@@ 选人（回车发送，Shift+回车换行）')}">${esc(rcSay[c.id] ?? '')}</textarea><div class="bar"><button class="ghost sm" data-rc-pick>${_t('选人')}</button><button class="primary sm sendbtn" data-rc-send="${c.id}">${_t('发送')}</button></div></div></div>`;
-    rcDrawTo();
+    b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div class="rc-cols"><div id="rc-side" class="rc-side" hidden></div><div class="rc-main"><div id="rc-feed" class="rc-feed" data-sub="${c.id}"></div>
+      <div class="composer rc-box"><div id="rc-to" class="rc-to"></div><textarea id="rc-say" rows="2" placeholder="${_t('写要说的话，@@ 选人（回车发送，Shift+回车换行）')}">${esc(rcSay[rcKey(c.id)] ?? '')}</textarea><div class="bar"><button class="ghost sm" data-rc-pick>${_t('选人')}</button><button class="primary sm sendbtn" data-rc-send="${c.id}">${_t('发送')}</button></div></div></div></div></div>`;
+    rcAim(c.id); rcJump = true;
     invoke('bridge_people', {q: ''}).then(l => { S.people = l; if (here()) renderReception(c); }).catch(() => {});
   }
   // 不管这次读没读成，过 5 秒都再看一眼
@@ -6330,9 +6462,17 @@ async function renderReception(c) {
   }));
   if (!here()) return;
   // 停在最底下就跟着最新的走；往上翻着看，就让眼前那条留在原地
-  const at = $('#rc-feed'), end = b.scrollHeight - b.scrollTop - b.clientHeight < 120, top = b.getBoundingClientRect().top;
+  const chats = rcChats(feed, info.asks ?? []);
+  rcChatList.set(c.id, chats);
+  // 没挑过：先看等你处理的，没有就看最新的
+  if (!chats.some(h => h.key === rcChat.get(c.id)) && chats.length) { rcChat.set(c.id, (chats.find(h => h.wait) ?? chats.find(h => h.key !== 'me') ?? chats[0]).key); const ta = $('#rc-say'); if (ta && !ta.value) ta.value = rcSay[rcKey(c.id)] ?? ''; rcAim(c.id); rcJump = true; }
+  else if (!rcTarget && !rcTo.length && !$('#rc-say')?.value) rcAim(c.id);
+  const now = chats.find(h => h.key === rcChat.get(c.id)) ?? {feed: [], asks: []}, side = $('#rc-side');
+  side.hidden = chats.length < 2; setHtml(side, rcSide(chats, now.key));
+  const jump = rcJump; rcJump = false;
+  const at = $('#rc-feed'), end = jump || b.scrollHeight - b.scrollTop - b.clientHeight < 120, top = b.getBoundingClientRect().top;
   const eye = end ? null : [...at.querySelectorAll('[data-k]')].find(e => e.getBoundingClientRect().bottom > top), off = eye?.getBoundingClientRect().top;
-  setHtml(at, rcTimeline(feed, info.asks ?? [], c.id, f.bot));
+  setHtml(at, rcTimeline(now.feed, now.asks, c.id, f.bot));
   if (end) { b.scrollTop = b.scrollHeight; return; }
   const same = eye && at.querySelector(`[data-k="${CSS.escape(eye.dataset.k)}"]`);
   if (same) b.scrollTop += same.getBoundingClientRect().top - off;
@@ -6409,7 +6549,7 @@ function rcAsk(a, sub, who) {
 function rcDrawTo() {
   const el = $('#rc-to'); if (!el) return;
   const x = `<button data-rc-to-x title="${_t('去掉')}">✕</button>`;
-  el.innerHTML = rcTarget ? `<span>${rcTarget.kind === 'ask' ? _t('你的决定') : _t('回复')}</span><span class="rc-chip">${rcTarget.kind === 'msg' ? rcAv(rcTarget.name, rcPic(rcTarget.name)) : ''}${esc(rcTarget.name)}${x}</span>`
+  el.innerHTML = rcTarget ? `<span>${rcTarget.kind === 'ask' ? _t('你的决定') : _t('回复')}</span><span class="rc-chip">${rcTarget.group ? `<span class="rc-av grp">${icon('users')}</span>` : rcTarget.kind === 'msg' ? rcAv(rcTarget.name, rcPic(rcTarget.name)) : ''}${esc(rcTarget.name)}${rcTarget.group ? _t('（群）') : ''}${x}</span>`
     : rcTo.length ? `<span>${_t('发给')}</span>${rcTo.map(n => `<span class="rc-chip">${rcAv(n, rcPic(n))}${esc(n)}<button data-rc-to-x="${esc(n)}" title="${_t('去掉')}">✕</button></span>`).join('')}` : `<span>${_t('还没选发给谁')}</span>`;
 }
 function rcPick() {
@@ -6434,7 +6574,7 @@ async function rcSend(sub) {
       if (bad.length) { rcTo = left; throw _t('没发出去：') + bad.join('；'); }
       toast(_t('已发给 ') + rcTo.join('、'));
     }
-    ta.value = ''; delete rcSay[sub]; rcTarget = null;
+    ta.value = ''; delete rcSay[rcKey(sub)]; rcAim(sub);
   } catch (e) { toast(String(e)); }
   btn.disabled = false; rcDrawTo();
   const c = convOf(sub); if (c && S.sel === sub) { $('#body').scrollTop = $('#body').scrollHeight; renderReception(c); }
@@ -6456,7 +6596,7 @@ document.addEventListener('click', e => {
   if (q('[data-rc-pick]')) return rcPick();
   if (t = q('[data-rc-send]')) return rcSend(t.dataset.rcSend);
 });
-document.addEventListener('input', e => { if (e.target.id === 'rc-say') { rcSay[S.sel] = e.target.value; autoGrow(e.target); } });
+document.addEventListener('input', e => { if (e.target.id === 'rc-say') { rcSay[rcKey(S.sel)] = e.target.value; autoGrow(e.target); } });
 document.addEventListener('keydown', e => {
   if (e.target.id !== 'rc-say' || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.defaultPrevented) return;
   e.preventDefault(); rcSend(S.sel);

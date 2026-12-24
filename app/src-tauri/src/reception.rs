@@ -331,7 +331,10 @@ pub fn reply(app: &Shared, sub: &str, message_id: &str, text: &str) -> Result<()
     if !message_id.starts_with("om_") || text.trim().is_empty() {
         return Err("要回哪条、回什么".into());
     }
-    call(&["reply", sub, message_id, text.trim()]).map(|_| ())
+    // 任务自己收的那几条：用任务那边的身份回，那批才算回完
+    let c = get(app, sub).unwrap_or_default();
+    let its = main_feed(app, &c).iter().any(|b| b["id"] == message_id);
+    call(&["reply", if its { &c.main } else { sub }, message_id, text.trim()]).map(|_| ())
 }
 
 /// 接待请用户定的一件事。渠道支持同步时两边都能答，一边答了另一边跟着变成已答；
@@ -951,6 +954,41 @@ pub fn feed(app: &crate::App, sub: &str) -> serde_json::Value {
     call_json(&["feed", sub, &cwd]).unwrap_or(serde_json::json!([]))
 }
 
+/// 任务自己也在收消息的（没经过 ADE、在它的会话里直接开的监听）：那边收到的几条。
+/// 大多数任务没有：上次是空的，一分钟内不再问
+fn main_feed(app: &crate::App, c: &Conf) -> Vec<serde_json::Value> {
+    static NONE: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+    let now = yade_core::now_ms();
+    if c.main.is_empty() || NONE.lock().unwrap().get_or_insert_with(HashMap::new).get(&c.main).is_some_and(|t| now - t < 60_000) {
+        return vec![];
+    }
+    let cwd = project_dir(app, &c.main).unwrap_or_default();
+    let list = call_json(&["feed", &c.main, &cwd]).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    if list.is_empty() {
+        NONE.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.main.clone(), now);
+    }
+    list
+}
+
+/// 接待页看的：接待收到的，加上任务自己收到的，按时间排
+pub fn feed_all(app: &crate::App, sub: &str) -> serde_json::Value {
+    let own = feed(app, sub);
+    let more = get(app, sub).map(|c| main_feed(app, &c)).unwrap_or_default();
+    joined(own, more)
+}
+
+fn joined(own: serde_json::Value, more: Vec<serde_json::Value>) -> serde_json::Value {
+    if more.is_empty() {
+        return own;
+    }
+    let mut list = own.as_array().cloned().unwrap_or_default();
+    // 同一条两边都有（改派过）：以接待这边的为准
+    let have: std::collections::HashSet<String> = list.iter().filter_map(|b| b["id"].as_str().map(str::to_string)).collect();
+    list.extend(more.into_iter().filter(|b| b["id"].as_str().is_some_and(|i| !have.contains(i))));
+    list.sort_by_key(|b| b["at"].as_i64().unwrap_or(0));
+    list.into()
+}
+
 /// 接待眼下在做什么：(状态, 那句话, 要你批的)。在听着没事是 listen，处理着消息是 busy
 static NOW: Mutex<Option<HashMap<String, (String, String, bool)>>> = Mutex::new(None);
 
@@ -1036,7 +1074,7 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
             // 停着的接待不会再有新动静：读一次就够
             for c in all(&app).into_iter().filter(|c| !(c.on && running(&c.sub))) {
                 if !LAST.lock().unwrap().get_or_insert_with(HashMap::new).contains_key(&c.sub) {
-                    let f = feed(&app, &c.sub);
+                    let f = feed_all(&app, &c.sub);
                     keep_brief(&c.sub, &f);
                     let at = last_in(&f);
                     LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub, at);
@@ -1046,6 +1084,7 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
             let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| {
                 let (f, now) = (feed(&app, &c.sub), yade_core::now_ms());
                 settle_asks(&app, &c, &f, now);
+                let f = joined(f, main_feed(&app, &c));
                 let at = last_in(&f);
                 moved |= LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), at) != Some(at);
                 moved |= keep_brief(&c.sub, &f);
@@ -1070,8 +1109,16 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
+
+    #[test]
+    fn messages_the_task_took_itself_show_up_too() {
+        let j = serde_json::json!([{"id": "a", "at": 1}, {"id": "c", "at": 3, "state": "done"}]);
+        let l = joined(j, vec![serde_json::json!({"id": "b", "at": 2}), serde_json::json!({"id": "c", "at": 3, "state": ""})]);
+        assert_eq!(l.as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(l[2]["state"], "done");
+    }
 
     #[test]
     fn says_what_reception_is_doing() {

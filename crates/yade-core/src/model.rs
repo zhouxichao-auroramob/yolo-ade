@@ -108,6 +108,12 @@ pub struct Message {
     /// 说完这句以后做的步骤（运行了什么命令、读写了什么）：页面在这句下面收成一行，点开看
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ran: Vec<Step>,
+    /// 开了翻译：text 是翻译后给人看的（用户的话是他自己打的那句），这里是对话里真正的原文
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
+    /// 正在翻译，翻好了页面会再来取
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trwait: bool,
 }
 
 /// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）

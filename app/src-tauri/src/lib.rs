@@ -9,6 +9,7 @@ mod mobile;
 mod phones;
 mod twomac;
 mod stepsum;
+mod translate;
 mod suggest;
 mod rules_review;
 mod skill_review;
@@ -1707,10 +1708,34 @@ async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Stri
         // 只是取最后几条看一眼的，不总结
         if limit.is_none_or(|n| n >= 60) {
             stepsum::attach(&app, &handle, &mut d);
+            translate::attach(&app, &handle, &mut d);
         }
         Some(d)
     })
     .await
+}
+
+/// 转翻译：这个任务的设置
+#[tauri::command]
+fn translate_get(app: State<'_, Shared>, id: String) -> translate::Conf {
+    let c = translate::conf(&app, &id);
+    // 开着的任务一打开就先把模型起好，发第一句不用等它启动
+    if c.input {
+        translate::warm(&app, &c);
+    }
+    c
+}
+
+#[tauri::command]
+fn translate_set(app: State<'_, Shared>, id: String, conf: translate::Conf) -> Result<translate::Conf, String> {
+    translate::set(&app, &id, conf)
+}
+
+/// 要发的话翻成英文（没开、不用翻的原样返回）
+#[tauri::command]
+async fn translate_in(app: State<'_, Shared>, id: String, text: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || translate::outgoing(&app, &id, &text, std::time::Duration::from_secs(40))).await?
 }
 
 /// 点开一步改过的文件：改了哪几行。steps 是同一个文件前后改过的几步
@@ -2126,7 +2151,7 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
             r.hung = false;
         }
         let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
-        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt}));
+        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt.as_deref().map(|p| translate::said(&id, p))}));
         log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}{}", why.map(|w| format!("（它报：{w}）")).unwrap_or_default(), res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
     }
 }
@@ -2233,7 +2258,7 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
             (r.why, r.hung) = (Some(why.to_string()), true);
         }
-        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": 1, "why": why, "text": text, "hung": true}));
+        let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": 1, "why": why, "text": translate::said(&id, &text), "hung": true}));
         log_retry(&id, 1, &format!("收下话后 {} 秒没动静，重开再送{}；当时屏幕：{}", (now - at) / 1000, res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default(), yade_core::transcript::shorten(&screen, 300)));
     }
 }
@@ -5301,7 +5326,7 @@ async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<(), Stri
 #[tauri::command]
 async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
-    blocking(move || reception::feed(&app, &sub)).await
+    blocking(move || reception::feed_all(&app, &sub)).await
 }
 
 /// 处理某条消息的那个会话都做了什么（说的话、跑的步骤）：from 到 to 之间的
@@ -5476,6 +5501,7 @@ pub fn run() {
             // 上下文到了设定比例就压缩
             apply_compact_env(compact_at(app.state::<Shared>().inner()));
             start_compactor(app.state::<Shared>().inner().clone());
+            translate::start_reaper();
             start_retitler(app.state::<Shared>().inner().clone(), app.handle().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
@@ -5503,7 +5529,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, translate_get, translate_set, translate_in, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

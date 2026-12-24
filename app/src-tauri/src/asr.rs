@@ -180,14 +180,15 @@ pub fn polish(app: &Shared, id: &str, text: &str) -> Option<String> {
 // 每次现起一个 CLI 要 3～8 秒；一直开着，一句 1～3 秒。
 // 问了 15 次以上，这次说完后在旁边起一个新的换上（对话越攒越长会变慢，也顺便重新看哪家剩得多）
 
-struct Fixer {
+pub(crate) struct Fixer {
     cli: String,
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     rx: std::sync::mpsc::Receiver<String>,
     /// Codex 的对话编号
     thread: String,
-    turns: u32,
+    pub(crate) turns: u32,
+    effort: String,
     /// 上次给过它的背景（别的任务在做什么、常联系的人）：没变就不重复给
     bg: String,
 }
@@ -208,7 +209,7 @@ fn spawn_fixer(app: &Shared) -> Option<Fixer> {
         if BAD.lock().unwrap().iter().any(|x| x.0 == cli) {
             continue;
         }
-        match Fixer::start(app, &cli) {
+        match Fixer::start(app, &cli, &Job { sys: FIX_SYSTEM, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具", ok: |r| r.contains("\"clean\""), model: None, effort: None }) {
             Some(f) => return Some(f),
             None if matches!(cli.as_str(), "claude" | "codex" | "agy") => BAD.lock().unwrap().push((cli, now)),
             None => {}
@@ -235,27 +236,41 @@ fn answer_of(cli: &str, v: &serde_json::Value, part: &mut String) -> Option<Stri
     }
 }
 
+/// 常驻的模型拿来做什么：系统提示、起好后先问的那一句、怎样算答对了；用哪个型号、档位（不写就是这家最便宜的、低档）
+pub(crate) struct Job<'a> {
+    pub sys: &'a str,
+    pub hello: &'a str,
+    /// agy 没有单独的系统提示：接在后面提醒它每条消息怎么答
+    pub note: &'a str,
+    pub ok: fn(&str) -> bool,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
 impl Fixer {
-    fn start(app: &Shared, cli: &str) -> Option<Fixer> {
+    pub(crate) fn start(app: &Shared, cli: &str, job: &Job) -> Option<Fixer> {
         let dir = yade_core::store::workspace_root().join("run/quick");
         std::fs::create_dir_all(&dir).ok()?;
         let off = dir.join("hooks-off.json");
         if !off.exists() {
             std::fs::write(&off, r#"{"disableAllHooks":true}"#).ok()?;
         }
-        let model = crate::suggest::cheap_model(app, cli);
+        let model = job.model.map(str::to_string).or_else(|| crate::suggest::cheap_model(app, cli));
+        let level = job.effort.unwrap_or("low").to_string();
         let cmd = match cli {
             "claude" => format!(
-                r#"exec claude -p --model haiku --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings "{}" --system-prompt "$YADE_FIX_SYS""#,
+                r#"exec claude -p --model {}{} --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings "{}" --system-prompt "$YADE_FIX_SYS""#,
+                model.as_deref().unwrap_or("haiku"),
+                job.effort.map(|e| format!(" --effort {e}")).unwrap_or_default(),
                 off.display()
             ),
             "codex" => "codex app-server".to_string(),
-            "agy" => format!("agy -p='' {} --effort low --input-format stream-json --output-format stream-json --disable-slash-commands", model.as_ref().map(|m| format!("--model {m}")).unwrap_or_default()),
+            "agy" => format!("agy -p='' {} --effort {level} --input-format stream-json --output-format stream-json --disable-slash-commands", model.as_ref().map(|m| format!("--model {m}")).unwrap_or_default()),
             _ => return None,
         };
         let mut child = std::process::Command::new("/bin/zsh")
             .args(["-l", "-i", "-c", &cmd])
-            .env("YADE_FIX_SYS", FIX_SYSTEM)
+            .env("YADE_FIX_SYS", job.sys)
             .current_dir(&dir)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -277,12 +292,12 @@ impl Fixer {
                 }
             }
         });
-        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, bg: String::new() };
+        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, effort: level, bg: String::new() };
         let wait = std::time::Duration::from_secs(25);
         if cli == "codex" {
             f.write(serde_json::json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "yolo-ade", "version": "1"}}}))?;
             f.write(serde_json::json!({"method": "initialized", "params": {}}))?;
-            let mut p = serde_json::json!({"ephemeral": true, "baseInstructions": FIX_SYSTEM, "sandbox": "read-only", "approvalPolicy": "never"});
+            let mut p = serde_json::json!({"ephemeral": true, "baseInstructions": job.sys, "sandbox": "read-only", "approvalPolicy": "never"});
             if let Some(m) = &model {
                 p["model"] = m.clone().into();
             }
@@ -290,12 +305,19 @@ impl Fixer {
             f.thread = f.rx.recv_timeout(wait).ok().filter(|t| !t.is_empty())?;
         }
         // 第一次问最慢（光起着进程不够，得真问过一句）：起好马上自己先问一句，别让你说的第一句去等；也顺便看它是不是真能用
-        let hello = if cli == "agy" { format!("{FIX_SYSTEM}\n\n---\n以后每条消息都是一次调用，按上面的格式只输出 JSON，不用任何工具。第一条：\n{HELLO}") } else { HELLO.to_string() };
+        let hello = if cli == "agy" { format!("{}\n\n---\n以后每条消息都是一次调用，{}。第一条：\n{}", job.sys, job.note, job.hello) } else { job.hello.to_string() };
         if !f.ask(&hello) {
             return None;
         }
         let r = f.rx.recv_timeout(wait).ok()?;
-        r.contains("\"clean\"").then_some(f)
+        (job.ok)(&r).then_some(f)
+    }
+    /// 问一句、等它答完；没答上来就别再用它了（迟到的答案会串到下一句）
+    pub(crate) fn talk(&mut self, text: &str, wait: std::time::Duration) -> Option<String> {
+        while self.rx.try_recv().is_ok() {}
+        self.turns += 1;
+        self.ask(text).then_some(())?;
+        self.rx.recv_timeout(wait).ok().filter(|r| !r.trim().is_empty())
     }
     fn write(&mut self, v: serde_json::Value) -> Option<()> {
         writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush()).ok()
@@ -304,11 +326,11 @@ impl Fixer {
         let v = match self.cli.as_str() {
             "claude" => serde_json::json!({"type": "user", "message": {"role": "user", "content": text}}),
             "agy" => serde_json::json!({"event": "user", "message": {"role": "user", "content": text}}),
-            _ => serde_json::json!({"id": 10 + self.turns, "method": "turn/start", "params": {"threadId": self.thread, "effort": "low", "input": [{"type": "text", "text": text}]}}),
+            _ => serde_json::json!({"id": 10 + self.turns, "method": "turn/start", "params": {"threadId": self.thread, "effort": self.effort, "input": [{"type": "text", "text": text}]}}),
         };
         self.write(v).is_some()
     }
-    fn alive(&mut self) -> bool {
+    pub(crate) fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
 }
