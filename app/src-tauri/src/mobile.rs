@@ -830,7 +830,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let tasks: Vec<_> = ov.conversations.iter().filter(|c| !c.archived && !moved.iter().any(|(k,_)| k == &c.id))
             .map(|c| json!({"id":c.id,"project":c.project,"title":c.title,"status":c.status,
                 // 接待闲着时写最近一条是谁说的什么，比「在等消息」有用
-                "note":c.brief.as_ref().filter(|_| c.status == "listen" && c.attention.is_none()).or(c.note.as_ref()),"attention":c.attention,
+                "note":c.brief.as_ref().filter(|_| c.status == "listen" && c.attention.is_none()).or(c.note.as_ref()),"attention":c.attention,"doing":c.doing,
                 "lastAt":c.last_at,"createdAt":c.created_at,"tags":c.tags,"parent":c.parent,"role":c.role,"cli":c.cli,
                 "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
                 "report":c.report,"pinned":pin_of("tasks", &c.id),
@@ -964,6 +964,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "context": d.context,
             "activity": d.activity,
             "perm": perm_of(app, id),
+            "translate": crate::translate::conf(app, id),
             "more": d.more,
             "asking": asking,
             "termMenu": term_menu,
@@ -1006,6 +1007,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let mut feed = crate::reception::feed_all(app, id);
         if let Some(l) = feed.as_array_mut() {
             l.drain(..l.len().saturating_sub(60));
+            // 还在处理的：它做到哪一步了，手机上也看得到
+            for m in l.iter_mut().filter(|m| m["state"] != "done" && m["handler"].is_string()) {
+                let steps: Vec<_> = crate::steps_between(m["handler"].as_str().unwrap_or(""), m["at"].as_i64().unwrap_or(0), None).into_iter().flat_map(|x| x.ran).collect();
+                m["count"] = steps.len().into();
+                m["steps"] = steps.iter().rev().take(3).rev().map(|s| json!({"text": yade_core::transcript::shorten(&s.text, 80), "at": s.at, "done": s.done, "failed": s.failed})).collect();
+            }
         }
         return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
             "running": crate::reception::running(id), "asks": crate::reception::asks(app, id), "feed": feed}));
@@ -1086,6 +1093,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "interrupt"
             | "stop_job"
             | "perm"
+            | "translate"
             | "choose_menu"
             | "term_key"
             | "answer_question"
@@ -1430,6 +1438,15 @@ fn mutate(
         let perm = req["text"].as_str().unwrap_or("").trim();
         set_perm_of(app, id, perm)?;
         return Ok(json!({"id": id}));
+    }
+    if action == "translate" {
+        // 用哪个模型翻沿用电脑上选的
+        let mut c = crate::translate::conf(app, id);
+        c.input = req["in"].as_bool().unwrap_or(c.input);
+        c.output = req["out"].as_bool().unwrap_or(c.output);
+        let c = crate::translate::set(app, id, c)?;
+        let _ = handle.emit("tasks-changed", ());
+        return Ok(json!({"id": id, "translate": c}));
     }
     if action == "choose_menu" {
         let key = req["key"].as_str().unwrap_or("");

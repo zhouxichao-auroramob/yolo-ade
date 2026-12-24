@@ -9,6 +9,7 @@ mod mobile;
 mod phones;
 mod twomac;
 mod stepsum;
+mod doing;
 mod quick;
 mod rcsay;
 mod translate;
@@ -440,6 +441,9 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
         if let Some(n) = decisions_pending(app, &c.id, seen) {
             c.attention = Some(if english(app) { format!("{n} decision(s) for you") } else { format!("要你定 {n} 件") });
         }
+    }
+    for c in ov.conversations.iter_mut().filter(|c| c.parent.is_none()) {
+        c.doing = doing::of(&c.id, c.status == "busy");
     }
 }
 
@@ -5345,25 +5349,25 @@ async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_jso
 }
 
 /// 处理某条消息的那个会话都做了什么（说的话、跑的步骤）：from 到 to 之间的
+fn steps_between(handler: &str, from: i64, to: Option<i64>) -> Vec<yade_core::model::Message> {
+    if !handler.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return vec![];
+    }
+    let Some(p) = transcript_of(handler) else { return vec![] };
+    let mut l = yade_core::transcript::read_tail(&p, 400).0;
+    l.retain(|m| m.role == "assistant" || !m.ran.is_empty());
+    l.iter_mut().for_each(|m| {
+        m.ran.retain(|s| s.at >= from && to.is_none_or(|t| s.at <= t));
+        if m.role != "assistant" || m.at < from || to.is_some_and(|t| m.at > t + 60_000) {
+            m.text.clear();
+        }
+    });
+    l.retain(|m| !m.ran.is_empty() || !m.text.is_empty());
+    l
+}
 #[tauri::command]
 async fn reception_steps(handler: String, from: i64, to: Option<i64>) -> Result<Vec<yade_core::model::Message>, String> {
-    if !handler.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("编号不对".into());
-    }
-    blocking(move || {
-        let Some(p) = transcript_of(&handler) else { return vec![] };
-        let mut l = yade_core::transcript::read_tail(&p, 400).0;
-        l.retain(|m| m.role == "assistant" || !m.ran.is_empty());
-        l.iter_mut().for_each(|m| {
-            m.ran.retain(|s| s.at >= from && to.is_none_or(|t| s.at <= t));
-            if m.role != "assistant" || m.at < from || to.is_some_and(|t| m.at > t + 60_000) {
-                m.text.clear();
-            }
-        });
-        l.retain(|m| !m.ran.is_empty() || !m.text.is_empty());
-        l
-    })
-    .await
+    blocking(move || steps_between(&handler, from, to)).await
 }
 
 /// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
@@ -5517,6 +5521,13 @@ pub fn run() {
             apply_compact_env(compact_at(app.state::<Shared>().inner()));
             start_compactor(app.state::<Shared>().inner().clone());
             translate::start_reaper();
+            {
+                let h = app.handle().clone();
+                doing::start(app.state::<Shared>().inner().clone(), move || {
+                    let _ = h.emit("tasks-changed", ());
+                    mobile::changed();
+                });
+            }
             start_retitler(app.state::<Shared>().inner().clone(), app.handle().clone());
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());

@@ -2673,3 +2673,6 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-pickto{padding:3px 11px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
 .rc-pickto:hover{border-color:var(--blue);color:var(--blue)}
 .rc-to .spin{width:11px;height:11px}
+
+/* 标题下面那行：它现在在做什么 */
+.item .ldo{margin:3px 0 1px;padding-left:22px;font-size:12.5px;line-height:1.45;color:var(--ink);opacity:.78;text-align:left;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}

@@ -48,6 +48,9 @@ pub struct Conversation {
     /// 接待最近收到的那条：「谁：说了什么」
     #[serde(default)]
     pub brief: Option<String>,
+    /// 现在在做什么 / 做完了是什么结果，小模型写的一句
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
     /// 它在后台跑着的命令（模型那一轮已经说完了，命令还在跑）
     #[serde(default)]
     pub jobs: Vec<Job>,
