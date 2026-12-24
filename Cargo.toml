@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/yade-core", "app/src-tauri"]
 
 [workspace.package]
-version = "0.2.47"
+version = "0.2.48"
 edition = "2021"
 
 [profile.release]
