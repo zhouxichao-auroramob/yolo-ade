@@ -6,16 +6,24 @@ use std::time::Duration;
 
 pub struct Quick {
     pub job: Job<'static>,
+    /// 定死用哪一家；空的就挑剩得最多的
+    cli: &'static str,
     held: Mutex<Option<(i64, Fixer)>>,
 }
 
 impl Quick {
     pub const fn new(job: Job<'static>) -> Self {
-        Quick { job, held: Mutex::new(None) }
+        Quick { job, cli: "", held: Mutex::new(None) }
+    }
+    pub const fn of(cli: &'static str, job: Job<'static>) -> Self {
+        Quick { job, cli, held: Mutex::new(None) }
     }
 
-    /// 剩得最多的那家最便宜的一档
+    /// 指定的那家、没指定就剩得最多的那家，都用最便宜的一档
     fn start(&self, app: &Shared) -> Option<Fixer> {
+        if !self.cli.is_empty() {
+            return Fixer::start(app, self.cli, &self.job);
+        }
         crate::suggest::by_room(app).iter().find_map(|c| Fixer::start(app, c, &self.job))
     }
 
