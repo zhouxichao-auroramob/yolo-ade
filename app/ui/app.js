@@ -6304,12 +6304,12 @@ async function rcDecide(id, approve) {
 function rcAsk(a, sub, who) {
   if (a.state === 'fyi') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('告诉你一声')}</div><div class="rc-tx">${esc(a.text)}</div><div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div></div>`;
   const there = a.state === 'sent' && a.options.length;
-  const tip = there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
-  return `<div class="rc-ask"><div class="rc-ah">${_t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
+  const tip = a.todo ? _t('连接方式、账号这类要给对方的，点「写结果」填上，会一起回过去。') : there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
+  return `<div class="rc-ask"><div class="rc-ah">${a.todo ? _t('要你去办') : _t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
     ${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}
     ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}
-    ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
-    <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${_t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
+    ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length && !a.todo ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
+    <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${a.todo ? _t('写结果') : _t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
 }
 // 输入框上面那一行：这句话给谁
 function rcDrawTo() {

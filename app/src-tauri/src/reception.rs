@@ -177,7 +177,8 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
 }
 
 /// 要用户定的事先递到 ADE（写在给处理方的上下文里；递不到它就走原来的渠道，不会丢）
-const ASK_RULE: &str = "\n## 对外说话\n你就是主人在说话：发给别人的每句话都用第一人称「我」，不写主人的名字，也不写「主人」「某某让我转告」。要 @ 群里的人就写 @姓名。\n\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
+const ASK_RULE: &str = "\n## 对外说话\n你就是主人在说话：发给别人的每句话都用第一人称「我」，不写主人的名字，也不写「主人」「某某让我转告」。要 @ 群里的人就写 @姓名。\n\
+回复要短，像同事在聊天软件里随手打的字：第一句就是结论，问什么答什么，一两句能说清就一两句；对方逐条问的才逐条答，每条一两句。用大陆同事平时说话的词，不要书面腔、翻译腔、客服腔：不写「逐条回你」「综上」「需要注意的是」「希望对你有帮助」，不复述对方的话，不讲自己怎么查的，不用表情和加粗。长清单、字段表不往消息里贴，给文件位置再说一句关键的，对方点名要全文才发。发之前删掉多余的句子，但对方要的结论、数字、要他做的事不能漏。写给主人看的问题、背景和 --reply 也照这个来。\n\n## 要主人定的事、要告诉主人的事：用 ade owner\n\
 主人在用 ADE 看这个接待，凡是要「私聊主人 / 发卡片给主人」的，一律改用这条命令，不要再用你说明里那条直接发给主人的命令（两边都发会让主人看到重复的）：\n\
 `ade owner \"<一个问题>\" --options \"<推荐的>=<选了会怎样>|<另一个>=<选了会怎样>\" --why \"<背景>\" --from <提问人那条的 message_id> --who <提问人真名> --reply \"<已经查清、要一起回给对方的内容>\"`\n\
 例：`ade owner \"没有展示时间时，用收到回调的时间代替吗？\" --options \"先不代替=这两路收入暂不参与调额，等上游补齐|代替=马上能调额，回调延迟时可能算错时段\" --why \"对方复验时提的；设计文档写明不能代替，上游的展示时间已在测试环境\" …`\n\
@@ -186,7 +187,9 @@ const ASK_RULE: &str = "\n## 对外说话\n你就是主人在说话：发给别�
 - 背景两三句：谁提的、你查到的关键事实、为什么推荐第一个。少用缩写和内部代号，不写消息编号、命令。\n\
 - 能自己查清、照已定的结论就能答的，直接答，不要问。已经给对方回了结论的，不要再来问主人；主人不定你就没法往下答的才问。知道提问人真名才写 --who，不写「同事」这类。\n\
 - 只是说一声、不用主人答的加 --fyi；没有新信息就不要发。\n\
-- 有要主人定的，先等主人定完再给对方回结论：这批只回一句「收到，我看一下，稍后回你」结案，不把没定的事列给对方，也不先发一半。已经查清的部分写进 --reply（第一人称，写给对方看的）；同一条消息问了几件事，都定完 ADE 才会合成一条回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
+- 对方要的是一件东西或一个动作（开机器、开权限、建账号、发文件），而且得主人亲手去做的：主人点了选项也不等于做完。在这个选项的说明末尾写「要你去：<具体做什么、做完要拿回什么>」，写成也能转给对方看的短句，例：`--options \"先开2台=够做对比。要你去：下单 2 台测试机，拿到连接方式|先不开=这部分测试顺延\"`。ADE 会先把它变成主人的待办，主人点了「办好了」才一起回给对方；没办完之前，谁都不要去回「已定、开好后发你」这种话。\n\
+- 收到主人在消息渠道里的「选择」时，那一项的说明里有「要你去：」，或者同一条消息还有没办完的：只结案，不回对方，ADE 会等办完再回。\n\
+- 有要主人定的，先等主人定完再给对方回结论：「收到」一共只说一次：前面没回过话的，回一句「收到，我看一下，稍后回你」结案；已经回过「在查」的，不要再发，直接结案。不把没定的事列给对方，也不先发一半。已经查清的部分写进 --reply（第一人称，写给对方看的）；同一条消息问了几件事，都定完 ADE 才会合成一条回给提问人，你不用等、也不用再转告。主人没及时看，ADE 会自动转到原来的渠道。\n\
 - 这条命令报错（退出码不是 0）时，才用原来的办法。\n";
 
 fn write_context(app: &Shared, c: &Conf) {
@@ -365,6 +368,45 @@ pub struct Ask {
     /// 这个决定已经回给对方了（或由处理方去回）
     #[serde(default = "before")]
     pub told: bool,
+    /// 不是选择，是你定完之后要亲手去办的事：办好了才回给对方
+    #[serde(default)]
+    pub todo: bool,
+}
+
+/// 选项说明里「要你去：……」后面的那件事
+fn step_of(effect: &str) -> Option<String> {
+    let (_, s) = effect.split_once("要你去")?;
+    let s = s.trim_start().strip_prefix(['：', ':'])?.trim().trim_end_matches(['。', '；']);
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+const DONE: &str = "办好了";
+
+/// 刚定的那项要你亲手去办：列成待办。它没办完，whole_reply 就不会去回对方
+fn follow_up(a: &Ask, now: i64) -> Option<Ask> {
+    let i = a.options.iter().position(|o| *o == a.answer)?;
+    let step = step_of(a.effects.get(i)?)?;
+    Some(Ask {
+        id: uuid::Uuid::new_v4().to_string(),
+        at: now,
+        text: step,
+        options: vec![DONE.into(), "先不办".into()],
+        effects: vec!["现在就回给对方".into(), "告诉对方这件先不做".into()],
+        why: format!("你选了「{}」，办好之前不会回给对方", a.answer),
+        from: a.from.clone(),
+        who: a.who.clone(),
+        state: "open".into(),
+        todo: true,
+        ..Default::default()
+    })
+}
+
+/// 说了要你动手，却没写成待办：退回去补上，不然你一点选项就当办完回出去了
+fn hidden_step(why: &str, effects: &[String]) -> bool {
+    !effects.iter().any(|e| step_of(e).is_some())
+        && std::iter::once(why).chain(effects.iter().map(String::as_str)).any(|t| {
+            ["你在", "你去", "你先", "你来", "你亲自", "你下单", "你开", "你建", "你授权", "你提供", "你买", "主人去", "主人在", "主人先", "主人下单"].iter().any(|w| ["需要", "要", "得", "请"].iter().any(|p| t.contains(&format!("{p}{w}"))))
+        })
 }
 
 /// 旧版本存下来的没有这一项：那时定一件回一件，已经定了的都回过了
@@ -388,7 +430,8 @@ fn whole_reply(list: &[Ask], from: &str) -> Option<String> {
     let said = match new.as_slice() {
         [] => return None,
         [a] if known.is_empty() => a.answer.clone(),
-        l => l.iter().map(|a| format!("{} {}", a.text, a.answer)).collect::<Vec<_>>().join("\n"),
+        // 待办自己写了结果（连接方式这类）：就用你写的
+        l => l.iter().map(|a| if a.todo && !a.options.contains(&a.answer) { a.answer.clone() } else if a.todo { format!("{}：{}", a.text, a.answer) } else { format!("{} {}", a.text, a.answer) }).collect::<Vec<_>>().join("\n"),
     };
     Some(if known.is_empty() { said } else { format!("{}\n\n{said}", known.join("\n")) })
 }
@@ -450,6 +493,9 @@ pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: 
     let text = text.replace("\\n", "\n");
     let (options, effects) = parse_ask(&text, options, fyi)?;
     let why = why.replace("\\n", "\n");
+    if !fyi && hidden_step(&why, &effects) {
+        return Err("里面有要主人亲手去做的事：在对应选项的说明末尾写「要你去：<具体做什么、做完要拿回什么>」，ADE 会等主人办好才回给对方。两个选项都不用主人动手的，换个说法别写「需要你……」".into());
+    }
     let who = if no_name(who) { "" } else { who };
     let _g = ASKS.lock().unwrap();
     let mut list = asks(app, sub);
@@ -590,6 +636,9 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     a.done_at = yade_core::now_ms();
     a.told = false;
     let a = a.clone();
+    let next = follow_up(&a, yade_core::now_ms());
+    let step = next.as_ref().map(|n| n.text.clone());
+    list.extend(next);
     let mut left = 0;
     if !a.from.is_empty() {
         if let Some(all) = whole_reply(&list, &a.from) {
@@ -600,8 +649,11 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     }
     save_asks(app, sub, &list)?;
     if !text.is_empty() && tell {
-        let told = if a.from.is_empty() { "" } else if left > 0 { "，同一条消息还有别的事没定，都定完再一起回给对方" } else { "，这个决定已经回给对方了" };
+        let told = if let Some(s) = &step { &*format!("，接下来用户要亲手去办：{s}。办好之前不要去回对方") } else if a.from.is_empty() { "" } else if left > 0 { "，同一条消息还有别的事没定，都定完再一起回给对方" } else { "，这个决定已经回给对方了" };
         crate::progress::tell_now(&c.main, format!("用户在接待里定了一件事：「{}」→「{text}」{told}（需要接着做什么就由你来做；只是知会的不用回复）", a.text));
+    }
+    if step.is_some() {
+        return Ok("定了。你办好后点「办好了」，再回给对方".into());
     }
     if left > 0 {
         return Ok(format!("记下了，还有 {left} 件，定完一起回给对方"));
@@ -617,6 +669,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
     // 卡片上没点按钮、直接回复了一句话：也是答了
     let waiting = list.iter().any(|a| !a.card.is_empty() && matches!(a.state.as_str(), "open" | "sent"));
     let said = if waiting { call_json(&["inbox", &c.sub, "0"]).map(|v| v["items"].clone()).unwrap_or_default() } else { serde_json::Value::Null };
+    let mut steps: Vec<Ask> = vec![];
     for a in list.iter_mut() {
         let there = a.state == "sent" || (a.state == "open" && !a.card.is_empty());
         if there {
@@ -632,6 +685,10 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                 a.answer = v;
                 a.done_at = now;
                 a.told = true; // 在那边答的，由处理方去回
+                if let Some(n) = follow_up(a, now) {
+                    a.told = false; // 要你去办的：办好了由 ADE 一起回
+                    steps.push(n);
+                }
             }
         } else if a.state == "open" && now - a.at > ASK_WAIT {
             if let Ok(id) = send_card(c, a) {
@@ -641,6 +698,14 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                     a.state = "sent".into();
                 }
             }
+        }
+    }
+    // 待办在那边点的「办好了」、同一条消息还有待办没办完：处理方不会去回，都由 ADE 回
+    list.extend(steps);
+    let held: Vec<String> = list.iter().filter(|a| a.todo && !a.from.is_empty() && (a.state != "done" || a.done_at == now)).map(|a| a.from.clone()).collect();
+    for (i, a) in list.iter_mut().enumerate() {
+        if a.state == "done" && a.done_at == now && held.contains(&a.from) && before.get(i).is_some_and(|b| b.state != "done") {
+            a.told = false;
         }
     }
     // 同一条消息的几件事，有的在 ADE 里定、最后一件在那边答的：ADE 里定的那几件这时补回
@@ -1006,6 +1071,24 @@ mod tests {
         l[0].told = true;
         assert_eq!(whole_reply(&l, "m1"), None);
         assert_eq!(whole_reply(&[ask("开吗？", "done", "明天开", "")], "m1").unwrap(), "明天开");
+        // 选了要你亲手去办的：办好之前不回，办好了连结果一起回
+        let mut a = ask("开几台？", "done", "先开2台", "接口已经查过。");
+        a.options = vec!["先开2台".into(), "先不开".into()];
+        a.effects = vec!["够做对比。要你去：下单 2 台测试机，拿到连接方式。".into(), "测试顺延".into()];
+        let mut n = super::follow_up(&a, 5).unwrap();
+        assert_eq!(n.text, "下单 2 台测试机，拿到连接方式");
+        assert_eq!(whole_reply(&[a.clone(), n.clone()], "m1"), None);
+        n.state = "done".into();
+        n.answer = "连接方式：10.0.0.1:5555".into();
+        assert_eq!(whole_reply(&[a.clone(), n.clone()], "m1").unwrap(), "接口已经查过。\n\n开几台？ 先开2台\n连接方式：10.0.0.1:5555");
+        n.answer = super::DONE.into();
+        assert!(whole_reply(&[a.clone(), n], "m1").unwrap().ends_with("下单 2 台测试机，拿到连接方式：办好了"));
+        a.answer = "先不开".into();
+        assert!(super::follow_up(&a, 5).is_none());
+        // 只在背景里提了一句要你动手：退回去写清楚
+        assert!(super::hidden_step("需要你在后台下单，价格没查到", &["够用".into()]));
+        assert!(!super::hidden_step("需要你在后台下单", &a.effects));
+        assert!(!super::hidden_step("对方复验时提的", &["马上能用".into()]));
     }
 
     #[test]

@@ -1016,3 +1016,7 @@ EN["马上断开，要再连得重新扫码"] ??= "Disconnects now; it must scan
 EN["允许了，以后只有允许过的手机连得上"] ??= "Allowed. Only allowed phones can connect from now on";
 EN["这部手机连不上了"] ??= "That phone can no longer connect";
 EN["有一部手机在连这台电脑，到「多设备」里确认是不是你的"] ??= "A phone is connecting to this Mac. Check in Devices that it is yours";
+EN["要你去办"] ??= "For you to do";
+EN["写结果"] ??= "Add the result";
+EN["连接方式、账号这类要给对方的，点「写结果」填上，会一起回过去。"] ??= "Anything they need, such as an address or an account: click Add the result and it goes out with the reply.";
+EN["定了。你办好后点「办好了」，再回给对方"] ??= "Decided. They get the reply once you mark it done";
