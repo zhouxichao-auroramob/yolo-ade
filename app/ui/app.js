@@ -160,7 +160,7 @@ function todoItems(body) {
     else if (b && items.length) items.at(-1).subs.push(b[1].replace(/\*\*/g, '').trim());
     else if (l.trim() && items.length && !items.at(-1).subs.length) items.at(-1).text += '\n' + l.trim();
   }
-  if (items.length) return items;
+  if (items.length) return items.map(oneOf);
   // 没编号：顶格的「- …」一条算一件；连列表都没有、就一段话，整段算一件（都要给你能回的地方）
   const top = body.split('\n').map(l => l.match(/^[-*•]\s*(.+)$/)?.[1]).filter(Boolean);
   if (top.length) return top.map((t, i) => ({n: i + 1, text: t.replace(/\*\*/g, '').trim(), subs: []}));
@@ -176,6 +176,18 @@ function todoItems(body) {
 const OTHER = _t('其他…'), TAG_RE = /^\s*\[(单选|填写|操作|引用|choice|input|action|ref)\]\s*/i;
 const tagOf = t => (t.match(TAG_RE)?.[1] ?? '').toLowerCase();
 const untag = t => t.replace(TAG_RE, '');
+// 一件事的几种选法各写一行（「- 回「1A 发」：…」「- 回「1B 不发」：…」）：是一组单选，不是几个小问题。
+// 认得出是同一件的才合：编号是 1A / 1B / 1C 连着的，或者标题写了选一个，或者每行在「回「…」」前面没有自己的问题（「先不发：回「…」」）
+function oneOf(it) {
+  const own = it.subs.map(replyOpts).filter(Boolean);
+  if (own.length < 2 || own.some(o => o.length !== 1) || tagOf(it.text) || replyOpts(it.text)) return it;
+  if (/多选|分别|各自|逐[条个]|都要(回|答|定)|\beach\b|all that apply/i.test(it.text)) return it;
+  const ab = own.map(([o]) => o.match(/^(\d*)([A-Z])(?![A-Za-z])/));
+  const run = ab.every((m, i) => m && m[1] === ab[0][1] && m[2].charCodeAt(0) === 65 + i);
+  const said = /[二两三四五2-5]\s*选\s*[一1]|选(一|1|哪)|哪(个|种|一)|任选|(pick|choose) one|which/i.test(it.text);
+  const bare = it.subs.every(q => !replyOpts(q) || !/[?？]/.test(q.split(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*`?[「“"]/i)[0]));
+  return run || said || bare ? {...it, text: [it.text, '', ...it.subs.map(q => '- ' + q)].join('\n'), subs: []} : it;
+}
 function replyOpts(text) {
   const plain = text.replace(/`/g, '');
   // 「要抽查回「1A」，直接提测回「1B」」这种分开写的也都算：每一处「回「…」」都收进来
