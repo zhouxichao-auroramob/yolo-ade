@@ -956,7 +956,7 @@ async function refreshOverview() {
     const sc = S.sel && convOf(S.sel); if (sc) renderAttn(sc);
     // 远程交接的进展、Git 信息跟着总览刷（本机对话没变时也要更新：远程那边做完了，这里不能一直写「正在做」）
     const scp = sc && projectOf(sc.project)?.path;
-    if (scp && !sc.host) { loadGit(scp).then(ch => { if (ch) { $('#body').dataset.key = ''; renderBody(); } }); if (S.git[scp]) pollHandoff(scp); }
+    if (scp && !sc.host) { loadGit(scp).then(ch => { if (ch) renderBody(); }); if (S.git[scp]) pollHandoff(scp); }
     // 它或者它派出去的人弹了确认 / 刚处理完：确认卡跟着总览刷，不等对话内容变了才刷（不然总览有提醒、输入框上面却没卡片）
     const shownCard = !$('#menucard')?.hidden;
     if (sc?.terminal && (attnOf(sc).length || shownCard)) pollMenu(sc.id);
@@ -1008,7 +1008,7 @@ async function refreshDetail() {
     const main = d.conversation.parent ?? d.conversation.id;
     if (kidsOf(main).length) loadThreads(main);
     const pp = projectOf(d.conversation.project)?.path;
-    if (pp) loadGit(pp).then(ch => { if (ch) { $('#body').dataset.key = ''; renderBody(); } });
+    if (pp) loadGit(pp).then(ch => { if (ch) renderBody(); });
     if (pp && S.git[pp]) pollHandoff(pp);
   } catch (e) { toast(_t('读取任务失败：') + e); }
 }
@@ -4289,7 +4289,7 @@ function renderQuick() {
   // 一小时换一次（ADE 一直开着，常说的话也会变）
   if (!S.quick || Date.now() - (S.quickAt ?? 0) > 3600_000) {
     S.quickAt = Date.now();
-    invoke('top_prompts').then(l => { S.quick = l; renderQuick(); }).catch(() => {});
+    invoke('top_prompts').then(l => { S.quick = l ?? []; renderQuick(); }).catch(() => {});
     if (!S.quick && !sugOf(S.sel)) return;
   }
   S.quick ??= [];
@@ -6264,6 +6264,7 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('[data-recept-new]')) { receptDialog(null, true); }
 });
 
+const rcFeeds = new Map();   // 每个接待最近一次读到的消息：偶尔没读到时接着用，不把页面清空
 let receptTimer = null, rcTarget = null, rcTo = [];
 const rcBusy = new Set(), rcGone = new Set(), rcAps = new Map(); // 正在提交的 / 刚批完的 / 眼前这些审批
 const rcOpen = new Set(), rcSay = {}, rcWork = new Map();
@@ -6291,17 +6292,25 @@ const rcText = (key, t, cls = '') => {
 async function renderReception(c) {
   const b = $('#body'), resume = $('#resume'), live = $('#live');
   resume.hidden = true; live.hidden = true; $('#drawer') && !$('#drawer').hidden && toggleDrawer(false);
-  const k = 'recept:' + c.id, first = b.dataset.key !== k;
+  // 是不是已经画着这个接待，看页面上有没有它，不看 dataset.key：那个在代码仓库的 Git 状态变了时会被清掉，
+  // 跟着整页重画的话，正在看的位置就没了
+  const k = 'recept:' + c.id, here = () => $('#rc-feed')?.dataset.sub === c.id, first = !here();
   b.dataset.key = k;
   if (first) {
     rcTarget = null; rcTo = [];
-    b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div id="rc-feed" class="rc-feed"></div>
+    b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div id="rc-feed" class="rc-feed" data-sub="${c.id}"></div>
       <div class="composer rc-box"><div id="rc-to" class="rc-to"></div><textarea id="rc-say" rows="2" placeholder="${_t('写要说的话，@@ 选人（回车发送，Shift+回车换行）')}">${esc(rcSay[c.id] ?? '')}</textarea><div class="bar"><button class="ghost sm" data-rc-pick>${_t('选人')}</button><button class="primary sm sendbtn" data-rc-send="${c.id}">${_t('发送')}</button></div></div></div>`;
     rcDrawTo();
-    invoke('bridge_people', {q: ''}).then(l => { S.people = l; if (b.dataset.key === k) renderReception(c); }).catch(() => {});
+    invoke('bridge_people', {q: ''}).then(l => { S.people = l; if (here()) renderReception(c); }).catch(() => {});
   }
-  const [info, feed] = await Promise.all([invoke('reception_get', {sub: c.id}).catch(() => null), invoke('reception_feed', {sub: c.id}).catch(() => [])]);
-  if (b.dataset.key !== k) return;
+  // 不管这次读没读成，过 5 秒都再看一眼
+  clearTimeout(receptTimer);
+  receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
+  const [info, got] = await Promise.all([invoke('reception_get', {sub: c.id}).catch(() => null), invoke('reception_feed', {sub: c.id}).catch(() => [])]);
+  if (!here()) return;
+  if (got?.length) rcFeeds.set(c.id, got);
+  const feed = structuredClone(rcFeeds.get(c.id) ?? []);
+  if (!info && !first && $('#rc-head').children.length) return;
   if (!info) { setHtml($('#rc-head'), `<div class="pop-note bad">${_t('找不到这个接待的设置')}</div>`); return; }
   const f = info.conf, on = info.running;
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
@@ -6319,12 +6328,14 @@ async function renderReception(c) {
   await Promise.all(feed.filter(x => x.handler && (x.state !== 'done' || (rcOpen.has('w' + x.id) && !rcWork.has(x.id)))).map(async x => {
     rcWork.set(x.id, await invoke('reception_steps', {handler: x.handler, from: x.at, to: x.done_at ?? null}).catch(() => []));
   }));
-  if (b.dataset.key !== k) return;
-  const at = $('#rc-feed'), stick = first || b.scrollHeight - b.scrollTop - b.clientHeight < 120;
+  if (!here()) return;
+  // 停在最底下就跟着最新的走；往上翻着看，就让眼前那条留在原地
+  const at = $('#rc-feed'), end = b.scrollHeight - b.scrollTop - b.clientHeight < 120, top = b.getBoundingClientRect().top;
+  const eye = end ? null : [...at.querySelectorAll('[data-k]')].find(e => e.getBoundingClientRect().bottom > top), off = eye?.getBoundingClientRect().top;
   setHtml(at, rcTimeline(feed, info.asks ?? [], c.id, f.bot));
-  if (stick) b.scrollTop = b.scrollHeight;
-  clearTimeout(receptTimer);
-  receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
+  if (end) { b.scrollTop = b.scrollHeight; return; }
+  const same = eye && at.querySelector(`[data-k="${CSS.escape(eye.dataset.k)}"]`);
+  if (same) b.scrollTop += same.getBoundingClientRect().top - off;
 }
 // 从旧到新，和普通对话一样最新的在最下面；要你定的、要你批的收在最后，紧挨着输入框
 function rcTimeline(feed, asks, sub, bot) {
@@ -6342,18 +6353,22 @@ function rcTimeline(feed, asks, sub, bot) {
   const askNote = a => note('q' + a.id, `${_t('问了你')}${_t('：')}${cut(a.text)} → ${_t('你定了')}${_t('：')}<b>${cut(a.answer)}</b>`, a.text + (a.why ? '\n' + a.why : ''));
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
-    if (x.from_owner) return {at: x.at, html: `<div class="rc-m">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
+    if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
     const n = nameOf(x), mine = asks.filter(a => a.from === x.id && a.state === 'done' && a.answer);
     const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '', r.text)})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
       ...(!mine.length && chose[x.id] ? [{at: chose[x.id].at, html: note('c' + x.id, `${_t('你定了')}${_t('：')}<b>${cut(chose[x.id].text)}</b>`, chose[x.id].text)}] : []),
       ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.auto ? _t('已经做了') : d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
     const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi') ? `<span class="rc-bs warn">${_t('等你定')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
-    return {at: x.at, html: `<div class="rc-m"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${cp(x.texts.join('\n'))}</div>
+    return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${cp(x.texts.join('\n'))}</div>
       <div class="rc-bub">${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}${rcWorkHtml(x)}</div>`};
   });
   // 找不到对应消息的（主任务发起的事）也按时间排进去
-  for (const a of asks) if (a.state === 'done' && a.answer && !ids.has(a.from)) list.push({at: a.at, html: `<div class="rc-m">${askNote(a)}</div>`});
+  // 比这里最早那条消息还早的，消息已经不在了，只剩「问了你」一长串：收成一行，点了再看
+  const lone = asks.filter(a => a.state === 'done' && a.answer && !ids.has(a.from)), from = Math.min(...shown.map(x => x.at)), early = lone.filter(a => a.at < from);
+  const line = a => ({at: a.at, html: `<div class="rc-m" data-k="q${esc(a.id)}">${askNote(a)}</div>`}), folded = early.length > 2 && !rcOpen.has('early' + sub);
+  list.push(...lone.filter(a => !folded || a.at >= from).map(line));
+  if (early.length > 2) list.push({at: 0, html: `<div class="rc-n"><button data-rc-more="early${esc(sub)}">${folded ? `${_t('更早定过的')} ${early.length} ${_t('件')}` : _t('收起更早的')}</button></div>`});
   list.sort((p, q) => p.at - q.at);
   const todo = [...feed.flatMap(x => x.approvals.map(a => rcApproval(a, x.from_owner ? '' : nameOf(x)))), ...asks.filter(a => a.state !== 'done').map(a => { const x = feed.find(y => y.id === a.from); return rcAsk(a, sub, a.who || (x ? nameOf(x) : '')); })];
   return (list.length ? list.map(x => x.html).join('') : `<div class="empty">${_t('还没有消息。')}</div>`) + todo.join('');

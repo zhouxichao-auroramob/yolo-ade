@@ -1029,3 +1029,6 @@ EN["两个项目不在同一台电脑上，移不过去"] ??= "These projects ar
 EN["在看"] ??= "is reviewing";
 EN["在等"] ??= "Waiting for";
 EN["看完"] ??= "to finish reviewing";
+EN["更早定过的"] ??= "Earlier decisions:";
+EN["收起更早的"] ??= "Hide earlier decisions";
+EN["件"] ??= "";
