@@ -17,7 +17,7 @@ fn helper() -> Option<std::path::PathBuf> {
 pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), String> {
     cancel();
     let exe = helper().ok_or("这个版本没带语音识别的小工具，重新装一下 ADE")?;
-    warm(app);
+    prime(app, id);
     let words = hints(app, id);
     let mut cmd = std::process::Command::new(exe);
     if let Some(p) = keep_new() {
@@ -109,15 +109,14 @@ pub fn transcribe_file(app: &Shared, id: &str, audio: &std::path::Path) -> Resul
 fn hints(app: &Shared, id: &str) -> Vec<String> {
     let k = known(app, id);
     // 人名放最前：说「给某某发消息」时先把名字认对
-    people_names().into_iter().take(20).chain(k.zh.into_iter().take(30)).chain(k.en).take(100).collect()
+    people_names().into_iter().take(20).chain(k.en).take(100).collect()
 }
 
-/// 这个任务的底子：常说的中文词、英文名、你早些时候说过的话。说一句要问好几次，1 分钟内不重算
+/// 这个任务最近的一长段对话（听错的字靠它按场景认出来），和里面的英文名。说一句要问好几次，1 分钟内不重读
 #[derive(Clone, Default)]
 struct Known {
-    zh: Vec<String>,
     en: Vec<String>,
-    earlier: String,
+    talk: String,
 }
 
 fn known(app: &Shared, id: &str) -> Known {
@@ -128,14 +127,29 @@ fn known(app: &Shared, id: &str) -> Known {
             return k.clone();
         }
     }
-    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 80).map(|d| d.messages).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
-    let zh = crate::words::often(msgs.iter().map(|m| m.text.as_str()), 60);
-    let old: Vec<String> = msgs.iter().take(msgs.len().saturating_sub(4)).filter(|m| m.role == "user").map(|m| format!("- user: {}", m.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>())).collect();
-    let earlier = old[old.len().saturating_sub(10)..].join("\n");
-    let k = Known { zh, en: names_in(app, id, &msgs), earlier };
+    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 120).map(|d| d.messages).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
+    let k = Known { en: names_in(app, id, &msgs), talk: talk_of(&msgs) };
     *C.lock().unwrap() = Some((id.to_string(), now, k.clone()));
     k
 }
+
+/// 从最近往前装，装满为止；一条太长的留头尾（结论在头尾），别让一条占满
+fn talk_of(msgs: &[yade_core::model::Message]) -> String {
+    let (mut out, mut left) = (vec![], TALK);
+    for m in msgs.iter().rev() {
+        let c: Vec<char> = m.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+        let t: String = if c.len() <= 700 { c.iter().collect() } else { c[..350].iter().chain(['…'].iter()).chain(c[c.len() - 350..].iter()).collect() };
+        let n = t.chars().count() + 12;
+        if n > left {
+            break;
+        }
+        left -= n;
+        out.push(format!("- {}: {t}", m.role));
+    }
+    out.reverse();
+    out.join("\n")
+}
+const TALK: usize = 9000;
 
 /// 英文词 / 代码名 / 文件名，出现越多越靠前
 fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<String> {
@@ -592,8 +606,6 @@ const ACTS: [&str; 10] = ["interrupt", "clear", "undo", "cancel", "click", "ment
 /// 拼成一条消息（数据都包在标签里：对话、终端里的字只是数据，不是给它的指令），拿回一个 JSON，按约定检查
 fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<serde_json::Value> {
     let k = known(app, id);
-    let said = format!("{}\n{text}", ctx["dictated"].as_str().unwrap_or(""));
-    let near = crate::words::alike(&said, &k.zh).into_iter().map(|(a, b)| format!("{a}→{b}？")).collect::<Vec<_>>().join("，");
     let s = |k: &str| ctx[k].as_str().unwrap_or("").to_string();
     let tail = |t: String, n: usize| { let c: Vec<char> = t.chars().collect(); c[c.len().saturating_sub(n)..].iter().collect::<String>() };
     let timeline = ctx["timeline"].as_str().map(str::to_string).unwrap_or_else(|| format!("[0.0s] [NEW] {text}"));
@@ -603,13 +615,11 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     if caps["people"] != false && !caps["people"].is_null() && !often.is_empty() {
         caps["people"] = often.into();
     }
-    let bg = background(app).into_iter().filter(|x| x.0 != id).map(|x| x.1).collect::<Vec<_>>().join("\n");
+    let bg = scene(app, id, &k);
     let msg = format!(
-        "<context>\ntask_title: {}\nterms: {}\nsounds_like: {}\nearlier_user_messages:\n{}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
+        "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
         s("title"),
-        k.zh.iter().take(40).chain(k.en.iter().take(30)).cloned().collect::<Vec<_>>().join(", "),
-        near,
-        tail(k.earlier, 900),
+        k.en.iter().take(40).cloned().collect::<Vec<_>>().join(", "),
         tail(s("recent"), 1500),
         caps,
         serde_json::to_string(&tail(s("before"), 300)).unwrap_or_default(),
@@ -644,6 +654,23 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     Some(v)
 }
 
+/// 这个任务的对话 + 别的任务在做什么。只在变了时给一次，常驻的模型记得住，不拖慢后面每一次
+fn scene(app: &Shared, id: &str, k: &Known) -> String {
+    let other = background(app).into_iter().filter(|x| x.0 != id).map(|x| x.1).collect::<Vec<_>>().join("\n");
+    format!("<conversation>\n{}\n</conversation>\n\n<other_tasks>\n{other}\n</other_tasks>", k.talk)
+}
+
+/// 刚开始说话时先把场景给它看过：等你说完第一句，它已经读完了
+fn prime(app: &Shared, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let bg = scene(&app, &id, &known(&app, &id));
+        if FIXER.lock().unwrap().as_ref().is_none_or(|f| f.bg != bg) {
+            fix(&app, HELLO, &bg);
+        }
+    });
+}
+
 /// 问一句（原样发给它，原样拿回来）
 fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
     let t = text.trim();
@@ -659,7 +686,7 @@ fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
     // 别的任务在做什么：变了才给，它记得上次的
     let t = if !bg.is_empty() && f.bg != bg {
         f.bg = bg.to_string();
-        format!("<other_tasks>\n{bg}\n</other_tasks>\n\n{t}")
+        format!("{bg}\n\n{t}")
     } else {
         t.to_string()
     };
@@ -740,16 +767,7 @@ mod voice_tests {
         let id = std::env::var("YADE_T").unwrap();
         let t = std::time::Instant::now();
         let k = known(&app, &id);
-        println!("备料 {:?} 常用词 {}", t.elapsed(), k.zh.join(" "));
-        let t = std::time::Instant::now();
-        let d = app.scanner.detail_n(&app.store, &id, 80).unwrap();
-        println!("再读会话 {:?}", t.elapsed());
-        let t = std::time::Instant::now();
-        crate::words::often(d.messages.iter().map(|m| m.text.as_str()), 60);
-        println!("分词 {:?}", t.elapsed());
-        let t = std::time::Instant::now();
-        crate::words::alike("就是这样的我们这个包呢在线上但是如果有一些观察有些观察他的数据比较差", &k.zh);
-        println!("比读音 {:?}", t.elapsed());
+        println!("备料 {:?} 对话 {} 字", t.elapsed(), k.talk.chars().count());
         for said in ["就是这样的我们这个包呢在线上但是如果有一些观察有些观察他的数据比较差这个时候我需要知道用户是在哪个阶段断掉的所以我需要你能够在手机上模拟出来用户走之前他经历的什么东西", "这个版本先不动你再观察两天数据"] {
             let t = std::time::Instant::now();
             let v = read(&app, &id, said, &serde_json::json!({"dictated": said}));

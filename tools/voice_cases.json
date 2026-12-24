@@ -1,279 +1,275 @@
 [
- {
-  "name": "停顿后「发了」：发出去，不带「发了」",
-  "prev": "那昨天的用户在今天的留存有多少呢？",
-  "timeline": "[0.0s] 那昨天的用户在今天的留存有多少呢？\n[3.1s] (停顿 1.8 秒)\n[4.9s] [NEW] 发了\n[5.5s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send": "now",
-   "clean_has": "留存",
-   "clean_not": "发了"
-  }
- },
- {
-  "name": "句子里的「已经发了」是正文",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 昨天那个 build 已经发了，帮我看下 crash rate 有没有涨\n[4.2s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send_in": [
-    "countdown",
-    "slow"
-   ],
-   "clean_has": "已经发了"
-  }
- },
- {
-  "name": "「然后」结尾：不发",
-  "prev": "先比较一下 Android 和 iOS 的 D1 留存。",
-  "timeline": "[0.0s] 先比较一下 Android 和 iOS 的 D1 留存\n[3.1s] (停顿 0.9 秒)\n[4.0s] [NEW] 然后\n[4.6s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send": "wait"
-  }
- },
- {
-  "name": "说了两遍：合并成一遍",
-  "prev": "看看今天的数据怎么样，如果不好的话查一查哪里。",
-  "timeline": "[0.0s] 看看今天的数据怎么样，如果不好的话查一查哪里。\n[4.0s] (停顿 0.7 秒)\n[4.7s] [NEW] 如果不好，查一查哪里不好。\n[6.9s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_count": [
-    "查一查",
-    1
-   ]
-  }
- },
- {
-  "name": "听错的名字按上下文改（VG → Wiggle）",
-  "prev": "",
-  "terms": "ArrowTapWiggle, Wiggle, eCPM, MAX",
-  "recent": "agent：ArrowTapWiggle 1.1.2 推全后，新装 eCPM 应该回到 1.1.1 的水平。",
-  "timeline": "[0.0s] [NEW] 查一查 VG 的数据怎么样\n[2.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "Wiggle"
-  }
- },
- {
-  "name": "「我说的是 X」纠正",
-  "prev": "查一查 VG 的数据怎么样？",
-  "terms": "Wiggle, eCPM",
-  "recent": "agent：Wiggle 的新装 eCPM 回到 3.4。",
-  "timeline": "[0.0s] 查一查 VG 的数据怎么样？\n[2.0s] (停顿 0.8 秒)\n[2.8s] [NEW] 我说的是 wiggle\n[3.9s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "Wiggle",
-   "clean_not": "我说的是"
-  }
- },
- {
-  "name": "「发送给王小明」是正文，「先别发」不发",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 帮我写个脚本，把报告发送给王小明之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send": "hold",
-   "clean_has": "发送给王小明",
-   "clean_not": "先别发"
-  }
- },
- {
-  "name": "「选推荐的」点按钮",
-  "prev": "",
-  "buttons": [
-   {
-    "id": "1A（推荐）",
-    "label": "1A（推荐）"
-   },
-   {
-    "id": "1B",
-    "label": "1B"
-   }
-  ],
-  "timeline": "[0.0s] [NEW] 选推荐的那个\n[1.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "act": "click",
-   "act_id": "1A（推荐）"
-  }
- },
- {
-  "name": "完整的问题：倒计时",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 那昨天的用户在今天的留存有多少呢？\n[3.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send_in": [
-    "countdown",
-    "slow"
-   ]
-  }
- },
- {
-  "name": "框里有字，只说「发吧」",
-  "prev": "",
-  "before": "帮我把 1.1.2 打包",
-  "timeline": "[0.0s] [NEW] 发吧\n[0.7s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send": "now",
-   "clean_not": "发吧"
-  }
- },
- {
-  "name": "给某某发消息：写成 @@，去掉转述",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 给李磊发个消息说明天上午十点开会\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send_in": [
-    "countdown",
-    "slow"
-   ],
-   "clean_has": "@@「李雷」",
-   "clean_not": "发个消息"
+  {
+    "name": "停顿后「发了」：发出去，不带「发了」",
+    "prev": "那昨天的用户在今天的留存有多少呢？",
+    "timeline": "[0.0s] 那昨天的用户在今天的留存有多少呢？\n[3.1s] (停顿 1.8 秒)\n[4.9s] [NEW] 发了\n[5.5s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send": "now",
+      "clean_has": "留存",
+      "clean_not": "发了"
+    }
   },
-  "people": [
-   "李雷",
-   "韩梅梅",
-   "王小明"
-  ]
- },
- {
-  "name": "问一下某某",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 问一下王小明接口联调好了没有\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "@@「王小明」",
-   "clean_not": "问一下"
+  {
+    "name": "句子里的「已经发了」是正文",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 昨天那个 build 已经发了，帮我看下 crash rate 有没有涨\n[4.2s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "已经发了"
+    }
   },
-  "people": [
-   "李雷",
-   "韩梅梅",
-   "王小明"
-  ]
- },
- {
-  "name": "名单里没有的人：照听到的写，带拼音",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 跟赵铁柱说一声我晚点到\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "@@「赵铁柱」",
-   "py": "zhaotiezhu"
+  {
+    "name": "「然后」结尾：不发",
+    "prev": "先比较一下 Android 和 iOS 的 D1 留存。",
+    "timeline": "[0.0s] 先比较一下 Android 和 iOS 的 D1 留存\n[3.1s] (停顿 0.9 秒)\n[4.0s] [NEW] 然后\n[4.6s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send": "wait"
+    }
   },
-  "people": [
-   "李雷",
-   "韩梅梅",
-   "王小明"
-  ]
- },
- {
-  "name": "写脚本发给某人：是正文",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 写个脚本每天把日报发给李雷\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_not": "@@",
-   "send_in": [
-    "countdown",
-    "slow"
-   ]
+  {
+    "name": "说了两遍：合并成一遍",
+    "prev": "看看今天的数据怎么样，如果不好的话查一查哪里。",
+    "timeline": "[0.0s] 看看今天的数据怎么样，如果不好的话查一查哪里。\n[4.0s] (停顿 0.7 秒)\n[4.7s] [NEW] 如果不好，查一查哪里不好。\n[6.9s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_count": [
+        "查一查",
+        1
+      ]
+    }
   },
-  "people": [
-   "李雷",
-   "韩梅梅",
-   "王小明"
-  ]
- },
- {
-  "name": "只说了给谁：先不发",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 给韩梅梅发消息\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "send": "wait",
-   "clean_has": "@@「韩梅梅」"
+  {
+    "name": "听错的名字按上下文改（VG → Wiggle）",
+    "prev": "",
+    "terms": "ArrowTapWiggle, Wiggle, eCPM, MAX",
+    "recent": "agent：ArrowTapWiggle 1.1.2 推全后，新装 eCPM 应该回到 1.1.1 的水平。",
+    "timeline": "[0.0s] [NEW] 查一查 VG 的数据怎么样\n[2.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "Wiggle"
+    }
   },
-  "people": [
-   "李雷",
-   "韩梅梅",
-   "王小明"
-  ]
- },
- {
-  "name": "看用量：直接打开",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 打开用量看一下\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "act": "run",
-   "act_id": "用量"
+  {
+    "name": "「我说的是 X」纠正",
+    "prev": "查一查 VG 的数据怎么样？",
+    "terms": "Wiggle, eCPM",
+    "recent": "agent：Wiggle 的新装 eCPM 回到 3.4。",
+    "timeline": "[0.0s] 查一查 VG 的数据怎么样？\n[2.0s] (停顿 0.8 秒)\n[2.8s] [NEW] 我说的是 wiggle\n[3.9s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "Wiggle",
+      "clean_not": "我说的是"
+    }
   },
-  "actions": [
-   "用量",
-   "定时任务",
-   "换模型"
-  ]
- },
- {
-  "name": "建定时是 agent 的活",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 每天早上九点帮我跑一下测试\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "act": null,
-   "clean_has": "九点"
+  {
+    "name": "「发送给王小明」是正文，「先别发」不发",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 帮我写个脚本，把报告发送给王小明之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send": "hold",
+      "clean_has": "发送给王小明",
+      "clean_not": "先别发"
+    }
   },
-  "actions": [
-   "用量",
-   "定时任务"
-  ]
- },
- {
-  "name": "新建任务",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 新建一个任务，帮我整理一下接口文档\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "act": "new"
+  {
+    "name": "「选推荐的」点按钮",
+    "prev": "",
+    "buttons": [
+      {
+        "id": "1A（推荐）",
+        "label": "1A（推荐）"
+      },
+      {
+        "id": "1B",
+        "label": "1B"
+      }
+    ],
+    "timeline": "[0.0s] [NEW] 选推荐的那个\n[1.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "act": "click",
+      "act_id": "1A（推荐）"
+    }
+  },
+  {
+    "name": "完整的问题：倒计时",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 那昨天的用户在今天的留存有多少呢？\n[3.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ]
+    }
+  },
+  {
+    "name": "框里有字，只说「发吧」",
+    "prev": "",
+    "before": "帮我把 1.1.2 打包",
+    "timeline": "[0.0s] [NEW] 发吧\n[0.7s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send": "now",
+      "clean_not": "发吧"
+    }
+  },
+  {
+    "name": "给某某发消息：写成 @@，去掉转述",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 给李磊发个消息说明天上午十点开会\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "@@「李雷」",
+      "clean_not": "发个消息"
+    },
+    "people": [
+      "李雷",
+      "韩梅梅",
+      "王小明"
+    ]
+  },
+  {
+    "name": "问一下某某",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 问一下王小明接口联调好了没有\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "@@「王小明」",
+      "clean_not": "问一下"
+    },
+    "people": [
+      "李雷",
+      "韩梅梅",
+      "王小明"
+    ]
+  },
+  {
+    "name": "名单里没有的人：照听到的写，带拼音",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 跟赵铁柱说一声我晚点到\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "@@「赵铁柱」",
+      "py": "zhaotiezhu"
+    },
+    "people": [
+      "李雷",
+      "韩梅梅",
+      "王小明"
+    ]
+  },
+  {
+    "name": "写脚本发给某人：是正文",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 写个脚本每天把日报发给李雷\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_not": "@@",
+      "send_in": [
+        "countdown",
+        "slow"
+      ]
+    },
+    "people": [
+      "李雷",
+      "韩梅梅",
+      "王小明"
+    ]
+  },
+  {
+    "name": "只说了给谁：先不发",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 给韩梅梅发消息\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send": "wait",
+      "clean_has": "@@「韩梅梅」"
+    },
+    "people": [
+      "李雷",
+      "韩梅梅",
+      "王小明"
+    ]
+  },
+  {
+    "name": "看用量：直接打开",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 打开用量看一下\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "act": "run",
+      "act_id": "用量"
+    },
+    "actions": [
+      "用量",
+      "定时任务",
+      "换模型"
+    ]
+  },
+  {
+    "name": "建定时是 agent 的活",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 每天早上九点帮我跑一下测试\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "act": null,
+      "clean_has": "九点"
+    },
+    "actions": [
+      "用量",
+      "定时任务"
+    ]
+  },
+  {
+    "name": "新建任务",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 新建一个任务，帮我整理一下接口文档\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "act": "new"
+    }
+  },
+  {
+    "name": "别的任务里的名字",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 看一下 polo ris 那个任务的崩溃率\n[9.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "Polaris"
+    },
+    "other": "- Polaris 崩溃率｜用户：看下 crash｜结果：Polaris 崩溃率 0.3%"
+  },
+  {
+    "name": "同音词按场景改（观察 → 关卡）",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 但是有一些观察有些观察他的数据比较差我想知道用户是在哪断掉的\n[6.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "关卡",
+      "clean_not": "观察"
+    },
+    "conversation": "- user: 这款闯关游戏昨天的留存怎么样\n- assistant: 首日留存 31%，掉得最多的是第 8 关，失败率 42%，卡在这关的人一半没回来\n- user: 广告是不是也放多了\n- assistant: 每过两关放一次，没超"
+  },
+  {
+    "name": "框里已经写错的也改（观察 → 关卡）",
+    "prev": "但是有一些观察，有些观察，他的数据比较差，",
+    "timeline": "[0.0s] [NEW] 但是有一些观察有些观察他的数据比较差我想知道用户是在哪断掉的\n[6.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "关卡",
+      "clean_not": "观察"
+    },
+    "conversation": "- user: 这款闯关游戏昨天的留存怎么样\n- assistant: 首日留存 31%，掉得最多的是第 8 关，失败率 42%，卡在这关的人一半没回来\n- user: 广告是不是也放多了\n- assistant: 每过两关放一次，没超"
+  },
+  {
+    "name": "本来就通的不改（真的是观察）",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 这个版本先不动你再观察两天数据\n[6.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "观察",
+      "clean_not": "关卡"
+    },
+    "conversation": "- user: 这款闯关游戏昨天的留存怎么样\n- assistant: 首日留存 31%，掉得最多的是第 8 关，失败率 42%，卡在这关的人一半没回来\n- user: 广告是不是也放多了\n- assistant: 每过两关放一次，没超"
+  },
+  {
+    "name": "同音词按场景改（几代 → 接待）",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 把几代的消息分开显示\n[6.0s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "clean_has": "接待",
+      "clean_not": "几代"
+    },
+    "conversation": "- user: 这个任务为什么没有机器人接待\n- assistant: 接待没启动，现在开好了，别人发来的消息会由接待来回"
   }
- },
- {
-  "name": "别的任务里的名字",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 看一下 polo ris 那个任务的崩溃率\n[9.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "Polaris"
-  },
-  "other": "- Polaris 崩溃率｜用户：看下 crash｜结果：Polaris 崩溃率 0.3%"
- },
- {
-  "name": "同音词按常用词改（观察 → 关卡）",
-  "terms": "关卡, 广告, 数据, 用户, 放出, 留存, 失败率",
-  "near": "观察→关卡？",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 但是有一些观察有些观察他的数据比较差我想知道用户是在哪断掉的\n[6.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "关卡",
-   "clean_not": "观察"
-  }
- },
- {
-  "name": "框里已经写错的也改（观察 → 关卡）",
-  "terms": "关卡, 广告, 数据, 用户, 放出, 留存, 失败率",
-  "near": "观察→关卡？",
-  "prev": "但是有一些观察，有些观察，他的数据比较差，",
-  "timeline": "[0.0s] [NEW] 但是有一些观察有些观察他的数据比较差我想知道用户是在哪断掉的\n[6.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "关卡",
-   "clean_not": "观察"
-  }
- },
- {
-  "name": "本来就通的不改（真的是观察）",
-  "terms": "关卡, 广告, 数据, 用户, 放出, 留存, 失败率",
-  "near": "观察→关卡？",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 这个版本先不动你再观察两天数据\n[6.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "观察",
-   "clean_not": "关卡"
-  }
- },
- {
-  "name": "同音词按常用词改（几代 → 接待）",
-  "terms": "接待, 消息, 会话, 审批",
-  "near": "几代→接待？",
-  "prev": "",
-  "timeline": "[0.0s] [NEW] 把几代的消息分开显示\n[6.0s] (停顿中，已 0.6 秒)",
-  "expect": {
-   "clean_has": "接待",
-   "clean_not": "几代"
-  }
- }
 ]
