@@ -5119,6 +5119,53 @@ document.addEventListener('pointerup', () => {
 // 拖完松手不算点击
 document.addEventListener('click', e => { if (Date.now() - railDragged < 300 && e.target.closest('#rail')) { e.stopPropagation(); e.preventDefault(); } }, true);
 
+// 把任务拖到左边的项目上：松手就移过去（和右键「移到其他项目」一样）。按住下面的子任务拖，移的也是整个主任务
+let taskDrag = null, taskDragged = 0;
+function endTaskDrag() {
+  taskDrag?.ghost?.remove(); taskDrag = null;
+  document.body.classList.remove('task-dragging');
+  document.querySelectorAll('.drop-into,.drop-no,.tgroup.dragging').forEach(r => r.classList.remove('drop-into', 'drop-no', 'dragging'));
+}
+document.addEventListener('pointerdown', e => {
+  const row = e.target.closest('#list [data-open]'); if (!row || e.button !== 0) return;
+  let c = convOf(row.dataset.open);
+  while (c?.parent && convOf(c.parent)) c = convOf(c.parent);
+  if (c) taskDrag = {id: c.id, x: e.clientX, y: e.clientY};
+});
+document.addEventListener('pointermove', e => {
+  const d = taskDrag; if (!d) return;
+  if (!e.buttons) return endTaskDrag();   // 在窗口外面松的手
+  const c = convOf(d.id); if (!c) return endTaskDrag();
+  if (!d.ghost) {
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+    d.ghost = Object.assign(document.createElement('div'), {className: 'taskghost', textContent: niceTitle(c.title)});
+    document.body.append(d.ghost); document.body.classList.add('task-dragging'); hideTip();
+  }
+  d.ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 10}px)`;
+  // 列表隔几秒会重画，样子每次都重新标
+  document.querySelector(`#list [data-open="${d.id}"]`)?.closest('.tgroup')?.classList.add('dragging');
+  const ok = new Set(moveTo(c).map(p => p.id)), rows = [...document.querySelectorAll('#rail [data-project]')];
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#rail [data-project]');
+  rows.forEach(r => { r.classList.toggle('drop-no', !ok.has(r.dataset.project)); r.classList.toggle('drop-into', r === over && ok.has(r.dataset.project)); });
+  d.to = over?.dataset.project ?? null;
+  // 项目多、要滚动时：拖到最上 / 最下边自动滚
+  let box = rows[0]?.parentElement; while (box && box.scrollHeight <= box.clientHeight + 1 && box.id !== 'rail') box = box.parentElement;
+  const b = box?.getBoundingClientRect();
+  if (b && e.clientX < b.right) box.scrollTop += e.clientY < b.top + 28 ? -10 : e.clientY > b.bottom - 28 ? 10 : 0;
+});
+document.addEventListener('pointerup', () => {
+  const d = taskDrag, c = d && convOf(d.id); endTaskDrag();
+  if (!d?.ghost) return;
+  taskDragged = Date.now();
+  if (!c || !d.to || d.to === c.project) return;
+  if (!moveTo(c).some(p => p.id === d.to)) return toast(_t('两个项目不在同一台电脑上，移不过去'), true);
+  taskAct('move', d.id, d.to);
+});
+document.addEventListener('pointercancel', endTaskDrag);
+window.addEventListener('blur', endTaskDrag);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && taskDrag?.ghost) { e.preventDefault(); e.stopImmediatePropagation(); endTaskDrag(); taskDragged = Date.now(); } }, true);
+document.addEventListener('click', e => { if (Date.now() - taskDragged < 300) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+
 let editDirs = null;   // {project, dirs}
 function dirsDialog(path) {
   document.querySelector('.menu')?.remove();

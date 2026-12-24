@@ -1025,3 +1025,4 @@ EN["用完了可以点右边停掉"] ??= "Stop it on the right when no longer ne
 EN["本地服务"] ??= "Local server";
 EN["正在跑，跑完把输出发给它"] ??= "Running; the output is sent to it when done";
 EN["已选"] ??= "Picked";
+EN["两个项目不在同一台电脑上，移不过去"] ??= "These projects are on different computers, so it can't be moved";
