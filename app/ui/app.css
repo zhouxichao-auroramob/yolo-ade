@@ -2311,7 +2311,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-opt:hover{border-color:var(--blue);background:var(--hover)}
 .rc-opt b{font-weight:500;flex:none}
 .rc-opt i{font-style:normal;font-size:11.5px;color:var(--blue);flex:none}
-.rc-opt span{color:var(--muted);font-size:13px}
+.rc-opt span{color:var(--muted);font-size:13px;white-space:pre-line}
 .rc-ab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
 .rc-box{position:sticky;bottom:0;margin:0 0 14px;z-index:2}
 .rc-to{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);margin-bottom:6px}
