@@ -54,6 +54,9 @@ func decibels(_ buf: AVAudioPCMBuffer) -> Float {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
+// --long：一直听着（语音模式用）。标准输入来一行 next 就另起一段从头认，麦克风不停，不丢字
+var long = false
+if args.first == "--long" { long = true; args = Array(args.dropFirst()) }
 // --replay <音频>：按真实速度把一段录音当麦克风放进来，测整条流程用
 var replayFile: String? = nil
 // --keep <文件.m4a>：边认边把声音存一份，认错字时能回头听
@@ -118,17 +121,37 @@ if !micOK {
 if !micOK { fail("没有麦克风权限：系统设置 → 隐私与安全性 → 麦克风 里打开 YOLO ADE") }
 
 guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { fail("这台电脑的语音识别现在用不了") }
-let req = SFSpeechAudioBufferRecognitionRequest()
-req.shouldReportPartialResults = true
-if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-if #available(macOS 13, *) { req.addsPunctuation = true }
-if !hints.isEmpty { req.contextualStrings = hints }
+func newRequest() -> SFSpeechAudioBufferRecognitionRequest {
+    let r = SFSpeechAudioBufferRecognitionRequest()
+    r.shouldReportPartialResults = true
+    if rec.supportsOnDeviceRecognition { r.requiresOnDeviceRecognition = true }
+    if #available(macOS 13, *) { r.addsPunctuation = true }
+    if !hints.isEmpty { r.contextualStrings = hints }
+    return r
+}
+// 录音线程往里放，换段时主线程换掉：要锁
+let reqLock = NSLock()
+var req = newRequest()
+// 刚过去的 0.4 秒：换段时先补给新的一段，刚开口的头一个字不会丢
+var recent: [(AVAudioPCMBuffer, Double)] = []
+func copyOf(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    guard let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let from = b.floatChannelData, let to = c.floatChannelData else { return nil }
+    c.frameLength = b.frameLength
+    for i in 0..<Int(b.format.channelCount) { to[i].update(from: from[i], count: Int(b.frameLength)) }
+    return c
+}
 
 // 音量（给页面画波形，每 60 毫秒一次 0~1）和「开始说 / 停了」（马上报）
 var lastLevel = Date.distantPast
 var gate = VoiceGate()
 func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
+    reqLock.lock()
     req.append(buf)
+    if long, let c = copyOf(buf) {
+        recent.append((c, Double(buf.frameLength) / rate))
+        while recent.reduce(0, { $0 + $1.1 }) > 0.4 { recent.removeFirst() }
+    }
+    reqLock.unlock()
     keep(buf)
     let db = decibels(buf)
     if let v = gate.feed(db: db, dt: Double(buf.frameLength) / rate) { emit("voice", v) }
@@ -163,28 +186,56 @@ if let f = replayFile {
 var heard = Stitcher()
 var last: String { heard.all }
 var done = false
-let task = rec.recognitionTask(with: req) { result, error in
-    if let r = result {
-        heard.add(r.bestTranscription.formattedString)
-        if r.isFinal { emit("final", last); done = true; quit() }
-        emit("partial", last)
-    }
-    if error != nil, !done {
+// 第几段：换段后，上一段迟到的结果不算
+var part = 0
+var task: SFSpeechRecognitionTask?
+var quickFails = 0, startedAt = Date()
+func listen() {
+    part += 1; startedAt = Date()
+    let mine = part
+    task = rec.recognitionTask(with: req) { result, error in
+        guard mine == part, !done else { return }
+        if let r = result {
+            heard.add(r.bestTranscription.formattedString)
+            if r.isFinal && !long { emit("final", last); done = true; quit() }
+            emit("partial", last)
+        }
+        guard error != nil || (long && result?.isFinal == true) else { return }
         // 没说话就停了也会报错：有字就当结果，没字就算空
-        emit("final", last); quit()
+        if !long { emit("final", last); quit() }
+        // 一直听的：这一段到头了就接着起一段，前面的字留着。连着起不来才算坏了
+        quickFails = Date().timeIntervalSince(startedAt) < 1 ? quickFails + 1 : 0
+        if quickFails > 8 { fail("语音识别一直断，关掉再开一次") }
+        heard.said = heard.all; heard.cur = ""
+        swap(); listen()
     }
 }
+func swap() {
+    let r = newRequest()
+    reqLock.lock()
+    recent.forEach { r.append($0.0) }
+    req.endAudio(); req = r
+    reqLock.unlock()
+}
+listen()
 
 // 读标准输入：stop → 停录、等结果（最多 1.5 秒）；cancel → 直接走
 DispatchQueue.global().async {
     while let line = readLine() {
         let t = line.trimmingCharacters(in: .whitespaces)
-        if t == "cancel" { task.cancel(); quit() }
+        if t == "cancel" { task?.cancel(); quit() }
+        if t == "next" {
+            DispatchQueue.main.async {
+                let old = task
+                part += 1; heard = Stitcher(); swap(); old?.cancel()
+                emit("fresh", true); listen()
+            }
+        }
         if t == "stop" { break }
     }
     stopInput(); req.endAudio()
     DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); quit() }
 }
 // 一次最多录 3 分钟
-DispatchQueue.global().asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio() }
+if !long { DispatchQueue.global().asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio() } }
 RunLoop.main.run()

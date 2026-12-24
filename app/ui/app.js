@@ -2115,7 +2115,7 @@ function renderTabs() {
     return `<button class="${S.sel === id || kid ? 'on' : ''}" data-open="${id}" title="${esc(tabTitle(id))}"><span class="t">${esc(tabTitle(id))}</span>${kid ? `<span class="tkid">› ${esc(kid.role || _t('子任务'))}</span>` : ''}${kid ? `<span class="x" data-tip="${_t(`回到主任务`)}">${icon('x')}</span>` : `<span class="x" data-close="${id}${_t(`" data-tip="关闭">`)}${icon('x')}</span>`}</button>`;
   }).join('')}`);
   setHtml(bar.querySelector('.tabctx'), tabCtx());
-  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}${_t(`" data-drawer data-tip="终端" data-tip-sub="⌘J">`)}${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? _t('退出专注') : _t('专注模式')}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
+  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${S.pilot?.on() ? 'on' : ''}" data-pilot="open" data-tip="${_t('语音模式：一直听着，说一句做一件')}" data-tip-sub="${_t('双击右 ⌘')}">${icon('audio-lines')}</button><button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}${_t(`" data-drawer data-tip="终端" data-tip-sub="⌘J">`)}${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? _t('退出专注') : _t('专注模式')}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
 }
 // 子任务的标题去掉前面的「角色：」
 const subTitle = c => c.role && c.title.startsWith(c.role + '：') ? c.title.slice(c.role.length + 1) : c.title;
@@ -6086,6 +6086,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   const DOS = '#rail [data-tip], #resume .composer [data-tip], header [data-tip], [data-pop][data-tip]';
   const RISK = /删|移除|归档|退出|清空|重置|停|打断|关掉|发送|语音|说话|同意|批准|remove|delete|archive|quit|clear|reset|stop|send|voice|approve/i;
   const doable = () => [...document.querySelectorAll(DOS)].filter(b => b.offsetParent && !b.matches('[data-quick],[data-sug],#micbtn,#sendbtn,#stopbtn') && b.dataset.tip.length <= 30 && !RISK.test(b.dataset.tip + (b.dataset.tipSub ?? '')));
+  S.vox = {doable, busy: () => !!rec};   // 语音模式也用
   const BTNS = '#todocard button, #menucard button, #qprompts button, .aopt';
   const labelOf = b => b.textContent.replace(/\s+/g, ' ').trim();
   const visible = () => [...document.querySelectorAll(BTNS)].filter(b => b.offsetParent);
@@ -6151,8 +6152,9 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       ring, status: st => { if (rec === r) hint(TIP[st]()); if (st === 'failed') toast(TIP.failed()); },
       act: a => act(r, a), send: () => sendNow(r), end: () => end(r),
     });
+    dispatchEvent(new CustomEvent('dictate', {detail: true}));
     paint('on'); wave(0);
-    try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); }
+    try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); dispatchEvent(new CustomEvent('dictate', {detail: false})); }
   }
   function stopAsr(r) { if (!r.asrDone) { r.asrDone = true; invoke('asr_stop').catch(() => {}); } }
   // 这次说话彻底结束：收起胶囊、换个干净的模型会话备着
@@ -6162,6 +6164,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const t = ta(); if (t && !r.sending && !r.dropped && S.detail?.conversation?.id === r.id) keepDraft(r.id, t.value);
     if (rec === r) { rec = null; paint(); }
     invoke('asr_session_end').catch(() => {});
+    dispatchEvent(new CustomEvent('dictate', {detail: false}));
   }
   // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
   function stop() { if (rec && !rec.core.done) { stopAsr(rec); paint('fixing'); } }

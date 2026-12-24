@@ -6,7 +6,8 @@ use std::io::{BufRead, Write};
 use std::sync::Mutex;
 use tauri::Emitter;
 
-static CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
+/// 正在录的那个和它的号：旧的退出时认得出自己已经被换掉，不会把新的收走
+static CHILD: Mutex<Option<(u64, std::process::Child)>> = Mutex::new(None);
 
 fn helper() -> Option<std::path::PathBuf> {
     let p = std::env::current_exe().ok()?.parent()?.join("yade-asr");
@@ -15,37 +16,73 @@ fn helper() -> Option<std::path::PathBuf> {
 
 /// 开始录：已经在录就先停掉那个
 pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), String> {
+    prime(app, id);
+    let mut args = vec![];
+    if let Some(p) = keep_new() {
+        args.extend(["--keep".to_string(), p.to_string_lossy().into_owned()]);
+    }
+    args.push("zh-CN".into());
+    args.extend(hints(app, id));
+    run(handle, args)
+}
+
+/// 语音模式：一直听着，不留录音。id 是眼前的任务（可以没有）
+pub fn start_long(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), String> {
+    let mut args = vec!["--long".to_string(), "zh-CN".into()];
+    args.extend(if id.is_empty() { people_names().into_iter().take(40).collect() } else { hints(app, id) });
+    run(handle, args)
+}
+
+fn run(handle: tauri::AppHandle, args: Vec<String>) -> Result<(), String> {
+    static NO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     cancel();
     let exe = helper().ok_or("这个版本没带语音识别的小工具，重新装一下 ADE")?;
-    prime(app, id);
-    let words = hints(app, id);
-    let mut cmd = std::process::Command::new(exe);
-    if let Some(p) = keep_new() {
-        cmd.arg("--keep").arg(p);
-    }
-    let mut child = cmd
-        .arg("zh-CN")
-        .args(&words)
+    let mut child = std::process::Command::new(exe)
+        .args(&args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("语音识别起不来：{e}"))?;
     let out = child.stdout.take().ok_or("语音识别没有输出")?;
-    *CHILD.lock().unwrap() = Some(child);
+    let no = NO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *CHILD.lock().unwrap() = Some((no, child));
     std::thread::spawn(move || {
+        let mine = || CHILD.lock().unwrap().as_ref().is_some_and(|c| c.0 == no);
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                let _ = handle.emit("asr", v);
+                if mine() {
+                    let _ = handle.emit("asr", v);
+                }
             }
         }
-        // 小工具退出了（正常结束、出错、被取消）：收掉进程
-        if let Some(mut c) = CHILD.lock().unwrap().take() {
+        // 小工具退出了（正常结束、出错）：收掉进程。已经被换掉的不用管，也别让页面以为新的那个停了
+        let old = { let mut c = CHILD.lock().unwrap(); if c.as_ref().is_some_and(|c| c.0 == no) { c.take() } else { None } };
+        if let Some((_, mut c)) = old {
             let _ = c.wait();
+            let _ = handle.emit("asr", serde_json::json!({"end": true}));
         }
-        let _ = handle.emit("asr", serde_json::json!({"end": true}));
     });
     Ok(())
+}
+
+fn tell(line: &str) {
+    if let Some((_, c)) = CHILD.lock().unwrap().as_mut() {
+        if let Some(i) = c.stdin.as_mut() {
+            let _ = writeln!(i, "{line}");
+        }
+    }
+}
+
+/// 语音模式：这句处理完了，另起一段接着听
+pub fn next() {
+    tell("next");
+}
+
+/// 这个任务最近的对话，最多 n 个字：语音模式按场景改听错的字用
+pub fn talk_tail(app: &Shared, id: &str, n: usize) -> String {
+    let c: Vec<char> = known(app, id).talk.chars().collect();
+    c[c.len().saturating_sub(n)..].iter().collect()
 }
 
 // ---------- 最近 20 次语音留在本机：录音、给模型的上下文、它怎么答的。认错字时能回头查 ----------
@@ -202,16 +239,13 @@ fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<S
 
 /// 说完了：停录音，等最后的结果（会再推一个 final）
 pub fn stop() {
-    if let Some(c) = CHILD.lock().unwrap().as_mut() {
-        if let Some(i) = c.stdin.as_mut() {
-            let _ = writeln!(i, "stop");
-        }
-    }
+    tell("stop");
 }
 
 /// 不要了：直接结束
 pub fn cancel() {
-    if let Some(mut c) = CHILD.lock().unwrap().take() {
+    let old = CHILD.lock().unwrap().take();
+    if let Some((_, mut c)) = old {
         if let Some(i) = c.stdin.as_mut() {
             let _ = writeln!(i, "cancel");
         }

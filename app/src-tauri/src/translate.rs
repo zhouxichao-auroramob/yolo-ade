@@ -198,6 +198,7 @@ pub fn start_reaper() {
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(60));
         crate::rcsay::close_idle();
+        crate::pilot::close_idle();
         for held in [&IN, &OUT] {
             if let Ok(mut h) = held.try_lock() {
                 if h.as_ref().is_some_and(|x| yade_core::now_ms() - x.1 > IDLE) {

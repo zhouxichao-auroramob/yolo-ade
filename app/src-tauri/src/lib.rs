@@ -11,6 +11,7 @@ mod twomac;
 mod stepsum;
 mod doing;
 mod quick;
+mod pilot;
 mod rcsay;
 mod translate;
 mod suggest;
@@ -5120,6 +5121,25 @@ async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_j
 fn asr_session_end(app: State<'_, Shared>) {
     asr::session_end(app.inner());
 }
+/// 语音模式：一直听着 / 换一段 / 听懂一句
+#[tauri::command]
+fn pilot_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
+    pilot::warm(&app);
+    asr::start_long(handle, app.inner(), &id)
+}
+#[tauri::command]
+fn pilot_next() {
+    asr::next()
+}
+#[tauri::command]
+fn pilot_warm(app: State<'_, Shared>) {
+    pilot::warm(&app);
+}
+#[tauri::command]
+async fn pilot_read(app: State<'_, Shared>, id: String, screen: String, said: String, typed: bool) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || pilot::read(&app, &id, &screen, &said, typed)).await?
+}
 #[tauri::command]
 fn asr_stop() {
     asr::stop()
@@ -5568,7 +5588,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, pilot_start, pilot_next, pilot_warm, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, reception_steps, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,

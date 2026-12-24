@@ -2694,3 +2694,29 @@ pre.code{min-height:38px}
 .tabs .tabctx > button.tool:hover,.tabs .tabctx > button.tool.on{background:var(--hover);color:var(--ink)}
 .item .l2 .jobs{display:inline-flex;align-items:center;gap:3px;flex:none;overflow:visible}
 .item .l2 .jobs svg{width:12px;height:12px}
+
+/* 语音模式的小条 */
+#pilot{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:70;width:min(520px,calc(100vw - 48px));border-radius:14px;background:var(--bg);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.1);color:var(--ink);font-size:13.5px}
+#pilot .prow{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 14px}
+#pilot input{flex:1;min-width:0;border:0;background:none;outline:0;box-shadow:none;color:var(--ink);font:inherit;padding:0}
+#pilot .icon-btn{width:30px;height:30px;flex:none}
+#pilot .icon-btn.off{color:var(--weak);opacity:.55}
+#pilot .pwave{display:flex;align-items:center;gap:2.5px;width:24px;height:22px;flex:none}
+#pilot .pwave i{width:3px;height:4px;border-radius:2px;background:var(--blue);transition:height .1s}
+#pilot.muted .pwave i,#pilot.starting .pwave i{background:var(--weak);height:4px!important}
+#pilot.think .pwave i,#pilot.work .pwave i{animation:pdot 1s ease-in-out infinite}
+#pilot .pwave i:nth-child(2){animation-delay:.1s!important}#pilot .pwave i:nth-child(3){animation-delay:.2s!important}#pilot .pwave i:nth-child(4){animation-delay:.3s!important}#pilot .pwave i:nth-child(5){animation-delay:.4s!important}
+@keyframes pdot{50%{opacity:.25}}
+#pilot .pout{border-top:1px solid var(--line);padding:9px 8px 10px 14px;line-height:1.55;max-height:40vh;overflow:auto;user-select:text}
+#pilot .pnote{color:var(--muted)}
+#pilot .pplan{display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px}
+#pilot .pplan .pk{color:var(--blue);line-height:30px;flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pilot .pplan .pt{flex:1;min-width:120px;padding-top:4px;overflow-wrap:anywhere}
+#pilot .pwho{padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--ink)}
+#pilot .pwho:hover{border-color:var(--blue);color:var(--blue)}
+#pilot .vring{width:20px;height:20px;transform:rotate(-90deg)}
+#pilot .vring circle{fill:none;stroke-width:3}
+#pilot .vring .bg{stroke:color-mix(in srgb,var(--blue) 22%,transparent)}
+#pilot .vring .fg{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:62.83;animation:vring var(--ring,2s) linear forwards}
+@media (prefers-reduced-motion:reduce){#pilot.think .pwave i,#pilot.work .pwave i{animation:none}}
+body:has(#pilot) .toast{top:130px}

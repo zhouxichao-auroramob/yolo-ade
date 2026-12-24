@@ -38,7 +38,7 @@
       if (this.over) return;
       const s = cut(full, this.skip)[1].replace(this.skip ? PUNCT : /^\s+/, ''), k = norm(s), t = this.now();
       if (!k && this.key) return;               // 收尾时偶尔来个空的：不能把字抹掉
-      if (k !== this.key && this.key && small(this.key, k)) {
+      if (k !== this.key && this.key && small(this.key, k) && !k.startsWith(this.key)) {   // 后面多出一个字是你还在说，不是改字
         // 没多说字，只是识别器回头改了一两个字：判断照用、倒计时不停，后台再整理一次把字改对
         this.readKey = null; this.fails = 0;
       } else if (k !== this.key) {
