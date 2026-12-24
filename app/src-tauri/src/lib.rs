@@ -1221,6 +1221,14 @@ fn review_material(app: &App, tasks: &[Task], t: &Task, main: &str) -> ReviewMat
             files.push(f.to_string());
         }
     }
+    // 认得出哪些是它自己改的，就只列这些：目录里别人没提交的不拿去审
+    let mut commits = commits;
+    if matches!(t.cli.as_str(), "claude" | "codex") {
+        let own = own_work(app, tasks, t, t.created_at, t.parent.is_none());
+        files = own.keys().map(|p| p.strip_prefix(&format!("{dir}/")).unwrap_or(p).to_string()).collect();
+        let mine: Vec<&str> = own.keys().filter(|p| p.starts_with(&format!("{dir}/"))).map(String::as_str).collect();
+        commits = if mine.is_empty() { vec![] } else { git(&[&["log", "--since", &since, "--pretty=%h %s", "-n", "12", "--"][..], &mine[..mine.len().min(200)]].concat()).lines().map(|l| cut(l, 80)).collect() };
+    }
     files.truncate(40);
     ReviewMaterial { subject, label, excerpt, asked: cut(&asked, 3000), latest, dir: dir.replace(&*yade_core::home().to_string_lossy(), "~"), files, commits }
 }
@@ -2661,39 +2669,43 @@ fn auto_review(app: &App, me: &Task, tasks: &[Task]) -> bool {
         && !review_off(app, &main.id)
 }
 
-/// 这段时间改了多少：提交数、改动行数、文件数（所有分支 / worktree 的提交，加上还没提交的）
-fn change_size(dir: &std::path::Path, since_ms: i64) -> (usize, usize, usize) {
-    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
-    let after = format!("--since=@{}", since_ms / 1000);
-    let commits = git(&["log", "--all", "--no-merges", "--format=%H", &after]).map_or(0, |o| o.lines().filter(|l| !l.trim().is_empty()).count());
-    let mut lines = 0usize;
-    let mut files = std::collections::HashSet::new();
-    let numstat = git(&["log", "--all", "--no-merges", "--numstat", "--format=", &after]).unwrap_or_default() + &git(&["diff", "--numstat", "HEAD"]).unwrap_or_default();
-    for l in numstat.lines() {
-        let mut p = l.split('\t');
-        let (a, d, f) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
-        lines += a.parse::<usize>().unwrap_or(0) + d.parse::<usize>().unwrap_or(0);
-        if !f.is_empty() {
-            files.insert(f.to_string());
-        }
+/// 这个任务自己（连同它的子代理；whole 时还有它派出去的人，评审不算）这段时间改了哪些文件、多少行。
+/// 不看目录里别人留下的、别的任务同时在改的
+fn own_work(app: &App, tasks: &[Task], t: &Task, since: i64, whole: bool) -> yade_core::own::Work {
+    let team: Vec<&Task> = tasks.iter().filter(|x| x.id == t.id || (whole && x.host.is_none() && x.parent.as_deref() == Some(t.id.as_str()) && !is_reviewer(app, x))).collect();
+    let mut dirs: Vec<String> = team.iter().filter_map(|x| x.cwd.clone()).filter(|d| !d.is_empty()).collect();
+    dirs.extend(app.store.project(&t.project).map(|p| p.path));
+    dirs.extend(app.store.project_dirs(&t.project));
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    let mut records = vec![];
+    for x in &team {
+        let Some(r) = app.scanner.record_of(&app.store, &x.id) else { continue };
+        let subs = std::fs::read_dir(r.with_extension("").join("subagents")).into_iter().flatten().flatten().map(|e| e.path());
+        records.extend(subs.filter(|p| p.extension().is_some_and(|e| e == "jsonl")));
+        records.push(r);
     }
-    (commits, lines, files.len())
+    yade_core::own::work(&records, &dirs, since, matches!(t.cli.as_str(), "claude" | "codex"))
 }
 
 /// 主任务自己做完一轮（不派人、自己用子代理干的活也算）：从上次评审（或这件活开始）以来改得多，就自动交叉评审一次。
 /// 只在这一轮刚结束时看；评审开着才做（任务上的「交叉评审」没关）；正在审的不再开
 fn watch_main_reviews(handle: tauri::AppHandle, app: Shared) {
     std::thread::spawn(move || {
-        let mut busy: std::collections::HashSet<String> = Default::default();
+        // 在跑的 → 这一轮大概几点开始的
+        let mut busy: std::collections::HashMap<String, i64> = Default::default();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(20));
             let ov = merged_overview(&app);
             let tasks = app.store.tasks();
             for c in ov.conversations.iter().filter(|c| c.parent.is_none() && c.host.is_none() && !c.archived) {
                 let now_busy = c.status == "busy";
-                let ended = busy.contains(&c.id) && !now_busy;
-                if now_busy { busy.insert(c.id.clone()); } else { busy.remove(&c.id); }
-                if !ended || review_off(&app, &c.id) {
+                if now_busy {
+                    busy.entry(c.id.clone()).or_insert_with(|| yade_core::now_ms() - 25_000);
+                    continue;
+                }
+                let Some(began) = busy.remove(&c.id) else { continue };
+                if review_off(&app, &c.id) {
                     continue;
                 }
                 let Some(t) = tasks.iter().find(|t| t.id == c.id) else { continue };
@@ -2709,21 +2721,16 @@ fn watch_main_reviews(handle: tauri::AppHandle, app: Shared) {
                 let now = yade_core::now_ms();
                 // 第一次看这个任务：从这一轮开头算起（不追审很早以前的）
                 let since = last.unwrap_or_else(|| now - 6 * 3600_000);
-                let Some(p) = app.store.projects().into_iter().find(|p| p.id == t.project) else { continue };
-                let mut dirs = vec![t.cwd.clone().unwrap_or_else(|| p.path.clone())];
-                dirs.extend(app.store.project_dirs(&p.id));
-                dirs.dedup();
-                let (mut n_commits, mut n_lines, mut n_files) = (0, 0, 0);
-                for d in &dirs {
-                    let (a, b, f) = change_size(std::path::Path::new(d), since);
-                    n_commits += a;
-                    n_lines += b;
-                    n_files += f;
-                }
-                if !(n_commits >= 3 || n_lines >= 300 || n_files >= 8) {
+                // 这一轮只是问答、没改东西：不审。改了的，从上次评审起攒够了才审
+                if own_work(&app, &tasks, t, began, true).is_empty() {
                     continue;
                 }
-                let focus = format!("This turn's changes since the last review: {n_commits} commits, about {n_lines} changed lines in {n_files} files (all branches/worktrees of the project's repos). Review the actual diffs against what the user asked.");
+                let w = own_work(&app, &tasks, t, since, true);
+                if !yade_core::own::big(&w) {
+                    continue;
+                }
+                let list: Vec<String> = w.iter().take(40).map(|(p, n)| format!("{p} (~{n} lines)")).collect();
+                let focus = format!("What this task changed since the last review: about {} lines in {} files. Review only these, against what the user asked; other uncommitted changes in the repo belong to someone else.\n{}", w.values().sum::<usize>(), w.len(), list.join("\n"));
                 match start_review(&handle, &app, &c.id, None, Some(focus), ReviewBy::Auto) {
                     Ok(_) => {
                         let _ = app.store.set_setting(&key, &now.to_string());
@@ -3452,7 +3459,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             // 只审真改了东西的阶段成果；排查、回答、一两步操作这类没改文件的不送审（用户 12-17：简单任务不用自动评审）
             let since = thread_of(&app, &me.id).iter().rev().find(|x| x.kind == "dispatch" || (x.kind == "send" && x.who != "kid")).map_or(me.created_at, |x| x.at);
             let dir = me.cwd.clone().or_else(|| app.store.projects().into_iter().find(|p| p.id == me.project).map(|p| p.path));
-            let big = milestone(&text) && dir.is_some_and(|d| produced_changes(std::path::Path::new(&d), since));
+            let big = milestone(&text)
+                && if matches!(me.cli.as_str(), "claude" | "codex") { !own_work(&app, &tasks, me, since, false).is_empty() } else { dir.is_some_and(|d| produced_changes(std::path::Path::new(&d), since)) };
             if path == "done" && auto_review(&app, me, &tasks) && big {
                 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard = LOCK.lock().unwrap();
