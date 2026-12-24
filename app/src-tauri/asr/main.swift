@@ -56,6 +56,25 @@ func decibels(_ buf: AVAudioPCMBuffer) -> Float {
 var args = Array(CommandLine.arguments.dropFirst())
 // --replay <音频>：按真实速度把一段录音当麦克风放进来，测整条流程用
 var replayFile: String? = nil
+// --keep <文件.m4a>：边认边把声音存一份，认错字时能回头听
+var keepPath: String? = nil
+if args.first == "--keep", args.count > 1 { keepPath = args[1]; args = Array(args.dropFirst(2)) }
+var keepFile: AVAudioFile? = nil
+let keepQ = DispatchQueue(label: "keep")
+func keep(_ b: AVAudioPCMBuffer) {
+    guard let p = keepPath, let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let from = b.floatChannelData, let to = c.floatChannelData else { return }
+    c.frameLength = b.frameLength
+    for i in 0..<Int(b.format.channelCount) { to[i].update(from: from[i], count: Int(b.frameLength)) }
+    keepQ.async {
+        if keepFile == nil {
+            keepFile = try? AVAudioFile(forWriting: URL(fileURLWithPath: p), settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: c.format.sampleRate, AVNumberOfChannelsKey: c.format.channelCount], commonFormat: c.format.commonFormat, interleaved: c.format.isInterleaved)
+            if keepFile == nil { keepPath = nil; return }
+        }
+        try? keepFile?.write(from: c)
+    }
+}
+/// 存好再退：文件不关上，最后那段放不出来
+func quit() -> Never { keepQ.sync { keepFile = nil }; exit(0) }
 if args.first == "--replay", args.count > 1 { replayFile = args[1]; args = Array(args.dropFirst(2)) }
 // --file <音频>：不录麦克风，把一段录好的音频（手机传来的）转成字，只出一行 final 或 error
 var audioFile: String? = nil
@@ -110,6 +129,7 @@ var lastLevel = Date.distantPast
 var gate = VoiceGate()
 func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
     req.append(buf)
+    keep(buf)
     let db = decibels(buf)
     if let v = gate.feed(db: db, dt: Double(buf.frameLength) / rate) { emit("voice", v) }
     guard Date().timeIntervalSince(lastLevel) > 0.06 else { return }
@@ -146,12 +166,12 @@ var done = false
 let task = rec.recognitionTask(with: req) { result, error in
     if let r = result {
         heard.add(r.bestTranscription.formattedString)
-        if r.isFinal { emit("final", last); done = true; exit(0) }
+        if r.isFinal { emit("final", last); done = true; quit() }
         emit("partial", last)
     }
     if error != nil, !done {
         // 没说话就停了也会报错：有字就当结果，没字就算空
-        emit("final", last); exit(0)
+        emit("final", last); quit()
     }
 }
 
@@ -159,11 +179,11 @@ let task = rec.recognitionTask(with: req) { result, error in
 DispatchQueue.global().async {
     while let line = readLine() {
         let t = line.trimmingCharacters(in: .whitespaces)
-        if t == "cancel" { task.cancel(); exit(0) }
+        if t == "cancel" { task.cancel(); quit() }
         if t == "stop" { break }
     }
     stopInput(); req.endAudio()
-    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); exit(0) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); quit() }
 }
 // 一次最多录 3 分钟
 DispatchQueue.global().asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio() }

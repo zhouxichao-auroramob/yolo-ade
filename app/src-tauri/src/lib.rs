@@ -10,6 +10,7 @@ mod phones;
 mod twomac;
 mod stepsum;
 mod translate;
+mod words;
 mod suggest;
 mod rules_review;
 mod skill_review;

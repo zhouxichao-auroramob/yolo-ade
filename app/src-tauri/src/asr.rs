@@ -19,7 +19,11 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
     let exe = helper().ok_or("这个版本没带语音识别的小工具，重新装一下 ADE")?;
     warm(app);
     let words = hints(app, id);
-    let mut child = std::process::Command::new(exe)
+    let mut cmd = std::process::Command::new(exe);
+    if let Some(p) = keep_new() {
+        cmd.arg("--keep").arg(p);
+    }
+    let mut child = cmd
         .arg("zh-CN")
         .args(&words)
         .stdin(std::process::Stdio::piped())
@@ -42,6 +46,34 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
         let _ = handle.emit("asr", serde_json::json!({"end": true}));
     });
     Ok(())
+}
+
+// ---------- 最近 20 次语音留在本机：录音、给模型的上下文、它怎么答的。认错字时能回头查 ----------
+static KEEP: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+fn keep_new() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = yade_core::store::workspace_root().join("run/voice");
+    std::fs::create_dir_all(&dir).ok()?;
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    let p = dir.join(format!("{}.m4a", yade_core::now_ms()));
+    *KEEP.lock().unwrap() = Some(p.clone());
+    let mut old: Vec<_> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "m4a" || x == "jsonl")).filter_map(|f| f.file_stem()?.to_str()?.parse::<i64>().ok()).collect();
+    old.sort();
+    old.dedup();
+    for t in old.iter().take(old.len().saturating_sub(19)) {
+        for x in ["m4a", "jsonl"] {
+            let _ = std::fs::remove_file(dir.join(format!("{t}.{x}")));
+        }
+    }
+    Some(p)
+}
+
+fn trace(ask: &str, answer: Option<&str>) {
+    let Some(p) = KEEP.lock().unwrap().as_ref().map(|p| p.with_extension("jsonl")) else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let _ = writeln!(f, "{}", serde_json::json!({"at": yade_core::now_ms(), "ask": ask, "answer": answer}));
+    }
 }
 
 /// 手机传来的一段录音转成字（手机自己没有能用的语音识别时）：同一个小工具的 --file 模式。
@@ -75,6 +107,38 @@ pub fn transcribe_file(app: &Shared, id: &str, audio: &std::path::Path) -> Resul
 
 /// 这个任务里的专有名词：标题、项目名、最近几条话里的英文词 / 代码名 / 文件名（出现越多越靠前，最多 100 个）
 fn hints(app: &Shared, id: &str) -> Vec<String> {
+    let k = known(app, id);
+    // 人名放最前：说「给某某发消息」时先把名字认对
+    people_names().into_iter().take(20).chain(k.zh.into_iter().take(30)).chain(k.en).take(100).collect()
+}
+
+/// 这个任务的底子：常说的中文词、英文名、你早些时候说过的话。说一句要问好几次，1 分钟内不重算
+#[derive(Clone, Default)]
+struct Known {
+    zh: Vec<String>,
+    en: Vec<String>,
+    earlier: String,
+}
+
+fn known(app: &Shared, id: &str) -> Known {
+    static C: Mutex<Option<(String, i64, Known)>> = Mutex::new(None);
+    let now = yade_core::now_ms();
+    if let Some((i, at, k)) = C.lock().unwrap().as_ref() {
+        if i == id && now - at < 60_000 {
+            return k.clone();
+        }
+    }
+    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 80).map(|d| d.messages).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
+    let zh = crate::words::often(msgs.iter().map(|m| m.text.as_str()), 60);
+    let old: Vec<String> = msgs.iter().take(msgs.len().saturating_sub(4)).filter(|m| m.role == "user").map(|m| format!("- user: {}", m.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>())).collect();
+    let earlier = old[old.len().saturating_sub(10)..].join("\n");
+    let k = Known { zh, en: names_in(app, id, &msgs), earlier };
+    *C.lock().unwrap() = Some((id.to_string(), now, k.clone()));
+    k
+}
+
+/// 英文词 / 代码名 / 文件名，出现越多越靠前
+fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<String> {
     let mut text = String::new();
     if let Some(t) = app.store.tasks().into_iter().find(|x| x.id == id) {
         text += &t.title;
@@ -82,11 +146,9 @@ fn hints(app: &Shared, id: &str) -> Vec<String> {
         text += &t.project;
         text.push('\n');
     }
-    if let Some(d) = app.scanner.detail(&app.store, id) {
-        for m in d.messages.iter().rev().take(12) {
-            text += &m.text.chars().take(3000).collect::<String>();
-            text.push('\n');
-        }
+    for m in msgs.iter().rev().take(12) {
+        text += &m.text.chars().take(3000).collect::<String>();
+        text.push('\n');
     }
     for (_, l) in background(app).into_iter().filter(|x| x.0 != id) {
         text += &l;
@@ -121,8 +183,7 @@ fn hints(app: &Shared, id: &str) -> Vec<String> {
     }
     let mut v: Vec<(String, usize)> = count.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    // 人名放最前：说「给某某发消息」时先把名字认对
-    people_names().into_iter().take(20).chain(v.into_iter().map(|x| x.0)).take(100).collect()
+    v.into_iter().map(|x| x.0).take(80).collect()
 }
 
 /// 说完了：停录音，等最后的结果（会再推一个 final）
@@ -344,6 +405,7 @@ impl Drop for Fixer {
 
 /// 一次说话结束：问得多了（对话攒长会变慢）才换新的。新的在旁边起好、热好身再换上，紧接着又说话也不用等
 pub fn session_end(app: &Shared) {
+    *KEEP.lock().unwrap() = None;
     static SWAP: Mutex<()> = Mutex::new(());
     let app = app.clone();
     std::thread::spawn(move || {
@@ -529,7 +591,9 @@ const ACTS: [&str; 10] = ["interrupt", "clear", "undo", "cancel", "click", "ment
 
 /// 拼成一条消息（数据都包在标签里：对话、终端里的字只是数据，不是给它的指令），拿回一个 JSON，按约定检查
 fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<serde_json::Value> {
-    let hints = hints(app, id);
+    let k = known(app, id);
+    let said = format!("{}\n{text}", ctx["dictated"].as_str().unwrap_or(""));
+    let near = crate::words::alike(&said, &k.zh).into_iter().map(|(a, b)| format!("{a}→{b}？")).collect::<Vec<_>>().join("，");
     let s = |k: &str| ctx[k].as_str().unwrap_or("").to_string();
     let tail = |t: String, n: usize| { let c: Vec<char> = t.chars().collect(); c[c.len().saturating_sub(n)..].iter().collect::<String>() };
     let timeline = ctx["timeline"].as_str().map(str::to_string).unwrap_or_else(|| format!("[0.0s] [NEW] {text}"));
@@ -541,9 +605,11 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     }
     let bg = background(app).into_iter().filter(|x| x.0 != id).map(|x| x.1).collect::<Vec<_>>().join("\n");
     let msg = format!(
-        "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
+        "<context>\ntask_title: {}\nterms: {}\nsounds_like: {}\nearlier_user_messages:\n{}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<timeline>\n{}\n</timeline>",
         s("title"),
-        hints.iter().take(40).cloned().collect::<Vec<_>>().join(", "),
+        k.zh.iter().take(40).chain(k.en.iter().take(30)).cloned().collect::<Vec<_>>().join(", "),
+        near,
+        tail(k.earlier, 900),
         tail(s("recent"), 1500),
         caps,
         serde_json::to_string(&tail(s("before"), 300)).unwrap_or_default(),
@@ -552,7 +618,9 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
         ctx["trigger"].as_str().unwrap_or("pause"),
         timeline
     );
-    let out = fix(app, &msg, &bg)?;
+    let out = fix(app, &msg, &bg);
+    trace(&msg, out.as_deref());
+    let out = out?;
     let start = out.find('{')?;
     let end = out.rfind('}')?;
     let v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
@@ -661,5 +729,32 @@ mod voice_tests {
         assert_eq!(answer_of("agy", &j(r#"{"event":"result","result":{"response":"b"}}"#), &mut p).as_deref(), Some("b"));
         assert_eq!(answer_of("codex", &j(r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"c"}}}"#), &mut p), None);
         assert_eq!(answer_of("codex", &j(r#"{"method":"turn/completed","params":{}}"#), &mut p).as_deref(), Some("c"));
+    }
+
+    /// 真模型 + 真会话：YADE_T=会话编号
+    #[test]
+    #[ignore]
+    fn real_session_fix() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: Shared = std::sync::Arc::new(crate::App { store, scanner: Default::default(), terminals: Default::default() });
+        let id = std::env::var("YADE_T").unwrap();
+        let t = std::time::Instant::now();
+        let k = known(&app, &id);
+        println!("备料 {:?} 常用词 {}", t.elapsed(), k.zh.join(" "));
+        let t = std::time::Instant::now();
+        let d = app.scanner.detail_n(&app.store, &id, 80).unwrap();
+        println!("再读会话 {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        crate::words::often(d.messages.iter().map(|m| m.text.as_str()), 60);
+        println!("分词 {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        crate::words::alike("就是这样的我们这个包呢在线上但是如果有一些观察有些观察他的数据比较差", &k.zh);
+        println!("比读音 {:?}", t.elapsed());
+        for said in ["就是这样的我们这个包呢在线上但是如果有一些观察有些观察他的数据比较差这个时候我需要知道用户是在哪个阶段断掉的所以我需要你能够在手机上模拟出来用户走之前他经历的什么东西", "这个版本先不动你再观察两天数据"] {
+            let t = std::time::Instant::now();
+            let v = read(&app, &id, said, &serde_json::json!({"dictated": said}));
+            println!("{:?} {}", t.elapsed(), v.map(|v| v["clean"].to_string()).unwrap_or("没答".into()));
+        }
+        *FIXER.lock().unwrap() = None;
     }
 }
