@@ -127,7 +127,7 @@ fn known(app: &Shared, id: &str) -> Known {
             return k.clone();
         }
     }
-    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 120).map(|d| d.messages).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
+    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 300).map(|d| d.messages).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
     let k = Known { en: names_in(app, id, &msgs), talk: talk_of(&msgs) };
     *C.lock().unwrap() = Some((id.to_string(), now, k.clone()));
     k
@@ -149,7 +149,7 @@ fn talk_of(msgs: &[yade_core::model::Message]) -> String {
     out.reverse();
     out.join("\n")
 }
-const TALK: usize = 9000;
+const TALK: usize = 20_000;
 
 /// 英文词 / 代码名 / 文件名，出现越多越靠前
 fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<String> {
@@ -767,7 +767,7 @@ mod voice_tests {
         let id = std::env::var("YADE_T").unwrap();
         let t = std::time::Instant::now();
         let k = known(&app, &id);
-        println!("备料 {:?} 对话 {} 字", t.elapsed(), k.talk.chars().count());
+        println!("备料 {:?} 对话 {} 字，关卡 {} 次", t.elapsed(), k.talk.chars().count(), k.talk.matches("关卡").count());
         for said in ["就是这样的我们这个包呢在线上但是如果有一些观察有些观察他的数据比较差这个时候我需要知道用户是在哪个阶段断掉的所以我需要你能够在手机上模拟出来用户走之前他经历的什么东西", "这个版本先不动你再观察两天数据"] {
             let t = std::time::Instant::now();
             let v = read(&app, &id, said, &serde_json::json!({"dictated": said}));

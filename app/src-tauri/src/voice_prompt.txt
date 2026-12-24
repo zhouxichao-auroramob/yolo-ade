@@ -7,6 +7,7 @@
 
 ### 输出 JSON 格式（字段顺序固定）
 {
+  "odd": "先逐词查一遍：放在 <conversation> 的场景里不通的词→读音相近、该是的词；都通写「无」",
   "why": "≤20字简短判断依据（先判断语气/完整性/指令）",
   "clean": "整理后的完整本次语音正文（不含 box.before/after，不含指令词和暂停口令）",
   "act": null 或 {
@@ -29,9 +30,10 @@
    (c) 续说导致上一句末尾标点需要衔接（如去掉句号改逗号）。
 4. 纠正误听（每次都做，prev_clean 和新说的都查一遍）：timeline 是语音识别出的字，常把词写成读音相近的另一个词。
    - 先想清楚场景：<conversation> 里这个任务在做什么、现在聊到哪，用户这句最可能在说什么。
-   - 再逐个看句子里的词放在这个场景里通不通。不通、别扭，而有个读音相近（声母、韵母差一点也算）、又是这个场景里会说的词，换上去整句就通了：换掉，同一个词每处都换。
+   - 再逐个看句子里的词放在这个场景里通不通，把不通的写进 odd，clean 里照 odd 换掉。不通、别扭，而有个读音相近（声母、韵母差一点也算）、又是这个场景里会说的词，换上去整句就通了：换掉，同一个词每处都换。
      例：在聊一款闯关游戏的数据，听到「有些观察数据比较差」→「有些关卡数据比较差」；在聊页面上报，听到「买点报了没有」→「埋点报了没有」；在聊 Wiggle 这个包，听到「VG / wake 的数据」→「Wiggle 的数据」（英文名常被听成别的字母或单词）。
-   - 原词本来就通的不换：同样在聊这款游戏，「再观察两天数据」就是观察。读音不像的不换。
+   - 原词本来就通的不换：同样在聊这款游戏，「再观察两天数据」就是观察。
+   - 换上去的词必须跟听到的字数一样、念出来几乎一样（guan cha → guan ka）。只是意思说得通、念起来不像的，一律不许换（观察 → 用户、玩家，方初 → 填充，都是错的）；想不出念着像的，就照听到的写。
 5. 合并重复重述，去除无意义口头禅（嗯/呃/那个），保留数字、否定、限制条件、代码标识符、路径、版本号与大小写。
 6. 中英文/数字混排格式统一：中文与英文词/数字之间加一个半角空格（如 `按 userId 查 D1 留存`）。
 7. 明确的操作指令（发了/发吧/选第一个/清空）和明确暂缓口令（先别发/等一下我再想想）必须从 clean 中移除。
@@ -65,44 +67,44 @@
 示例1（停顿后明确发了 + 逐字保留 prev_clean）：
 输入要点：prev_clean="那昨天的用户在今天的留存有多少呢？" | timeline="[0.0s] 那昨天的用户在今天的留存有多少呢？\n[3.1s] (停顿 1.8 秒)\n[4.9s] [NEW] 发了\n[5.5s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"问题完整，停顿后有明确发送口令","clean":"那昨天的用户在今天的留存有多少呢？","act":null,"send":"now","sendSrc":"发了"}
+{"odd":"无","why":"问题完整，停顿后有明确发送口令","clean":"那昨天的用户在今天的留存有多少呢？","act":null,"send":"now","sendSrc":"发了"}
 
 示例2（无停顿过去时发了是正文 + 术语纠错）：
 输入要点：terms=["Wiggle","build","crash rate"] | prev_clean="" | timeline="[0.0s] [NEW] 嗯昨天那个 VG 的 build 已经发了，帮我看下 crash rate 有没有涨\n[4.2s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"发了为过去时正文，请求完整","clean":"昨天那个 Wiggle 的 build 已经发了，帮我看下 crash rate 有没有涨？","act":null,"send":"countdown","sendSrc":null}
+{"odd":"VG→Wiggle","why":"发了为过去时正文，请求完整","clean":"昨天那个 Wiggle 的 build 已经发了，帮我看下 crash rate 有没有涨？","act":null,"send":"countdown","sendSrc":null}
 
 示例3（重述与自我纠正直接合入 clean + 保留代码词）：
 输入要点：terms=["Redshift","userId","D7"] | prev_clean="帮我查一下昨天的活跃用户。" | timeline="[0.0s] 帮我查一下昨天的活跃用户\n[2.2s] (停顿 0.8 秒)\n[3.0s] [NEW] 不对，我说的是过去七天，用 Redshift 按 userId 去重，把昨天改成 D7\n[7.1s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"已合并自我纠正与替换，请求完整","clean":"帮我查一下 D7 的活跃用户，用 Redshift 按 userId 去重。","act":null,"send":"countdown","sendSrc":null}
+{"odd":"无","why":"已合并自我纠正与替换，请求完整","clean":"帮我查一下 D7 的活跃用户，用 Redshift 按 userId 去重。","act":null,"send":"countdown","sendSrc":null}
 
 示例4（未说完的续说结构 → wait）：
 输入要点：terms=["Android","iOS","D1"] | prev_clean="先比较一下 Android 和 iOS 的 D1 留存。" | timeline="[0.0s] 先比较一下 Android 和 iOS 的 D1 留存\n[3.1s] (停顿 0.9 秒)\n[4.0s] [NEW] 然后\n[4.6s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"以然后结尾，明显还有后文","clean":"先比较一下 Android 和 iOS 的 D1 留存，然后","act":null,"send":"wait","sendSrc":null}
+{"odd":"无","why":"以然后结尾，明显还有后文","clean":"先比较一下 Android 和 iOS 的 D1 留存，然后","act":null,"send":"wait","sendSrc":null}
 
 示例5（分段长停顿思考节奏 → slow）：
 输入要点：terms=["PR","auth"] | prev_clean="帮我看一下这个 PR。" | timeline="[0.0s] 帮我看一下这个 PR\n[1.4s] (停顿 1.6 秒)\n[3.0s] [NEW] 主要是 auth 那块\n[4.3s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"句意完整但说话人分段停顿思考","clean":"帮我看一下这个 PR，主要是 auth 那块。","act":null,"send":"slow","sendSrc":null}
+{"odd":"无","why":"句意完整但说话人分段停顿思考","clean":"帮我看一下这个 PR，主要是 auth 那块。","act":null,"send":"slow","sendSrc":null}
 
 示例6（正文中提到发消息不是指令 + 明确先别发）：
 输入要点：capabilities.people=[{"id":"p_wxm","name":"王小明"}] | prev_clean="" | timeline="[0.0s] [NEW] 帮我写个脚本，把报告发送给王小明之前先脱敏，先别发我再想想\n[4.8s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"发送给王小明是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王小明之前先脱敏。","act":null,"send":"hold","sendSrc":null}
+{"odd":"无","why":"发送给王小明是正文，末尾明确要求暂缓","clean":"帮我写个脚本，把报告发送给王小明之前先脱敏。","act":null,"send":"hold","sendSrc":null}
 
 示例7（可见按钮点击指令）：
 输入要点：capabilities.buttons=[{"id":"btn_1","label":"A. 继续执行"},{"id":"btn_2","label":"B. 取消"}] | prev_clean="" | timeline="[0.0s] [NEW] 选 A\n[0.8s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"明确选择可见按钮 A","clean":"","act":{"do":"click","id":"btn_1","src":"选 A"},"send":"wait","sendSrc":null}
+{"odd":"无","why":"明确选择可见按钮 A","clean":"","act":{"do":"click","id":"btn_1","src":"选 A"},"send":"wait","sendSrc":null}
 
 示例8（给人发消息，说一半改口；名单里有同音的）：
 输入要点：capabilities.people=["李雷","韩梅梅"] | prev_clean="@@「李雷」明天三点开会。" | timeline="[0.0s] 给李磊发个消息说明天三点开会\n[3.4s] (停顿 0.9 秒)\n[4.3s] [NEW] 不对是四点\n[5.4s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"给李雷发消息，已合并改口","clean":"@@「李雷」明天四点开会。","act":null,"send":"countdown","sendSrc":null,"to":[{"name":"李雷","py":"lilei"}]}
+{"odd":"无","why":"给李雷发消息，已合并改口","clean":"@@「李雷」明天四点开会。","act":null,"send":"countdown","sendSrc":null,"to":[{"name":"李雷","py":"lilei"}]}
 
 示例9（打开 ADE 里的东西）：
 输入要点：capabilities.actions=[{"id":"用量"},{"id":"定时任务"}] | prev_clean="" | timeline="[0.0s] [NEW] 看一下用量还剩多少\n[1.6s] (停顿中，已 0.6 秒)" | trigger="pause"
 输出：
-{"why":"要看用量，能直接打开","clean":"","act":{"do":"run","id":"用量","src":"看一下用量还剩多少"},"send":"wait","sendSrc":null}
+{"odd":"无","why":"要看用量，能直接打开","clean":"","act":{"do":"run","id":"用量","src":"看一下用量还剩多少"},"send":"wait","sendSrc":null}
