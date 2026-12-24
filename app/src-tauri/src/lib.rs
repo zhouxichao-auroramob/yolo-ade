@@ -3066,7 +3066,8 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
     let perm = if cli == "agy" && perm == "auto" && r.parent.is_some() { default_perm(&cli).to_string() } else { perm };
     let _ = app.store.set_setting(&format!("perm:{id}"), &perm);
     let flags = models::spec_flags(&cli, model.as_deref(), effort.as_deref()) + &perm_flags(&cli, &perm);
-    let command = format!("{cli}{session}{flags}{add_dirs}{sys_flag}{with_prompt}");
+    // --add-dir 会把后面跟着的都当成目录：放最前面，不能挨着要说的话
+    let command = format!("{cli}{session}{add_dirs}{flags}{sys_flag}{with_prompt}");
     let project_dir = project.clone();
     // 用户自己加进 ADE 的项目：先在这家 CLI 里记成信任，不再弹「信任这个文件夹吗」（权限照旧由 CLI 问）
     if host.is_none() {
@@ -3886,6 +3887,17 @@ fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prom
     Ok(r)
 }
 
+/// 接回 Claude 对话的命令。--add-dir 会把后面跟着的都当成目录：以前它正好挨着要说的话，
+/// 带关联目录的任务一重开，那句话就被当成目录吃掉，页面一直「发送中」
+fn claude_resume_script(saved: bool, flags: &str, dirs: usize, prompt: bool) -> String {
+    format!(
+        r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; claude{} {} "$YADE_SESSION"{flags} --append-system-prompt "$YADE_SYS"{}"#,
+        (0..dirs).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect::<String>(),
+        if saved { "--resume" } else { "--session-id" },
+        if prompt { r#" "$YADE_PROMPT""# } else { "" }
+    )
+}
+
 fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     let id = id.to_string();
     let task = app.store.tasks().into_iter().find(|t| t.id == id);
@@ -3978,12 +3990,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
             pty::Launch {
                 id: id.clone(),
                 project: cwd,
-                script: format!(
-                    r#"export PATH="$HOME/.yolo/ade/bin:$PATH"; claude {} "$YADE_SESSION"{flags} --append-system-prompt "$YADE_SYS"{}{}"#,
-                    if saved { "--resume" } else { "--session-id" },
-                    (0..dirs.len()).map(|i| format!(r#" --add-dir "$YADE_DIR_{i}""#)).collect::<String>(),
-                    if prompt.is_some() { r#" "$YADE_PROMPT""# } else { "" }
-                ),
+                script: claude_resume_script(saved, &flags, dirs.len(), prompt.is_some()),
                 env: [("YADE_SESSION".to_string(), id.clone()), ("YADE_TASK".to_string(), id), ("YADE_PROMPT".to_string(), prompt.unwrap_or_default()), ("YADE_SYS".to_string(), sys)]
                     .into_iter()
                     .chain(dirs.iter().enumerate().map(|(i, d)| (format!("YADE_DIR_{i}"), d.clone())))
@@ -4709,6 +4716,13 @@ async fn flush_queued(app: State<'_, Shared>, id: String) -> Result<(), String> 
         std::thread::sleep(std::time::Duration::from_millis(600));
         if app.terminals.tail(&id, 14).is_some_and(|t| menu_on_screen(&t)) {
             return Err("屏幕上有个确认框，先在那里选一下".into());
+        }
+        // 输入框是空的、对话里也没有这句话：光按回车没用，把话重新打进去
+        let lost = SENT.lock().unwrap().as_ref().and_then(|m| m.get(&id)).map(|s| (s.texts.join("\n\n"), s.at));
+        if let Some((text, at)) = lost {
+            if app.terminals.tail(&id, 14).is_some_and(|t| status_idle_prompt(&t)) && !prompt_landed(&app, &id, &text, at) {
+                return if submit(&app, &id, &text) { Ok(()) } else { Err("它已经没在跑了".to_string()) };
+            }
         }
         app.terminals.write(&id, "\r").map_err(|_| "它已经没在跑了".to_string())
     })
@@ -5464,6 +5478,13 @@ mod menu_tests {
         // 真菜单：选项下面只有提示
         let real = "Do you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently\n\nEsc to cancel · Tab to amend";
         assert_eq!(parse_menu(real).map(|m| m.options.len()), Some(2));
+    }
+
+    #[test]
+    fn extra_dirs_never_swallow_the_message() {
+        let s = claude_resume_script(true, " --model x", 2, true);
+        assert!(s.ends_with(r#"--append-system-prompt "$YADE_SYS" "$YADE_PROMPT""#), "{s}");
+        assert!(s.contains(r#"--add-dir "$YADE_DIR_1" --resume "$YADE_SESSION" --model x"#), "{s}");
     }
 
     #[test]
