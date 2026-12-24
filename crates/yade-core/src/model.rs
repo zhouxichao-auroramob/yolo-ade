@@ -86,6 +86,9 @@ pub struct Job {
     /// 它开的本地服务（在等连接的数据库、网页服务）：一直开着是正常的，不算卡住
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub service: bool,
+    /// 在等另一家模型看（ade call）：写是哪家。空 = 普通命令
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub who: String,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]

@@ -3873,11 +3873,13 @@ function roleChips(main) {
 // 跟角色一样一行一个；在跑的超过 3 个折成「还有 N 个在跑」；做完 5 分钟后自己收掉
 function subLines(c) {
   const now = Date.now(), subs = (c.subs ?? []).filter(x => x.running || now - x.last < 5 * 60_000);
-  if (!subs.length) return '';
+  // 让别家模型看一次（ade call）：没有自己的任务，跑着的时候也列一行
+  const asks = (c.jobs ?? []).filter(j => j.who).map(j => `<div class="rline quiet" data-open="${c.id}" data-tip="${esc(j.cmd)}"><span class="st busy"><i class="pulse"></i></span><span class="rw">${esc(j.who)} ${_t('在看')}</span><time><span data-tick="${now - j.secs * 1000}">${dur(j.secs * 1000)}</span></time></div>`).join('');
+  if (!subs.length) return asks;
   const run = subs.filter(x => x.running), done = subs.filter(x => !x.running);
   const show = [...run.slice(0, 3), ...done.slice(-2)], more = run.length - Math.min(run.length, 3);
   const line = x => `<div class="rline subag quiet${S.subOpen?.id === x.id ? ' on' : ''}" data-subag="${esc(x.id)}" data-subag-name="${esc(x.name)}" data-subag-kind="${esc(x.kind)}" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('它自己开的子代理，只能看')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
-  return show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
+  return asks + show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
 }
 // 点子代理：右边只读看它的来往（在跑的每 4 秒刷一次）
 S.subOpen = null;   // {id, name, kind}
@@ -4111,7 +4113,7 @@ function feedHtml(c) {
   const flat = t => (t ?? '').replace(/^运行 /, '').replace(/\s+/g, '').slice(0, 50);
   const doing = new Set((S.live?.[c.id] ?? S.detail?.live)?.steps?.filter(s => !s.done).map(s => flat(s.cmd ?? s.text)) ?? []);
   const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)));
-  const jobRow = jobs.slice(0, 3).map(j => `<div class="dstep job">${icon('terminal')}<span${j.service ? ` data-tip="${_t('它开的本地服务，一直开着是正常的')}" data-tip-sub="${_t('用完了可以点右边停掉')}"` : ''}>${j.service ? _t(`本地服务`) : _t(`后台在跑`)}：<code title="${esc(j.cmd)}">${esc(j.cmd)}</code></span><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${c.id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`).join('') + (jobs.length > 3 ? `<div class="dstep past early">${_t('后台还有')} ${jobs.length - 3} ${_t('条')}</div>` : '');
+  const jobRow = jobs.slice(0, 3).map(j => `<div class="dstep job">${icon('terminal')}<span${j.service ? ` data-tip="${_t('它开的本地服务，一直开着是正常的')}" data-tip-sub="${_t('用完了可以点右边停掉')}"` : ''}>${j.service ? _t(`本地服务`) : j.who ? `${esc(j.who)} ${_t('在看')}` : _t(`后台在跑`)}：<code title="${esc(j.cmd)}">${esc(j.cmd)}</code></span><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${c.id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`).join('') + (jobs.length > 3 ? `<div class="dstep past early">${_t('后台还有')} ${jobs.length - 3} ${_t('条')}</div>` : '');
   // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
   const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
   // 没等到结果的才是「正在做」：同时发了两条、后一条先跑完时，正在做的是前一条
@@ -4123,6 +4125,9 @@ function feedHtml(c) {
   const earlier = open && L.count > list.length ? `<div class="dstep past early">${_t('更早还有')} ${L.count - list.length} ${_t('步')}</div>` : '';
   // 有要你处理的（确认框、要你登录…）：写「在等你处理」，不写「在等你说话 / 做完了」跟上面的提醒对不上
   const needYou = !busy && !!(c.attention || convOf(c.id)?.attention);
+  // 这一轮说完了、但还在等后台（本地服务不算）：别写「做完了」
+  const askers = [...new Set(jobs.map(j => j.who).filter(Boolean))].join('、');
+  const stillOn = askers ? `${_t('在等')} ${esc(askers)} ${_t('看完')}` : jobs.some(j => !j.service) ? _t('这一轮说完了，后台命令还在跑') : '';
   let head;
   if (L?.problem) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
@@ -4136,9 +4141,9 @@ function feedHtml(c) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t('你最后这句它还没回就停了')}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
   } else if (L?.started && ended) {
     head = waitFor ? `<div class="dhead done">${stIcon('wait')}<span class="dt">${waitFor}</span><span class="dn">${_t(`这一轮用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`
-      : `<div class="dhead done">${stIcon(needYou ? 'attn' : 'idle')}<span class="dt">${needYou ? _t('这一轮停了，有事等你处理') : L.interrupted ? _t('打断了，在等你说话') : _t(`这一轮做完了`)}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
+      : `<div class="dhead done">${stIcon(needYou ? 'attn' : stillOn ? 'bgrun' : 'idle')}<span class="dt">${needYou ? _t('这一轮停了，有事等你处理') : stillOn || (L.interrupted ? _t('打断了，在等你说话') : _t(`这一轮做完了`))}</span><span class="dn">${_t(`用了`)} <b>${dur(ended - L.started)}</b></span>${count}</div>`;
   } else {
-    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : waitFor ? 'wait' : needYou ? 'attn' : 'idle')}<span class="dt">${c.status === 'bgrun' ? _t('这一轮说完了，后台命令还在跑') : waitFor || (needYou ? _t('有事等你处理') : _t('在等你说话'))}</span></div>`;
+    head = `<div class="dhead done">${stIcon(c.status === 'bgrun' ? 'bgrun' : waitFor ? 'wait' : needYou ? 'attn' : 'idle')}<span class="dt">${c.status === 'bgrun' ? stillOn || _t('这一轮说完了，后台命令还在跑') : waitFor || (needYou ? _t('有事等你处理') : _t('在等你说话'))}</span></div>`;
   }
   return `<div class="dock${open ? ' open' : ''}">${head}${earlier}${steps}${jobRow}</div>`;
 }

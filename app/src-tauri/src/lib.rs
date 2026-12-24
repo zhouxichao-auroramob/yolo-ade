@@ -145,7 +145,9 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
         let mut stack: Vec<u32> = kids(root).map(|x| x.0).collect();
         while let Some(p) = stack.pop() {
             for k in kids(p) {
-                if is_shell(&k.3) && k.3 != root_cmd && !k.3.contains("YADE_") && !k.3.contains(".yolo/ade/bin") {
+                // ADE 自己的脚本不算命令；只有「让别家模型看一次」要列出来，不然等评审的几分钟像什么都没在跑
+                let asks = consult_of(&k.3);
+                if is_shell(&k.3) && k.3 != root_cmd && !k.3.contains("YADE_") && (asks.is_some() || !k.3.contains(".yolo/ade/bin")) {
                     if k.2 >= 5 {
                         // 「sh -c <命令>」取命令；「zsh 脚本 参数」去掉前面的 shell
                         let cmd = k.3.split_once(" -c ").map(|(_, c)| c).or_else(|| k.3.split_once(' ').map(|(_, r)| r)).unwrap_or(&k.3).trim().trim_matches(['"', '\'']);
@@ -157,7 +159,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
                         }
-                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0, service: false });
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0, service: false, who: asks.unwrap_or_default().into() });
                     }
                 } else {
                     stack.push(k.0);
@@ -171,7 +173,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid, service: false });
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid, service: false, who: consult_of(&cmd).unwrap_or_default().into() });
     }
     if res.values().flatten().any(|j| j.secs >= 60) {
         let ears = listening();
@@ -1768,6 +1770,22 @@ pub(crate) fn diff_of(app: &App, id: &str, steps: &[String], path: Option<&str>,
     }
     let cut = yade_core::edits::clip(&mut files, lines, width);
     serde_json::json!({"files": files, "cut": cut})
+}
+
+/// 这条命令是不是在让另一家模型看一次（ade call --by …），是哪家
+fn consult_of(cmd: &str) -> Option<&'static str> {
+    let (before, after) = cmd.split_once("ade call ")?;
+    // 得是真的在运行它，不是别的命令里提到这几个字
+    if !(before.is_empty() || before.ends_with(['/', ' ', '\'', '"', ';', '(', '&'])) || before.contains("grep") {
+        return None;
+    }
+    let mut it = after.split_whitespace().skip_while(|w| *w != "--by");
+    match it.nth(1)? {
+        "codex" => Some("Codex"),
+        "claude" => Some("Claude Code"),
+        "gemini" | "agy" => Some("Gemini"),
+        _ => None,
+    }
 }
 
 /// Claude 跑命令时套的壳（source 快照 && … && eval '命令' < /dev/null && pwd …）去掉，只留它真正跑的那条
@@ -5744,6 +5762,11 @@ mod bare_cmd_tests {
         let w = |c: &str| format!("source /Users/a/.claude/shell-snapshots/snapshot-zsh-x.sh 2>/dev/null || true && \\builtin setopt X && eval {c} < /dev/null && pwd -P >| /tmp/claude-1-cwd");
         assert_eq!(super::bare_cmd(&w("'for i in 1 2; do\\012  echo '\"'\"'a'\"'\"'; done'")), "for i in 1 2; do echo 'a'; done");
         assert_eq!(super::bare_cmd(&w("ls")), "ls");
+        // 等别家模型看的：脚本直接跑的（Gemini）、套了壳的（Claude）都认得；只是提到、别的 ade 命令不算
+        assert_eq!(super::consult_of("/bin/bash /Users/me/.yolo/ade/bin/ade call --by codex --timeout 180 看下方案"), Some("Codex"));
+        assert_eq!(super::consult_of(&w("'cd /tmp && ade call --timeout 60 --by gemini \"看下\"'")), Some("Gemini"));
+        assert_eq!(super::consult_of(&w("'grep -n \"ade call --by codex\" a.md'")), None);
+        assert_eq!(super::consult_of("/bin/bash /Users/me/.yolo/ade/bin/ade review --by codex"), None);
         assert_eq!(super::bare_cmd("npm run dev && eval x"), "npm run dev && eval x");
     }
 }
