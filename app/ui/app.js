@@ -1108,6 +1108,13 @@ function relNotes(list) {
   const row = n => { const i = n.indexOf(sep); return i < 0 ? `<li><b>${esc(n)}</b></li>` : `<li><b>${esc(n.slice(0, i))}</b><span>${esc(n.slice(i + sep.length))}</span></li>`; };
   return `${news.length ? `<ul class="un">${news.map(row).join('')}</ul>` : ''}${fixes.length ? `<div class="uf"><b>${_t('修好的问题')}</b>${fixes.map(n => `<p>${esc(n)}</p>`).join('')}</div>` : ''}`;
 }
+// 版本号旁边：有新版就是按钮，点开看改了什么、更新；没有就是「看有没有新版」
+function updBtn() {
+  const u = S.upd ?? {};
+  if (!u.next) return `<button class="link" data-upd-check>${_t('看有没有新版')}</button>`;
+  const t = u.phase === 'downloading' ? `${_t('正在下载')} ${u.pct}%` : u.phase === 'installing' ? _t('正在安装') : `${_t('有新版')} ${esc(u.next)}`;
+  return `<button class="updnew" data-upd-open title="${_t('看改了什么，点一下就更新')}">${icon('download')}${t}</button>`;
+}
 function updateHtml() {
   const u = S.upd ?? {}, busy = u.phase === 'downloading' || u.phase === 'installing';
   if (!u.next) return `<div class="pop-title">${_t('更新')}</div><div class="pop-body"><div class="empty">${_t('已经是最新的')} v${esc(u.now ?? '')}</div></div>`;
@@ -1122,6 +1129,7 @@ function updateHtml() {
 document.addEventListener('click', async e => {
   if (e.target.closest?.('[data-upd-go]')) { e.stopPropagation(); return invoke('ade_update_install').catch(err => toast(String(err), true)); }
   const w = e.target.closest?.('.updbox [data-url]'); if (w) { e.stopPropagation(); return invoke('open_link', {url: w.dataset.url}).catch(() => {}); }
+  if (e.target.closest?.('[data-upd-open]')) { e.stopPropagation(); S.pop = {...S.pop, kind: 'update'}; return renderPop(); }
   const k = e.target.closest?.('[data-upd-check]'); if (!k) return;
   e.stopPropagation(); k.disabled = true;
   try { const u = await invoke('ade_update_check'); S.upd = u; renderSettings(); if (u.next) { S.pop = {...S.pop, kind: 'update'}; renderPop(); } else toast(_t('已经是最新的')); }
@@ -1496,7 +1504,7 @@ function popHtml(kind) {
 
   if (kind === 'guide') {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
-    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span><button class="link" data-upd-check>${_t('看有没有新版')}</button></div><div class="pop-body guide">${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span>${updBtn()}</div><div class="pop-body guide">${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {

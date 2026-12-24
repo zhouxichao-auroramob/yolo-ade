@@ -2353,6 +2353,9 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .row.set[data-pop="update"] .ic,.row.set[data-pop="update"] .sum{color:var(--blue)}
 .pop-title .hint{font-size:12px;font-weight:400;color:var(--weak);margin-left:8px}
 .pop-title [data-upd-check]{font-size:12px;font-weight:400;margin-left:10px}
+.pop-title .updnew{display:inline-flex;align-items:center;gap:5px;margin-left:4px;padding:2px 10px;border-radius:6px;background:var(--blue);color:var(--on-blue);font-size:12px;font-weight:500;line-height:20px;white-space:nowrap}
+.pop-title .updnew:hover{background:var(--blue-ink)}
+.pop-title .updnew svg{width:13px;height:13px}
 .updbox{padding:4px 18px 18px}
 .updbox .un{list-style:none;margin:0;padding:0}
 .updbox .un li{padding:10px 0;border-bottom:1px solid var(--line)}

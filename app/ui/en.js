@@ -811,7 +811,7 @@ Object.assign(EN, {
 Object.assign(EN, {
   "有新版": "Update", "没更新成": "failed", "更新": "Update", "正在下载": "Downloading", "正在安装": "Installing", "YOLO ADE 有新版": "YOLO ADE update available:", "，点左下角的「更新」": ". Click Update at the bottom left",
   "已经是最新的": "Up to date", "新版": "Version", "现在是": "you have", "正在安装，马上重开": "Installing, reopening in a moment", "个任务在干活：更新时会停一下，重开后接着做": "task(s) working: they pause for the update and continue after ADE reopens",
-  "更新完自动重开，任务都还在": "ADE reopens by itself; your tasks stay", "再试一次": "Try again", "更新并重开": "Update and reopen", "到网页下载": "Download from the web", "看有没有新版": "Check for updates",
+  "更新完自动重开，任务都还在": "ADE reopens by itself; your tasks stay", "再试一次": "Try again", "更新并重开": "Update and reopen", "到网页下载": "Download from the web", "看有没有新版": "Check for updates", "看改了什么，点一下就更新": "See what changed and update",
   "没下载下来：网络不通，或者文件不完整": "Download failed: no connection, or the file is incomplete", "安装包打不开": "The package can't be opened", "安装包核对不过，没有装": "The package didn't pass verification and wasn't installed",
   "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去": "No permission to replace ADE in Applications. Download it from the website and drag it in", "先把 ADE 拖进「应用程序」再更新": "Drag ADE into Applications first, then update", "没连上更新地址，稍后会再试": "Can't reach the update address; ADE will try again later",
 });
