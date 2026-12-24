@@ -1977,12 +1977,13 @@ fn probe_wait(n: u32, slow: bool, salt: &str) -> i64 {
 /// 只有登录、授权、钥匙不对这类得人去处理的不自动重试；额度、限流、容量、网络、5xx 都一直探
 pub(crate) fn needs_human(err: &str) -> bool {
     let low = err.to_lowercase();
-    ["401", "403", "unauthorized", "forbidden", "not logged in", "please log in", "login required", "invalid api key", "api key not valid", "authentication", "oauth token", "run /login", "subscription access"].iter().any(|m| low.contains(m))
+    ["401", "403"].iter().any(|c| live::has_code(&low, c))
+        || ["unauthorized", "forbidden", "not logged in", "please log in", "login required", "invalid api key", "api key not valid", "authentication", "oauth token", "run /login", "subscription access"].iter().any(|m| low.contains(m))
 }
 
 pub(crate) fn slow_error(err: &str) -> bool {
     let low = err.to_lowercase();
-    ["quota", "credit", "billing", "429", "rate limit", "usage limit", "resource_exhausted", "capacity", "exhausted"].iter().any(|m| low.contains(m))
+    live::has_code(&low, "429") || ["quota", "credit", "billing", "rate limit", "usage limit", "resource_exhausted", "capacity", "exhausted"].iter().any(|m| low.contains(m))
 }
 
 fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
@@ -5541,7 +5542,7 @@ mod menu_tests {
         // 额度 / 限流：5 分钟起
         assert!(probe_wait(0, true, "t") >= 270_000);
         assert!(slow_error("RESOURCE_EXHAUSTED: check quota") && !needs_human("RESOURCE_EXHAUSTED: check quota"));
-        assert!(needs_human("API Error: 401 unauthorized"));
+        assert!(needs_human("API Error: 401 unauthorized") && !needs_human("$ cd /tmp/s/401678645126/work"));
         assert!(!needs_human("API Error: 529 overloaded") && !slow_error("API Error: 529 overloaded"));
     }
 

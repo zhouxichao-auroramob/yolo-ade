@@ -254,25 +254,36 @@ fn untimed(tail: &str) -> String {
         .join(" ")
 }
 
+/// 有没有这个状态码：前后不能连着别的字，不然「/s/401678645126/」「task-403a」这种路径、编号也算
+pub(crate) fn has_code(text: &str, code: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '/' | '-' | '_');
+    text.match_indices(code).any(|(i, _)| !text[..i].chars().next_back().is_some_and(part) && !text[i + code.len()..].chars().next().is_some_and(part))
+}
+
 /// 终端最后几行里 CLI 自己报的错（API 出错、断流、鉴权、限流、连不上…）；模型回复里顺带提到的 error 不算
 pub(crate) fn error_line(tail: &str) -> Option<String> {
-    const MARKS: [&str; 22] = [
-        "api error", "stream error", "stream disconnected", "unauthorized", "forbidden", "rate limit", "429", "401", "403", "econnreset",
+    const MARKS: [&str; 19] = [
+        "api error", "stream error", "stream disconnected", "unauthorized", "forbidden", "rate limit", "econnreset",
         "etimedout", "econnrefused", "connection error", "request timed out", "reconnecting", "exceeded retry", "unexpected status",
         "invalid api key", "api key not valid", "please log in", "not logged in", "authentication",
     ];
-    tail.lines().rev().map(str::trim).filter(|l| l.chars().count() <= 300).find_map(|l| {
+    tail.lines().rev().filter(|l| l.trim().chars().count() <= 300).find_map(|raw| {
+        let l = raw.trim();
+        let indent = raw.chars().take_while(|c| c.is_whitespace()).count();
         // 只认 CLI 自己的报错行：开头是它们的报错记号（Claude「⎿ API Error」、Codex「■ / ⚠」、Gemini「✕」），
         // 或者一行就以 Error / API Error 开头。模型回复里说到 API Error（「已经修好 API Error: 500」）不算
-        let marked = l.starts_with(['⚠', '■', '✗', '×', '✕', '!', '⎿']);
+        let marked = l.starts_with(['⚠', '■', '✗', '×', '✕']);
         let body = l.trim_start_matches(['⚠', '■', '✗', '×', '✕', '!', '⎿', ' ', '[']);
         let low = body.to_lowercase();
         // Claude Code 开机时的提示「⚠ 1 MCP server needs authentication · run /mcp」：只是告诉你某个 MCP 没登录，不挡活，不算要你处理
         if low.contains("mcp server") && (low.contains("authentication") || low.contains("run /mcp")) {
             return None;
         }
-        let head = low.starts_with("error") || low.starts_with("api error");
-        ((marked || head) && MARKS.iter().any(|m| low.contains(m))).then(|| yade_core::transcript::shorten(body.trim_end_matches(']'), 200))
+        // 「⎿」后面多半是它正在跑的命令、命令的输出（curl 拿到 403、路径里带 401 都有），「!」后面是你跑的命令：
+        // 这两种只认 Claude 自己的报错开头。缩进多的「Error: …」是命令输出的后几行，也不算
+        let own = ["api error", "invalid api key", "please run /login", "not logged in", "oauth token", "login required"].iter().any(|h| low.starts_with(h));
+        let head = own || (low.starts_with("error") && indent <= 2 && !l.starts_with(['⎿', '!']));
+        ((marked || head) && (own || MARKS.iter().any(|m| low.contains(m)) || ["401", "403", "429"].iter().any(|c| has_code(&low, c)))).then(|| yade_core::transcript::shorten(body.trim_end_matches(']'), 200))
     })
 }
 
@@ -398,6 +409,13 @@ mod tests {
         assert_eq!(error_line("■ unexpected status 401 Unauthorized: token expired").as_deref(), Some("unexpected status 401 Unauthorized: token expired"));
         assert_eq!(error_line("✕ [API Error: invalid api key]").as_deref(), Some("API Error: invalid api key"));
         assert_eq!(error_line("Error: Please log in").as_deref(), Some("Error: Please log in"));
+        assert!(error_line("  ⎿  Invalid API key · Please run /login").is_some());
+        assert!(error_line("  ⎿  Please run /login · API Error: 403 forbidden").is_some());
+        // 正在跑的命令、命令的输出不是它自己的报错；目录名、编号里的 401 也不是状态码
+        for l in ["  ⎿  $ cd /private/tmp/s/401678645126/work; ./run.sh", "  ⎿  curl: (22) The requested URL returned error: 403", "  ⎿  Error: 403 Forbidden", "     Error: request failed: 401 Unauthorized", "! curl -I https://example.com/403", "⚠ see /tmp/401678645126/log"] {
+            assert_eq!(error_line(l), None, "{l}");
+        }
+        assert!(has_code("status 401 unauthorized", "401") && has_code("(403)", "403") && !has_code("id 4011", "401"));
     }
 }
 
