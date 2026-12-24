@@ -688,6 +688,21 @@ fn decision_preview(text: &str) -> Option<String> {
     Some(yade_core::transcript::shorten(first, 90))
 }
 
+/// 手机发的话。Gemini 的「!命令」要等命令跑完（最长两分钟），放到后台，别让手机一直等着回应
+fn send_from_phone(handle: &tauri::AppHandle, app: &App, id: &str, text: &str) -> Result<(), String> {
+    if bang_cmd(text).is_none() || !is_agy(app, id) {
+        return send_to_live_task(app, id.to_string(), text.to_owned());
+    }
+    let (h, id, text) = (handle.clone(), id.to_string(), text.to_owned());
+    std::thread::spawn(move || {
+        let app = h.state::<Shared>().inner().clone();
+        if let Err(why) = send_to_live_task(&app, id.clone(), text.clone()) {
+            let _ = h.emit("send-stuck", json!({"id": id, "tries": 1, "why": why, "text": text, "hung": true}));
+        }
+    });
+    Ok(())
+}
+
 fn active_prompt_for(app: &App, id: &str, is_root: bool) -> (Option<Value>, Option<Value>) {
     let inspect = |tid: &str, from_role: Option<String>| -> (Option<Value>, Option<Value>) {
         let asking = asking_now(app, tid).map(|a| {
@@ -1535,7 +1550,7 @@ fn mutate(
         if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
             return Err("它的终端已经关了，没发出去".into());
         }
-        send_to_live_task(app, id.to_string(), text.to_owned())?;
+        send_from_phone(handle, app, id, text)?;
         return Ok(json!({"id":task.id}));
     }
     let detail = app.scanner.detail(&app.store, id).ok_or("任务已关闭")?;
@@ -1544,7 +1559,7 @@ fn mutate(
         return Err("电脑会话有更新，请核对后重新发送".into());
     }
     if app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
-        send_to_live_task(app, id.to_string(), text.to_owned())?;
+        send_from_phone(handle, app, id, text)?;
     } else {
         resume_tracked(
             handle,

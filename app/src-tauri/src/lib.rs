@@ -3217,6 +3217,57 @@ pub(crate) fn bang_cmd(text: &str) -> Option<&str> {
     (!cmd.is_empty() && !t.contains('\n')).then_some(cmd)
 }
 
+fn is_agy(app: &App, id: &str) -> bool {
+    app.store.tasks().iter().any(|t| t.id == id && t.cli == "agy")
+}
+
+/// 替用户跑一条命令，返回要告诉 Gemini 的话：命令 + 输出。
+/// Gemini 自己的「!」只在屏幕上显示输出，不写进对话，它看不到，页面上也没有
+fn run_and_tell(cmd: &str, cwd: &str, limit: std::time::Duration) -> Result<String, String> {
+    use std::os::unix::process::CommandExt;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let out = std::env::temp_dir().join(format!("yade-run-{}-{}.txt", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let null = std::process::Stdio::null;
+    let mut child = std::process::Command::new("/bin/zsh")
+        .args(["-l", "-i", "-c", r#"{ eval "$YADE_CMD"; } > "$YADE_OUT" 2>&1"#])
+        .env("YADE_CMD", cmd)
+        .env("YADE_OUT", &out)
+        .current_dir(cwd)
+        .process_group(0)
+        .stdin(null())
+        .stdout(null())
+        .stderr(null())
+        .spawn()
+        .map_err(|e| format!("命令没跑起来：{e}"))?;
+    let t0 = std::time::Instant::now();
+    let end = loop {
+        match child.try_wait().map_err(err)? {
+            Some(s) if s.success() => break String::new(),
+            Some(s) => break s.code().map_or("被中断".to_string(), |c| format!("退出码 {c}")),
+            None if t0.elapsed() > limit => {
+                let _ = std::process::Command::new("/bin/kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+                let _ = child.wait();
+                break format!("跑了 {} 秒还没完，已停掉", limit.as_secs());
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(80)),
+        }
+    };
+    let text = String::from_utf8_lossy(&std::fs::read(&out).unwrap_or_default()).into_owned();
+    let _ = std::fs::remove_file(&out);
+    let text: String = pty::strip_ansi(&text).chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
+    let (text, n) = (text.trim(), text.trim().chars().count());
+    // 太长的留头留尾
+    let text = if n > 12_000 {
+        let c: Vec<char> = text.chars().collect();
+        format!("{}\n…（中间省略 {} 字）…\n{}", c[..6000].iter().collect::<String>(), n - 12_000, c[n - 6000..].iter().collect::<String>())
+    } else if n == 0 {
+        "（没有输出）".into()
+    } else {
+        text.to_string()
+    };
+    Ok(format!("我在终端跑了：\n!{cmd}\n\n输出{}：\n{text}", if end.is_empty() { end } else { format!("（{end}）") }))
+}
+
 /// 整段贴进终端再回车；回车也打进去了才算送到
 pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     let lock = submit_lock(id);
@@ -3910,6 +3961,11 @@ fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Str
 /// 接上一个任务之前的对话。fresh：对话记录没存下来时，用同一个编号重新开（自动接回时不这样做）
 fn resume_task(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
     unreap(id);
+    // Gemini 看不到「!」跑出来的东西：停着的任务接回来时，直接请它自己跑
+    let prompt = prompt.map(|p| match bang_cmd(&p) {
+        Some(_) if is_agy(app, id) => format!("在终端里跑一下这条命令（开头的 ! 不算），看完输出接着做：\n{}", p.trim()),
+        _ => p,
+    });
     let prompt = prompt.map(|p| if p.is_empty() || p.starts_with("（ADE") || bang_cmd(&p).is_some() { p } else { with_carry(app, id, &p) });
     let before = yade_core::now_ms();
     let r = resume_inner(handle, app, id, cwd, prompt.clone(), fresh)?;
@@ -3971,9 +4027,9 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     }
     // Gemini（agy）：会话库的文件名就是会话编号，agy --conversation 接上
     if let Some(t) = task.as_ref().filter(|t| t.cli == "agy") {
-        let sid = yade_core::agy_log::find(&id, t.created_at, &t.title)
-            .and_then(|p| yade_core::agy_log::conversation_id(&p))
-            .ok_or("Gemini 的对话记录没找到，接不上")?;
+        let db = yade_core::agy_log::find(&id, t.created_at, &t.title).ok_or("Gemini 的对话记录没找到，接不上")?;
+        let sid = yade_core::agy_log::conversation_id(&db).ok_or("Gemini 的对话记录没找到，接不上")?;
+        yade_core::agy_log::fix_workspace(&db, &cwd);
         let flags = models::spec_flags("agy", t.model.as_deref(), t.effort.as_deref()) + &perm_flags("agy", &perm_of(app, &id));
         app.terminals
             .start(
@@ -4296,6 +4352,10 @@ fn menu_zh(text: &str) -> Option<&'static str> {
         "do you trust the contents of this project?" => "信任这个项目文件夹里的内容吗？",
         "do you trust the files in this folder?" => "信任这个文件夹里的文件吗？",
         "is this a project you created or one you trust?" => "这是你自己建的、或者信任的项目吗？",
+        "run this command?" => "要运行下面这条命令吗？",
+        "yes, run command" => "同意，运行",
+        "no, cancel" => "不运行",
+        k if k.starts_with("yes, and always allow in this conversation") => "同意，这个对话里同类命令都不再问",
         "would you like to run the following command?" => "要运行下面这条命令吗？",
         "would you like to make the following edits?" => "要做下面这些修改吗？",
         "would you like to grant these permissions?" => "要给它这些权限吗？",
@@ -4459,13 +4519,21 @@ fn parse_menu(tail: &str) -> Option<Menu> {
         .unwrap_or_default();
     // 问题和选项之间的几行（要运行的命令、要改的文件）
     let qi = above.iter().rposition(|l| *l == question).map_or(above.len(), |i| i + 1);
-    let detail: Vec<String> = above[qi..].iter().filter(|l| !l.is_empty()).take(6).map(|l| l.to_string()).collect();
+    let mut detail: Vec<String> = above[qi..].iter().filter(|l| !l.is_empty()).take(6).map(|l| l.to_string()).collect();
+    // Gemini 把命令写在问题上面：「Requesting permission for:」到问题之间；命令很长时开头那行已经滚出去了，就取问题上面几行
+    if detail.is_empty() && question.trim().eq_ignore_ascii_case("run this command?") {
+        let up = &above[..qi.saturating_sub(1)];
+        let from = up.iter().rposition(|l| l.to_lowercase().contains("requesting permission for")).map_or(up.len().saturating_sub(6), |i| i + 1);
+        detail = up[from..].iter().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+    }
     let title = if low.contains("bypass permissions mode") {
         "要让 Claude 用「全放开」运行（以后什么都不问，直接做）吗？".to_string()
     } else {
         menu_zh(&question).map_or(question.clone(), str::to_string)
     };
     let shown = options.iter().map(|(_, l)| menu_zh(l).map_or(l.clone(), str::to_string)).collect();
+    // 连着几条命令问的话一模一样：把命令也算进去，才分得出是哪一次（点的时候拿它核对，免得答到下一条上）
+    let question = if detail.is_empty() { question } else { format!("{question}\n{}", detail.join("\n")) };
     Some(Menu { question, options, title, shown, detail, cur })
 }
 
@@ -5254,8 +5322,17 @@ fn send_to_live_task(app: &App, id: String, text: String) -> Result<(), String> 
     }
     clear_interrupt(&id);
     let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-    let sent = if bang_cmd(&clean).is_some() { clean.clone() } else { with_update(app, &id, &clean) };
-    if !submit(app, &id, &sent) {
+    let sent = match bang_cmd(&clean) {
+        Some(cmd) if is_agy(app, &id) => {
+            let cwd = app.store.tasks().into_iter().find(|t| t.id == id).and_then(|t| t.cwd.filter(|d| !d.is_empty()).or_else(|| app.store.project(&t.project).map(|p| p.path))).unwrap_or_default();
+            run_and_tell(cmd, &cwd, std::time::Duration::from_secs(120))?
+        }
+        Some(_) => clean.clone(),
+        None => with_update(app, &id, &clean),
+    };
+    // 命令跑的这会儿可能弹出了确认框：等它没了再回车
+    let ran = bang_cmd(&clean).is_some() && bang_cmd(&sent).is_none();
+    if !(if ran { submit_clear_of_menu(app, &id, &sent) } else { submit(app, &id, &sent) }) {
         return Err("它的终端已经关了，没发出去".to_string());
     }
     if app.store.tasks().iter().any(|t| t.id == id && t.parent.is_some()) {
@@ -5538,6 +5615,16 @@ mod menu_tests {
     }
 
     #[test]
+    fn a_command_run_for_gemini_comes_back_with_its_output() {
+        let s = std::time::Duration::from_secs(20);
+        let t = run_and_tell("echo hi_$((40+2)); echo bad >&2; exit 3", "/tmp", s).unwrap();
+        assert!(t.contains("\n!echo hi_") && t.contains("（退出码 3）") && t.ends_with("hi_42\nbad"), "{t}");
+        assert!(bang_cmd(&t).is_none());
+        assert!(run_and_tell("true # 没输出", "/tmp", s).unwrap().ends_with("（没有输出）"));
+        assert!(run_and_tell("sleep 60", "/tmp", std::time::Duration::from_secs(3)).unwrap().contains("已停掉"));
+    }
+
+    #[test]
     fn reads_terminal_menus() {
         let claude = "Do you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No, and tell Claude what to do differently (esc)";
         let m = parse_menu(claude).unwrap();
@@ -5556,7 +5643,11 @@ mod menu_tests {
         assert!(!menu_on_screen(busy));
         // 同一个底栏，上面真有确认框的照样认得出
         let ask = "Requesting permission for:\n   touch a.txt\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with 'touch'\n  3. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel                                        Gemini Neon · high\n";
-        assert_eq!(parse_menu(ask).unwrap().options.len(), 3);
+        let m = parse_menu(ask).unwrap();
+        assert_eq!((m.options.len(), m.detail.clone(), m.title.as_str()), (3, vec!["touch a.txt".to_string()], "要运行下面这条命令吗？"));
+        assert_eq!(m.shown, vec!["同意，运行", "同意，这个对话里同类命令都不再问", "不运行"]);
+        // 下一条命令问的话一样，也要分得出不是同一次
+        assert_ne!(m.question, parse_menu(&ask.replace("touch a.txt", "touch b.txt")).unwrap().question);
         let trust = "Do you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and execute files here.\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n                                        auto · Gemini Neon · high\n";
         assert!(menu_on_screen(trust));
         // Gemini 压缩上下文：时间写在前面；下面是空输入框和状态栏

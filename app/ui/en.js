@@ -1023,3 +1023,5 @@ EN["定了。你办好后点「办好了」，再回给对方"] ??= "Decided. Th
 EN["它开的本地服务，一直开着是正常的"] ??= "A local server it started; staying open is normal";
 EN["用完了可以点右边停掉"] ??= "Stop it on the right when no longer needed";
 EN["本地服务"] ??= "Local server";
+EN["正在跑，跑完把输出发给它"] ??= "Running; the output is sent to it when done";
+EN["已选"] ??= "Picked";

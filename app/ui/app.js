@@ -4186,10 +4186,11 @@ function prunePending(id, msgs, busy) {
   };
   const left = list.filter(p => {
     // 点卡片选的：记录里有了新东西（它接着往下走了），或者 20 秒，就不挂了
-    if (p.pick) return now - p.at < 20000 && !msgs.some(m => m.at > p.at);
+    if (p.pick) return now - p.at < (p.ok ? 4000 : 20000) && !msgs.some(m => m.at > p.at);
     if (landed(p)) return false;
     // 斜杠命令不进对话记录（或者记成别的样子）：10 秒后不再挂着
-    if (isSlash(p.text) || /^\s*!/.test(p.text)) return now - p.at < 10000;
+    // Gemini 的「!」由 ADE 跑完连输出一起发给它，会进记录，照常等
+    if (isSlash(p.text) || (/^\s*!/.test(p.text) && convOf(id)?.cli !== 'agy')) return now - p.at < 10000;
     // 还在排队（它在干活）就一直挂着；闲下来 2 分钟还没到、或者挂了半小时，就不挂了
     return now - p.at < 1800000 && (busy || p.stuck || now - p.at < 120000);
   });
@@ -4202,10 +4203,11 @@ function pendHtml(id) {
   return list.map((p, i) => {
     // 终端起来又关了（多半是 CLI 报错退出）：写明没送到、为什么，ADE 还在隔一会儿重试；不想等就取回来
     const st = p.stuck ? `<span class="pfail" data-tip="${esc(p.stuck.why || '')}">${p.stuck.hung ? esc(p.stuck.why) : _t('还没送到：它的终端起来又关了') + (p.stuck.why ? '（' + esc(p.stuck.why.slice(0, 60)) + '）' : '') + _t('，ADE 在重试')}</span><button class="link" data-pend-back="${i}" data-id="${esc(id)}">${_t('取回')}</button>`
-      : p.pick ? `<time>${_t('已选，正在交给它…')}</time>`
+      : p.pick ? `<time>${p.ok ? _t('已选') : _t('已选，正在交给它…')}</time>`
+      : p.running ? `<time>${_t('正在跑，跑完把输出发给它')}</time>`
       : `<time${busy ? ` data-tip="${_t('它手上这一步做完就会收到')}"` : ''}>${busy ? _t('排队中…') : _t(`发送中…`)}</time>`;
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
-    const now = !p.stuck && !p.pick && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
+    const now = !p.stuck && !p.pick && !p.running && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
       ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
     return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
@@ -4311,12 +4313,12 @@ async function sendReply(id, fixed, viaTarget) {
     catch (e) { restore(); toast(String(e)); return false; }
   }
   // 回车后马上上屏、拉到底，不等终端和对话记录
-  const mine = {text, at: Date.now()};
+  const mine = {text, at: Date.now(), running: !!c?.terminal && c.cli === 'agy' && /^\s*!\s*\S/.test(text) && !text.trim().includes('\n')};
   (pending[id] ??= []).push(mine); clear(); showPending(id);
   // 话发出去了，「要你做的」卡片马上收起（不等对话记录刷新）
   { const tc = $('#todocard'); if (tc && S.sel === id && !tc.hidden) { tc.hidden = true; foldTodoSection(); } }
   try {
-    if (c?.terminal) await invoke('send_to_task', {id, text});
+    if (c?.terminal) { await invoke('send_to_task', {id, text}); if (mine.running) { mine.running = false; showPending(id); } }
     else {
       // 停了：接上之前的对话，这句话作为第一句
       const note = await invoke('resume_conversation', {id, cwd: c.cwd, prompt: text});
@@ -4400,12 +4402,15 @@ function cardAnswered(label) {
   { const sc = convOf(id); if (sc) renderAttn(sc); }
   const mine = label && id ? {text: label, at: Date.now(), pick: true} : null;
   if (mine) { (pending[id] ??= []).push(mine); showPending(id); }
-  return () => {
+  const undo = () => {
     // 没答上：去掉上屏的那句，卡片重新读一次
     cardMute = null;
     if (mine) { pending[id] = (pending[id] ?? []).filter(p => p !== mine); if (!pending[id].length) delete pending[id]; showPending(id); }
     S.sel && pollMenu(S.sel);
   };
+  // 按进去了：这句再留几秒就收，不等对话记录（Gemini 跑命令不进记录，以前会一直挂着「正在交给它」）
+  undo.ok = () => { if (!mine) return; mine.ok = true; mine.at = Date.now(); showPending(id); setTimeout(() => showPending(id), 4200); };
+  return undo;
 }
 async function answerAsking(text) {
   const a = asking; if (!a) return;
@@ -4426,7 +4431,7 @@ async function chooseMenu(id, key, label) {
   const question = shownMenu?.id === id ? shownMenu.question : null;
   const undo = cardAnswered(label ? `${_t('选了：')}${label}` : '');
   (S.menuPicked ??= {})[id] = Date.now(); renderAttnNow(id);
-  try { await invoke('choose_menu', {id, key, question}); setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); } catch (e) { delete S.menuPicked[id]; toast(String(e)); undo(); }
+  try { await invoke('choose_menu', {id, key, question}); undo.ok(); setTimeout(() => S.sel && pollMenu(S.sel), 700); setTimeout(() => S.sel && pollMenu(S.sel), 2000); } catch (e) { delete S.menuPicked[id]; toast(String(e)); undo(); }
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]

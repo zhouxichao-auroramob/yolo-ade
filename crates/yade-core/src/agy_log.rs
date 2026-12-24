@@ -91,6 +91,88 @@ fn walk(b: &[u8], path: &mut Vec<u32>, out: &mut Vec<(Vec<u32>, Val)>, depth: us
     i == b.len()
 }
 
+fn put_varint(mut n: u64, out: &mut Vec<u8>) {
+    while n > 127 {
+        out.push((n as u8 & 0x7f) | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// 把 protobuf 里整个等于 old 的字符串换成 new，外面每一层的长度跟着改；没有 old 的字段原样照抄
+fn swap_str(b: &[u8], old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+    let (mut i, mut out) = (0, Vec::with_capacity(b.len() + 16));
+    while i < b.len() {
+        let from = i;
+        let k = varint(b, &mut i)?;
+        match k & 7 {
+            0 => {
+                varint(b, &mut i)?;
+            }
+            1 => i += 8,
+            5 => i += 4,
+            2 => {
+                let l = varint(b, &mut i)? as usize;
+                let v = b.get(i..i.checked_add(l)?)?;
+                i += l;
+                if v.windows(old.len()).any(|w| w == old) {
+                    let v = if v == old { new.to_vec() } else { swap_str(v, old, new).unwrap_or_else(|| v.to_vec()) };
+                    put_varint(k, &mut out);
+                    put_varint(v.len() as u64, &mut out);
+                    out.extend(v);
+                    continue;
+                }
+            }
+            _ => return None,
+        }
+        out.extend(b.get(from..i)?);
+    }
+    Some(out)
+}
+
+fn file_uri(path: &str) -> String {
+    let enc: String = path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("file://{enc}")
+}
+
+fn uri_path(uri: &str) -> Option<String> {
+    let (b, mut i, mut out) = (uri.strip_prefix("file://")?.as_bytes(), 0, vec![]);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).ok()
+}
+
+/// agy 跑命令用的是会话里记着的工作目录，不是启动时所在的目录。会话从另一台电脑同步过来（或者目录挪过），
+/// 那个目录这里没有，每条命令都会报 no such directory。接回之前把不存在的换成任务现在的目录
+pub fn fix_workspace(db: &Path, cwd: &str) -> bool {
+    let run = || -> rusqlite::Result<bool> {
+        let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        c.busy_timeout(std::time::Duration::from_millis(500))?;
+        let rows: Vec<(i64, Vec<u8>)> = c.prepare("select rowid, data from trajectory_metadata_blob")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let mut changed = false;
+        for (id, data) in rows {
+            let mut fields = vec![];
+            walk(&data, &mut vec![], &mut fields, 0);
+            let mut now = data.clone();
+            for (_, v) in &fields {
+                let Val::Str(s) = v else { continue };
+                if uri_path(s).is_some_and(|p| p.starts_with('/') && !Path::new(&p).exists()) {
+                    now = swap_str(&now, s.as_bytes(), file_uri(cwd).as_bytes()).unwrap_or(now);
+                }
+            }
+            if now != data {
+                c.execute("update trajectory_metadata_blob set data = ?1 where rowid = ?2", rusqlite::params![now, id])?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    };
+    Path::new(cwd).is_dir() && db.is_file() && run().unwrap_or(false)
+}
+
 struct Row {
     kind: i64,
     fields: Vec<(Vec<u32>, Val)>,
@@ -527,6 +609,32 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_folder_from_another_mac_is_replaced_on_resume() {
+        fn field(n: u64, v: &[u8]) -> Vec<u8> {
+            let mut o = vec![];
+            put_varint(n << 3 | 2, &mut o);
+            put_varint(v.len() as u64, &mut o);
+            o.extend(v);
+            o
+        }
+        let dir = std::env::temp_dir().join(format!("yade 工作区 {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_str().unwrap();
+        let blob = |uri: &str| [field(1, &[field(1, uri.as_bytes()), vec![0x1a, 0]].concat()), vec![0x10, 0x96, 0x01], field(7, uri.as_bytes()), field(18, b"default-cli-project")].concat();
+        let db = dir.join("a.db");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("create table trajectory_metadata_blob (id text primary key, data blob)").unwrap();
+        c.execute("insert into trajectory_metadata_blob values ('main', ?1)", [blob("file:///Users/someone-else/%E6%9D%82")]).unwrap();
+        assert!(fix_workspace(&db, cwd));
+        let got: Vec<u8> = c.query_row("select data from trajectory_metadata_blob", [], |r| r.get(0)).unwrap();
+        assert_eq!(got, blob(&file_uri(cwd)));
+        assert_eq!(uri_path(&file_uri(cwd)).as_deref(), Some(cwd));
+        // 目录在的就不动
+        assert!(!fix_workspace(&db, "/"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn row(kind: i64, at: i64, end: i64, state: u64, text: &str) -> Row {
         let mut fields = vec![(vec![5, 1, 1], Val::Int(at as u64)), (vec![4], Val::Int(state))];
