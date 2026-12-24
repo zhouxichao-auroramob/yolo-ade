@@ -1020,3 +1020,6 @@ EN["要你去办"] ??= "For you to do";
 EN["写结果"] ??= "Add the result";
 EN["连接方式、账号这类要给对方的，点「写结果」填上，会一起回过去。"] ??= "Anything they need, such as an address or an account: click Add the result and it goes out with the reply.";
 EN["定了。你办好后点「办好了」，再回给对方"] ??= "Decided. They get the reply once you mark it done";
+EN["它开的本地服务，一直开着是正常的"] ??= "A local server it started; staying open is normal";
+EN["用完了可以点右边停掉"] ??= "Stop it on the right when no longer needed";
+EN["本地服务"] ??= "Local server";

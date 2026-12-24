@@ -4101,7 +4101,7 @@ function feedHtml(c) {
   const flat = t => (t ?? '').replace(/^运行 /, '').replace(/\s+/g, '').slice(0, 50);
   const doing = new Set((S.live?.[c.id] ?? S.detail?.live)?.steps?.filter(s => !s.done).map(s => flat(s.cmd ?? s.text)) ?? []);
   const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)));
-  const jobRow = jobs.slice(0, 3).map(j => `<div class="dstep job">${icon('terminal')}<span>${_t(`后台在跑`)}：<code title="${esc(j.cmd)}">${esc(j.cmd)}</code></span><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${c.id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`).join('') + (jobs.length > 3 ? `<div class="dstep past early">${_t('后台还有')} ${jobs.length - 3} ${_t('条')}</div>` : '');
+  const jobRow = jobs.slice(0, 3).map(j => `<div class="dstep job">${icon('terminal')}<span${j.service ? ` data-tip="${_t('它开的本地服务，一直开着是正常的')}" data-tip-sub="${_t('用完了可以点右边停掉')}"` : ''}>${j.service ? _t(`本地服务`) : _t(`后台在跑`)}：<code title="${esc(j.cmd)}">${esc(j.cmd)}</code></span><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${c.id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`).join('') + (jobs.length > 3 ? `<div class="dstep past early">${_t('后台还有')} ${jobs.length - 3} ${_t('条')}</div>` : '');
   // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
   const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
   // 没等到结果的才是「正在做」：同时发了两条、后一条先跑完时，正在做的是前一条

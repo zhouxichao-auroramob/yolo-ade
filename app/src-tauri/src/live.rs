@@ -197,7 +197,7 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     // 它让跑的命令还在跑（循环生成图片、跑长测试）：记录不动是正常的，下面那条「后台在跑」写着在跑什么。
                     // 一条命令跑过半小时才提一句
                     let js = jobs.get_or_insert_with(|| crate::terminal_jobs(&app));
-                    let longest = js.get(&t.id).and_then(|j| j.iter().max_by_key(|x| x.secs).cloned());
+                    let longest = js.get(&t.id).and_then(|j| j.iter().filter(|x| !x.service).max_by_key(|x| x.secs).cloned());
                     match longest {
                         Some(j) if j.secs >= 1800 => (Some(format!("命令「{}」跑了 {} 分钟还没完，可能卡住了", yade_core::transcript::shorten(&j.cmd, 60), j.secs / 60)), Some("stall")),
                         Some(_) => (None, None),

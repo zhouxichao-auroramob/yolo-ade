@@ -80,6 +80,9 @@ pub struct Job {
     pub secs: i64,
     /// 最上面那个进程，点「停掉」时从它往下整串结束
     pub pid: u32,
+    /// 它开的本地服务（在等连接的数据库、网页服务）：一直开着是正常的，不算卡住
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub service: bool,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]

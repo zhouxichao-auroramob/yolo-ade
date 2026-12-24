@@ -157,7 +157,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
                         }
-                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0 });
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0, service: false });
                     }
                 } else {
                     stack.push(k.0);
@@ -171,10 +171,43 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid });
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid, service: false });
+    }
+    if res.values().flatten().any(|j| j.secs >= 60) {
+        let ears = listening();
+        for j in res.values_mut().flatten().filter(|j| j.secs >= 60) {
+            j.service = serves(j.pid, &procs, &ears);
+        }
     }
     *CACHE.lock().unwrap() = Some((now, res.clone()));
     res
+}
+
+/// 在等连接的进程（本机的 TCP 端口）；查一次要几十毫秒，20 秒查一次
+fn listening() -> std::collections::HashSet<u32> {
+    static CACHE: std::sync::Mutex<Option<(i64, std::collections::HashSet<u32>)>> = std::sync::Mutex::new(None);
+    let now = yade_core::now_ms();
+    let mut c = CACHE.lock().unwrap();
+    if c.as_ref().is_none_or(|(at, _)| now - at > 20_000) {
+        let out = std::process::Command::new("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-t"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        *c = Some((now, out.lines().filter_map(|l| l.trim().parse().ok()).collect()));
+    }
+    c.as_ref().map(|(_, s)| s.clone()).unwrap_or_default()
+}
+
+/// 这条命令自己、或者它下面的进程在等连接
+fn serves(pid: u32, procs: &[(u32, u32, i64, String)], ears: &std::collections::HashSet<u32>) -> bool {
+    let mut chain = vec![pid];
+    let mut i = 0;
+    while i < chain.len() {
+        if ears.contains(&chain[i]) {
+            return true;
+        }
+        let p = chain[i];
+        chain.extend(procs.iter().filter(|x| x.1 == p && x.0 != p).map(|x| x.0));
+        i += 1;
+    }
+    false
 }
 
 /// 停掉一条后台命令：只认这个任务名下、此刻还在跑的那条；从它往下整串一起结束，先好好说，2 秒还在就强停
@@ -5485,6 +5518,13 @@ mod menu_tests {
         let s = claude_resume_script(true, " --model x", 2, true);
         assert!(s.ends_with(r#"--append-system-prompt "$YADE_SYS" "$YADE_PROMPT""#), "{s}");
         assert!(s.contains(r#"--add-dir "$YADE_DIR_1" --resume "$YADE_SESSION" --model x"#), "{s}");
+    }
+
+    #[test]
+    fn a_local_server_is_not_a_stuck_command() {
+        let procs = [(10, 1, 99, "sh -c dev".to_string()), (11, 10, 99, "db".into()), (20, 1, 99, "sleep 9999".into())];
+        let ears = std::collections::HashSet::from([11u32]);
+        assert!(serves(10, &procs, &ears) && serves(11, &procs, &ears) && !serves(20, &procs, &ears));
     }
 
     #[test]
