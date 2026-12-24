@@ -1061,3 +1061,6 @@ EN["看进展"] ??= "See progress";
 EN["在发…"] ??= "Sending\u2026";
 EN["这句是"] ??= "This is";
 EN["回给"] ??= "a reply to";
+EN["改标签"] ??= "Edit tags";
+EN["交叉评审"] ??= "Cross-review";
+EN["换一个模型审它的产出"] ??= "Have another model review its work";

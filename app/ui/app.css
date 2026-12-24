@@ -2676,3 +2676,21 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 
 /* 标题下面那行：它现在在做什么 */
 .item .ldo{margin:3px 0 1px;padding-left:22px;font-size:12.5px;line-height:1.45;color:var(--ink);opacity:.78;text-align:left;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+
+/* 12-24 界面走查 */
+/* 时间线的圆点别画到提示条上；提示条放到输入框上方，不挡下面的按钮 */
+.toast .ti::before{content:none}
+.toast{bottom:auto;top:62px;transform:translate(-50%,-8px);background:var(--bg)}
+/* 单行代码块：右边两个按钮不压边 */
+pre.code{min-height:38px}
+.bubble pre.code{padding-top:9px;padding-bottom:9px;margin:8px 0 12px}
+/* 正文有滚动条、输入框没有：两边差半个滚动条，对齐 */
+#body{scrollbar-gutter:stable}
+#resume.replying{padding-right:36px}
+/* 你说的那条：时间跟气泡右边对齐，复制按钮放到左边 */
+.msg.user .who .mcopy{order:-1;margin:0}
+/* 顶栏的图标按钮 */
+.tabs .tabctx > button.tool{padding:0;border:0;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:none;color:var(--muted)}
+.tabs .tabctx > button.tool:hover,.tabs .tabctx > button.tool.on{background:var(--hover);color:var(--ink)}
+.item .l2 .jobs{display:inline-flex;align-items:center;gap:3px;flex:none;overflow:visible}
+.item .l2 .jobs svg{width:12px;height:12px}

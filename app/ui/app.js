@@ -1968,7 +1968,7 @@ function item(c, child) {
   const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
   return `<button class="item ${child ? 'child' : ''} ${S.sel === c.id ? 'on' : ''}" data-open="${c.id}">
     <div class="l1">${stIconOf(c, c.status)}<span class="t">${esc(niceTitle(c.title))}</span>${probBadge(c.id)}${runsElsewhere(c.id) ? `<span class="tag elsewhere">${_t('在')} ${esc(runsElsewhere(c.id).name)} ${_t('跑')}</span>` : ''}${tags}${c.feishu ? _t('<span class="fs">飞书</span>') : ''}</div>
-    ${c.doing ? `<div class="ldo" data-tip="${esc(c.doing)}">${esc(c.doing)}</div>` : ''}<div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs">${_t(`后台`)} ${c.jobs.length} ${_t(`条命令`)}</span>` : ''}${working(c) && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time data-at="${c.last_at}">${when(c.last_at)}</time>`}</div>
+    ${c.doing ? `<div class="ldo" data-tip="${esc(c.doing)}">${esc(c.doing)}</div>` : ''}<div class="l2">${sub ? `<span class="sub-dir">${esc(sub)}/</span>` : ''}${c.role ? `<span class="role">${esc(c.role)}</span>` : ''}${c.model || c.effort || c.parent ? `<span>${esc(shortSpec({cli: c.cli, model: c.model, effort: c.effort, host: c.host}))}</span>` : ''}${c.host ? `<span>${_t(`在`)} ${esc(hostOf(c.host)?.name ?? _t('远程'))} ${_t(`上`)}</span>` : ''}${c.background_runs ? `<span>${_t(`飞书后台`)} ${c.background_runs} ${_t(`次`)}</span>` : ''}${c.jobs?.length ? `<span class="jobs" data-tip="${_t(`后台在跑`)} ${c.jobs.length} ${_t(`条命令`)}">${icon('terminal')}${c.jobs.length}</span>` : ''}${working(c) && S.live[c.id]?.started ? `<time data-tick="${S.live[c.id].started}">${dur(Date.now() - S.live[c.id].started)}</time>` : `<time data-at="${c.last_at}">${when(c.last_at)}</time>`}</div>
   </button>`;
 }
 
@@ -2098,7 +2098,7 @@ function tabCtx() {
   if (!c || S.sel !== c.id) return '';
   const p = projectOf(c.project);
   const away = runsElsewhere(c.id);
-  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${away ? `<span class="tag elsewhere" data-tip="${_t('那台机器上开着它的终端；在这边接着发，两边的对话会分叉')}">${_t('正在')} ${esc(away.name)} ${_t('上跑')}</span>` : ''}${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tagedit" data-tags="${c.id}${_t(`">＋ 标签`)}</button>${c.host ? '' : `<button class="rvbtn" data-pop="review" data-review="${c.id}${_t(`" data-tip="换一个模型审它的产出">交叉评审`)}</button>`}${handoffButton(c, p)}`;
+  return `<span class="pill ${c.status}">${STATUS_ALL[c.status] ?? ''}</span>${away ? `<span class="tag elsewhere" data-tip="${_t('那台机器上开着它的终端；在这边接着发，两边的对话会分叉')}">${_t('正在')} ${esc(away.name)} ${_t('上跑')}</span>` : ''}${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}<button class="tool" data-tags="${c.id}" data-tip="${_t('改标签')}">${icon('tag')}</button>${c.host ? '' : `<button class="tool" data-pop="review" data-review="${c.id}" data-tip="${_t('交叉评审')}" data-tip-sub="${_t('换一个模型审它的产出')}">${icon('scan-search')}</button>`}${handoffButton(c, p)}`;
 }
 function renderTabs() {
   // 正在标签栏里改标签：先不重画，免得打的字没了
