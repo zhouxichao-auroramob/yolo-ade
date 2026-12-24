@@ -186,7 +186,7 @@ const ASK_RULE: &str = "\n## 对外说话\n你就是主人在说话：发给别�
 - 必须给 2–4 个选项，每项 12 字以内，第一个放你推荐的，= 后面写选了会怎样，最后写「回对方：<选了这个，发给对方的原话>」。这句 ADE 会原样发出去，主人在选项里能先看到：第一人称、像随手打的字，直接说结果和对方接下来要做什么，不要带问题、选项名和内部操作步骤。有「要你去：」的，写办完之后要说的话。例：`先不代替=这两路暂不参与调额。回对方：先不代替，等上游把展示时间补齐再说`。\n\
 - 要排期、要先后顺序的，你先拟出具体方案当选项，不要让主人从零写。\n\
 - 背景两三句：谁提的、你查到的关键事实、为什么推荐第一个。少用缩写和内部代号，不写消息编号、命令。\n\
-- 能自己查清、照已定的结论就能答的，直接答，不要问。已经给对方回了结论的，不要再来问主人；主人不定你就没法往下答的才问。知道提问人真名才写 --who，不写「同事」这类。\n\
+- 不需要主人拿主意、也不需要主人动手的，做完直接回，不要问；能自己查清、照已定的结论就能答的，也直接答。已经给对方回了结论的，不要再来问主人；主人不定你就没法往下答的才问。知道提问人真名才写 --who，不写「同事」这类。\n\
 - 只是说一声、不用主人答的加 --fyi；没有新信息就不要发。\n\
 - 对方要的是一件东西或一个动作（开机器、开权限、建账号、发文件），而且得主人亲手去做的：主人点了选项也不等于做完。在这个选项的说明末尾写「要你去：<具体做什么、做完要拿回什么>」，写成也能转给对方看的短句，例：`--options \"先开2台=够做对比。要你去：下单 2 台测试机，拿到连接方式。回对方：开好了 2 台，你连上试试|先不开=这部分测试顺延。回对方：机器这周先不开，这部分往后放\"`。ADE 会先把它变成主人的待办，主人点了「办好了」才一起回给对方；没办完之前，谁都不要去回「已定、开好后发你」这种话。\n\
 - 收到主人在消息渠道里的「选择」时，那一项的说明里有「要你去：」，或者同一条消息还有没办完的：只结案，不回对方，ADE 会等办完再回。其他的由你回：已经查清的部分加上那一项「回对方：」后面的话，不带问题和选项名。\n\
@@ -372,9 +372,6 @@ pub struct Ask {
     /// 不是选择，是你定完之后要亲手去办的事：办好了才回给对方
     #[serde(default)]
     pub todo: bool,
-    /// 什么时候告诉主任务的：待办要你在这之后说过话，才认它交回来的「办好了」
-    #[serde(default)]
-    pub noted: i64,
 }
 
 const SAY: &str = "回对方";
@@ -573,11 +570,9 @@ pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, S
     settle(app, sub, id, text, true)
 }
 
-const CLAIMED: &str = "主任务说这件已经做完了。你看一眼，点「办好了」就把下面那句回给对方";
-
 /// 主任务里问了同一件事、你在那边答了：主 agent 把你的决定交回来，这边的框、渠道里的卡片一起收，对方也收到回复。
-/// 只有问了之后你确实在主任务里说过话才收，主 agent 不能替你定
-pub fn decided(app: &Shared, main: &str, id: &str, text: &str) -> Result<String, String> {
+/// 要你动手的事它已经替你做完了：直接回，不用你再点。要你拿主意的：你在问了之后说过话，或者它引得出你以前定这件事的原话
+pub fn decided(app: &Shared, main: &str, id: &str, text: &str, quote: &str) -> Result<String, String> {
     let id = id.trim();
     let c = all(app).into_iter().filter(|c| c.main == main);
     let (sub, a) = c.flat_map(|c| asks(app, &c.sub).into_iter().map(move |a| (c.sub.clone(), a))).find(|(_, a)| id.len() >= 6 && a.id.starts_with(id)).ok_or("没有这个编号的问题")?;
@@ -585,24 +580,20 @@ pub fn decided(app: &Shared, main: &str, id: &str, text: &str) -> Result<String,
         return Ok(format!("这件事已经定了：「{}」，不用再交", a.answer));
     }
     let text = pick(&a.options, text)?;
-    // 待办是你选完才冒出来的：得是主任务知道有这件待办之后你说的话，之前那句「开通」不能当成「办好了」
-    let since = if a.todo { if a.noted > 0 { a.noted } else { i64::MAX } } else { a.at };
-    let said = app.scanner.detail(&app.store, main).is_some_and(|d| d.messages.iter().any(|m| m.role == "user" && m.at > since && !from_ade(&m.text)));
-    if !said && a.todo {
-        if text == DONE {
-            let _g = ASKS.lock().unwrap();
-            let mut list = asks(app, &sub);
-            if let Some(x) = list.iter_mut().find(|x| x.id == a.id && x.state == "open") {
-                x.why = CLAIMED.into();
-                save_asks(app, &sub, &list)?;
-            }
+    if !(a.todo && text == DONE) {
+        let said = app.scanner.detail(&app.store, main).is_some_and(|d| d.messages.iter().any(|m| m.role == "user" && !from_ade(&m.text) && (m.at > a.at || quoted(&m.text, quote))));
+        if !said {
+            return Err("用户还没答。用户以前在这里定过这件事的，加上 --said \"<用户当时的原话>\" 再交；没定过就等用户答".into());
         }
-        return Ok("记在卡片上了，还没回给对方：等用户自己点「办好了」才发。不用再交，跟用户说一声做了什么就行".into());
-    }
-    if !said {
-        return Err("用户还没在这里说过话，不能替用户定。等用户答了再交".into());
     }
     settle(app, &sub, &a.id, &text, false)
+}
+
+/// 引的确实是这句话里的（空白不同不算不同；太短的说明不了什么）
+fn quoted(said: &str, quote: &str) -> bool {
+    let flat = |t: &str| t.split_whitespace().collect::<String>();
+    let q = flat(quote);
+    q.chars().count() >= 4 && flat(said).contains(&q)
 }
 
 /// ADE 自己打进去的话，不是用户说的
@@ -640,12 +631,6 @@ fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
     told.extend(new.iter().map(|a| a.id.clone()));
     let n = told.len();
     let _ = app.store.set_setting(&key, &serde_json::to_string(&told[n.saturating_sub(100)..]).unwrap_or_default());
-    {
-        let _g = ASKS.lock().unwrap();
-        let mut all = asks(app, &c.sub);
-        all.iter_mut().filter(|a| new.iter().any(|n| n.id == a.id)).for_each(|a| a.noted = now);
-        let _ = save_asks(app, &c.sub, &all);
-    }
     let list: Vec<String> = new.iter().map(|a| {
         let who = if a.who.is_empty() { String::new() } else { format!("{}的事：", a.who) };
         let id: String = a.id.chars().take(8).collect();
@@ -653,7 +638,8 @@ fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
     }).collect();
     Some(format!(
         "{ROLE}已经在问用户这件事，用户那边有按钮能直接答：{}。不要再拿同一件事问用户。用户在你这里定了（包括已经定过的），马上运行上面那条命令：\
-         ADE 会把决定回给对方、把两边的卡片收掉，你不用再通知对方，也不要让用户再去点一次。用户没定之前不要替用户选。选项是「办好了」的是用户的待办：你已经替用户做完的也运行那条命令，ADE 会标在卡片上，用户点了才回给对方",
+         ADE 会把决定回给对方、把两边的卡片收掉，你不用再通知对方，也不要让用户再去点一次。用户以前在这里定过这件事的，不用再等用户点，加上 `--said \"<用户当时的原话>\"` 直接交。没定过的不要替用户选。\
+         选项是「办好了」的是要动手做的事：你做完并确认生效了就直接交，对方马上收到；没做完不要交，你能做的就去做，只有用户本人才能做的才告诉用户",
         list.join("；")
     ))
 }
@@ -1084,7 +1070,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{latest, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1128,6 +1114,8 @@ mod tests {
         assert!(from_ade("[ADE · 子任务进展，ADE 自动发的，不是用户的话] x"));
         assert!(!from_ade("[ADE · Updated instructions. x]\n\n---\n1B"));
         assert!(!from_ade("1B"));
+        assert!(quoted("这台先给小王用，\n公钥你来加", "给小王用， 公钥你来加"));
+        assert!(!quoted("这台先给小王用", "给小李用") && !quoted("开吧", "") && !quoted("开吧", "开"));
     }
 
     #[test]

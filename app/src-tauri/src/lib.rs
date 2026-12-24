@@ -3581,7 +3581,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         }
         // 接待在问用户的事，用户在主任务里答了：交回去，两边一起收
         if path == "decided" {
-            let r = reception::decided(&app, &me.id, &get("id").ok_or("要写编号")?, &get("text").ok_or("要写用户选了哪个")?)?;
+            let r = reception::decided(&app, &me.id, &get("id").ok_or("要写编号")?, &get("text").ok_or("要写用户选了哪个")?, &get("said").unwrap_or_default())?;
             let _ = handle.emit("tasks-changed", ());
             mobile::changed();
             return Ok(r);
