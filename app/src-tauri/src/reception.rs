@@ -973,8 +973,22 @@ fn main_feed(app: &crate::App, c: &Conf) -> Vec<serde_json::Value> {
 /// 接待页看的：接待收到的，加上任务自己收到的，按时间排
 pub fn feed_all(app: &crate::App, sub: &str) -> serde_json::Value {
     let own = feed(app, sub);
-    let more = get(app, sub).map(|c| main_feed(app, &c)).unwrap_or_default();
+    let mut more = get(app, sub).map(|c| main_feed(app, &c)).unwrap_or_default();
+    more.extend(said(app, sub));
     joined(own, more)
+}
+
+/// 你在接待页让它去办的话（交给了主任务）：留着，在那个会话里看得到。最多 60 条
+fn said(app: &crate::App, sub: &str) -> Vec<serde_json::Value> {
+    app.store.setting(&format!("reception-said:{sub}")).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+pub fn keep_said(app: &crate::App, sub: &str, chat: &serde_json::Value, text: &str) {
+    let (mut l, now) = (said(app, sub), yade_core::now_ms());
+    l.push(serde_json::json!({"id": format!("said-{now}"), "at": now, "done_at": now, "state": "done", "from_owner": true, "to": "", "sender": "", "sender_id": "", "chat_type": "p2p",
+        "texts": [text], "replies": [], "approvals": [], "decided": [], "handler": null, "choice": null, "passed": true, "chat": chat["key"], "chat_name": chat["name"]}));
+    let n = l.len();
+    let _ = app.store.set_setting(&format!("reception-said:{sub}"), &serde_json::to_string(&l[n.saturating_sub(60)..]).unwrap_or_default());
 }
 
 fn joined(own: serde_json::Value, more: Vec<serde_json::Value>) -> serde_json::Value {

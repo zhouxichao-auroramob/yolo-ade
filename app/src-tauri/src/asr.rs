@@ -540,6 +540,11 @@ fn who(said: &str, py: &str, often: &[String], find: impl Fn(&str) -> Vec<String
     Err(all.into_iter().take(6).collect())
 }
 
+/// 说到的一个人是通讯录里的谁；拿不准给出几位
+pub fn person(said: &str) -> Result<String, Vec<String>> {
+    who(said.trim(), "", &people_names(), |q| crate::reception::people(q).map(names).unwrap_or_default())
+}
+
 /// 整理好的字里「@@「某某」」换成通讯录里的真名；拿不准的列出来，这次先不发
 fn settle_people(v: &mut serde_json::Value) {
     static KNOWN: Mutex<Vec<(String, Result<String, Vec<String>>, i64)>> = Mutex::new(vec![]);

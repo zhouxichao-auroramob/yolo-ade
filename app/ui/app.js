@@ -6037,7 +6037,9 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   let rec = null;
   let writing = false;
   const BARS = 18;
-  const ta = () => $('#reply');
+  // 在接待页就写进接待的输入框，别的地方写进任务的
+  const ta = () => $('#rc-say') ?? $('#reply');
+  const keepDraft = (id, v) => { if (ta()?.id === 'rc-say') rcSay[rcKey(id)] = v; else saveDraft(id, v); };
   const cap = () => {
     let c = $('#voicecap');
     if (!c) {
@@ -6045,14 +6047,14 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       c.innerHTML = `<span class="vdot"></span><span class="vwave">${'<i></i>'.repeat(BARS)}</span><span class="vtext"></span><span class="vhint"></span>`;
       document.body.append(c);
     }
-    const rb = $('#resume .composer')?.getBoundingClientRect();
+    const rb = ta()?.closest('.composer')?.getBoundingClientRect();
     if (rb) { c.style.left = (rb.left + rb.width / 2) + 'px'; c.style.bottom = (innerHeight - rb.top + 10) + 'px'; }
     return c;
   };
   const hint = t => { const h = $('#voicecap .vhint'); if (h) h.textContent = t; };
   const defaultHint = () => rec?.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改');
   const paint = st => {
-    const b = $('#micbtn'); if (b) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
+    for (const b of document.querySelectorAll('.micbtn')) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
     if (!st) return $('#voicecap')?.remove();
     const c = cap(); c.className = st;
     hint(st === 'fixing' ? _t('在整理…') : defaultHint());
@@ -6106,7 +6108,9 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     if (!t.value.trim()) return toast(_t('输入框是空的，没东西可发'));
     stopAsr(r); r.sending = true; pickBox(null);
-    saveDraft(r.id, t.value); $('#sendbtn')?.click(); toast(_t('发了'));
+    keepDraft(r.id, t.value);
+    if (t.id === 'rc-say') return rcSend(r.id);
+    $('#sendbtn')?.click(); toast(_t('发了'));
   }
 
   // ---- 指令 ----
@@ -6155,13 +6159,13 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   function end(r) {
     if (r.ended) return; r.ended = true;
     r.core.end(); stopAsr(r);
-    const t = ta(); if (t && !r.sending && !r.dropped && S.detail?.conversation?.id === r.id) saveDraft(r.id, t.value);
+    const t = ta(); if (t && !r.sending && !r.dropped && S.detail?.conversation?.id === r.id) keepDraft(r.id, t.value);
     if (rec === r) { rec = null; paint(); }
     invoke('asr_session_end').catch(() => {});
   }
   // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
   function stop() { if (rec && !rec.core.done) { stopAsr(rec); paint('fixing'); } }
-  function restore(r) { const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; saveDraft(r.id, t.value); } }
+  function restore(r) { const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; keepDraft(r.id, t.value); } }
   // 说给谁发：确定是谁就直接换成真名；好几个、或者只是读音像的，列出来点一个
   function people(r, to) {
     const bad = to.find(x => !x.name);
@@ -6172,16 +6176,16 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     $('#whopick')?.remove(); if (!p) return;
     const box = Object.assign(document.createElement('div'), {id: 'whopick', className: 'whopick'});
     box.innerHTML = p.list.length ? `<span>${_t('发给哪一位？')}</span>${p.list.map(n => `<button type="button" data-who="${esc(n)}">${esc(n)}</button>`).join('')}` : `<span>${_t('通讯录里没找到')}「${esc(p.said)}」</span>`;
-    $('#resume .composer')?.prepend(box);
+    ta()?.closest('.composer')?.prepend(box);
     box.addEventListener('mousedown', e => {
       const b = e.target.closest('[data-who]'); if (!b) return; e.preventDefault(); e.stopPropagation();
       const t = ta(); if (!t || S.detail?.conversation?.id !== p.id) return pickBox(null);
       const v = t.value.replace(`@@「${p.said}」`, `@@「${b.dataset.who}」`);
       if (rec) takeOver();
-      t.value = v; saveDraft(p.id, v); autoGrow(t); syncSendBtn(); syncQuick(); t.focus(); pickBox(null);
+      t.value = v; keepDraft(p.id, v); autoGrow(t); syncSendBtn(); syncQuick(); t.focus(); pickBox(null);
     });
   }
-  document.addEventListener('input', e => { if (!writing && e.target.id === 'reply') pickBox(null); });
+  document.addEventListener('input', e => { if (!writing && (e.target.id === 'reply' || e.target.id === 'rc-say')) pickBox(null); });
   // Esc / 「算了」：不要这次说的，输入框回到开始前
   function cancel() {
     const r = rec; if (!r) return;
@@ -6205,21 +6209,21 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   setInterval(() => { const r = rec; if (!r) return; if (S.detail?.conversation?.id !== r.id) return cancel(); r.core.tick(); }, 100);
 
   // 你接手：在输入框里点、打字（输入法开始拼字也算）；转圈时点哪儿、按什么键都不发
-  document.addEventListener('mousedown', e => { if (!rec) return; if (rec.core.ringAt) rec.core.hold(); if (e.target.closest?.('#voicecap')) return; if (e.target.closest?.('#reply')) takeOver(); }, true);
-  document.addEventListener('input', e => { if (!writing && rec && e.target.id === 'reply') takeOver(); }, true);
-  document.addEventListener('compositionstart', e => { if (rec && e.target.id === 'reply') takeOver(); }, true);
+  document.addEventListener('mousedown', e => { if (!rec) return; if (rec.core.ringAt) rec.core.hold(); if (e.target.closest?.('#voicecap')) return; if (e.target.closest?.('#reply, #rc-say')) takeOver(); }, true);
+  document.addEventListener('input', e => { if (!writing && rec && ['reply', 'rc-say'].includes(e.target.id)) takeOver(); }, true);
+  document.addEventListener('compositionstart', e => { if (rec && ['reply', 'rc-say'].includes(e.target.id)) takeOver(); }, true);
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;
     e.preventDefault();
     if (rec && !rec.core.done) stop(); else if (!rec) start(false);
   });
   // 你自己点了发送：这次说话结束（之后整理好的不会再发一次）
-  document.addEventListener('click', e => { if (rec && e.target.closest?.('#sendbtn') && !writing) { if (!rec.sending) { rec.edited = true; end(rec); } } }, true);
+  document.addEventListener('click', e => { if (rec && e.target.closest?.('#sendbtn, [data-rc-send]') && !writing) { if (!rec.sending) { rec.edited = true; end(rec); } } }, true);
   // 按住右 ⌘ 超过 0.3 秒才开始；中间按了别的键（⌘C 这种组合键）就不算
   let holdTimer = null;
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && rec) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
-    if (e.code === 'MetaRight' && !e.repeat && !rec && S.detail?.conversation?.id && $('#reply')) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 300); return; }
+    if (e.code === 'MetaRight' && !e.repeat && !rec && S.detail?.conversation?.id && ta()) { clearTimeout(holdTimer); holdTimer = setTimeout(() => { holdTimer = null; start(true); }, 300); return; }
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
     if (rec && !['Meta', 'Shift', 'Control', 'Alt', 'CapsLock'].includes(e.key)) takeOver();
   }, true);
@@ -6378,6 +6382,7 @@ function rcChats(feed, asks) {
   const of = x => {
     const src = x.choice?.from && byId.get(x.choice.from);
     if (src && src !== x) return of(src);
+    if (x.chat && x.chat !== 'me') return get(x.chat, x.chat_name || '', x.chat.startsWith('g:'));
     if (x.from_owner) return x.to ? get('p:' + x.to, x.to) : get('me', _t('你和接待'));
     if (x.chat_type === 'group') { const g = get('g:' + (x.chat_id ?? ''), '', true); g.who.add(nameOf(x)); return g; }
     return get('p:' + nameOf(x), nameOf(x));
@@ -6396,19 +6401,23 @@ function rcChats(feed, asks) {
     h.asks.push(a);
     if (a.state !== 'done') { if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.text); } else if (!h.text) seen(h, a.at, a.text);
   }
-  for (const h of chats.values()) if (h.group) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
+  for (const h of chats.values()) if (h.group && h.who.size) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
   return [...chats.values()].sort((a, b) => b.at - a.at);
 }
-// 输入框默认对着正看的这个会话：他有没回完的就接着那条回，回完了就是新发一条；群里接着最近那条回
-function rcAim(sub) {
-  rcTarget = null; rcTo = [];
-  const h = (rcChatList.get(sub) ?? []).find(x => x.key === rcChat.get(sub));
-  const last = h?.feed.filter(x => !x.from_owner && x.id.startsWith('om_')).at(-1);
-  if (h && h.key !== 'me') {
-    if (last && (h.group || last.state !== 'done')) rcTarget = {kind: 'msg', id: last.id, name: h.name, group: h.group};
-    else if (!h.group && h.name !== _t('同事')) rcTo = [h.name];
-  }
-  rcDrawTo();
+// 没指定给谁：这句是回他、定一件事，还是让它去办，发的时候 AI 看着办。点了「回复」「自己写」、用 @@ 选了人的，照你指定的来
+function rcAim(sub) { rcTarget = null; rcTo = []; rcUnsure = null; rcDrawTo(); rcHint(sub); }
+let rcUnsure = null, rcBusySay = false;
+const rcNow = sub => (rcChatList.get(sub) ?? []).find(x => x.key === rcChat.get(sub));
+function rcHint(sub) {
+  const ta = $('#rc-say'), h = rcNow(sub); if (!ta) return;
+  ta.placeholder = h && h.key !== 'me' ? `${_t('回')} ${h.name}${_t('，或者让它去办事…（回车发送，Shift+回车换行）')}` : _t('想让它办什么？给人发消息用 @@ 选人（回车发送，Shift+回车换行）');
+}
+// 给 AI 判断用的：跟谁在聊、最近几句、有什么等着定
+function rcCtx(sub) {
+  const h = rcNow(sub); if (!h || h.key === 'me') return {key: 'me', name: '', group: false, msg: '', open: false, recent: '', asks: (h?.asks ?? []).filter(a => a.state === 'open').map(a => ({id: a.id, text: a.text, options: a.options}))};
+  const last = h.feed.filter(x => !x.from_owner && x.id.startsWith('om_')).at(-1);
+  const lines = h.feed.flatMap(x => [{at: x.at, t: `${x.passed ? '（用户对 AI 说）' : x.from_owner ? '用户' : x.sender || h.name}：${x.texts.join(' ')}`}, ...x.replies.map(r => ({at: r.at || x.at, t: `用户：${r.text}`}))]).sort((a, b) => a.at - b.at).slice(-12);
+  return {key: h.key, name: h.name === _t('同事') ? '' : h.name, group: !!h.group, msg: last?.id ?? '', open: !!last && last.state !== 'done', recent: lines.map(l => l.t.slice(0, 400)).join('\n'), asks: h.asks.filter(a => a.state === 'open').map(a => ({id: a.id, text: a.text, options: a.options}))};
 }
 function rcSide(chats, cur) {
   return chats.map(h => `<button class="rc-chat ${h.key === cur ? 'on' : ''}" data-rc-chat="${esc(h.key)}">${h.group ? `<span class="rc-av grp">${icon('users')}</span>` : rcAv(h.name, rcPic(h.name))}<span class="rc-cb"><span class="rc-cn"><b>${esc(h.name)}</b>${h.group ? `<i>${_t('群')}</i>` : ''}<time>${h.at ? when(h.at) : ''}</time></span><span class="rc-ct"><span>${esc(h.text.replace(/\s+/g, ' ').slice(0, 60))}</span>${h.wait ? `<em data-tip="${_t('等你处理')}">${h.wait}</em>` : h.busy ? `<span class="spin" data-tip="${_t('处理中')}"></span>` : ''}</span></span></button>`).join('');
@@ -6431,8 +6440,9 @@ async function renderReception(c) {
   if (first) {
     rcTarget = null; rcTo = [];
     b.innerHTML = `<div class="page rc-page"><div id="rc-head"></div><div class="rc-cols"><div id="rc-side" class="rc-side" hidden></div><div class="rc-main"><div id="rc-feed" class="rc-feed" data-sub="${c.id}"></div>
-      <div class="composer rc-box"><div id="rc-to" class="rc-to"></div><textarea id="rc-say" rows="2" placeholder="${_t('写要说的话，@@ 选人（回车发送，Shift+回车换行）')}">${esc(rcSay[rcKey(c.id)] ?? '')}</textarea><div class="bar"><button class="ghost sm" data-rc-pick>${_t('选人')}</button><button class="primary sm sendbtn" data-rc-send="${c.id}">${_t('发送')}</button></div></div></div></div></div>`;
+      <div class="composer rc-box"><div id="rc-to" class="rc-to"></div><textarea id="rc-say" rows="3">${esc(rcSay[rcKey(c.id)] ?? '')}</textarea><div class="bar"><span class="lp"><button class="mpill kid" data-rc-pick data-tip="${_t('选人发消息，也可以直接打 @@')}">${icon('at-sign')}</button></span><span class="rp"><button class="micbtn" id="rc-mic" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn" data-rc-send="${c.id}" data-tip="${_t('发送')}" data-tip-sub="${_t('回车')}">${icon('up')}</button></span></div></div></div></div></div>`;
     rcAim(c.id); rcJump = true;
+    invoke('reception_warm').catch(() => {});
     invoke('bridge_people', {q: ''}).then(l => { S.people = l; if (here()) renderReception(c); }).catch(() => {});
   }
   // 不管这次读没读成，过 5 秒都再看一眼
@@ -6466,7 +6476,7 @@ async function renderReception(c) {
   rcChatList.set(c.id, chats);
   // 没挑过：先看等你处理的，没有就看最新的
   if (!chats.some(h => h.key === rcChat.get(c.id)) && chats.length) { rcChat.set(c.id, (chats.find(h => h.wait) ?? chats.find(h => h.key !== 'me') ?? chats[0]).key); const ta = $('#rc-say'); if (ta && !ta.value) ta.value = rcSay[rcKey(c.id)] ?? ''; rcAim(c.id); rcJump = true; }
-  else if (!rcTarget && !rcTo.length && !$('#rc-say')?.value) rcAim(c.id);
+  else rcHint(c.id);
   const now = chats.find(h => h.key === rcChat.get(c.id)) ?? {feed: [], asks: []}, side = $('#rc-side');
   side.hidden = chats.length < 2; setHtml(side, rcSide(chats, now.key));
   const jump = rcJump; rcJump = false;
@@ -6493,7 +6503,7 @@ function rcTimeline(feed, asks, sub, bot) {
   const askNote = a => note('q' + a.id, `${_t('问了你')}${_t('：')}${cut(a.text)} → ${_t('你定了')}${_t('：')}<b>${cut(a.answer)}</b>`, a.text + (a.why ? '\n' + a.why : ''));
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
-    if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
+    if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : x.passed ? `${_t('让它去办')} <button class="rc-more" data-rc-main="${esc(sub)}">${_t('看进展')}</button>` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
     const n = nameOf(x), mine = asks.filter(a => a.from === x.id && a.state === 'done' && a.answer);
     const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text), r.mine ? 'me' : r.pending ? 'pend' : '', r.text)})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
@@ -6548,9 +6558,15 @@ function rcAsk(a, sub, who) {
 // 输入框上面那一行：这句话给谁
 function rcDrawTo() {
   const el = $('#rc-to'); if (!el) return;
+  if (rcUnsure || rcBusySay) {
+    el.hidden = false;
+    el.innerHTML = rcBusySay ? `<span class="spin"></span><span>${_t('在发…')}</span>` : `<span>${_t('这句是')}</span><button class="rc-pickto" data-rc-force="them">${_t('回给')} ${esc(rcUnsure)}</button><button class="rc-pickto" data-rc-force="agent">${_t('让它去办')}</button>`;
+    return;
+  }
+  el.hidden = !rcTarget && !rcTo.length;
   const x = `<button data-rc-to-x title="${_t('去掉')}">✕</button>`;
   el.innerHTML = rcTarget ? `<span>${rcTarget.kind === 'ask' ? _t('你的决定') : _t('回复')}</span><span class="rc-chip">${rcTarget.group ? `<span class="rc-av grp">${icon('users')}</span>` : rcTarget.kind === 'msg' ? rcAv(rcTarget.name, rcPic(rcTarget.name)) : ''}${esc(rcTarget.name)}${rcTarget.group ? _t('（群）') : ''}${x}</span>`
-    : rcTo.length ? `<span>${_t('发给')}</span>${rcTo.map(n => `<span class="rc-chip">${rcAv(n, rcPic(n))}${esc(n)}<button data-rc-to-x="${esc(n)}" title="${_t('去掉')}">✕</button></span>`).join('')}` : `<span>${_t('还没选发给谁')}</span>`;
+    : rcTo.length ? `<span>${_t('发给')}</span>${rcTo.map(n => `<span class="rc-chip">${rcAv(n, rcPic(n))}${esc(n)}<button data-rc-to-x="${esc(n)}" title="${_t('去掉')}">✕</button></span>`).join('')}` : '';
 }
 function rcPick() {
   const ta = $('#rc-say'); if (!ta) return;
@@ -6559,11 +6575,27 @@ function rcPick() {
   if (!/(^|\s)@@$/.test(pre)) { ta.value = pre + ins + ta.value.slice(at); ta.setSelectionRange(at + ins.length, at + ins.length); }
   ta.focus(); ta.dispatchEvent(new Event('input', {bubbles: true}));
 }
-async function rcSend(sub) {
+async function rcSend(sub, force) {
   const ta = $('#rc-say'), text = ta.value.trim(), btn = document.querySelector('[data-rc-send]');
   if (!text || btn.disabled) return;
-  if (!rcTarget && !rcTo.length) { toast(_t('先选发给谁')); return rcPick(); }
   btn.disabled = true;
+  if (!rcTarget && !rcTo.length) {
+    const key = rcKey(sub), chat = rcCtx(sub);
+    rcUnsure = null; rcBusySay = true; rcDrawTo();
+    let r = null;
+    try { r = await invoke('reception_say', {sub, chat, text, force: force ?? null}); } catch (e) { toast(String(e)); }
+    rcBusySay = false; btn.disabled = false;
+    if (r?.unsure) { if (rcKey(sub) === key) { rcUnsure = chat.name; rcDrawTo(); } return; }
+    if (r) {
+      toast(r.text);
+      // 等它的这一两秒你可能换了会话、又打了字：只收掉发出去的那句
+      if (rcSay[key]?.trim() === text) delete rcSay[key];
+      if (rcKey(sub) === key && ta.value.trim() === text) { ta.value = ''; autoGrow(ta); }
+    }
+    rcDrawTo();
+    const c = convOf(sub); if (r && c && S.sel === sub) { rcJump = true; renderReception(c); }
+    return;
+  }
   try {
     if (rcTarget?.kind === 'ask') toast(_tb(await invoke('reception_answer', {sub, id: rcTarget.id, answer: text})));
     else if (rcTarget) { await invoke('reception_reply', {sub, messageId: rcTarget.id, text}); toast(_t('回过去了')); }
@@ -6595,8 +6627,10 @@ document.addEventListener('click', e => {
   if (t = q('[data-rc-to-x]')) { if (rcTarget) rcTarget = null; else rcTo = rcTo.filter(n => n !== t.dataset.rcToX); rcDrawTo(); return; }
   if (q('[data-rc-pick]')) return rcPick();
   if (t = q('[data-rc-send]')) return rcSend(t.dataset.rcSend);
+  if (t = q('[data-rc-force]')) return rcSend(S.sel, t.dataset.rcForce);
+  if (t = q('[data-rc-main]')) { const m = convOf(t.dataset.rcMain)?.parent; if (m) open(m); return; }
 });
-document.addEventListener('input', e => { if (e.target.id === 'rc-say') { rcSay[rcKey(S.sel)] = e.target.value; autoGrow(e.target); } });
+document.addEventListener('input', e => { if (e.target.id === 'rc-say') { rcSay[rcKey(S.sel)] = e.target.value; autoGrow(e.target); if (rcUnsure) { rcUnsure = null; rcDrawTo(); } } });
 document.addEventListener('keydown', e => {
   if (e.target.id !== 'rc-say' || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.defaultPrevented) return;
   e.preventDefault(); rcSend(S.sel);

@@ -2668,3 +2668,8 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 @media (max-width:1100px){.rc-side{width:180px}.rc-cols{gap:12px}}
 .msg .mcopy.trraw{opacity:.8!important;visibility:visible}
 .rc-chip .rc-av.grp svg{width:12px;height:12px}
+
+.rc-to[hidden]{display:none}
+.rc-pickto{padding:3px 11px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
+.rc-pickto:hover{border-color:var(--blue);color:var(--blue)}
+.rc-to .spin{width:11px;height:11px}

@@ -1111,6 +1111,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "codex_reset"
             | "update_cli"
             | "reception_reply"
+            | "reception_say"
             | "reception_answer"
             | "reception_send"
             | "reception_on"
@@ -1264,6 +1265,11 @@ fn mutate(
         return Ok(json!({"id": id}));
     }
     // 接待：回某条消息 / 定一件事 / 给某人发消息 / 开始、停止
+    if action == "reception_say" {
+        let mut v = crate::rcsay::say(app, handle, id, &req["chat"], req["text"].as_str().unwrap_or(""), req["force"].as_str())?;
+        v["id"] = id.into();
+        return Ok(v);
+    }
     if action.starts_with("reception_") {
         let text = req["text"].as_str().unwrap_or("").trim();
         let target = req["target"].as_str().unwrap_or("");
