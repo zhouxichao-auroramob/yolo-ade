@@ -19,6 +19,7 @@ mod suggest;
 mod rules_review;
 mod skill_review;
 mod codex_account;
+mod profile;
 mod progress;
 mod live;
 mod updater;

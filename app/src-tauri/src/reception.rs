@@ -271,6 +271,15 @@ fn steps_text(steps: &[(i64, String)]) -> String {
 /// 写给处理方的上下文：(写的什么, 什么时候看的)
 static CONTEXTS: Mutex<Option<HashMap<String, (String, i64)>>> = Mutex::new(None);
 
+/// 把档案报给渠道（桥太旧不认识就算没报成，过会儿再试）
+fn tell_profile(sub: &str, text: &str) -> bool {
+    let Some(mut ch) = cmd(&["profile", sub]).and_then(|mut x| x.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()) else { return false };
+    if let Some(mut si) = ch.stdin.take() {
+        let _ = si.write_all(text.as_bytes());
+    }
+    ch.wait().is_ok_and(|s| s.success())
+}
+
 /// 主任务有进展、改名、有新提交：一分钟内重写上下文，下一条消息来时处理方看到的就是新的
 fn keep_context(app: &Shared, c: &Conf) {
     let now = yade_core::now_ms();
@@ -1030,6 +1039,7 @@ pub fn supervise(app: Shared) {
         renew_bridge(&app);
         let mut wait: HashMap<String, (i64, u32)> = HashMap::new();
         loop {
+            crate::profile::close_idle();
             if bridge().is_some() {
                 for mut c in all(&app).into_iter().filter(|c| c.on) {
                     if !app.store.tasks().iter().any(|t| t.id == c.sub && !t.archived) {
@@ -1063,6 +1073,8 @@ pub fn supervise(app: Shared) {
                         tell_main(&app, &c);
                         keep_told(&app, &c);
                         keep_context(&app, &c);
+                        let sub = c.sub.clone();
+                        crate::profile::keep(&app, &c.sub, &c.main, move |t| tell_profile(&sub, t));
                         let _ = keep_model(&app, &c);
                         continue;
                     };
