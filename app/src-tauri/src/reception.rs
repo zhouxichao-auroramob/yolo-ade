@@ -40,6 +40,59 @@ pub struct Conf {
     pub on: bool,
     pub err: Option<String>,
     pub restarts: u32,
+    /// 单独给它选的型号、档位；没选过就是空的，跟主任务
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// 主任务不是 Claude 时用的：处理消息的那个只能是 Claude
+const PLAIN: (&str, &str) = ("opus", "medium");
+
+/// 处理消息用什么：单独选过的 > 主任务是 Claude 就跟它一样 > 默认的那个
+pub fn model_of(app: &crate::App, c: &Conf) -> (Option<String>, Option<String>) {
+    let main = app.store.tasks().into_iter().find(|t| t.id == c.main);
+    pick_model((&c.model, &c.effort), main.as_ref().map(|t| (t.cli.as_str(), &t.model, &t.effort)))
+}
+
+type Pick = (Option<String>, Option<String>);
+fn pick_model(own: (&Option<String>, &Option<String>), main: Option<(&str, &Option<String>, &Option<String>)>) -> Pick {
+    if own.0.is_some() || own.1.is_some() {
+        return (own.0.clone(), own.1.clone());
+    }
+    match main {
+        Some(("claude", m, e)) => (m.clone(), e.clone()),
+        _ => (Some(PLAIN.0.into()), Some(PLAIN.1.into())),
+    }
+}
+
+/// 换型号：选的存下来，下一条消息就用；空的是改回跟主任务
+pub fn set_model(app: &Shared, sub: &str, model: Option<String>, effort: Option<String>) -> Result<Conf, String> {
+    let mut c = get(app, sub).ok_or("找不到这个接待")?;
+    let ok = |v: Option<String>| v.filter(|x| !x.is_empty());
+    let (model, effort) = (ok(model), ok(effort));
+    if model.iter().chain(&effort).any(|v| !yade_core::models::safe_arg(v)) {
+        return Err("模型写得不对".into());
+    }
+    (c.model, c.effort) = (model, effort);
+    save(app, &c);
+    keep_model(app, &c)?;
+    Ok(c)
+}
+
+/// 已经告诉桥的型号、档位
+static MODELS: Mutex<Option<HashMap<String, Pick>>> = Mutex::new(None);
+
+/// 主任务换了型号、这边单独换了：告诉桥，下次起处理进程就用新的
+fn keep_model(app: &Shared, c: &Conf) -> Result<(), String> {
+    let p = model_of(app, c);
+    if MODELS.lock().unwrap().get_or_insert_with(HashMap::new).get(&c.sub) == Some(&p) {
+        return Ok(());
+    }
+    call(&["model", &c.sub, p.0.as_deref().unwrap_or(""), p.1.as_deref().unwrap_or("")])?;
+    MODELS.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), p);
+    Ok(())
 }
 
 pub fn bridge() -> Option<PathBuf> {
@@ -287,6 +340,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
         }
     }
     write_context(app, &c);
+    let _ = keep_model(app, &c);
     let log_dir = yade_core::store::workspace_root().join("run/reception");
     let _ = std::fs::create_dir_all(&log_dir);
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join(format!("{sub}.log"))).map_err(|e| e.to_string())?;
@@ -962,6 +1016,7 @@ pub fn supervise(app: Shared) {
                     let Some(code) = exit else {
                         tell_main(&app, &c);
                         keep_told(&app, &c);
+                        let _ = keep_model(&app, &c);
                         continue;
                     };
                     let reason = match code {
@@ -1204,7 +1259,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_text, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{focus_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1220,6 +1275,20 @@ mod tests {
         assert_eq!(focus_text("登录改版", "先看下登录的方案", "", "测试机已开好，等小王试连"), "登录改版；负责：先看下登录的方案；最新进展：测试机已开好，等小王试连");
         assert_eq!(focus_text("登录改版", "登录改版", "", ""), "登录改版");
         assert_eq!(focus_text("", "支付", "对账", ""), "负责：支付；现在：对账");
+    }
+
+    #[test]
+    fn answers_with_the_main_tasks_model_unless_told_otherwise() {
+        let s = |v: &str| Some(v.to_string());
+        let (big, high) = (s("claude-opus-5-6"), s("high"));
+        // 没单独选：主任务是 Claude 就一样，主任务没指定型号的这边也不指定
+        assert_eq!(pick_model((&None, &None), Some(("claude", &big, &high))), (big.clone(), high.clone()));
+        assert_eq!(pick_model((&None, &None), Some(("claude", &None, &None))), (None, None));
+        // 主任务是别家、主任务没了：用默认的 Claude
+        assert_eq!(pick_model((&None, &None), Some(("codex", &s("gpt"), &high))), (s("opus"), s("medium")));
+        assert_eq!(pick_model((&None, &None), None), (s("opus"), s("medium")));
+        // 单独选过：主任务是什么都不管
+        assert_eq!(pick_model((&s("haiku"), &None), Some(("claude", &big, &high))), (s("haiku"), None));
     }
 
     #[test]

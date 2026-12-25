@@ -5370,9 +5370,15 @@ async fn reception_get(app: State<'_, Shared>, sub: String) -> Result<Option<ser
     let app = app.inner().clone();
     blocking(move || {
         let c = reception::get(&app, &sub)?;
-        Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks_shown(&app, &sub), "context": reception::context_text(&app, &c)}))
+        let (model, effort) = reception::model_of(&app, &c);
+        Some(serde_json::json!({"conf": c, "spec": {"cli": "claude", "model": model, "effort": effort, "host": null, "own": c.model.is_some() || c.effort.is_some()}, "running": reception::running(&sub), "asks": reception::asks_shown(&app, &sub), "context": reception::context_text(&app, &c)}))
     })
     .await
+}
+#[tauri::command]
+async fn reception_model(app: State<'_, Shared>, sub: String, model: Option<String>, effort: Option<String>) -> Result<reception::Conf, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::set_model(&app, &sub, model, effort)).await?
 }
 #[tauri::command]
 async fn reception_update(app: State<'_, Shared>, sub: String, patch: serde_json::Value) -> Result<reception::Conf, String> {
@@ -5415,6 +5421,16 @@ fn steps_between(handler: &str, from: i64, to: Option<i64>) -> Vec<yade_core::mo
 #[tauri::command]
 async fn reception_steps(handler: String, from: i64, to: Option<i64>) -> Result<Vec<yade_core::model::Message>, String> {
     blocking(move || steps_between(&handler, from, to)).await
+}
+
+/// 处理消息的那个进程还在不在：一步跑很久时，好分清是慢还是死了
+#[tauri::command]
+async fn reception_alive(handler: String) -> Result<bool, String> {
+    blocking(move || {
+        let ok = handler.len() > 8 && handler.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        ok && std::process::Command::new("/usr/bin/pgrep").args(["-f", &format!("session-id {handler}")]).output().is_ok_and(|o| o.status.success())
+    })
+    .await
 }
 
 /// 页面输入框发的话：用括号粘贴打进它的终端（换行不会提前提交），再按回车
@@ -5620,7 +5636,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_update, reception_stop, reception_start, reception_feed, reception_steps, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

@@ -1042,7 +1042,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 m["steps"] = steps.iter().rev().take(3).rev().map(|s| json!({"text": yade_core::transcript::shorten(&s.text, 80), "at": s.at, "done": s.done, "failed": s.failed})).collect();
             }
         }
+        let (model, effort) = crate::reception::model_of(app, &c);
         return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
+            "spec": {"cli": "claude", "model": model, "effort": effort}, "own": c.model.is_some() || c.effort.is_some(),
             "running": crate::reception::running(id), "asks": crate::reception::asks_shown(app, id), "feed": feed}));
     }
     if action == "people" {
@@ -1165,6 +1167,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "reception_answer"
             | "reception_send"
             | "reception_on"
+            | "reception_model"
             | "schedule_set"
             | "schedule_delete"
             | "schedule_undo"
@@ -1335,6 +1338,10 @@ fn mutate(
                     Some(t) => crate::reception::send(app, &t, target, text)?,
                     None => crate::reception::send_as(app, id, target, text)?,
                 }
+            }
+            "reception_model" => {
+                let v = |k: &str| req["spec"][k].as_str().map(str::to_string);
+                crate::reception::set_model(app, id, v("model"), v("effort")).map(|_| if req["spec"].is_null() { "改回跟主任务了" } else { "下一条消息就用新的" }.to_string())?
             }
             _ if req["on"].as_bool().unwrap_or(true) => crate::reception::start(app, id).map(|_| "开始接待了".to_string())?,
             _ => crate::reception::stop(app, id).map(|_| "停了".to_string())?,

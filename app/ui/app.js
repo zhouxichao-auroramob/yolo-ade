@@ -48,6 +48,7 @@ const S = {
   threads: {},          // 主任务 id → {子任务 id: 和主 agent 的来往}
   mate: null,           // 右边抽屉正在看哪个人和主 agent 的来往
   perm: {},             // 任务 id → 权限模式（'new' 是新任务输入框的）
+  rcSpec: {},           // 接待 id → 正在给它挑的回消息模型
   kidSpec: {},          // 主任务 id → 子任务一律用的模型（null 跟主 agent）
   revSpec: {},          // 主任务 id → 交叉评审一律用的模型（没有就用和被审的不一样的）
   showOld: new Set(),   // 这些主任务下面，早做完的人也列出来
@@ -2637,6 +2638,7 @@ function specTarget(key) {
   if (key.startsWith('rev:')) { const id = key.slice(4), c = convOf(id); return S.revSpec[id] ??= {...reviewDefault(c?.cli ?? 'claude')}; }
   if (key.startsWith('kid:')) { const id = key.slice(4), c = convOf(id); return S.kidSpec[id] ??= c ? {cli: c.cli, model: c.model ?? null, effort: c.effort ?? null, host: null} : {cli: 'claude', model: null, effort: null, host: null}; }
   if (key.startsWith('trn:')) { const t = S.tr[key.slice(4)] ??= {}; return t.spec ??= {cli: 'claude', model: 'haiku', effort: null, host: null, forced: false}; }
+  if (key.startsWith('rc:')) { const id = key.slice(3), s = rcInfos.get(id)?.spec; return S.rcSpec[id] ??= s && {...s}; }
   if (key === 'review') return S.review?.spec;
   if (key.startsWith('task:')) return S.taskSpec[key.slice(5)];
   if (key.startsWith('role:')) return S.editRole?.models[+key.slice(5)];
@@ -2649,13 +2651,14 @@ function openPick(key, anchor) {
   pk = {key, anchor, view: 'effort'};
   renderPick();
 }
-function closePick() { pk = null; $('#pick').hidden = true; }
+function closePick() { if (pk?.key.startsWith('rc:')) delete S.rcSpec[pk.key.slice(3)]; pk = null; $('#pick').hidden = true; }
 function renderPick() {
   const el = $('#pick'), s = pk && specTarget(pk.key);
   if (!s) return closePick();
   el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
     + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
     + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
+    + (pk.key.startsWith('rc:') ? `<div class="pk-foot">${s.own ? `<button class="link keep" data-rc-model-reset="${esc(pk.key.slice(3))}">${_t('改回跟主任务')}</button>` : ''}<span>${_t('下一条消息开始用')}</span></div>` : '')
     // 工具条上只有图标，改回默认放在这里
     + (s.forced && /^(kid|rev):/.test(pk.key) ? `<div class="pk-foot"><button class="link keep" data-${pk.key.slice(0, 3)}-reset="${pk.key.slice(4)}">${pk.key.startsWith('kid:') ? _t('改回跟主 agent') : _t('改回默认')}</button><span>${pk.key.startsWith('kid:') ? _t('派出去的人跟主 agent 用一样的模型') : _t('用和被审的不一样的模型')}</span></div>` : '');
   el.hidden = false;
@@ -2681,7 +2684,8 @@ function pickModels(s) {
   const inTask = pk.key.startsWith('task:');
   // 本机的主任务也能选别家：选了就走交接（开新任务接着做），不是当场换
   const tc = inTask ? convOf(pk.key.slice(5)) : null, canSwitch = tc && !tc.parent && !tc.host;
-  const clis = inTask && !canSwitch ? [s.cli] : [...new Set(S.models.filter(m => usable(m) && (m.host ?? '') === (s.host ?? '')).map(cliOf))];
+  const inRc = pk.key.startsWith('rc:');   // 接待回消息只能用 Claude
+  const clis = inRc || (inTask && !canSwitch) ? [s.cli] : [...new Set(S.models.filter(m => usable(m) && (m.host ?? '') === (s.host ?? '')).map(cliOf))];
   const cur = specInfo(s);
   const rows = clis.map(cli => {
     const vs = modelOf(cli, s.host)?.variants?.filter(v => v.id) ?? [];
@@ -2701,12 +2705,12 @@ function pickModels(s) {
       : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其他型号…`)}</button>`);
   }).join('');
   // 整家用不了的（检测没过）：收在最下面，点开看为什么，选不了
-  const badClis = inTask && !canSwitch ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)));
+  const badClis = inRc || (inTask && !canSwitch) ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)));
   const badOpen = pk.showBad?.has('*');
   const badRows = badClis.length ? `<button class="pk-row more" data-pk-bad="*">${_t('用不了的')} ${badClis.length} ${_t('家')} ${icon(badOpen ? 'up' : 'down')}</button>`
     + (badOpen ? badClis.map(m => `<div class="pk-row off" data-tip="${esc(m.fail || '')}">${esc(m.name)}<span class="pk-bad">${esc((m.fail || _t('没回复')).slice(0, 24))}</span></div>`).join('') : '') : '';
   return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">${_t(`选模型`)}</b><span></span></div>
-    ${inTask ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
+    ${inTask || inRc ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
     <div class="pk-list">${rows || _t('<div class="pk-none">这台机器上没有能用的模型</div>')}${badRows}</div>`;
 }
 // 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
@@ -2737,6 +2741,12 @@ function pickChanged() {
     trSave(id, {});
     return renderPick();
   }
+  if (pk.key.startsWith('rc:')) {
+    const id = pk.key.slice(3), s = S.rcSpec[id];
+    s.own = !!(s.model || s.effort);
+    rcSetModel(id, s);
+    return renderPick();
+  }
   if (pk.key.startsWith('kid:')) {
     const id = pk.key.slice(4);
     S.kidSpec[id].forced = true;
@@ -2751,6 +2761,13 @@ function pickChanged() {
   }
   document.querySelectorAll(`[data-pick="${pk.key}"]`).forEach(b => { b.outerHTML = pill(specTarget(pk.key), pk.key); });
   renderPick();
+}
+// 先照选的显示；没存上就说一声，再按存着的画回来
+function rcSetModel(sub, s) {
+  const info = rcInfos.get(sub), el = $(`#rc-head [data-pick="rc:${sub}"]`);
+  if (info && s) info.spec = {...s};
+  if (el && s) el.outerHTML = rcPill(sub, s);
+  return invoke('reception_model', {sub, model: s?.model ?? null, effort: s?.effort ?? null}).catch(e => toast(String(e))).then(() => { const c = convOf(sub); if (c && S.sel === sub) renderReception(c); });
 }
 function setEffortAt(x) {
   const s = specTarget(pk.key), {efforts} = specInfo(s), r = $('#pick [data-pk-slider]').getBoundingClientRect();
@@ -5491,6 +5508,8 @@ document.addEventListener('click', async e => {
   }
   const rr = e.target.closest('[data-rev-reset]');
   if (rr) { const id = rr.dataset.revReset; closePick(); delete S.revSpec[id]; invoke('set_review_spec', {id, spec: null}).catch(err => toast(String(err))); const el = $('#rvpick'); if (el) el.innerHTML = revPill(id); return; }
+  const rm = e.target.closest('[data-rc-model-reset]');
+  if (rm) { closePick(); rcSetModel(rm.dataset.rcModelReset, null); return; }
   const kr = e.target.closest('[data-kid-reset]');
   if (kr) { const id = kr.dataset.kidReset; closePick(); delete S.kidSpec[id]; invoke('set_kid_spec', {id, spec: null}).catch(err => toast(String(err))); const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(id); return; }
   const mt = e.target.closest('[data-mate]');
@@ -6464,19 +6483,23 @@ document.addEventListener('click', e => {
 const rcFeeds = new Map();   // 每个接待最近一次读到的消息：偶尔没读到时接着用，不把页面清空
 let receptTimer = null, rcTarget = null, rcTo = [];
 const rcBusy = new Set(), rcGone = new Set(), rcAps = new Map(); // 正在提交的 / 刚批完的 / 眼前这些审批
-const rcOpen = new Set(), rcSay = {}, rcWork = new Map();
+const rcOpen = new Set(), rcSay = {}, rcWork = new Map(), rcAlive = new Map();
 // 它怎么处理这条的：在做时一直摆着最近几步，做完收成一行，点开看
 function rcWorkHtml(x) {
   if (!x.handler) return '';
   const key = 'w' + x.id, busy = x.state !== 'done', open = rcOpen.has(key), l = rcWork.get(x.id);
+  // 连着发的几条是一起处理的：进度只摆在最后那条下面
+  if (busy && x.along) return `<div class="rc-n"><span>${_t('和下面那条一起处理')}</span></div>`;
   if (!busy && !open) return `<button class="rcw-h" data-rc-more="${esc(key)}">${icon('right')}${_t('看它怎么处理的')}</button>`;
   const rows = (l ?? []).flatMap(m => [...(m.text ? [{at: m.at, said: m.text}] : []), ...(m.ran ?? [])]).sort((p, q) => p.at - q.at);
   const n = rows.filter(r => !r.said).length, last = rows.at(-1), wait = x.approvals.some(a => !a.stale), run = last && !last.said && !last.done;
+  // 等审批时进程本来就会退出，不算停了
+  const dead = busy && !wait && rcAlive.get(x.handler) === false, slow = run && Date.now() - last.at > 60e3;
   const few = busy && !open ? rows.slice(-5) : rows, t = rows.length ? Math.max(...rows.map(r => r.done ?? r.at)) : x.at;
   const head = !busy ? `${icon('down')}${n} ${_t('步')}${x.done_at ? ` · ${dur(x.done_at - x.at)}` : ''}`
-    : `${wait ? icon('clock') : '<span class="spin"></span>'}<b>${wait ? _t('停下来等你批') : run ? _t('正在做') : rows.length ? _t('在想下一步') : _t('刚接手，还没动手')}</b><time data-tick="${run ? last.at : t}">${dur(Date.now() - (run ? last.at : t))}</time><span>${n} ${_t('步')}</span>${rows.length > 5 ? icon(open ? 'up' : 'down') : ''}`;
+    : `${wait || dead ? icon('clock') : '<span class="spin"></span>'}<b>${wait ? _t('停下来等你批') : dead ? _t('处理它的进程停了，还没回完') : run ? _t('正在做') : rows.length ? _t('在想下一步') : _t('刚接手，还没动手')}</b><time data-tick="${run ? last.at : t}">${dur(Date.now() - (run ? last.at : t))}</time><span>${n} ${_t('步')}</span>${rows.length > 5 ? icon(open ? 'up' : 'down') : ''}`;
   return `<div class="rcw"><button class="rcw-h" data-rc-more="${esc(key)}">${head}</button>${few.map(r => r.said ? `<div class="rcw-s">${esc(r.said)}</div>`
-    : `<div class="rcw-r${r.failed ? ' bad' : ''}${!r.done && busy ? ' now' : ''}" data-tip="${esc((r.cmd ?? '').slice(0, 600))}"><i></i><span>${esc(_tb(r.text))}</span><em>${r.done ? dur(Math.max(0, r.done - r.at)) : ''}</em></div>`).join('')}</div>`;
+    : `<div class="rcw-r${r.failed ? ' bad' : ''}${!r.done && busy ? ' now' : ''}" data-tip="${esc((r.cmd ?? '').slice(0, 600))}"><i></i><span>${esc(_tb(r.text))}</span><em>${r.done ? dur(Math.max(0, r.done - r.at)) : busy && !dead ? `<time data-tick="${r.at}">${dur(Date.now() - r.at)}</time>` : ''}</em></div>`).join('')}${slow && !wait && !dead && rcAlive.get(x.handler) ? `<div class="rcw-s">${_t('这一步比较久，还在跑，没有卡住')}</div>` : ''}</div>`;
 }
 // 头像：有照片用照片，没有就用名字最后一个字
 const rcAv = (name, img) => img ? `<img class="rc-av" src="${esc(img)}" alt="">` : `<span class="rc-av" style="--h:${[...(name || '?')].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7)}">${esc([...(name || '?')].slice(-1)[0])}</span>`;
@@ -6577,9 +6600,16 @@ async function renderReception(c) {
   rcInfos.set(c.id, info);
   // 正在处理的：把处理它的那个会话说了什么、做了哪几步也拿来；处理完的点开才读
   await Promise.all(feed.filter(x => x.handler && (x.state !== 'done' || (rcOpen.has('w' + x.id) && !rcWork.has(x.id)))).map(async x => {
+    if (x.state !== 'done') rcAlive.set(x.handler, await invoke('reception_alive', {handler: x.handler}).catch(() => null));
     rcWork.set(x.id, await invoke('reception_steps', {handler: x.handler, from: x.at, to: x.done_at ?? null}).catch(() => []));
   }));
   if (here()) rcPaint(c);
+}
+// 回消息用的模型：没单独选过就跟主任务
+function rcPill(sub, spec) {
+  if (!spec) return '';
+  const s = S.rcSpec[sub] ?? spec, {eff, name} = specInfo(s);
+  return `<button class="mpill" data-pick="rc:${esc(sub)}" data-tip="${_t('回消息用的模型')}" data-tip-sub="${s.own ? _t('单独选的，点了改') : _t('没单独选，点了换')}">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button>`;
 }
 // 照手上的内容画，不等任何东西
 const rcInfos = new Map();
@@ -6589,7 +6619,7 @@ function rcPaint(c) {
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
   if (!document.activeElement?.closest?.('#rc-head')) {
     const open = $('#rc-head')?.querySelector?.('details')?.open;
-    setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}<span style="flex:1"></span>${rcGuide()}
+    setHtml($('#rc-head'), `<div class="rc-top"><h2>${esc(f.name)}</h2>${st}${rcPill(c.id, info.spec)}<span style="flex:1"></span>${rcGuide()}
       ${f.on ? `<button class="ghost sm" data-rc-stop="${c.id}">${_t('停止接待')}</button>` : `<button class="primary sm" data-rc-start="${c.id}">${_t('开始接待')}</button>`}</div>
     <details class="rc-ctx" ${open ? 'open' : ''}><summary>${_t('别人找')} ${esc(f.bot)} ${_t('问这方面的事，它查完替你回：')}${esc(f.duty)}</summary>
       <input class="rc-duty" data-rc-duty="${c.id}" value="${esc(f.duty)}" placeholder="${_t('比如：风控规则、拦截记录')}"><div class="rc-what">${_t('它能看到什么')}</div><pre>${esc(info.context)}</pre></details>
@@ -6627,6 +6657,8 @@ function rcTimeline(feed, asks, sub, bot) {
   const note = (key, line, full) => `<div class="rc-n"><button data-rc-more="${esc(key)}">${line}</button>${rcOpen.has(key) ? `<div class="rc-tx">${esc(full)}</div>` : ''}</div>`;
   const cut = t => { const l = t.split('\n')[0]; return esc(l.length > 36 ? l.slice(0, 36) + '…' : l); };
   const askNote = a => note('q' + a.id, `${_t('问了你')}${_t('：')}${cut(a.text)} → ${_t('你定了')}${_t('：')}<b>${cut(a.answer)}</b>`, a.text + (a.why ? '\n' + a.why : ''));
+  const lead = {}; for (const x of feed) if (x.handler && x.state !== 'done' && !(lead[x.handler]?.at > x.at)) lead[x.handler] = x;
+  for (const x of feed) x.along = !!x.handler && x.state !== 'done' && lead[x.handler] !== x && !x.approvals.some(a => !a.stale);
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
     if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : x.passed ? `${_t('让它去办')} <button class="rc-more" data-rc-main="${esc(sub)}">${_t('看进展')}</button>` : _t('跟接待说'), x.at, rcText(x.id, x.texts.join('\n')), 'me', x.texts.join('\n'))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text), '', r.text)).join('')}</div>`};
