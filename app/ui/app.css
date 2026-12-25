@@ -2740,4 +2740,4 @@ body:has(#pilot) .toast{top:130px}
 .skin i{flex:0 0 26%;background:var(--side)}
 .skin span{flex:1;margin:10px 9px;padding:7px 8px;border-radius:5px;background:var(--surface);display:flex;flex-direction:column;gap:5px}
 .skin em{height:4px;border-radius:2px;background:var(--ink);width:80%}.skin em+em{background:var(--weak);width:55%}.skin em+em+em{background:var(--blue);width:34%}
-.skins-h{margin:2px 0 6px;font-size:12px;color:var(--weak)}
+.skins-h{display:flex;justify-content:space-between;max-width:460px;margin:2px 0 6px;font-size:12px;color:var(--weak)}

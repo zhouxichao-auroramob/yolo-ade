@@ -934,18 +934,38 @@ function md(text) {
 }
 
 // ---------- 外观 ----------
-function applyTheme(t) {
-  const el = document.documentElement.dataset, base = THEMES.find(x => x[0] === t)?.[2];
-  if (!base) t = 'system';
-  S.theme = t;
-  // 跟随系统：白天用你上次选的那种浅色，晚上用上次选的那种深色
-  const mem = b => { try { return localStorage.getItem('skin-' + b); } catch { return null; } };
-  if (base) { try { localStorage.setItem('skin-' + base, t); } catch {} el.theme = base; el.skin = t; }
-  else { const b = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; delete el.theme; el.skin = mem(b) ?? b; }
+const themeBase = t => THEMES.find(x => x[0] === t)?.[2];
+// 只换颜色，不记下来（预览也走这里）。跟随系统：白天用你上次选的那种浅色，晚上用上次选的那种深色
+function paintTheme(t) {
+  const el = document.documentElement.dataset, base = themeBase(t);
+  if (base) { el.theme = base; el.skin = t; }
+  else {
+    const b = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; let last = null;
+    try { last = localStorage.getItem('skin-' + b); } catch {}
+    delete el.theme; el.skin = themeBase(last) === b ? last : b;
+  }
   for (const x of terms.values()) x.term.options.theme = termTheme(x.shell);
+}
+function applyTheme(t) {
+  const base = themeBase(t); if (!base) t = 'system';
+  S.theme = t; clearTimeout(themeTry.timer); themeTry.on = null;
+  if (base) { try { localStorage.setItem('skin-' + base, t); } catch {} }
+  paintTheme(t);
   // 左下角「外观」那一行跟着改（不然换了浅色还写着「深色」）
   try { renderSettings(); } catch {}
 }
+// 外观面板：鼠标停在（或键盘走到）哪种上，整个界面先变成那样给你看；移开就变回来，点了才算换
+const themeTry = {on: null, timer: 0};
+function tryTheme(t) {
+  if (t === themeTry.on) return;
+  clearTimeout(themeTry.timer); themeTry.on = t;
+  themeTry.timer = setTimeout(() => paintTheme(t ?? S.theme), 90);   // 快速划过时不一路闪
+}
+for (const ev of ['pointerover', 'focusin']) document.addEventListener(ev, e => {
+  const t = e.target.closest?.('#pop button[data-theme]')?.dataset.theme ?? null;
+  if (t || themeTry.on) tryTheme(t);
+});
+document.documentElement.addEventListener('pointerleave', () => { if (themeTry.on) tryTheme(null); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(S.theme));
 
 function toggleFocus(on = !document.body.classList.contains('focus')) {
@@ -1586,7 +1606,7 @@ function popHtml(kind) {
   if (kind === 'theme') {
     const pick = localStorage.getItem('lang') || 'auto';
     const langs = [['auto', _t('跟随系统')], ['zh', _t('中文')], ['en', 'English']];
-    return `<div class="pop-title">${_t(`外观`)}</div>${['light', 'dark'].map(b => `<div class="skins-h">${b === 'light' ? _t('浅色') : _t('深色')}</div><div class="skins">${THEMES.filter(t => t[2] === b).map(([k, l]) =>
+    return `<div class="pop-title">${_t(`外观`)}</div>${['light', 'dark'].map(b => `<div class="skins-h">${b === 'light' ? _t('浅色') : _t('深色')}${b === 'light' ? `<span>${_t('移上去先看效果，点了才换')}</span>` : ''}</div><div class="skins">${THEMES.filter(t => t[2] === b).map(([k, l]) =>
       `<button class="${S.theme === k ? 'on' : ''}" data-theme="${k}"><div class="skin" data-skin="${k}"><i></i><span><em></em><em></em><em></em></span></div>${l}</button>`).join('')}</div>`).join('')}
       <button class="nav ${S.theme === 'system' ? 'on' : ''}" data-theme="system" data-tip="${_t('白天用你上次选的浅色，晚上用上次选的深色')}"><span class="sw sw-system"></span>${_t('跟随系统')}${S.theme === 'system' ? _t('<span class="sum">已选</span>') : ''}</button>
       <div class="pop-title sub2">${_t(`语言 · Language`)}</div>${langs.map(([k, l]) =>
@@ -1986,7 +2006,7 @@ function fillPop() {
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
 
-function closePop() {
+function closePop() { if (themeTry.on) tryTheme(null);
   S.mobileQr = null;
   if (!S.pop) return;
   if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }
