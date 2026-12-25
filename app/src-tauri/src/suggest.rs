@@ -159,7 +159,8 @@ static NEXT: Mutex<Option<HashMap<String, (String, Option<String>)>>> = Mutex::n
 
 fn own(t: &str) -> String {
     let t = t.split("\n\n[ADE · 提到的任务]").next().unwrap_or(t);
-    if t.starts_with("[ADE · ") { String::new() } else { t.trim().to_string() }
+    // ADE 自动发的（重启后接着做、点了取消）、任务之间互相发的：不是你说的
+    if ["[ADE · ", "（ADE 刚重启", "（用户在 ADE 里", "<cross-session", "<agent-message"].iter().any(|p| t.trim_start().starts_with(p)) { String::new() } else { t.trim().to_string() }
 }
 
 /// 给这个任务猜下一句；没有就 None
@@ -301,7 +302,7 @@ fn render_html(v: &serde_json::Value, stats: &[(String, String)], hours: &[usize
     let kpis: String = stats.iter().map(|(k, v)| format!("<div class=\"kpi\"><b>{}</b><span>{}</span></div>", esc(v), esc(k))).collect();
     let sec = |title: &str, k: &str| { let l = list(k); if l.is_empty() { String::new() } else { format!("<section><h2>{title}</h2><ul>{l}</ul></section>") } };
     format!(r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>我的习惯</title><style>
-:root{{--bg:#fff;--card:#f6f7f9;--ink:#1b1d22;--muted:#5e6879;--line:#e7e9ed;--accent:#2255c8;--warn:#b82938}}
+:root{{--bg:#f3f3f1;--card:#fafaf8;--ink:#2c2e33;--muted:#5f646d;--line:#dadad5;--accent:#2858b5;--warn:#ae303e}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#15171b;--card:#1f2228;--ink:#f0f1f3;--muted:#a3acbd;--line:#2b2e35;--accent:#91b5ff;--warn:#ff9090}}}}
 body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 -apple-system,"PingFang SC",sans-serif}}
 main{{max-width:860px;margin:0 auto;padding:32px 28px 48px}}
@@ -316,7 +317,7 @@ li b{{font-weight:500}} li span{{display:block;color:var(--muted);font-size:12.5
 .chip{{display:inline-flex;gap:6px;align-items:center;margin:0 6px 8px 0;padding:3px 10px;border-radius:12px;background:var(--card);font-size:13px}} .chip em{{font-style:normal;color:var(--muted);font-size:11.5px}}
 .red li b{{color:var(--warn)}}
 </style></head><body><main>
-<h1>我的习惯</h1><div class="sub">最近 7 天你在 ADE 里说的 {n} 句话（不算回答选项的 1A、2B 这类）· {cli} 总结</div>
+<h1>我的习惯</h1><div class="sub">最近 7 天你在 ADE 里说的 {n} 句话 · {cli} 总结</div>
 {lead}<div class="kpis">{kpis}</div>
 <section><h2>什么时候说话最多</h2><div class="hours">{bars}</div><div class="hx"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div></section>
 {phr}{a}{b}{c}<div class="red">{d}</div>{e}
@@ -336,6 +337,26 @@ pub fn habits_tick(app: &Shared) {
     habits_run(app, false);
 }
 
+/// 这段时间你在各个主任务里说过的话（旧→新，一条不漏；ADE 自己发的不算）。
+/// 每个任务要读够条数：AI 的回复也占条数，只读末尾几十条的话，聊得多的任务会漏掉大半
+fn said_since(app: &Shared, since: i64, limit: usize) -> Vec<(i64, String)> {
+    let ov = app.scanner.overview(&app.store);
+    let mut said: Vec<(i64, String)> = vec![];
+    for c in ov.conversations.iter().filter(|c| c.last_at > since && c.host.is_none() && c.parent.is_none()) {
+        if let Some(d) = app.scanner.detail_n(&app.store, &c.id, limit) {
+            said.extend(d.messages.iter().filter(|m| m.role == "user" && m.at > since).map(|m| (m.at, own(&m.text))).filter(|(_, t)| !t.is_empty()));
+        }
+    }
+    said.sort_by_key(|x| x.0);
+    said
+}
+
+/// 从整段时间里均匀挑 n 条（新→旧），不只看最近两天的
+fn spread<T>(v: &[T], n: usize) -> Vec<&T> {
+    let step = v.len().div_ceil(n).max(1);
+    v.iter().rev().step_by(step).collect()
+}
+
 pub fn habits_run(app: &Shared, force: bool) -> bool {
     let p = habits_path();
     let cur = habits();
@@ -347,23 +368,19 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
         return false;
     }
     let since = yade_core::now_ms() - 7 * 86_400_000;
-    let ov = app.scanner.overview(&app.store);
-    let mut said: Vec<(i64, String)> = vec![];
-    for c in ov.conversations.iter().filter(|c| c.last_at > since && c.host.is_none() && c.parent.is_none()) {
-        if let Some(d) = app.scanner.detail_n(&app.store, &c.id, 60) {
-            said.extend(d.messages.iter().filter(|m| m.role == "user" && m.at > since).map(|m| (m.at, own(&m.text))).filter(|(_, t)| !is_option_answer(t)).map(|(a, t)| (a, t.chars().take(240).collect())));
-        }
-    }
+    let said = said_since(app, since, 5000);
     if said.len() < 10 {
         return false;
     }
-    said.sort_by_key(|x| x.0);
     // 自己算的：多少句、哪几个钟点、常说的短句（≤12 字、出现 ≥2 次）、平均多长
     let tz = 8 * 3_600_000i64;
     let mut hours = [0usize; 24];
     let mut short: HashMap<String, usize> = HashMap::new();
     for (at, t) in &said {
         hours[(((at + tz) / 3_600_000) % 24) as usize] += 1;
+        if is_option_answer(t) {
+            continue;
+        }
         let k = t.trim().trim_end_matches(['。', '！', '？', '?', '!', '.']).to_string();
         if k.chars().count() <= 12 {
             *short.entry(k).or_default() += 1;
@@ -372,13 +389,17 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
     let mut phrases: Vec<(String, usize)> = short.into_iter().filter(|x| x.1 >= 2).collect();
     phrases.sort_by(|a, b| b.1.cmp(&a.1));
     let days = said.iter().map(|x| (x.0 + tz) / 86_400_000).collect::<std::collections::HashSet<_>>().len().max(1);
-    let avg = said.iter().map(|x| x.1.chars().count()).sum::<usize>() / said.len();
+    // 取中间那句的长度：偶尔贴一大段日志，平均数会被带得很高
+    let mut lens: Vec<usize> = said.iter().map(|x| x.1.chars().count()).collect();
+    lens.sort_unstable();
+    let mid = lens[lens.len() / 2];
     let peak = hours.iter().enumerate().max_by_key(|x| x.1).map(|x| x.0).unwrap_or(0);
-    let stats = vec![("句（7 天）".into(), said.len().to_string()), ("每天平均".into(), format!("{} 句", said.len() / days)), ("每句平均".into(), format!("{avg} 字")), ("最常在".into(), format!("{peak} 点"))];
-    let lines: Vec<String> = said.iter().rev().take(220).map(|x| x.1.replace('\n', " ")).collect();
+    let stats = vec![("句（7 天）".into(), said.len().to_string()), ("每天平均".into(), format!("{} 句", said.len() / days)), ("一句一般".into(), format!("{mid} 字")), ("最常在".into(), format!("{peak} 点"))];
+    let talk: Vec<String> = said.iter().filter(|x| !is_option_answer(&x.1)).map(|x| x.1.replace('\n', " ").chars().take(240).collect()).collect();
+    let lines: Vec<&str> = spread(&talk, 260).into_iter().map(|x| x.as_str()).collect();
     let mut body = lines.join("\n- ");
-    if body.chars().count() > 14_000 {
-        body = body.chars().take(14_000).collect();
+    if body.chars().count() > 20_000 {
+        body = body.chars().take(20_000).collect();
     }
     let Some(cli) = roomiest(app) else { return false };
     let cmd = match cli.as_str() {
@@ -432,6 +453,49 @@ mod tests {
         let n = std::sync::atomic::AtomicUsize::new(0);
         super::each(&[1usize, 2, 3, 4, 5], 2, |x| { n.fetch_add(*x, std::sync::atomic::Ordering::Relaxed); });
         assert_eq!(n.into_inner(), 15);
+    }
+
+    #[test]
+    fn auto_messages_are_not_mine() {
+        for t in ["（ADE 刚重启，打断了你上一步）接着做", "<agent-message from=\"a\">好了</agent-message>", "<cross-session-message>x", "[ADE · 交回] x"] {
+            assert_eq!(super::own(t), "", "{t}");
+        }
+        assert_eq!(super::own("ADE 刚重启了吗？"), "ADE 刚重启了吗？");
+    }
+
+    #[test]
+    fn spread_covers_the_whole_week() {
+        let v: Vec<i32> = (0..1000).collect();
+        let s = super::spread(&v, 260);
+        assert!(s.len() <= 260 && *s[0] == 999 && **s.last().unwrap() < 10);
+        assert_eq!(super::spread(&v[..5], 260).len(), 5);
+        assert!(super::spread(&v[..0], 260).is_empty());
+    }
+
+    /// 拿这台电脑上真实的记录对一下数（只读，只打印数字）
+    #[test]
+    #[ignore]
+    fn real_said() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: crate::Shared = std::sync::Arc::new(crate::App { store, scanner: Default::default(), terminals: Default::default() });
+        let since = yade_core::now_ms() - 7 * 86_400_000;
+        for n in [60, 5000] {
+            let t = std::time::Instant::now();
+            let v = super::said_since(&app, since, n);
+            let mut day = std::collections::BTreeMap::new();
+            let mut kind = std::collections::BTreeMap::new();
+            for (at, x) in &v {
+                *day.entry((at + 8 * 3_600_000) / 86_400_000).or_insert(0) += 1;
+                let k: String = if x.starts_with(['<', '[', '（', '#', '{']) { x.chars().take(14).collect() } else { "正常".into() };
+                *kind.entry(k).or_insert(0) += 1;
+            }
+            let mut u: Vec<_> = v.iter().collect();
+            u.dedup();
+            let mut kind: Vec<_> = kind.into_iter().collect();
+            kind.sort_by_key(|x| -x.1);
+            kind.truncate(14);
+            println!("读 {n}: {} 句，去重 {}，用时 {:?}，每天 {:?}\n  开头 {:?}", v.len(), u.len(), t.elapsed(), day.values().collect::<Vec<_>>(), kind);
+        }
     }
 
     #[test]
