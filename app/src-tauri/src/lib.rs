@@ -1027,6 +1027,12 @@ fn has_substance(prompt: &str) -> bool {
     left.chars().filter(|c| c.is_alphanumeric()).count() >= 12
 }
 
+/// 第一句话就是一个短名字（「登录改版数据跟踪」）：原样当任务名，不用再起
+fn names_itself(prompt: &str) -> bool {
+    let t = prompt.trim();
+    !t.is_empty() && !t.contains('\n') && !t.contains("://") && !t.starts_with(['/', '~']) && t.chars().count() <= 20
+}
+
 /// 名字还是用户的原话（长句）、一串链接或「新任务」：开任务时那次起名没成（模型没回、ADE 刚好重启），要补起。
 /// 原话本来就短的（「把项目代码拉到最新」）当名字正好，不用改
 fn raw_title(title: &str, ask: Option<&str>) -> bool {
@@ -3045,6 +3051,8 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
             r.as_ref().map_or(t.clone(), |r| format!("{}：{t}", r.name))
         }
     };
+    // 起名字只看用户自己写的：下面会在问题前面拼上内部说明（非 Claude 的模型），拼完再起，名字就成了那段说明的意思
+    let name_from = names_itself(&prompt).then(String::new).unwrap_or_else(|| yade_core::transcript::shorten(yade_core::transcript::strip_brief(&prompt), 2000));
     // 选了角色：角色说明放在问题前面
     let mut prompt = match &role {
         Some(r) => {
@@ -3110,8 +3118,8 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         })
         .map_err(err)?;
     // 第一句有实质内容（去掉链接、路径后还剩一句话）：让快模型起个名字，别拿一串链接当任务名。用户自己改过名的不动
-    if r.parent.is_none() && role.is_none() && has_substance(&prompt) {
-        let (handle2, id2, ask_src) = (handle.clone(), id.clone(), yade_core::transcript::shorten(yade_core::transcript::strip_brief(&prompt), 2000));
+    if r.parent.is_none() && role.is_none() && has_substance(&name_from) {
+        let (handle2, id2, ask_src) = (handle.clone(), id.clone(), name_from);
         std::thread::spawn(move || {
             let app2 = handle2.state::<Shared>().inner().clone();
             let ask = if english(&app2) {
@@ -5816,6 +5824,10 @@ mod title_tests {
         assert!(super::has_substance("file:///Users/x/.yolo/ade/reports/wiggle-112.html 这个分析太浅了，需要加上今天的1.1.1和1.1.0版本的比较"));
         assert!(!super::has_substance("https://ganbalu.feishu.cn/wiki/FZa3wKumui8XJ6kkEn6cgCUB"));
         assert!(!super::has_substance("看一下"));
+        assert!(super::names_itself("登录改版数据跟踪"));
+        assert!(!super::names_itself("看下这个\n里面的报错"));
+        assert!(!super::names_itself("/Users/x/a.md"));
+        assert!(!super::names_itself("对比一下新旧两个版本的留存和收入，看看哪里变差了，再给出改进建议"));
         assert_eq!(super::without_note("Uno 查数改造（待安全评审）"), "Uno 查数改造");
         assert_eq!(super::without_note("修复 md(text) 的缩进"), "修复 md(text) 的缩进");
         assert_eq!(super::without_note("（待评审）"), "（待评审）");
