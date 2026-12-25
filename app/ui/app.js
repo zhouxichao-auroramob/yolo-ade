@@ -1106,6 +1106,7 @@ loadPins().then(() => { renderRail?.(); renderItems?.(); }).catch(() => {});
 function saveRail(items) { S.rail = items; renderRail(); invoke('set_rail', {items}).catch(e => toast(String(e))); }
 function renderRail() {
   const ov = S.overview; if (!ov) return;
+  if ($('#rail .rdiv-input')) return;   // 正在写分割线上的字：先不重画，写完会画
   const rows = railItems().map(x => {
     if (x.d) return `<div class="rdiv" data-rail-key="d:${esc(x.d)}" data-div-menu="${esc(x.d)}">${x.label ? `<span>${esc(x.label)}</span>` : ''}<i></i></div>`;
     const p = projectOf(x.p);
@@ -5223,7 +5224,7 @@ function editDivider(id) {
   if (!el) return;
   el.innerHTML = `<input class="rdiv-input" value="${esc(cur)}${_t(`" placeholder="分割线上的字（可以不写）" maxlength="20">`)}`;
   const inp = el.querySelector('input'); inp.focus(); inp.select();
-  const done = keep => { if (inp._done) return; inp._done = true; saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
+  const done = keep => { if (inp._done) return; inp._done = true; inp.remove(); saveRail(railItems().map(x => x.d === id && keep ? {...x, label: inp.value.trim()} : x)); };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) done(true); if (e.key === 'Escape') { e.preventDefault(); done(false); } });
   inp.addEventListener('blur', () => done(true));
 }
@@ -5237,6 +5238,13 @@ function dividerMenu(id, x, y) {
 document.addEventListener('contextmenu', e => {
   const d = e.target.closest('[data-div-menu]');
   if (d) { e.preventDefault(); dividerMenu(d.dataset.divMenu, e.clientX, e.clientY); }
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-div-add],[data-div-edit],[data-div-del]'); if (!b) return;
+  const d = b.dataset; document.querySelector('.menu')?.remove();
+  if (d.divAdd) addDivider(d.divAdd);
+  else if (d.divEdit) editDivider(d.divEdit);
+  else saveRail(railItems().filter(x => x.d !== d.divDel));
 });
 document.addEventListener('dblclick', e => { const d = e.target.closest('[data-div-menu]'); if (d) editDivider(d.dataset.divMenu); });
 
