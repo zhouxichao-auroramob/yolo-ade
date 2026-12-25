@@ -6563,7 +6563,7 @@ function rcChats(feed, asks) {
     const x = byId.get(a.from), who = a.who && !/^(主人|用户|你|同事)$/.test(a.who) ? a.who : '';
     const h = x ? of(x) : who ? chats.get('p:' + who) ?? [...chats.values()].find(g => g.who.has(who)) ?? get('p:' + who, who) : get('me', _t('你和接待'));
     h.asks.push(a);
-    if (a.state !== 'done') { if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.text); } else if (!h.text) seen(h, a.at, a.text);
+    if (a.state !== 'done') { if (a.todo) h.busy = true; else if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.text); } else if (!h.text) seen(h, a.at, a.text);
   }
   for (const h of chats.values()) if (title[h.key]) h.name = title[h.key]; else if (h.group && !h.name && !h.who.size) h.name = _t('群聊'); else if (h.group && h.who.size) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
   return [...chats.values()].sort((a, b) => b.at - a.at);
@@ -6693,7 +6693,7 @@ function rcTimeline(feed, asks, sub, bot) {
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
       ...(!mine.length && chose[x.id] ? [{at: chose[x.id].at, html: note('c' + x.id, `${_t('你定了')}${_t('：')}<b>${cut(chose[x.id].text)}</b>`, chose[x.id].text)}] : []),
       ...(x.decided ?? []).map((d, i) => ({at: d.at, html: note('d' + x.id + i, `${d.auto ? _t('已经做了') : d.ok ? _t('你同意了') : _t('你没同意')}${_t('：')}${esc(d.level || d.text.slice(0, 30))}`, d.text)}))].sort((p, q) => p.at - q.at);
-    const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi') ? `<span class="rc-bs warn">${_t('等你定')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
+    const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi' && !a.todo) ? `<span class="rc-bs warn">${_t('等你定')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.todo) ? `<span class="rc-bs busy">${_t('在办')}</span>` : x.state === 'done' ? '' : `<span class="rc-bs busy">${_t('处理中')}</span>`;
     return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${mv(x)}${cp(x.texts.join('\n'))}</div>
       <div class="rc-bub">${quo(x)}${rcText(x.id, x.texts.join('\n'))}</div></div></div>${ev.map(e => e.html).join('')}${rcWorkHtml(x)}</div>`};
   });
@@ -6731,13 +6731,19 @@ async function rcDecide(id, approve) {
 }
 function rcAsk(a, sub, who) {
   if (a.state === 'fyi') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('告诉你一声')}</div><div class="rc-tx">${esc(a.text)}</div><div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div></div>`;
+  // 你定完要动手的事：主任务在办，办完自动回，不用你点
+  if (a.todo) {
+    const b = (attr, ic, name, tip = '') => `<button class="mcopy" ${attr} aria-label="${name}" data-tip="${name}"${tip ? ` data-tip-sub="${tip}"` : ''}>${icon(ic)}</button>`;
+    return `<div class="rc-ask fyi"><div class="rc-ah"><span class="rc-bs busy">${_t('在办')}</span>${who ? esc(who) : ''}<time>${when(a.at)}</time></div><div class="rc-tx">${esc(a.text)}</div>
+      <div class="rc-ab"><span>${a.from ? _t('主任务在办，办完把结果回给对方') : _t('主任务在办')}</span>${b(`data-rc-main="${esc(sub)}"`, 'chat', _t('看进展'))}${b(`data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}"`, 'pencil', _t('我来写结果'), _t('你自己办完了，写一句直接回给对方'))}${b(`data-rc-ans="" data-ask="${a.id}" data-sub="${sub}"`, 'x', _t('不用办了'), _t('让它停下，也不回对方'))}</div></div>`;
+  }
   const there = a.state === 'sent' && a.options.length;
-  const tip = a.todo ? _t('连接方式、账号这类要给对方的，点「写结果」填上，会一起回过去。') : there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
-  return `<div class="rc-ask"><div class="rc-ah">${a.todo ? _t('要你去办') : _t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
+  const tip = there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
+  return `<div class="rc-ask"><div class="rc-ah">${_t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
     ${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}
     ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}
-    ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length && !a.todo ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
-    <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${a.todo ? _t('写结果') : _t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
+    ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
+    <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${_t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
 }
 // 转交：选一个别的接待。转走后这条从这里消失，到那边去看
 async function rcMove(el, sub, id) {

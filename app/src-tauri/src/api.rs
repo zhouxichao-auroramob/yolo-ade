@@ -44,7 +44,7 @@ case "$1" in
     [ -n "${pos[0]:-}" ] || { echo '用法：ade owner "<要主人定的一个问题>" --options "<推荐的选项>=<选了会怎样>|<另一个>=<选了会怎样>" [--why "<背景>"] [--from <消息编号>] [--who <提问人真名>] [--reply "<已经查清、定完后要一起回给对方的内容>"]；只是说一声：ade owner "<话>" --fyi'; exit 1; }
     r=$(YADE_TASK="${YADE_RECEPTION:-}" call owner --data-urlencode "text=${pos[0]}" --data-urlencode "options=$options" --data-urlencode "why=$why" --data-urlencode "from=$from" --data-urlencode "who=$who" --data-urlencode "reply=$reply" --data-urlencode "fyi=$fyi")
     echo "$r"; case "$r" in 已交给*) ;; *) exit 1 ;; esac ;;
-  decided) [ $# -ge 3 ] || { echo '用法：ade decided <编号> "<用户选的那个选项>" [--said "<用户以前定这件事的原话>"]'; exit 1; }
+  decided) [ $# -ge 3 ] || { echo '用法：ade decided <编号> "<用户选的那个选项；交给你办的事写发给对方的原话>" [--said "<用户以前定这件事的原话>"]'; exit 1; }
     said=; [ "${4:-}" = --said ] && said=${5:-}
     call decided --data-urlencode "id=$2" --data-urlencode "text=$3" --data-urlencode "said=$said" ;;
   msg) shift; g=; [ "${1:-}" = --group ] && { g=group:; shift; }
@@ -104,7 +104,7 @@ ade review [<编号>] ["<重点>"] [--prompt-file <文件>] [--by claude|codex|g
 ade tasks                         派出去的子任务和状态
 ade read <编号> [行数]             看某个子任务最近说了什么
 ade send <编号> "<话>"             让子任务返工、补充说明、回答它的问题
-ade decided <编号> "<选项>"         接待在问用户的事，用户在你这里答了、或要做的事你已经做完了：交回去，卡片一起收、对方会收到；用户以前定过的加 --said "<原话>"
+ade decided <编号> "<选项>"         接待在问用户的事，用户在你这里答了：交回去，卡片一起收、对方会收到；用户以前定过的加 --said "<原话>"。接待交给你办的事，办完把发给对方的原话写在这里
 子任务用：
 ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
