@@ -935,9 +935,13 @@ function md(text) {
 
 // ---------- 外观 ----------
 function applyTheme(t) {
+  const el = document.documentElement.dataset, base = THEMES.find(x => x[0] === t)?.[2];
+  if (!base) t = 'system';
   S.theme = t;
-  if (t === 'system') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
+  // 跟随系统：白天用你上次选的那种浅色，晚上用上次选的那种深色
+  const mem = b => { try { return localStorage.getItem('skin-' + b); } catch { return null; } };
+  if (base) { try { localStorage.setItem('skin-' + base, t); } catch {} el.theme = base; el.skin = t; }
+  else { const b = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; delete el.theme; el.skin = mem(b) ?? b; }
   for (const x of terms.values()) x.term.options.theme = termTheme(x.shell);
   // 左下角「外观」那一行跟着改（不然换了浅色还写着「深色」）
   try { renderSettings(); } catch {}
@@ -1128,7 +1132,9 @@ function renderRail() {
     <section id="settings">${settingsList()}</section></div>`;
 }
 
-const THEMES = [['dark', _t('深色')], ['light', _t('浅色')], ['system', _t('跟随系统')]];
+// 名字、底子（浅 / 深）；颜色在 app.css 的 data-skin 里。加一种要在 lib.rs 的 window_theme 里也写上（窗口标题栏跟着变）
+const THEMES = [['light', _t('浅灰'), 'light'], ['mist', _t('雾灰'), 'light'], ['paper', _t('纸张'), 'light'], ['green', _t('护眼绿'), 'light'],
+  ['dark', _t('深灰'), 'dark'], ['night', _t('夜蓝'), 'dark'], ['coffee', _t('咖啡'), 'dark'], ['black', _t('纯黑'), 'dark'], ['system', _t('跟随系统')]];
 
 function settingsList() {
   const c = S.catalog;
@@ -1143,7 +1149,7 @@ function settingsList() {
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
-    ['theme', {system: 'system', light: 'sun', dark: 'moon'}[S.theme], _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
+    ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), S.upd?.now ? 'v' + S.upd.now : ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
@@ -1580,8 +1586,9 @@ function popHtml(kind) {
   if (kind === 'theme') {
     const pick = localStorage.getItem('lang') || 'auto';
     const langs = [['auto', _t('跟随系统')], ['zh', _t('中文')], ['en', 'English']];
-    return `<div class="pop-title">${_t(`外观`)}</div>${THEMES.map(([k, l]) =>
-      `<button class="nav ${S.theme === k ? 'on' : ''}" data-theme="${k}"><span class="sw sw-${k}"></span>${l}${S.theme === k ? _t('<span class="sum">已选</span>') : ''}</button>`).join('')}
+    return `<div class="pop-title">${_t(`外观`)}</div>${['light', 'dark'].map(b => `<div class="skins-h">${b === 'light' ? _t('浅色') : _t('深色')}</div><div class="skins">${THEMES.filter(t => t[2] === b).map(([k, l]) =>
+      `<button class="${S.theme === k ? 'on' : ''}" data-theme="${k}"><div class="skin" data-skin="${k}"><i></i><span><em></em><em></em><em></em></span></div>${l}</button>`).join('')}</div>`).join('')}
+      <button class="nav ${S.theme === 'system' ? 'on' : ''}" data-theme="system" data-tip="${_t('白天用你上次选的浅色，晚上用上次选的深色')}"><span class="sw sw-system"></span>${_t('跟随系统')}${S.theme === 'system' ? _t('<span class="sum">已选</span>') : ''}</button>
       <div class="pop-title sub2">${_t(`语言 · Language`)}</div>${langs.map(([k, l]) =>
       `<button class="nav ${pick === k ? 'on' : ''}" data-lang="${k}">${l}${pick === k ? _t('<span class="sum">已选</span>') : ''}</button>`).join('')}`;
   }

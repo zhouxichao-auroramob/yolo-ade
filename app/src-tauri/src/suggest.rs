@@ -302,7 +302,7 @@ fn render_html(v: &serde_json::Value, stats: &[(String, String)], hours: &[usize
     let kpis: String = stats.iter().map(|(k, v)| format!("<div class=\"kpi\"><b>{}</b><span>{}</span></div>", esc(v), esc(k))).collect();
     let sec = |title: &str, k: &str| { let l = list(k); if l.is_empty() { String::new() } else { format!("<section><h2>{title}</h2><ul>{l}</ul></section>") } };
     format!(r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>我的习惯</title><style>
-:root{{--bg:#f3f3f1;--card:#fafaf8;--ink:#2c2e33;--muted:#5f646d;--line:#dadad5;--accent:#2858b5;--warn:#ae303e}}
+:root{{--bg:#ddddd9;--card:#e7e7e3;--ink:#25272b;--muted:#474c54;--line:#c1c1bb;--accent:#1f4a9c;--warn:#8e2130}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#15171b;--card:#1f2228;--ink:#f0f1f3;--muted:#a3acbd;--line:#2b2e35;--accent:#91b5ff;--warn:#ff9090}}}}
 body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 -apple-system,"PingFang SC",sans-serif}}
 main{{max-width:860px;margin:0 auto;padding:32px 28px 48px}}
