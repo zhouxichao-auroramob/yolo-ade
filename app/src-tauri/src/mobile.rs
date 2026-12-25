@@ -788,6 +788,29 @@ fn rail_order(app: &Shared, ids: &[String]) -> Vec<String> {
     out
 }
 
+/// 左栏的分割线在哪个项目上面：项目 → 线上的字（可以没字）。置顶的项目不在原来的位置，线算给它后面那个
+fn dividers(rail: &[Value], pinned: &dyn Fn(&str) -> bool) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut line: Option<String> = None;
+    for x in rail {
+        if x["d"].is_string() {
+            line = Some(x["label"].as_str().unwrap_or("").to_string());
+        } else if let Some(p) = x["p"].as_str().filter(|p| !pinned(p)) {
+            if let Some(l) = line.take() {
+                out.insert(p.to_string(), l);
+            }
+        }
+    }
+    out
+}
+
+/// 手机现在用的外观：(深浅, 哪种)。不认识的按深灰
+fn look_of(req: &Value) -> (&'static str, &'static str) {
+    const LOOKS: [(&str, &str); 12] = [("light", "light"), ("light", "mist"), ("light", "paper"), ("light", "green"), ("dark", "dark"), ("dark", "night"), ("dark", "coffee"), ("dark", "black"), ("dark", "dracula"), ("dark", "nord"), ("dark", "tokyo"), ("dark", "gruvbox")];
+    let want = req["look"].as_str().unwrap_or("dark");
+    LOOKS.into_iter().find(|(_, k)| *k == want).unwrap_or(("dark", "dark"))
+}
+
 /// 手机上拖好的新顺序写回电脑左栏：分割线留在原来的位置，项目按新的顺序填进去
 fn set_rail_order(app: &Shared, order: &[String]) -> Result<(), String> {
     let mut rail: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
@@ -838,10 +861,14 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 "subs":c.subs.iter().filter(|x| x.running || yade_core::now_ms() - x.last < 300_000).map(|x| json!({"name":x.name,"running":x.running})).collect::<Vec<_>>()})).collect();
         // 跟电脑左栏一样的顺序（你排的；没排过的新项目在最上面）：手机上不再按最近动静跳来跳去
         let rail = rail_order(app, &ov.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
+        let raw: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        // 已经不在的项目不占着分割线
+        let raw: Vec<Value> = raw.into_iter().filter(|x| x["p"].as_str().is_none_or(|p| ov.projects.iter().any(|o| o.id == p))).collect();
+        let lines = dividers(&raw, &|p| pin_of("projects", p) != 0);
         let projects: Vec<_> = ov
             .projects
             .iter()
-            .map(|p| json!({"id":p.id,"name":p.name,"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status,"pinned":pin_of("projects", &p.id),
+            .map(|p| json!({"id":p.id,"name":p.name,"divider":lines.get(&p.id),"addedAt":p.added_at,"pathDisplay":p.path_display,"status":p.status,"pinned":pin_of("projects", &p.id),
                 "order": rail.iter().position(|x| x == &p.id).unwrap_or(usize::MAX >> 1)}))
             .collect();
         let models: Vec<_> = app
@@ -1038,12 +1065,17 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let list: Vec<_> = crate::updater::list(app).into_iter().filter(|u| u.host.is_none()).collect();
         return Ok(json!({"list": list, "auto": crate::updater::auto_on(app)}));
     }
+    if action == "habits_page" {
+        let page = std::fs::read_to_string(crate::suggest::habits_html_path()).map_err(|_| "还没总结过。你在 ADE 里多说几天话就有了，也可以在电脑的「我的习惯」里点「重新总结」".to_string())?;
+        return Ok(json!({"kind": "html", "name": "我的习惯", "text": page}));
+    }
     if action == "guide" {
-        // 电脑上「使用说明」那一页，配上 ADE 的样式（深色）给手机的 WebView 看
+        // 电脑上「使用说明」那一页，配上 ADE 的样式（跟着手机选的外观）给手机的 WebView 看
         const GUIDE: &str = include_str!("../../ui/guide.html");
         const CSS: &str = include_str!("../../ui/app.css");
+        let (base, skin) = look_of(req);
         return Ok(json!({"kind": "html", "name": "使用说明",
-            "text": format!("<!doctype html><html data-theme=\"dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{CSS}</style></head><body style=\"background:var(--bg);margin:0;padding:14px\"><div class=\"pop-body guide\">{GUIDE}</div></body></html>")}));
+            "text": format!("<!doctype html><html data-theme=\"{base}\" data-skin=\"{skin}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{CSS}</style></head><body style=\"background:var(--bg);margin:0;padding:14px\"><div class=\"pop-body guide\">{GUIDE}</div></body></html>")}));
     }
     // 手机录的一段话（手机没有能用的语音识别）：电脑转成字还回去，录音不留
     if action == "transcribe" {
@@ -1611,6 +1643,18 @@ fn mutate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dividers_sit_above_the_next_unpinned_project() {
+        let rail = vec![json!({"p":"a"}), json!({"d":"1","label":"公司"}), json!({"p":"b"}), json!({"p":"c"}), json!({"d":"2"}), json!({"p":"e"}), json!({"d":"3"})];
+        let all = dividers(&rail, &|_| false);
+        assert_eq!((all.get("b").map(String::as_str), all.get("e").map(String::as_str), all.len()), (Some("公司"), Some(""), 2));
+        // b 置顶了：线留给 c
+        let moved = dividers(&rail, &|p| p == "b");
+        assert_eq!((moved.get("b"), moved.get("c").map(String::as_str)), (None, Some("公司")));
+        assert_eq!(look_of(&json!({"look":"paper"})), ("light", "paper"));
+        assert_eq!(look_of(&json!({"look":"\"><script>"})), ("dark", "dark"));
+    }
+
     #[test]
     fn stream_replaces_the_partial_reply_and_resets_after_reconnect() {
         let old = json!({"tasks":["a"],"detail":{"messages":["问题","短"]}});
