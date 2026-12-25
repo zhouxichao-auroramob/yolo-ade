@@ -3894,7 +3894,7 @@ function renderMsgs(d, c, fresh) {
     // 子任务的对话里，你直接发给它的话照常写「你」；主任务派的才写「主任务派的活」
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
-    return `<div class="msg ${g.role}"><div class="who">${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>${trMark(g)}</div>
+    return `<div class="msg ${g.role}"><div class="who">${g.parts.some(p => p.voice) ? VMARK() : ''}${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>${trMark(g)}</div>
       <div class="bubble">${g.role === 'user' ? userBubble(text) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
   }
   if (inPlace) {
@@ -4288,6 +4288,7 @@ function prunePending(id, msgs, busy) {
   if (left.length) pending[id] = left; else delete pending[id];
   return left.length < list.length;
 }
+const VMARK = () => `<i class="vmark" data-tip="${_t('语音输入')}">${icon('mic')}</i>`;
 function pendHtml(id) {
   const list = pending[id]; if (!list?.length) return '';
   const busy = working(convOf(id)) || working(S.detail?.conversation);
@@ -4301,7 +4302,7 @@ function pendHtml(id) {
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
     const now = !p.stuck && !p.pick && !p.running && !p.tr && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
       ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
-    return `<div class="msg user pending"><div class="who">${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
+    return `<div class="msg user pending"><div class="who">${p.voice ? VMARK() : ''}${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
 }
 T.event.listen('send-stuck', ({payload: p}) => {
@@ -4372,7 +4373,10 @@ function saveDraft(id, text) {
 }
 function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); stick = true; follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
-async function sendReply(id, fixed, viaTarget) {
+// S.voiced[任务]：输入框里这句有语音说的，发出去要标出来；voice：不经过输入框、直接发的语音
+S.voiced = {};
+document.addEventListener('input', e => { if (e.target.id === 'reply' && !e.target.value.trim()) delete S.voiced[S.sel]; });   // 清空了重新打的不算
+async function sendReply(id, fixed, viaTarget, voice) {
   const ta = $('#reply'), own = fixed == null;
   // 选了「发给：研发」：直接打进他的终端，主 agent 那边不上屏。选的人已经没在跑了：不偷偷改发给主 agent，话（和附件）留着让你重选
   const chose = (own || viaTarget) ? S.sendTo[id] : null;
@@ -4405,7 +4409,9 @@ async function sendReply(id, fixed, viaTarget) {
     catch (e) { restore(); toast(String(e)); return false; }
   }
   // 回车后马上上屏、拉到底，不等终端和对话记录
-  const mine = {text, at: Date.now(), running: !!c?.terminal && c.cli === 'agy' && /^\s*!\s*\S/.test(text) && !text.trim().includes('\n')};
+  voice ||= own && !!S.voiced[id]; if (own) delete S.voiced[id];
+  if (voice) invoke('voiced', {id, text}).catch(() => {});
+  const mine = {text, voice, at: Date.now(), running: !!c?.terminal && c.cli === 'agy' && /^\s*!\s*\S/.test(text) && !text.trim().includes('\n')};
   (pending[id] ??= []).push(mine); clear(); showPending(id);
   // 话发出去了，「要你做的」卡片马上收起（不等对话记录刷新）
   { const tc = $('#todocard'); if (tc && S.sel === id && !tc.hidden) { tc.hidden = true; foldTodoSection(); } }
@@ -6077,6 +6083,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   function render(r, mid) {
     const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     writing = true;
+    if (t.id === 'reply') { if (mid) S.voiced[r.id] = true; else if (!r.had) delete S.voiced[r.id]; }
     t.value = r.before + mid + r.after;
     const at = (r.before + mid).length; t.setSelectionRange(at, at);
     autoGrow(t); syncSendBtn(); syncQuick();
@@ -6144,7 +6151,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
-    const r = rec = {id, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value};
+    const r = rec = {id, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value, had: !!S.voiced[id]};
     r.core = new VoiceCore({
       show: mid => render(r, mid),
       read: async x => { const v = await invoke('asr_read', {id, text: x.text, ctx: {...screen(r), ...x}}); if (v?.to) people(r, v.to); else if (v) pickBox(null); return v; },
@@ -6168,7 +6175,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   }
   // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
   function stop() { if (rec && !rec.core.done) { stopAsr(rec); paint('fixing'); } }
-  function restore(r) { const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; keepDraft(r.id, t.value); } }
+  function restore(r) { if (!r.had) delete S.voiced[r.id]; const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; keepDraft(r.id, t.value); } }
   // 说给谁发：确定是谁就直接换成真名；好几个、或者只是读音像的，列出来点一个
   function people(r, to) {
     const bad = to.find(x => !x.name);

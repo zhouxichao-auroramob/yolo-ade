@@ -139,6 +139,7 @@ ICONS['audio-lines'] ??= ICONS.mic;
     if (me !== seq || !on) return;
     if (state === 'think') state = 'listen';
     if (!v) { if (typed) { $('#pilot-in').value = raw; note = bad; } else { e.fails++; e.readKey = null; } return paint(); }
+    v.voice = !typed;
     if (typed) return v.do === 'none' ? again(_t('没看懂要做什么')) : v.do === 'person' ? ask(v, '') : run(v);
     if (!e.key.startsWith(key)) { e.readKey = null; return paint(); }
     if (e.key !== key) return paint();          // 想的时候又接着说了：停下来再想一次
@@ -187,11 +188,13 @@ ICONS['audio-lines'] ??= ICONS.mic;
         await start(text);
         if (half) saveDraft(key, half);
         if (S.sel === before) throw new Error(_t('没开成，再说一次'));
+        if (v.voice && S.sel) invoke('voiced', {id: S.sel, text}).catch(() => {});
         return `${_t('开了新任务')}：${text.slice(0, 40)}`;
       }
       case 'say': {
         const c = need(id ? convOf(id) : cur(), _t('没打开任务'));
-        if (c.id === cur()?.id) { if (await sendReply(c.id, text) === false) throw new Error(_t('没发出去')); }
+        if (c.id !== cur()?.id && v.voice) invoke('voiced', {id: c.id, text}).catch(() => {});
+        if (c.id === cur()?.id) { if (await sendReply(c.id, text, false, v.voice) === false) throw new Error(_t('没发出去')); }
         else if (c.terminal) await invoke('send_to_task', {id: c.id, text: await trSend(c.id, text)});
         else { const n = await invoke('resume_conversation', {id: c.id, cwd: c.cwd, prompt: await trSend(c.id, text)}); ensureTerm(c.id); if (n) toast(n); }
         return `${_t('已发给「')}${name(c)}」：${text.slice(0, 40)}`;

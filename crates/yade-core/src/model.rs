@@ -117,6 +117,9 @@ pub struct Message {
     /// 正在翻译，翻好了页面会再来取
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub trwait: bool,
+    /// 这句是语音说的（或者有一部分是）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub voice: bool,
 }
 
 /// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）

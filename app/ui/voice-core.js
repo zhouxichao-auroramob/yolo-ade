@@ -45,8 +45,8 @@
         // 停过再出的字另起一行，模型看得到停顿
         if (this.gap && this.key) { this.lines.push({at: this.key.length, t: this.onAt - this.t0, pause: this.gap}); }
         this.gap = 0; this.textAt = t; this.fails = 0;
-        // 音量没听出来（声音小）但字在长：你还在说
-        if (!this.on && k.length >= this.key.length + 2 && t - this.offAt > 800) this.offAt = t - 300;
+        // 音量没听出来（声音小）但字在长：你还在说。识别器常常一个字一个字地吐，多一个字也算
+        if (!this.on && k.length > this.key.length && t - this.offAt > 800) this.offAt = t - 300;
         if (this.on) this.real = true;
         this.decision = null; this.unring();
       }
@@ -84,7 +84,8 @@
       if (this.ringAt) return;
       let d = this.decision;
       // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等
-      const late = this.done ? t - this.doneAt : quiet;
+      // 从最后出字算起：刚说的这句还没给模型看过，不能照原话发
+      const late = this.done ? t - this.doneAt : Math.min(quiet, t - this.textAt);
       if (!d && ((!this.busy && this.fails >= 2) || late >= 4500)) {
         if (this.key.length < 5) { if (this.done) { this.say('failed'); return this.end(); } }
         else d = this.decision = {send: 'countdown'};

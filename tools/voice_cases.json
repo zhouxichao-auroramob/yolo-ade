@@ -271,5 +271,100 @@
       "clean_not": "几代"
     },
     "conversation": "- user: 这个任务为什么没有机器人接待\n- assistant: 接待没启动，现在开好了，别人发来的消息会由接待来回"
+  },
+  {
+    "name": "改口时已经改对了：改口那句不留（流程 → 留存）",
+    "prev": "今天的数据和留存怎么样？",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] [NEW] 今天的数据和流程怎么样？\n[4.9s] (停顿 2.4 秒)\n[7.3s] [NEW] 我说的是留存\n[8.8s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "留存",
+      "clean_not": "我说的"
+    }
+  },
+  {
+    "name": "改口时还没改：改过来，改口那句不留",
+    "prev": "今天的数据和流程怎么样？",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] 今天的数据和流程怎么样？\n[4.9s] (停顿 2.4 秒)\n[7.3s] [NEW] 不是流程，是留存\n[8.8s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "和留存怎么样",
+      "clean_not": "流程"
+    }
+  },
+  {
+    "name": "「我说的是」当正文用：留着",
+    "prev": "",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] [NEW] 昨天会上我说的是先不上线，你把这条记到文档里\n[4.8s] (停顿中，已 0.6 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "我说的是先不上线"
+    }
+  },
+  {
+    "name": "说完又单说一个词纠正：换掉前面的",
+    "prev": "今天的数据和流程怎么样？",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] 今天的数据和流程怎么样？\n[4.9s] (停顿 1.6 秒)\n[6.5s] [NEW] 留存\n[7.6s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "和留存怎么样",
+      "clean_not": "流程",
+      "clean_count": [
+        "留存",
+        1
+      ]
+    }
+  },
+  {
+    "name": "句尾误接的词要拿掉（真实录音）",
+    "prev": "今天的数据和流程怎么样？留存",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] 今天的数据和流程怎么样？\n[4.9s] (停顿 3.4 秒)\n[8.3s] [NEW] 我说的是留存\n[10.2s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "和留存怎么样",
+      "clean_not": "流程",
+      "clean_count": [
+        "留存",
+        1
+      ]
+    }
+  },
+  {
+    "name": "说完又补一个词，不是纠正：接上",
+    "prev": "看一下昨天的次日留存。",
+    "conversation": "user: 看一下次日留存\nassistant: 昨天的次日留存 31%，首日回收明早给你。",
+    "timeline": "[0.0s] 看一下昨天的次日留存。\n[2.9s] (停顿 1.2 秒)\n[4.1s] [NEW] 还有回收\n[5.2s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow",
+        "wait"
+      ],
+      "clean_has": "留存",
+      "clean_count": [
+        "回收",
+        1
+      ]
+    }
   }
 ]

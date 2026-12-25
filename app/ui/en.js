@@ -1108,3 +1108,4 @@ EN["语音模式：一直听着，说一句做一件"] ??= "Voice mode: keeps li
 EN["语音模式：双击右 ⌘，或点右上角的声波图标，之后一直听着，说一句做一件。让哪个任务做什么、开新任务、打开面板、问哪些在跑，都行。发话前留 1.5 秒，说「算了」就不做；发给同事的要你说「发」。"] ??= "Voice mode: double-tap right ⌘, or click the sound-wave icon at the top right. It then keeps listening, one sentence, one action: tell any task what to do, start a new one, open a panel, ask what is running. It waits 1.5 seconds before sending; say “算了” (never mind) to drop it. Messages to colleagues go out only after you say “发” (send).";
 EN["语音模式"] ??= "Voice mode";
 EN["右 ⌘ 两下"] ??= "Right ⌘ twice";
+EN["语音输入"] ??= "Voice input";

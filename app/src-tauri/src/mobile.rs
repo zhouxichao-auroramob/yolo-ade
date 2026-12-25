@@ -936,6 +936,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let last_key = d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| format!("{}:{}", m.at, m.text.len())).unwrap_or_default();
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
         crate::translate::attach(app, handle, &mut d);
+        crate::voiced::attach(id, &mut d.messages);
         // 手机上命令只看个大概：每条留开头，流量省一点
         let mut messages = d.messages;
         // 定时任务要做的事全文很长，手机上只带开头
@@ -1066,6 +1067,11 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         if let Some(l) = req["log"].as_str().filter(|l| !l.is_empty()) {
             note("voice.log", &l.chars().take(20_000).collect::<String>());
         }
+        return Ok(json!({"ok": true}));
+    }
+    // 手机上刚发的这句是语音说的
+    if action == "voiced" {
+        crate::voiced::add(id, req["text"].as_str().unwrap_or(""));
         return Ok(json!({"ok": true}));
     }
     if action == "voice_read" {

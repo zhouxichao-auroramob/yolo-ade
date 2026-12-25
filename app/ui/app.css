@@ -2720,3 +2720,7 @@ pre.code{min-height:38px}
 #pilot .vring .fg{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:62.83;animation:vring var(--ring,2s) linear forwards}
 @media (prefers-reduced-motion:reduce){#pilot.think .pwave i,#pilot.work .pwave i{animation:none}}
 body:has(#pilot) .toast{top:130px}
+
+/* 语音说的话：名字前一个小麦克风 */
+.vmark{display:inline-flex;align-items:center;color:var(--blue)}
+.vmark svg{width:13px;height:13px}
