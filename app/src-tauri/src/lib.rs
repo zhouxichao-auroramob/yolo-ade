@@ -5169,6 +5169,9 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
 /// 回收站：删掉的主任务（7 天后自动真删）
 #[tauri::command(async)]
 fn trash_list(app: State<'_, Shared>) -> Vec<serde_json::Value> {
+    trash_of(&app)
+}
+pub(crate) fn trash_of(app: &Shared) -> Vec<serde_json::Value> {
     let projects = app.store.projects();
     app.store
         .trash()

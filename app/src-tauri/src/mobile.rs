@@ -1065,6 +1065,9 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let list: Vec<_> = crate::updater::list(app).into_iter().filter(|u| u.host.is_none()).collect();
         return Ok(json!({"list": list, "auto": crate::updater::auto_on(app)}));
     }
+    if action == "trash" {
+        return Ok(json!({"list": crate::trash_of(app)}));
+    }
     if action == "habits_page" {
         let page = std::fs::read_to_string(crate::suggest::habits_html_path()).map_err(|_| "还没总结过。你在 ADE 里多说几天话就有了，也可以在电脑的「我的习惯」里点「重新总结」".to_string())?;
         return Ok(json!({"kind": "html", "name": "我的习惯", "text": page}));
@@ -1149,6 +1152,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "pin"
             | "set_order"
             | "archive"
+            | "trash_restore"
             | "remove"
             | "switch_vendor"
             | "handoff_stop"
@@ -1364,6 +1368,11 @@ fn mutate(
     }
     if action == "move" {
         crate::move_task_of(app, id, req["project"].as_str().unwrap_or(""))?;
+        let _ = handle.emit("tasks-changed", ());
+        return Ok(json!({"id": id}));
+    }
+    if action == "trash_restore" {
+        app.store.restore_task(id).map_err(err)?;
         let _ = handle.emit("tasks-changed", ());
         return Ok(json!({"id": id}));
     }
