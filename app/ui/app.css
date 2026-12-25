@@ -1804,7 +1804,7 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .rline.subag{cursor:default}
 .rline.subag .sa-tag{flex:none;font-size:10.5px;font-weight:500;padding:0 5px;border-radius:4px;line-height:16px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
 /* 提示条（12-20 重做）：卡片 + 图标，淡入上浮 */
-.toast{position:fixed;bottom:26px;left:50%;transform:translate(-50%,8px);opacity:0;transition:opacity .18s ease,transform .18s ease;z-index:80;
+.toast{position:fixed;top:62px;bottom:auto;left:50%;transform:translate(-50%,-8px);opacity:0;transition:opacity .18s ease,transform .18s ease;z-index:80;
   display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 48px));padding:10px 16px 10px 12px;border-radius:12px;
   background:color-mix(in srgb,var(--side) 88%,var(--ink) 6%);color:var(--ink);border:1px solid var(--line);
   box-shadow:0 12px 32px rgba(0,0,0,.28),0 2px 6px rgba(0,0,0,.12);font-size:13px;line-height:1.5;backdrop-filter:blur(10px)}
@@ -2678,9 +2678,9 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .item .ldo{margin:3px 0 1px;padding-left:22px;font-size:12.5px;line-height:1.45;color:var(--ink);opacity:.78;text-align:left;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 
 /* 12-24 界面走查 */
-/* 时间线的圆点别画到提示条上；提示条放到输入框上方，不挡下面的按钮 */
+/* 时间线的圆点别画到提示条上 */
 .toast .ti::before{content:none}
-.toast{bottom:auto;top:62px;transform:translate(-50%,-8px);background:var(--bg)}
+.toast{background:var(--bg)}
 /* 单行代码块：右边两个按钮不压边 */
 pre.code{min-height:38px}
 .bubble pre.code{padding-top:9px;padding-bottom:9px;margin:8px 0 12px}

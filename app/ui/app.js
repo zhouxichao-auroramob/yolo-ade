@@ -943,11 +943,37 @@ const busyIn = id => S.overview?.conversations.filter(c => c.project === id && !
 const convOf = id => S.overview?.conversations.find(c => c.id === id);
 let lastOverview = '';
 
+// 改标签、改名、归档、移动、删除：先在页面上改好，再去存，不等总览整个重读一遍。
+// 存的同时可能有一次总览正读到一半，拿回来的还是旧的：凡是存好之前开始读的，都把改动再盖上去，免得闪回去
+const changes = [];
+const withChanges = (ov, from) => {
+  for (let i = changes.length; i--;) if (changes[i].done && Date.now() - changes[i].done > 30000) changes.splice(i, 1);
+  for (const x of changes) if (!x.done || x.done >= from) x.apply(ov);
+  return ov;
+};
+function redrawList() {
+  if (S.detail) withChanges({projects: [], conversations: [S.detail.conversation]}, 0);
+  lastOverview = lastDetail = ''; renderRail(); renderItems(); renderTabs();
+}
+async function change(apply, job) {
+  const x = {apply}, before = structuredClone(S.overview), conv = S.detail && structuredClone(S.detail.conversation), at = S.ovAt;
+  changes.push(x); apply(S.overview); redrawList();
+  try { await job(); x.done = Date.now(); }
+  catch (e) {
+    changes.splice(changes.indexOf(x), 1);
+    if (S.ovAt === at) S.overview = before;
+    if (conv && S.detail?.conversation.id === conv.id) S.detail.conversation = conv;
+    redrawList(); refreshOverview(); throw e;
+  }
+  refreshOverview(); refreshDetail();
+}
+const edit = (id, f) => ov => { const c = ov.conversations.find(c => c.id === id); if (c) f(c); };
 async function refreshOverview() {
+  const from = Date.now();
   try {
-    const ov = await invoke('overview');
-    S.trash = await invoke('trash_list').catch(() => S.trash ?? []);
-    S.moved = await invoke('moved_tasks').catch(() => S.moved ?? {});
+    const [ov, trash, moved] = await Promise.all([invoke('overview'), invoke('trash_list').catch(() => S.trash ?? []), invoke('moved_tasks').catch(() => S.moved ?? {})]);
+    if (from < (S.ovAt ?? 0)) return;   // 比它晚开始读的已经画上了
+    S.ovAt = from; S.trash = trash; S.moved = moved; withChanges(ov, from);
     const shown = ov.conversations.map(c => shownStatus(c, ov.conversations));
     ov.conversations.forEach((c, i) => { c.run = c.status; c.status = shown[i]; });
     S.overview = ov;
@@ -993,7 +1019,8 @@ document.addEventListener('click', e => {
 async function refreshDetail() {
   if (!S.sel || S.sel === 'new') { S.detail = null; lastDetail = ''; renderBody(); return; }
   try {
-    const d = await invoke('conversation', {id: S.sel, limit: S.msgLimit[S.sel] ?? 60});
+    const from = Date.now(), d = await invoke('conversation', {id: S.sel, limit: S.msgLimit[S.sel] ?? 60});
+    withChanges({projects: [], conversations: [d.conversation]}, from);
     const o = convOf(d.conversation.id);
     d.conversation.report = o?.report ?? null;
     d.conversation.run = d.conversation.status;
@@ -1054,7 +1081,12 @@ const pinnedProject = id => !!S.pins?.projects?.[id];
 async function loadPins() { try { S.pins = await invoke('pins'); } catch { S.pins = {tasks: {}, projects: {}}; } }
 async function togglePin(kind, id) {
   const on = !(kind === 'task' ? pinnedTask(id) : pinnedProject(id));
-  try { await invoke('set_pin', {kind, id, on}); await loadPins(); renderRail(); renderItems(); toast(on ? _t('置顶了') : _t('取消置顶了')); } catch (e) { toast(String(e)); }
+  const k = kind === 'task' ? 'tasks' : 'projects', draw = () => { renderRail(); renderItems(); };
+  S.pins = {tasks: {}, projects: {}, ...S.pins}; S.pins[k] = {...S.pins[k]};
+  if (on) S.pins[k][id] = Date.now(); else delete S.pins[k][id];
+  draw(); toast(on ? _t('置顶了') : _t('取消置顶了'));
+  try { await invoke('set_pin', {kind, id, on}); } catch (e) { toast(String(e)); }
+  await loadPins(); draw();
 }
 loadPins().then(() => { renderRail?.(); renderItems?.(); }).catch(() => {});
 function saveRail(items) { S.rail = items; renderRail(); invoke('set_rail', {items}).catch(e => toast(String(e))); }
@@ -5089,10 +5121,10 @@ function editTags(btn, id) {
   let done = false;
   const save = async ok => {
     if (done) return; done = true;
-    if (ok) await invoke('set_tags', {id, tags: input.value.split(/[\s,，]+/).filter(Boolean)});
-    input.blur();
-    lastOverview = ''; lastDetail = ''; $('#body').dataset.key = '';
-    await refreshOverview(); refreshDetail();
+    input.replaceWith(btn);
+    const tags = [...new Set(input.value.split(/[\s,，]+/).filter(Boolean))];
+    if (!ok || tags.join(' ') === c.tags.join(' ')) return;
+    try { await change(edit(id, x => { x.tags = tags; }), () => invoke('set_tags', {id, tags})); } catch (e) { toast(String(e)); }
   };
   input.addEventListener('keydown', e => { e.stopPropagation(); if (composing(e)) return; if (e.key === 'Enter') save(true); if (e.key === 'Escape') { e.preventDefault(); save(false); } });
   input.addEventListener('blur', () => save(true));
@@ -5133,8 +5165,6 @@ function toastEl(text, cls, err) {
   document.body.append(t);
   // 摆在右边对话区的正中，不压到左边的列表
   const w = $('#work')?.getBoundingClientRect(); if (w?.width) t.style.left = (w.left + w.width / 2) + 'px';
-  // 有输入框时浮在它上面一点，不压住底下那排按钮
-  const rb = $('#resume:not([hidden]) .rbox')?.getBoundingClientRect(); if (rb?.height) t.style.bottom = (innerHeight - rb.top + 12) + 'px';
   requestAnimationFrame(() => t.classList.add('in'));
   return t;
 }
@@ -5648,12 +5678,17 @@ document.addEventListener('click', async e => {
   if (d.pinProject) { document.querySelector('.menu')?.remove(); return togglePin('project', d.pinProject); }
   if (d.taskAct) return taskAct(d.taskAct, d.id, 'ok' in d ? (d.taskAct === 'rename' ? $('#trename').value : '') : null);
   if ('showArch' in d) { S.showArch = !S.showArch; return renderItems(); }
-  if (d.renameOk) { await invoke('rename_project', {id: d.renameOk, name: $('#rename').value}); closeModal(); lastOverview = ''; return refreshOverview(); }
+  if (d.renameOk) {
+    const name = $('#rename').value.trim(), pid = d.renameOk; if (!name) return toast(_t('名字不能空着'));
+    closeModal();
+    return change(ov => { const p = ov.projects.find(p => p.id === pid); if (p) p.name = name; }, () => invoke('rename_project', {id: pid, name})).catch(e => toast(String(e)));
+  }
   if (d.remove) { document.querySelector('.menu')?.remove(); return removeDialog(d.remove); }
   if (d.removeOk) {
-    await invoke('remove_project', {id: d.removeOk}); closeModal();
-    if (S.project === d.removeOk) S.project = null;
-    lastOverview = ''; await refreshOverview(); renderBody(); return;
+    const pid = d.removeOk; closeModal();
+    const saving = change(ov => { ov.projects = ov.projects.filter(p => p.id !== pid); }, () => invoke('remove_project', {id: pid}));
+    if (S.project === pid) { S.project = S.overview.projects[0]?.id ?? null; renderRail(); renderItems(); renderTabs(); }
+    renderBody(); return saving.catch(e => { toast(String(e)); renderBody(); });
   }
 });
 
@@ -5735,12 +5770,22 @@ async function taskAct(act, id, title) {
       <div class="foot"><button class="ghost" data-close-modal>${_t(`取消`)}</button><button class="primary danger" data-task-act="remove" data-id="${id}${_t(`" data-ok>删除`)}</button></div>`);
   }
   try {
-    await invoke('task_action', {id, action: act, title: title ?? null});
+    const name = (title ?? '').trim();
+    if (act === 'rename' && !name) return toast(_t('名字不能空着'));
+    const mine = x => x.id === id || x.parent === id;
+    const apply = {rename: edit(id, x => { x.title = name; }), archive: edit(id, x => { x.archived = true; }), unarchive: edit(id, x => { x.archived = false; }),
+      move: ov => ov.conversations.filter(mine).forEach(x => { x.project = title; }), remove: ov => { ov.conversations = ov.conversations.filter(x => !mine(x)); }}[act];
+    const job = () => invoke('task_action', {id, action: act, title: title ?? null});
     closeModal();
-    if (act === 'remove') { S.tabs = S.tabs.filter(x => x !== id); if (S.sel === id) S.sel = null; }
-    if (act === 'move' && S.sel === id) S.project = title;   // 正开着它：跟着去新项目
-    if (act === 'archive' && S.sel === id) { S.tabs = S.tabs.filter(x => x !== id); S.sel = null; }
-    lastOverview = ''; lastDetail = ''; await refreshOverview(); renderTabs();
+    // 打断要等它真停下；别的先改页面、后台再存
+    const from = S.project, here = S.sel === id;
+    if (act === 'move' && here) S.project = title;   // 正开着它：跟着去新项目（要在重画之前，不然会先跳到别的任务）
+    if ((act === 'archive' || act === 'remove') && here) S.sel = null;
+    if (act === 'archive' && here || act === 'remove') S.tabs = S.tabs.filter(x => x !== id);
+    const saving = apply ? change(apply, job) : job();
+    if (!apply) await saving; else saving.catch(e => { toast(String(e)); if (act === 'move' && S.project === title) { S.project = from; redrawList(); } });
+    if (!apply) refreshOverview();
+    renderRail(); renderItems(); renderTabs();
     if (S.sel && S.sel !== 'new') refreshDetail(); else { $('#body').dataset.key = ''; renderBody(); }
     toast({archive: _t('已归档，在列表最下面「已归档」里'), unarchive: _t('已放回列表'), interrupt: _t('打断了，接着跟它说怎么改'), remove: _t('已放进回收站，7 天内能拿回来'), rename: _t('改好了'), move: _t('移到「{0}」了，对话都在，还在原来的目录里干活', projectOf(title)?.name ?? '')}[act]);
   } catch (e) { toast(String(e)); }

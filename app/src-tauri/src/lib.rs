@@ -4886,7 +4886,12 @@ async fn flush_queued(app: State<'_, Shared>, id: String) -> Result<(), String> 
 
 /// 任务的右键操作：重命名、归档、停下来、从 ADE 删除
 #[tauri::command]
-fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option<String>) -> Result<(), String> {
+async fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option<String>) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || task_action_of(&app, id, action, title)).await?
+}
+
+fn task_action_of(app: &Shared, id: String, action: String, title: Option<String>) -> Result<(), String> {
     match action.as_str() {
         "rename" => {
             let t = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or("名字不能空着")?;
@@ -4894,11 +4899,11 @@ fn task_action(app: State<'_, Shared>, id: String, action: String, title: Option
             app.store.rename_task(&id, &t).map_err(err)
         }
         // title 里是目标项目的编号
-        "move" => move_task_of(app.inner(), &id, title.as_deref().unwrap_or("")),
+        "move" => move_task_of(app, &id, title.as_deref().unwrap_or("")),
         "archive" => app.store.set_task_archived(&id, true).map_err(err),
         "unarchive" => app.store.set_task_archived(&id, false).map_err(err),
         // 打断：像在终端里按 Esc，停下手上这一步，进程和对话都还在
-        "interrupt" => interrupt_of(app.inner(), &id),
+        "interrupt" => interrupt_of(app, &id),
         "remove" => {
             for t in app.store.tasks().into_iter().filter(|t| t.id == id || t.parent.as_deref() == Some(id.as_str())) {
                 app.terminals.kill(&t.id);
@@ -5457,10 +5462,14 @@ async fn pick_folders(handle: tauri::AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn set_tags(app: State<'_, Shared>, id: String, tags: Vec<String>) -> Result<(), String> {
-    app.store.set_tags(&id, &tags).map_err(err)?;
-    mobile::changed();
-    Ok(())
+async fn set_tags(app: State<'_, Shared>, id: String, tags: Vec<String>) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        app.store.set_tags(&id, &tags).map_err(err)?;
+        mobile::changed();
+        Ok(())
+    })
+    .await?
 }
 
 fn window_theme(theme: &str) -> Option<Theme> {
