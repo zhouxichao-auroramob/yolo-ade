@@ -242,7 +242,52 @@ fn keep_told(app: &Shared, c: &Conf) {
     }
 }
 
-/// 给处理方的上下文：只从白名单来（标题、两段 focus、你写的进展 / 待拍板、仓库和最近提交），不读主任务的对话
+/// 主任务一路的进展（那句小结每变一次记一条）：(什么时候, 那句话)，旧的在前
+fn trail(app: &crate::App, sub: &str) -> Vec<(i64, String)> {
+    app.store.setting(&format!("reception-trail:{sub}")).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+const TRAIL: usize = 12;
+/// 有新的一句就接上；没变返回 None
+fn add_step(mut l: Vec<(i64, String)>, now: i64, text: &str) -> Option<Vec<(i64, String)>> {
+    let t = text.trim();
+    if t.is_empty() || l.last().is_some_and(|x| x.1 == t) {
+        return None;
+    }
+    l.push((now, t.to_string()));
+    l.drain(..l.len().saturating_sub(TRAIL));
+    Some(l)
+}
+
+fn steps_text(steps: &[(i64, String)]) -> String {
+    let at = |ms: i64| {
+        let (t, mut tm) = ((ms / 1000) as libc::time_t, unsafe { std::mem::zeroed::<libc::tm>() });
+        unsafe { libc::localtime_r(&t, &mut tm) };
+        format!("{:02}-{:02} {:02}:{:02}", tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+    };
+    steps.iter().map(|(t, x)| format!("- {} {x}", at(*t))).collect::<Vec<_>>().join("\n")
+}
+
+/// 写给处理方的上下文：(写的什么, 什么时候看的)
+static CONTEXTS: Mutex<Option<HashMap<String, (String, i64)>>> = Mutex::new(None);
+
+/// 主任务有进展、改名、有新提交：一分钟内重写上下文，下一条消息来时处理方看到的就是新的
+fn keep_context(app: &Shared, c: &Conf) {
+    let now = yade_core::now_ms();
+    if CONTEXTS.lock().unwrap().get_or_insert_with(HashMap::new).get(&c.sub).is_some_and(|x| now - x.1 < 60_000) {
+        return;
+    }
+    if let Some(l) = add_step(trail(app, &c.sub), now, &crate::doing::of(&c.main, false).unwrap_or_default()) {
+        let _ = app.store.set_setting(&format!("reception-trail:{}", c.sub), &serde_json::to_string(&l).unwrap_or_default());
+    }
+    let text = context_text(app, c);
+    let same = CONTEXTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), (text.clone(), now)).is_some_and(|x| x.0 == text);
+    if !same {
+        write_context(app, c);
+    }
+}
+
+/// 给处理方的上下文：只从白名单来（标题、两段 focus、那句进展小结、你写的进展 / 待拍板、仓库和最近提交），不读主任务的对话
 pub fn context_text(app: &Shared, c: &Conf) -> String {
     let main_title = app.store.tasks().into_iter().find(|t| t.id == c.main).map(|t| t.title).unwrap_or_default();
     let dir = project_dir(app, &c.main).unwrap_or_default();
@@ -251,12 +296,13 @@ pub fn context_text(app: &Shared, c: &Conf) -> String {
     let log = if dir.is_empty() { String::new() } else { git(&["log", "-5", "--format=- %h %s（%cr）"]) };
     let or_none = |s: &str| if s.trim().is_empty() { "无".to_string() } else { s.trim().to_string() };
     format!(
-        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「这个我还没定，定了告诉你」，不替主人定）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n{ASK_RULE}",
+        "# 本 session 上下文（ADE 写）\n## 在做什么\n{}\n负责：{}\n现在：{}\n## 进展（可对外说）\n{}\n## 待主人拍板（被问到就答「这个我还没定，定了告诉你」，不替主人定）\n{}\n## 内部进展（自动记的，只帮你看懂问题、判断该查哪里；没核实、可能没定，不要转述给对方。对方问进度，去代码和线上查实了再答）\n{}\n## 关键位置\n- 目录：{}{}\n{}\n{ASK_RULE}",
         main_title,
         or_none(&c.duty),
         or_none(&c.now),
         or_none(&c.notes),
         or_none(&c.pending),
+        or_none(&steps_text(&trail(app, &c.sub))),
         if dir.is_empty() { "无" } else { &dir },
         if branch.is_empty() { String::new() } else { format!("（分支 {branch}）") },
         if log.is_empty() { String::new() } else { format!("- 最近提交：\n{log}") },
@@ -1016,6 +1062,7 @@ pub fn supervise(app: Shared) {
                     let Some(code) = exit else {
                         tell_main(&app, &c);
                         keep_told(&app, &c);
+                        keep_context(&app, &c);
                         let _ = keep_model(&app, &c);
                         continue;
                     };
@@ -1259,7 +1306,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1275,6 +1322,19 @@ mod tests {
         assert_eq!(focus_text("登录改版", "先看下登录的方案", "", "测试机已开好，等小王试连"), "登录改版；负责：先看下登录的方案；最新进展：测试机已开好，等小王试连");
         assert_eq!(focus_text("登录改版", "登录改版", "", ""), "登录改版");
         assert_eq!(focus_text("", "支付", "对账", ""), "负责：支付；现在：对账");
+    }
+
+    #[test]
+    fn context_carries_the_progress_so_far() {
+        let l = add_step(vec![], 1000, "改完导出了").unwrap();
+        assert!(add_step(l.clone(), 2000, " 改完导出了 ").is_none());
+        assert!(add_step(l.clone(), 2000, "").is_none());
+        let l = add_step(l, 2000, "等小王验收").unwrap();
+        let t = steps_text(&l);
+        assert!(t.starts_with("- ") && t.ends_with("等小王验收") && t.lines().count() == 2, "{t}");
+        let many = (0..30).fold(vec![], |l, i| add_step(l, i, &format!("第 {i} 步")).unwrap());
+        assert_eq!((many.len(), many.last().unwrap().1.as_str()), (super::TRAIL, "第 29 步"));
+        assert_eq!(steps_text(&[]), "");
     }
 
     #[test]
