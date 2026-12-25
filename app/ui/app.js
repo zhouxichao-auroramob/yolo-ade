@@ -1154,7 +1154,8 @@ function renderRail() {
 
 // 名字、底子（浅 / 深）；颜色在 app.css 的 data-skin 里。加一种要在 lib.rs 的 window_theme 里也写上（窗口标题栏跟着变）
 const THEMES = [['light', _t('浅灰'), 'light'], ['mist', _t('雾灰'), 'light'], ['paper', _t('纸张'), 'light'], ['green', _t('护眼绿'), 'light'],
-  ['dark', _t('深灰'), 'dark'], ['night', _t('夜蓝'), 'dark'], ['coffee', _t('咖啡'), 'dark'], ['black', _t('纯黑'), 'dark'], ['system', _t('跟随系统')]];
+  ['dark', _t('深灰'), 'dark'], ['night', _t('夜蓝'), 'dark'], ['coffee', _t('咖啡'), 'dark'], ['black', _t('纯黑'), 'dark'],
+  ['dracula', _t('德古拉'), 'dark'], ['nord', 'Nord', 'dark'], ['tokyo', 'Tokyo Night', 'dark'], ['gruvbox', 'Gruvbox', 'dark'], ['system', _t('跟随系统')]];
 
 function settingsList() {
   const c = S.catalog;
@@ -3522,11 +3523,18 @@ function welcome() {
 const terms = new Map(); // 任务 id → {term, fit, el, queue, opened}
 
 // 下面的 shell 用侧栏的底色，跟上面 agent 自己的窗口一眼分得开
+// 经典配色在终端里也用它们原版的 16 色（黑 红 绿 黄 蓝 紫 青 白，后 8 个是亮色）
+const ANSI = Object.fromEntries(Object.entries({
+  dracula: '21222C FF5555 50FA7B F1FA8C BD93F9 FF79C6 8BE9FD F8F8F2 6272A4 FF6E6E 69FF94 FFFFA5 D6ACFF FF92DF A4FFFF FFFFFF',
+  nord: '3B4252 BF616A A3BE8C EBCB8B 81A1C1 B48EAD 88C0D0 E5E9F0 7B88A1 BF616A A3BE8C EBCB8B 81A1C1 B48EAD 8FBCBB ECEFF4',
+  tokyo: '15161E F7768E 9ECE6A E0AF68 7AA2F7 BB9AF7 7DCFFF A9B1D6 5A648C F7768E 9ECE6A E0AF68 7AA2F7 BB9AF7 7DCFFF C0CAF5',
+  gruvbox: '282828 CC241D 98971A D79921 458588 B16286 689D6A A89984 928374 FB4934 B8BB26 FABD2F 83A598 D3869B 8EC07C EBDBB2',
+}).map(([k, v]) => { const n = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']; return [k, Object.fromEntries(v.split(' ').map((c, i) => [i < 8 ? n[i] : 'bright' + n[i - 8][0].toUpperCase() + n[i - 8].slice(1), '#' + c]))]; }));
 function termTheme(shell) {
   const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   return {
-    background: v(shell ? '--side' : '--bg'), foreground: v('--ink'), cursor: v('--blue'), cursorAccent: v(shell ? '--side' : '--bg'), selectionBackground: dark ? '#2a3a6a' : '#c9d6ff',
+    background: v(shell ? '--side' : '--bg'), foreground: v('--ink'), cursor: v('--blue'), cursorAccent: v(shell ? '--side' : '--bg'), selectionBackground: dark ? v('--wash') : '#c9d6ff', ...ANSI[document.documentElement.dataset.skin],
     ...(dark ? {} : {black: '#1f2329', brightBlack: '#8f959e', white: '#8f959e', brightWhite: '#646a73', yellow: '#b26a00', brightYellow: '#9a6700'}),
   };
 }

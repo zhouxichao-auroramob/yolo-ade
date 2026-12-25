@@ -5475,7 +5475,7 @@ async fn set_tags(app: State<'_, Shared>, id: String, tags: Vec<String>) -> Resu
 fn window_theme(theme: &str) -> Option<Theme> {
     match theme {
         "light" | "mist" | "paper" | "green" => Some(Theme::Light),
-        "dark" | "night" | "coffee" | "black" => Some(Theme::Dark),
+        "dark" | "night" | "coffee" | "black" | "dracula" | "nord" | "tokyo" | "gruvbox" => Some(Theme::Dark),
         _ => None, // 跟随系统
     }
 }
