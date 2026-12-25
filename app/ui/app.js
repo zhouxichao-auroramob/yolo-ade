@@ -6448,15 +6448,28 @@ async function renderReception(c) {
     invoke('reception_warm').catch(() => {});
     invoke('bridge_people', {q: ''}).then(l => { S.people = l; if (here()) renderReception(c); }).catch(() => {});
   }
+  // 手上有上次读到的：先照着画，点了马上有反应；再去读新的
+  if (rcInfos.has(c.id) && rcFeeds.has(c.id)) rcPaint(c);
   // 不管这次读没读成，过 5 秒都再看一眼
   clearTimeout(receptTimer);
   receptTimer = setTimeout(() => { if (S.sel === c.id) renderReception(c); }, 5000);
   const [info, got] = await Promise.all([invoke('reception_get', {sub: c.id}).catch(() => null), invoke('reception_feed', {sub: c.id}).catch(() => [])]);
   if (!here()) return;
   if (got?.length) rcFeeds.set(c.id, got);
-  const feed = structuredClone(rcFeeds.get(c.id) ?? []);
+  const feed = rcFeeds.get(c.id) ?? [];
   if (!info && !first && $('#rc-head').children.length) return;
   if (!info) { setHtml($('#rc-head'), `<div class="pop-note bad">${_t('找不到这个接待的设置')}</div>`); return; }
+  rcInfos.set(c.id, info);
+  // 正在处理的：把处理它的那个会话说了什么、做了哪几步也拿来；处理完的点开才读
+  await Promise.all(feed.filter(x => x.handler && (x.state !== 'done' || (rcOpen.has('w' + x.id) && !rcWork.has(x.id)))).map(async x => {
+    rcWork.set(x.id, await invoke('reception_steps', {handler: x.handler, from: x.at, to: x.done_at ?? null}).catch(() => []));
+  }));
+  if (here()) rcPaint(c);
+}
+// 照手上的内容画，不等任何东西
+const rcInfos = new Map();
+function rcPaint(c) {
+  const b = $('#body'), info = rcInfos.get(c.id), feed = structuredClone(rcFeeds.get(c.id) ?? []);
   const f = info.conf, on = info.running;
   const st = on ? `<span class="rc-st on">${_t('接待中')}</span>` : f.on ? `<span class="rc-st warn">${_t('正在接上…')}</span>` : `<span class="rc-st off">${_t('没在接待')}${f.err ? '：' + esc(f.err) : ''}</span>`;
   if (!document.activeElement?.closest?.('#rc-head')) {
@@ -6469,11 +6482,6 @@ async function renderReception(c) {
   }
   // 刚点过的先收起，不等渠道那边传回来
   for (const x of feed) { x.approvals = rcGroup(x.approvals).filter(a => !rcGone.has(a.id)); for (const a of x.approvals) rcAps.set(a.id, a); }
-  // 正在处理的：把处理它的那个会话说了什么、做了哪几步也拿来；处理完的点开才读
-  await Promise.all(feed.filter(x => x.handler && (x.state !== 'done' || (rcOpen.has('w' + x.id) && !rcWork.has(x.id)))).map(async x => {
-    rcWork.set(x.id, await invoke('reception_steps', {handler: x.handler, from: x.at, to: x.done_at ?? null}).catch(() => []));
-  }));
-  if (!here()) return;
   // 停在最底下就跟着最新的走；往上翻着看，就让眼前那条留在原地
   const chats = rcChats(feed, info.asks ?? []);
   rcChatList.set(c.id, chats);

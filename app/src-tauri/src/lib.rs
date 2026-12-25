@@ -5342,10 +5342,14 @@ async fn reception_create(app: State<'_, Shared>, handle: tauri::AppHandle, main
     r
 }
 #[tauri::command]
-fn reception_get(app: State<'_, Shared>, sub: String) -> Option<serde_json::Value> {
-    let app = app.inner();
-    let c = reception::get(app, &sub)?;
-    Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks(app, &sub), "context": reception::context_text(app, &c)}))
+async fn reception_get(app: State<'_, Shared>, sub: String) -> Result<Option<serde_json::Value>, String> {
+    // 要读对话记录：不能占着界面那条线程
+    let app = app.inner().clone();
+    blocking(move || {
+        let c = reception::get(&app, &sub)?;
+        Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks(&app, &sub), "context": reception::context_text(&app, &c)}))
+    })
+    .await
 }
 #[tauri::command]
 async fn reception_update(app: State<'_, Shared>, sub: String, patch: serde_json::Value) -> Result<reception::Conf, String> {
