@@ -499,6 +499,26 @@ pub fn reply(app: &Shared, sub: &str, message_id: &str, text: &str) -> Result<()
     call(&["reply", if its { &c.main } else { sub }, message_id, text.trim()]).map(|_| ())
 }
 
+/// 能转交给哪几个接待：同一个机器人、正在接待的（编号, 名字）
+pub fn targets(app: &Shared, sub: &str) -> Vec<serde_json::Value> {
+    let Some(me) = get(app, sub) else { return vec![] };
+    let tasks = app.store.tasks();
+    let live = |c: &Conf| c.sub != sub && c.bot == me.bot && running(&c.sub) && tasks.iter().any(|t| t.id == c.sub && !t.archived);
+    all(app).iter().filter(|c| live(c)).map(|c| serde_json::json!({"id": c.sub, "name": shown_name(app, c)})).collect()
+}
+
+/// 分错了：这条（连着发的几条一起）转给另一个接待，这边停手、不再回
+pub fn move_to(app: &Shared, sub: &str, message_id: &str, target: &str) -> Result<String, String> {
+    let c = get(app, sub).ok_or("找不到这个接待")?;
+    let to = targets(app, sub).into_iter().find(|t| t["id"] == target).ok_or("那边没在接待，转不过去")?;
+    if !message_id.starts_with("om_") {
+        return Err("这条不是别人发来的消息，转不了".into());
+    }
+    let its = main_feed(app, &c).iter().any(|b| b["id"] == message_id);
+    call(&["move", if its { &c.main } else { sub }, message_id, target])?;
+    Ok(format!("已转给「{}」", to["name"].as_str().unwrap_or("")))
+}
+
 /// 接待请用户定的一件事。渠道支持同步时两边都能答，一边答了另一边跟着变成已答；
 /// 不支持时同一时间只在一处能答：先在 ADE（open），放久了没答转到消息渠道（sent），那边答了这边跟着收起
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]

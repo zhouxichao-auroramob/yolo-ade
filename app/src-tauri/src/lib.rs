@@ -5252,6 +5252,17 @@ async fn reception_reply(app: State<'_, Shared>, sub: String, message_id: String
     let app = app.inner().clone();
     blocking(move || reception::reply(&app, &sub, &message_id, &text)).await?
 }
+/// 分错了，转给另一个接待：能转给谁、转过去
+#[tauri::command]
+async fn reception_targets(app: State<'_, Shared>, sub: String) -> Result<Vec<serde_json::Value>, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::targets(&app, &sub)).await
+}
+#[tauri::command]
+async fn reception_move(app: State<'_, Shared>, sub: String, message_id: String, target: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::move_to(&app, &sub, &message_id, &target)).await?
+}
 /// 接待页输入框里的一句：AI 看是回给对方、定一件事，还是让它去办
 #[tauri::command]
 async fn reception_say(app: State<'_, Shared>, handle: tauri::AppHandle, sub: String, chat: serde_json::Value, text: String, force: Option<String>) -> Result<serde_json::Value, String> {
@@ -5664,7 +5675,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

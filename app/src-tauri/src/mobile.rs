@@ -1045,7 +1045,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let (model, effort) = crate::reception::model_of(app, &c);
         return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
             "spec": {"cli": "claude", "model": model, "effort": effort}, "own": c.model.is_some() || c.effort.is_some(),
-            "running": crate::reception::running(id), "asks": crate::reception::asks_shown(app, id), "feed": feed}));
+            "running": crate::reception::running(id), "asks": crate::reception::asks_shown(app, id), "targets": crate::reception::targets(app, id), "feed": feed}));
     }
     if action == "people" {
         return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))?}));
@@ -1163,6 +1163,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "codex_reset"
             | "update_cli"
             | "reception_reply"
+            | "reception_move"
             | "reception_say"
             | "reception_answer"
             | "reception_send"
@@ -1328,6 +1329,7 @@ fn mutate(
         let target = req["target"].as_str().unwrap_or("");
         let said = match action {
             "reception_reply" => crate::reception::reply(app, id, target, text).map(|_| "回过去了".to_string())?,
+            "reception_move" => crate::reception::move_to(app, id, target, text)?,
             "reception_answer" => crate::reception::answer(app, id, target, text)?,
             "reception_send" => {
                 if text.is_empty() || target.is_empty() {

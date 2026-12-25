@@ -1146,3 +1146,4 @@ EN["这里不用滚动"] ??= "Nothing to scroll here";
 EN["这里没有东西"] ??= "Nothing here";
 EN["那里没有东西"] ??= "Nothing at that spot";
 EN["，按了回车"] ??= ", pressed Enter";
+Object.assign(EN, { [`转交`]: `Hand over`, [`转交给`]: `Hand over to`, [`转交给别的接待`]: `Hand over to another reception`, [`分错了点这里，这边就不再回了`]: `Sent to the wrong place? This one stops replying.`, [`没有别的接待在开着，转不过去`]: `No other reception is running`, [`群聊`]: `Group chat` });
