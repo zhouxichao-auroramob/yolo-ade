@@ -1112,7 +1112,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .ureset em{font-style:normal;color:var(--weak);margin-left:6px}
 /* 状态图标（和 GPT 交叉评审后定的一组）：只有「在干活」动，其余静止；线宽统一 1.5 */
 .st svg{stroke-width:1.5}
-.st.busy{color:#579dff}
+.st.busy{color:var(--run)}
 .st.busy svg{animation:none;stroke:none}
 .st.busy svg .bub{fill:currentColor}
 .st.busy svg circle{fill:#fff;animation:ai-dot 1.6s ease-in-out infinite}
@@ -1139,16 +1139,16 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .ava .dot{display:none}
 .ava .badge{position:absolute;right:-3px;bottom:-3px;border:1.5px solid var(--side);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
 .row.on .ava .badge{border-color:var(--wash)}
-.ava .badge.run{width:17px;height:12px;border-radius:6px;gap:1.5px;background:#579dff}
+.ava .badge.run{width:17px;height:12px;border-radius:6px;gap:1.5px;background:var(--run)}
 .ava .badge.run i{width:2px;height:2px;border-radius:50%;background:#fff;animation:ai-dot 1.6s ease-in-out infinite}
 .ava .badge.run i:nth-child(2){animation-delay:.12s}
 .ava .badge.run i:nth-child(3){animation-delay:.24s}
 .ava .badge.attn{width:14px;height:14px;border-radius:50%;background:#ffad42;color:#1d1f24;font:800 9px/1 system-ui}
 /* 后台在跑的命令 */
-.st.bgrun{color:#579dff}
-.jobs{color:#579dff}
+.st.bgrun{color:var(--run)}
+.jobs{color:var(--run)}
 .jobbar{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:4px 0 12px;background:rgba(87,157,255,.06)}
-.jobbar > svg{width:16px;height:16px;color:#579dff;flex:none;margin-top:2px}
+.jobbar > svg{width:16px;height:16px;color:var(--run);flex:none;margin-top:2px}
 .jobbar .jl{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
 .jobbar .jr{display:flex;gap:10px;align-items:center;min-width:0}
 .jobbar .jr code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:2px 6px}
@@ -1157,19 +1157,19 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 
 /* 在干活（第三版）：实心点 + 一圈散开的光；状态字上一道流光。慢、柔和，十几行同时在干活也不吵 */
 .st.busy{position:relative;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
-.pulse{position:relative;display:block;width:7px;height:7px;border-radius:50%;background:#579dff}
-.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:#579dff;animation:live-ring 2s cubic-bezier(.22,.61,.36,1) infinite}
+.pulse{position:relative;display:block;width:7px;height:7px;border-radius:50%;background:var(--run)}
+.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--run);animation:live-ring 2s cubic-bezier(.22,.61,.36,1) infinite}
 @keyframes live-ring{0%{transform:scale(1);opacity:.5}80%,100%{transform:scale(2.6);opacity:0}}
 .item:nth-child(3n+2) .pulse::after{animation-delay:.6s}
 .item:nth-child(3n) .pulse::after{animation-delay:1.2s}
-.kst.busy,.state.busy{background:linear-gradient(90deg,#579dff 0%,#579dff 35%,#cfe0ff 50%,#579dff 65%,#579dff 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.4s linear infinite}
+.kst.busy,.state.busy{background:linear-gradient(90deg,var(--run) 0%,var(--run) 35%,var(--run-hi) 50%,var(--run) 65%,var(--run) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.4s linear infinite}
 @keyframes shimmer{0%{background-position:100% 0}100%{background-position:-150% 0}}
 /* 项目头像：右下角外侧一个小点，不压字 */
 .ava .badge{position:absolute;right:-4px;bottom:-4px;z-index:1;border:2px solid var(--side);border-radius:50%;box-sizing:content-box}
 .ava .badge.run{width:8px;height:8px;padding:0;background:transparent;display:block}
 .ava .badge.run .pulse{width:8px;height:8px}
 .ava .badge.attn{width:12px;height:12px;display:flex;align-items:center;justify-content:center;background:#ffad42;color:#1d1f24;font:800 9px/1 system-ui}
-.ava .badge.run .pulse{animation:none;background:#579dff;border-radius:50%;transform:none;opacity:1}
+.ava .badge.run .pulse{animation:none;background:var(--run);border-radius:50%;transform:none;opacity:1}
 /* HTML 汇报：宽抽屉 */
 #fileview.wide{width:min(82vw,1500px)}
 #fileview.htmlview .fvbody{padding:0;overflow:hidden;display:flex}
@@ -1183,7 +1183,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .dock{height:86px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-start;gap:4px;padding:8px 14px;margin-bottom:8px;border:1px solid var(--line);border-radius:12px;background:var(--card,rgba(255,255,255,.02));font-size:13px;color:var(--muted);overflow:hidden}
 .dock .dhead{display:flex;align-items:center;gap:8px;height:24px;min-width:0}
 .dock .dhead .dt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
-.dock .dhead .dt.shimmer{background:linear-gradient(90deg,#579dff 0%,#579dff 35%,#cfe0ff 50%,#579dff 65%,#579dff 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.4s linear infinite}
+.dock .dhead .dt.shimmer{background:linear-gradient(90deg,var(--run) 0%,var(--run) 35%,var(--run-hi) 50%,var(--run) 65%,var(--run) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.4s linear infinite}
 .dock .dhead .dn{flex:none;color:var(--weak);font-size:12px}
 .dock .dhead .dn b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .dock .dhead .stopbtn{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 10px 2px 8px}
@@ -1199,10 +1199,10 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .dock .dstep span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dock .dstep em{flex:none;font-style:normal;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
 .dock .dstep.past{opacity:.6}
-.dock .dstep.now i{background:#579dff;animation:dstepnow 1.2s ease-in-out infinite}
+.dock .dstep.now i{background:var(--run);animation:dstepnow 1.2s ease-in-out infinite}
 @keyframes dstepnow{50%{opacity:.35;transform:scale(.7)}}
 .dock .dstep.slow em{color:var(--orange,#f59e0b)}
-.dock .dstep.job{color:#579dff}
+.dock .dstep.job{color:var(--run)}
 .dock .dstep.job > svg{width:12px;height:12px;flex:none}
 .dock .dstep.job code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}
 /* 对话最后一条和下面的面板之间留点空，不贴边 */
@@ -1466,6 +1466,9 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 button.busy,[data-hfold].busy{pointer-events:none;opacity:.75}
 button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-left:6px;vertical-align:-1px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
 .sendbtn{position:relative}
+/* 图标按钮：圈转在图标的位置，按钮不变宽 */
+.ibtn.busy{position:relative}.ibtn.busy svg{opacity:0}
+.ibtn.busy::after{position:absolute;left:50%;top:50%;margin:-6px 0 0 -6px}
 .sendbtn.busy::after{position:absolute;left:50%;top:50%;margin:-7px 0 0 -7px;width:14px;height:14px}
 .sendbtn.busy svg{opacity:0}
 /* 「我先睡了」 */
@@ -1479,7 +1482,7 @@ button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-l
 /* 技能抽屉：一行一个，名字 + 一句话；上面能搜 */
 #pop .pop-title .skq{margin-left:auto;width:180px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:13px}
 #pop .pop-title .skq:focus{outline:none;border-color:var(--blue)}
-#pop .pop-title .skfix{display:inline-flex;gap:6px;align-items:center;margin:0 0 0 12px;padding:0;background:none;font-size:12px;color:var(--muted);font-weight:400}
+.skfix .skf-t{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:13px;color:var(--muted)}.skfix .skf-t b{font-weight:500;color:var(--ink);margin-right:8px}
 .skbody{padding:4px 8px 12px}
 .skrow{display:flex;align-items:baseline;gap:12px;padding:7px 10px;border-radius:6px;cursor:pointer;min-width:0}
 .skrow:hover{background:var(--hover)}
@@ -1858,32 +1861,32 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
    放在文件最后，同名变量覆盖前面的，旧规则自动用上新颜色
    ================================================================ */
 :root{
-  --bg:#FFFFFF;--side:#F5F6F8;--surface:#F9FAFB;--hover:#ECEEF2;--active:#E2E5EB;--wash:#E5EEFF;
-  --ink:#1B1D22;--muted:#474E59;--weak:#5E6879;--line:#E7E9ED;--line-strong:#858D99;
-  --blue:#2255C8;--blue-ink:#1D4AB0;--on-blue:#FFFFFF;--green:#0F704A;--green-wash:#E3F4EC;--amber:#8C5200;--orange:#8C5200;--red:#B82938;
-  --code:#F3F4F6;--card:#F9FAFB;--shadow:0 8px 32px #1820331A;
+  --bg:#F3F3F1;--side:#E9E9E6;--surface:#FAFAF8;--hover:#E2E2DE;--active:#D8D8D3;--wash:#DDE6F4;--run:#2F6FD6;--run-hi:#9DBDF0;
+  --ink:#2C2E33;--muted:#4C5058;--weak:#5F646D;--line:#DADAD5;--line-strong:#85888E;
+  --blue:#2858B5;--blue-ink:#224C9E;--on-blue:#FAFAF8;--green:#17694A;--green-wash:#DCEBE2;--amber:#855009;--orange:#855009;--red:#AE303E;
+  --code:#EAEAE6;--card:#FAFAF8;--shadow:0 8px 28px #2C2E3324;
   --r-tag:4px;--r-btn:6px;--r-card:8px;--r-input:12px;--r-pop:12px;
   font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
-    --bg:#15171B;--side:#101216;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
+    --bg:#15171B;--side:#101216;--run:#579dff;--run-hi:#cfe0ff;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
     --ink:#F0F1F3;--muted:#C3C8D1;--weak:#A3ACBD;--line:#2B2E35;--line-strong:#6E7787;
     --blue:#91B5FF;--blue-ink:#A6C3FF;--on-blue:#14161A;--green:#66D6A1;--green-wash:#17302A;--amber:#F0BD68;--orange:#F0BD68;--red:#FF9090;
     --code:#1F2228;--card:#1F2228;--shadow:0 8px 32px #00000052;
   }
 }
 :root[data-theme="dark"]{
-  --bg:#15171B;--side:#101216;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
+  --bg:#15171B;--side:#101216;--run:#579dff;--run-hi:#cfe0ff;--surface:#1F2228;--hover:#272B32;--active:#30353E;--wash:#253653;
   --ink:#F0F1F3;--muted:#C3C8D1;--weak:#A3ACBD;--line:#2B2E35;--line-strong:#6E7787;
   --blue:#91B5FF;--blue-ink:#A6C3FF;--on-blue:#14161A;--green:#66D6A1;--green-wash:#17302A;--amber:#F0BD68;--orange:#F0BD68;--red:#FF9090;
   --code:#1F2228;--card:#1F2228;--shadow:0 8px 32px #00000052;
 }
 :root[data-theme="light"]{
-  --bg:#FFFFFF;--side:#F5F6F8;--surface:#F9FAFB;--hover:#ECEEF2;--active:#E2E5EB;--wash:#E5EEFF;
-  --ink:#1B1D22;--muted:#474E59;--weak:#5E6879;--line:#E7E9ED;--line-strong:#858D99;
-  --blue:#2255C8;--blue-ink:#1D4AB0;--on-blue:#FFFFFF;--green:#0F704A;--green-wash:#E3F4EC;--amber:#8C5200;--orange:#8C5200;--red:#B82938;
-  --code:#F3F4F6;--card:#F9FAFB;--shadow:0 8px 32px #1820331A;
+  --bg:#F3F3F1;--side:#E9E9E6;--surface:#FAFAF8;--hover:#E2E2DE;--active:#D8D8D3;--wash:#DDE6F4;--run:#2F6FD6;--run-hi:#9DBDF0;
+  --ink:#2C2E33;--muted:#4C5058;--weak:#5F646D;--line:#DADAD5;--line-strong:#85888E;
+  --blue:#2858B5;--blue-ink:#224C9E;--on-blue:#FAFAF8;--green:#17694A;--green-wash:#DCEBE2;--amber:#855009;--orange:#855009;--red:#AE303E;
+  --code:#EAEAE6;--card:#FAFAF8;--shadow:0 8px 28px #2C2E3324;
 }
 /* 字体：全局不用 700；数字等宽 */
 b,strong,th{font-weight:600}
@@ -2126,7 +2129,7 @@ body.rail-min #app{--rail:52px}
 .pop-habits .hab-acts .ghost,.pop-habits .htmlwait .ghost{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;font-size:13px;font-weight:500;border-radius:var(--r-btn)}
 .pop-habits .hab-acts .ghost svg,.pop-habits .htmlwait .ghost svg{width:14px;height:14px}
 .pop-habits .hab-body{flex:1;display:flex;margin:0;border-radius:var(--r-card);overflow:hidden;background:var(--surface)}
-.pop-habits .habframe{flex:1;border:0;background:#fff}
+.pop-habits .habframe{flex:1;border:0;background:var(--bg)}
 .pop-habits .htmlwait{gap:10px;text-align:center;padding:40px}
 .pop-habits .htmlwait span{font-size:12px;color:var(--weak);max-width:360px}
 .pop-habits .hab-edit{margin:0 0 12px;padding:12px 16px;border-radius:var(--r-card);background:var(--surface)}
@@ -2463,10 +2466,12 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .fired summary b{font-weight:400;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .firedbody{margin:6px 0 4px 7px;padding:2px 0 2px 14px;border-left:2px solid var(--line);font-size:13px;color:var(--muted);max-height:320px;overflow:auto}
 /* 说明文件体检 */
-.sktabs{display:flex;gap:4px}
-.sktabs button{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:7px;font-size:14px;font-weight:500;color:var(--muted)}
-.sktabs button:hover{background:var(--hover)}
-.sktabs button.on{background:var(--hover);color:var(--ink);font-weight:600}
+.sktabs{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--line)}
+.sktabs button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:7px;font-size:13.5px;font-weight:500;color:var(--muted)}
+.sktabs button svg{width:14px;height:14px}
+.sktabs button:hover{color:var(--ink)}
+.sktabs button.on{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.sktabs em{font-style:normal;font-weight:400;font-size:12px;color:var(--weak)}
 .sktabs i{font-style:normal;font-weight:400;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
 .sktabs i.hot{color:var(--orange,#f59e0b)}
 .rvbody .icon-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;color:var(--muted)}

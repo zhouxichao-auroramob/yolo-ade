@@ -2,7 +2,19 @@
 // 刷新策略：窗口可见时，列表每 4 秒拉一次；打开的任务在跑时每 2 秒拉一次，否则每 8 秒。
 
 const T = window.__TAURI__;
-const invoke = T.core.invoke;
+// 点了按钮、后台超过 150 毫秒还没办完：那个按钮自己转圈，办完就停。所有会改东西的操作都走这里，不用一个个加
+const SLOW_CMD = /^(set|save|delete|remove|rename|create|start|resume|stop|open|send|trash|skill_(trash|restore|review_run)|unify|rules_(apply|skip|undo)|reception|bridge_send|decide|answer|choose|cancel|fix|phone_decide|sync|update|switch|cross|handoff|prepare|add|import|mobile_login|habits_(set|refresh)|read_text)/;
+let clicked = null;
+document.addEventListener('click', e => { clicked = e.target.closest?.('button') ?? null; setTimeout(() => { clicked = null; }); }, true);
+const invoke = (cmd, a, o) => {
+  const p = T.core.invoke(cmd, a, o), b = clicked;
+  if (b && SLOW_CMD.test(cmd)) {
+    const t = setTimeout(() => { b.dataset.waiting = 1; b.classList.add('busy'); }, 150);
+    const end = () => { clearTimeout(t); if (b.dataset.waiting) { delete b.dataset.waiting; b.classList.remove('busy'); } };
+    p.then(end, end);
+  }
+  return p;
+};
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -557,7 +569,7 @@ const BUSY_SEL = '[data-away],[data-send],[data-start],[data-tsend],[data-tpick]
 document.addEventListener('click', e => {
   const b = e.target.closest?.(BUSY_SEL); if (!b || b.disabled) return;
   if (b.classList.contains('busy')) { e.stopImmediatePropagation(); e.preventDefault(); return; }
-  b.classList.add('busy'); setTimeout(() => b.classList.remove('busy'), 2500);
+  b.classList.add('busy'); setTimeout(() => { if (!b.dataset.waiting) b.classList.remove('busy'); }, 2500);
 }, true);
 // 「我先睡了」：一下把常用的托付交代发出去（不碰线上；按最佳实践自己处理）。右键可以改这句话
 const AWAY_DEFAULT = '我睡觉了，按最佳实践来处理问题吧，不要碰线上的代码和配置';
@@ -674,9 +686,10 @@ function ctxMenu(el) {
       return sendReply(id, '/compact');
     }
     const v = b.dataset.ctxAt ? +b.dataset.ctxAt : null;
+    const was = S.compactAt, put = x => { S.compactAt = x; setHtml($('#ctxhud'), ctxHtml(S.detail?.context)); };
+    put(v);
     try {
-      await invoke('set_compact_at', {pct: v}); S.compactAt = v;
-      setHtml($('#ctxhud'), ctxHtml(S.detail?.context));
+      await invoke('set_compact_at', {pct: v}).catch(err => { put(was); throw err; });
       toast(v ? `${_t(`上下文用到`)} ${v}${_t(`% 就压缩：Claude 新开的终端自己压；已经开着的、Codex、Gemini 由 ADE 在它闲下来时替它压`)}` : _t('改回各家默认：快满了才压'));
     } catch (err) { toast(String(err)); }
   });
@@ -953,6 +966,7 @@ const withChanges = (ov, from) => {
 };
 function redrawList() {
   if (S.detail) withChanges({projects: [], conversations: [S.detail.conversation]}, 0);
+  S.trash = S.overview.trash ?? S.trash;
   lastOverview = lastDetail = ''; renderRail(); renderItems(); renderTabs();
 }
 async function change(apply, job) {
@@ -973,7 +987,7 @@ async function refreshOverview() {
   try {
     const [ov, trash, moved] = await Promise.all([invoke('overview'), invoke('trash_list').catch(() => S.trash ?? []), invoke('moved_tasks').catch(() => S.moved ?? {})]);
     if (from < (S.ovAt ?? 0)) return;   // 比它晚开始读的已经画上了
-    S.ovAt = from; S.trash = trash; S.moved = moved; withChanges(ov, from);
+    S.ovAt = from; ov.trash = trash; S.moved = moved; withChanges(ov, from); S.trash = ov.trash;
     const shown = ov.conversations.map(c => shownStatus(c, ov.conversations));
     ov.conversations.forEach((c, i) => { c.run = c.status; c.status = shown[i]; });
     S.overview = ov;
@@ -1674,12 +1688,15 @@ function skillsShown(c) {
   return q ? list.filter(k => (k.name + ' ' + k.description).toLowerCase().includes(q)) : list;
 }
 function skillsHtml(c) {
-  const list = mergedSkills(c), missing = list.filter(k => !k.dirs.claude || !k.dirs.codex).length;
-  const fix = missing ? `<div class="skfix"><span>${missing} ${_t(`个只装在一边`)}</span><button class="link" data-skill-unify>${_t(`两边都装上`)}</button></div>` : '';
+  const list = mergedSkills(c);
+  // 只有一家能用的：写清是哪一家、哪几个，点一下另一家也能用
+  const only = [['Claude Code', list.filter(k => !k.dirs.codex)], ['Codex', list.filter(k => !k.dirs.claude)]].filter(([, l]) => l.length);
+  const names = l => l.slice(0, 3).map(k => k.name).join('、') + (l.length > 3 ? _t(' 等 {0} 个', l.length) : '');
+  const fix = only.length ? `<div class="skh skfix"><div class="skh-bar"><span class="skf-t">${only.map(([who, l]) => `<span><b>${_t('只有 {0} 能用', who)}</b>${esc(names(l))}</span>`).join('')}</span><span class="skh-sp"></span><button class="ghost sm" data-skill-unify data-tip="${_t('在另一家建个链接指过去，不复制文件，原来的不动')}">${icon('check-check')}${_t('让两家都能用')}</button></div></div>` : '';
   if (!S.skillHealth) loadSkillHealth();
   if (!S.skillReview) { S.skillReview = {items: {}}; loadSkillReview(); }
   if (S.skTab === 'rules') return rulesHtml(list.length);
-  return `<div class="pop-title">${skTabs(list.length)}<input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}">${fix}</div><div class="pop-body skbody">${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
+  return `<div class="pop-title">${skTabs(list.length)}<input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}"></div><div class="pop-body skbody">${fix}${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
 }
 // ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
 const SK_WHY = {deprecated: '已废弃', backup: '备份', broken: '坏了', unused: '90 天没用'};
@@ -1689,7 +1706,7 @@ const SK_AI = {remove: 'AI：建议删', merge: 'AI：可合并', improve: 'AI�
 // 技能页的两个页签：技能 / 说明文件（CLAUDE.md、AGENTS.md）
 function skTabs(n) {
   const todo = (S.rules?.files ?? []).reduce((a, f) => a + rvCount(f), 0);
-  return `<div class="sktabs"><button class="${S.skTab === 'rules' ? '' : 'on'}" data-sktab="skills">${_t('技能')}<i>${n}</i></button><button class="${S.skTab === 'rules' ? 'on' : ''}" data-sktab="rules">CLAUDE.md / AGENTS.md${S.rules ? `<i class="${todo ? 'hot' : ''}">${todo || S.rules.files.length}</i>` : ''}</button></div>`;
+  return `<div class="sktabs"><button class="${S.skTab === 'rules' ? '' : 'on'}" data-sktab="skills">${icon('blocks')}${_t('技能')}<i>${n}</i></button><button class="${S.skTab === 'rules' ? 'on' : ''}" data-sktab="rules" data-tip="${_t('每次对话都会带上的规矩：CLAUDE.md、AGENTS.md。AI 帮你看哪些该删、该改短')}">${icon('file')}${_t('说明文件')}<em>CLAUDE.md</em>${S.rules ? `<i class="${todo ? 'hot' : ''}">${todo || S.rules.files.length}</i>` : ''}</button></div>`;
 }
 // ---------- 说明文件体检：AI 逐份读，给一条条「删掉 / 改短」，像代码评审那样接受或忽略；改之前都有备份，能撤 ----------
 const rvCount = f => f.drop ? 1 : (f.edits?.length ?? 0);
@@ -1800,7 +1817,7 @@ async function rulesClick(e) {
   }
   else if ('rvAllfiles' in d) rvApply(S.rules.files.filter(rvCount).map(f => [f.path, f.drop ? [] : f.edits.map(x => x.id)]));
   else if ('rvOk' in d) rvApply([[path, d.rvOk ? [d.rvOk] : f.drop ? [] : f.edits.map(x => x.id)]]);
-  else if ('rvNo' in d) { try { await invoke('rules_skip', {path, ids: d.rvNo ? [d.rvNo] : []}); } catch (err) { toast(String(err), true); } loadRules(); }
+  else if ('rvNo' in d) { if (d.rvNo) f.edits = f.edits.filter(x => x.id !== d.rvNo); else { f.edits = []; f.drop = false; } drawRules(); try { await invoke('rules_skip', {path, ids: d.rvNo ? [d.rvNo] : []}); } catch (err) { toast(String(err), true); } loadRules(); }
   else if ('rvUndo' in d) rvUndo([d.rvUndo]);
   return true;
 }
@@ -1882,7 +1899,7 @@ function skillAiHtml() {
     : `<button class="ghost sm" data-skai-run>${icon('spark')}${got.length ? _t('重新体检') : _t('AI 体检')}</button>`;
   const chips = got.length ? ['remove', 'merge', 'improve'].map(v => by(v).length ? `<button class="skh-chip ai ${v}${S.skaiOpen === v ? ' on' : ''}" data-skai-open="${v}">${_t(SK_AI[v].replace('AI：', ''))} ${by(v).length}</button>` : '').join('') + `<span class="sub">${_t('有用')} ${by('keep').length}</span>`
     : `<span class="sub">${_t('让 AI 读一遍每个技能，看写得清不清楚、能不能照着做、跟别的重没重、过没过时')}</span>`;
-  const bar = `<div class="skh-bar skai-bar"><b>${_t('有没有用')}</b>${chips}<span class="skh-sp"></span>${r.at && !r.running ? `<span class="sub">${when(r.at)}</span>` : ''}${run}</div>`;
+  const bar = `<div class="skh-bar skai-bar"><b>${_t('AI 体检')}</b>${chips}<span class="skh-sp"></span>${r.at && !r.running ? `<span class="sub">${when(r.at)}</span>` : ''}${run}</div>`;
   const open = S.skaiOpen ? by(S.skaiOpen) : [];
   const list = open.length ? `<div class="skh-list">${open.map(([n, x]) => {
     const dirs = skillDirsOf(n);
@@ -3075,9 +3092,10 @@ function removeHost(id) {
 
 async function removeHostNow(id) {
   closeModal();
-  await invoke('remove_host', {id});
-  S.hosts = await invoke('hosts'); S.models = await invoke('local_models');
-  renderSettings(); renderRail(); refreshProjectForm();
+  const draw = () => { renderSettings(); renderRail(); refreshProjectForm(); };
+  S.hosts = S.hosts.filter(h => h.id !== id); S.models = S.models.filter(m => m.host !== id); draw();
+  try { await invoke('remove_host', {id}); } catch (e) { toast(String(e)); }
+  [S.hosts, S.models] = await Promise.all([invoke('hosts'), invoke('local_models')]); draw();
 }
 
 // ---------- 角色编辑 ----------
@@ -3128,7 +3146,7 @@ async function tellClaude(c, text) {
     ensureTerm(c.id);
   }
   lastOverview = ''; lastDetail = ''; $('#body').dataset.key = '';
-  await refreshOverview(); refreshDetail();
+  refreshOverview(); refreshDetail();
 }
 
 // 交给远程机器时用哪个模型：任务自己的模型在那边能用就用它；用不了（那边没装、没登录、检测没过，
@@ -3457,9 +3475,9 @@ async function createProject() {
   try {
     const btn = $('[data-create]'); btn.disabled = true; btn.textContent = _t('创建中…');
     const id = await invoke('create_project', {name, dir: pickedDirs[0] ?? null, host: null, dirs: pickedDirs.slice(1)});
-    pickedHost = null; pickedDirs = []; closeModal();
     S.project = id; lastOverview = '';
-    await refreshOverview();
+    await refreshOverview();   // 读到新项目再关弹窗：这段时间按钮一直写着「创建中…」
+    pickedHost = null; pickedDirs = []; closeModal();
     S.sel = null; renderTabs(); $('#body').dataset.key = ''; renderBody();
   } catch (e) {
     toast(_t('创建失败：') + e);
@@ -5500,7 +5518,7 @@ document.addEventListener('click', async e => {
   if ('edSave' in d) {
     // 显示的是 ~ 开头的路径，存的时候还原成完整路径
     await invoke('set_project_dirs', {project: editDirs.project, dirs: editDirs.dirs.map(expandHome)});
-    closeModal(); lastOverview = ''; await refreshOverview(); toast(_t('保存好了，之后新开的任务都能用这些目录')); return;
+    closeModal(); lastOverview = ''; refreshOverview(); toast(_t('保存好了，之后新开的任务都能用这些目录')); return;
   }
   if ('machine' in d) { S.popMachine = d.machine; S.addingHost = false; S.hostError = null; return renderPop(); }
   if (d.modelRow) { S.openModel = S.openModel === d.modelRow ? null : d.modelRow; return renderPop(); }
@@ -6388,7 +6406,7 @@ async function receptDialog(main, forNew) {
     if (!bot && rcBots) return toast(_t('先选一个机器人'));   // 还没查完就点了：用默认的那个
     if (forNew) { S.newRecept = {on: true, name, bot}; closeModal(); setHtml($('#rcpick'), receptPill()); return; }
     const ok = e.currentTarget; ok.disabled = true; ok.textContent = _t('正在接上…');
-    try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); loadRcBots(); closeModal(); await refreshOverview(); open(r.sub); toast(_t('开始接待了')); }
+    try { const r = await invoke('reception_create', {main, name, bot, duty: $('#rc-duty')?.value ?? ''}); loadRcBots(); await refreshOverview(); closeModal(); open(r.sub); toast(_t('开始接待了')); }
     catch (err) { toast(String(err)); ok.disabled = false; ok.textContent = _t('开始接待'); }
   };
   $('#modal [data-rc-off]')?.addEventListener('click', () => { S.newRecept.on = false; closeModal(); setHtml($('#rcpick'), receptPill()); });
@@ -6730,12 +6748,10 @@ function trashDialog() {
 document.addEventListener('click', async e => {
   if (e.target.closest?.('[data-trash]')) return trashDialog();
   const r = e.target.closest?.('[data-trash-restore],[data-trash-purge]'); if (!r) return;
-  try {
-    if (r.dataset.trashRestore) { await invoke('trash_restore', {id: r.dataset.trashRestore}); toast(_t('恢复了')); }
-    else { await invoke('trash_purge', {id: r.dataset.trashPurge}); toast(_t('彻底删掉了')); }
-  } catch (err) { return toast(String(err)); }
-  await refreshOverview();
+  const back = r.dataset.trashRestore, id = back || r.dataset.trashPurge;
+  const saving = change(ov => { ov.trash = (ov.trash ?? []).filter(t => t.id !== id); }, () => invoke(back ? 'trash_restore' : 'trash_purge', {id}));
   if (S.trash?.some(t => !S.project || t.project === S.project)) trashDialog(); else closeModal();
+  try { await saving; toast(back ? _t('恢复了') : _t('彻底删掉了')); } catch (err) { toast(String(err)); }
 });
 
 // @@「某人」 后面那段话：替你发给这些人（用这个任务接待的机器人，没有就用默认的）。附件暂时发不了

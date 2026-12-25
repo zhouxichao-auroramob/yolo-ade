@@ -675,7 +675,7 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
 }
 
 /// 输入框里粘贴的图片、文件：存到 ~/.yolo/ade/uploads/<日期>/，返回路径，发出去时把路径带上让模型自己打开
-#[tauri::command]
+#[tauri::command(async)]
 fn save_paste(name: String, data: String) -> Result<String, String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "文件读不出来".to_string())?;
@@ -781,7 +781,7 @@ fn serve_local_file(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respons
 }
 
 /// 文件在不在、几点改的（毫秒）：页面等 HTML 汇报生成用
-#[tauri::command]
+#[tauri::command(async)]
 fn file_mtime(path: String) -> Option<i64> {
     let p = match path.strip_prefix("~/") {
         Some(rest) => yade_core::home().join(rest),
@@ -791,7 +791,7 @@ fn file_mtime(path: String) -> Option<i64> {
     Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_text_file(path: String) -> Result<TextFile, String> {
     let p = match path.strip_prefix("~/") {
         Some(rest) => yade_core::home().join(rest),
@@ -864,7 +864,7 @@ fn md_files(dir: std::path::PathBuf) -> Vec<std::path::PathBuf> {
 }
 
 /// 这个任务的工具能用的 / 命令：主要从磁盘读（自己写的命令、技能、插件带的），内置的只留几个常用的兜底
-#[tauri::command]
+#[tauri::command(async)]
 fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
     let home = yade_core::home();
     let mut out: Vec<SlashCmd> = vec![];
@@ -931,7 +931,7 @@ fn slash_commands(cli: String, cwd: Option<String>) -> Vec<SlashCmd> {
 }
 
 /// macOS 的首选语言：中文开头的是 zh，其余都是 en（界面「跟随系统」用）
-#[tauri::command]
+#[tauri::command(async)]
 fn system_lang() -> String {
     let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let first = out.split(['"', '(', ',', '\n']).map(str::trim).find(|x| !x.is_empty() && *x != ")").unwrap_or("");
@@ -955,13 +955,13 @@ async fn top_prompts() -> Vec<String> {
 }
 
 /// 各 CLI 的版本和最近一次检查 / 升级结果
-#[tauri::command]
+#[tauri::command(async)]
 fn cli_updates(app: State<'_, Shared>) -> (Vec<updater::CliUpd>, bool) {
     (updater::list(&app), updater::auto_on(&app))
 }
 
 /// 手动检查更新：cli 不填就是这台机器上全部
-#[tauri::command]
+#[tauri::command(async)]
 fn update_cli(handle: tauri::AppHandle, app: State<'_, Shared>, host: Option<String>, cli: Option<String>) {
     updater::update_now(handle, app.inner().clone(), host, cli);
 }
@@ -1416,13 +1416,13 @@ async fn cross_review(handle: tauri::AppHandle, app: State<'_, Shared>, target: 
 }
 
 /// 技能补齐：一边有一边没有的，链接过去，Claude Code 和 Codex 都能用
-#[tauri::command]
+#[tauri::command(async)]
 fn unify_skills() -> Result<usize, String> {
     yade_core::catalog::unify_skills().map_err(err)
 }
 
 /// 置顶的任务、项目（值是置顶的时间，新置顶的排前面）
-#[tauri::command]
+#[tauri::command(async)]
 fn pins(app: State<'_, Shared>) -> serde_json::Value {
     pins_of(app.inner())
 }
@@ -1454,7 +1454,7 @@ pub(crate) fn set_pin_of(app: &App, kind: &str, id: &str, on: bool) -> Result<()
 }
 
 /// 两台 Mac 同步：现在跟哪台同步、上次的结果
-#[tauri::command]
+#[tauri::command(async)]
 fn sync_status(app: State<'_, Shared>) -> serde_json::Value {
     let app = app.inner();
     serde_json::json!({
@@ -1465,7 +1465,7 @@ fn sync_status(app: State<'_, Shared>) -> serde_json::Value {
 }
 
 /// 打开 / 关掉跟某台远程机器的同步（peer 为空就关）
-#[tauri::command]
+#[tauri::command(async)]
 fn sync_set_peer(app: State<'_, Shared>, peer: Option<String>) -> Result<(), String> {
     let app = app.inner();
     if let Some(p) = &peer {
@@ -1512,7 +1512,7 @@ async fn rules_status(app: State<'_, Shared>) -> Result<serde_json::Value, Strin
     let app = app.inner().clone();
     blocking(move || rules_review::status(&app)).await
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn rules_check(handle: tauri::AppHandle, app: State<'_, Shared>, paths: Vec<String>) -> bool {
     let h = handle.clone();
     rules_review::start(app.inner().clone(), paths, move || {
@@ -1534,20 +1534,20 @@ async fn rules_apply(list: Vec<(String, Vec<String>)>) -> Result<serde_json::Val
     })
     .await
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn rules_skip(path: String, ids: Vec<String>) -> Result<(), String> {
     yade_core::rules::skip(&path, &ids).map_err(err)
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn rules_undo(id: String) -> Result<(), String> {
     yade_core::rules::undo(&id).map_err(err)
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn skill_review() -> serde_json::Value {
     skill_review::status()
 }
 /// 开始 AI 体检（后台；每做完一批推 skill-review）
-#[tauri::command]
+#[tauri::command(async)]
 fn skill_review_run(handle: tauri::AppHandle, app: State<'_, Shared>, force: Option<bool>) -> bool {
     let h = handle.clone();
     skill_review::start(app.inner().clone(), force.unwrap_or(false), move || {
@@ -1575,7 +1575,7 @@ async fn skill_restore(id: String) -> Result<(), String> {
 }
 
 /// 网页文件用系统浏览器打开（汇报、回复里提到的 .html）
-#[tauri::command]
+#[tauri::command(async)]
 fn open_report(path: String) -> Result<(), String> {
     let p = match path.strip_prefix("~/") {
         Some(rest) => yade_core::home().join(rest),
@@ -1588,7 +1588,7 @@ fn open_report(path: String) -> Result<(), String> {
 }
 
 /// 回复里的链接用系统浏览器打开（只认 http/https）
-#[tauri::command]
+#[tauri::command(async)]
 fn open_link(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("只能打开网页链接".into());
@@ -1615,7 +1615,7 @@ async fn overview(app: State<'_, Shared>) -> Result<Overview, String> {
 }
 
 /// 换过厂商的任务：旧任务 → 接手的新任务（列表里只显示新的那个）
-#[tauri::command]
+#[tauri::command(async)]
 fn moved_tasks(app: State<'_, Shared>) -> std::collections::HashMap<String, String> {
     app.store.settings_with_prefix("moved-to:").into_iter().collect()
 }
@@ -1679,16 +1679,16 @@ async fn subagent_messages(path: String) -> Result<Vec<yade_core::model::Message
 }
 
 /// 个人习惯（run/habits.md）：看、改
-#[tauri::command]
+#[tauri::command(async)]
 fn habits_get() -> String {
     suggest::habits()
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn habits_set(text: String) -> Result<(), String> {
     suggest::set_habits(&text)
 }
 /// 习惯那一页（本地 HTML）在哪；没生成过是 None
-#[tauri::command]
+#[tauri::command(async)]
 fn habits_page() -> Option<String> {
     let p = suggest::habits_html_path();
     p.exists().then(|| p.to_string_lossy().into_owned())
@@ -2462,7 +2462,7 @@ fn set_perm_of(app: &App, id: &str, perm: &str) -> Result<String, String> {
     Ok("改好了，下次接着跑（或重开）时生效；正在跑的在终端里按 Shift+Tab 也能切".into())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_task_perm(app: State<'_, Shared>, id: String, perm: String) -> Result<String, String> {
     set_perm_of(&app, &id, &perm)
 }
@@ -2544,7 +2544,7 @@ async fn team_threads(app: State<'_, Shared>, parent: String) -> Result<Vec<(Str
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn start_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, req: StartReq) -> Result<Started, String> {
     start_task(&handle, &app, req)
 }
@@ -3980,7 +3980,7 @@ pub(crate) fn handoff_of(app: &Shared, project: &str, host: &str, action: &str) 
 }
 
 /// 在系统终端里跑修复命令（配免密、确认指纹），用户在那里输一次密码或 yes
-#[tauri::command]
+#[tauri::command(async)]
 fn fix_host_in_terminal(kind: String, target: String, port: Option<u16>) -> Result<(), String> {
     let cmd = models::fix_command(&kind, target.trim(), port.unwrap_or(22)).ok_or("这类问题没法一键处理")?;
     let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", cmd.replace('\\', "\\\\").replace('"', "\\\""));
@@ -3988,12 +3988,12 @@ fn fix_host_in_terminal(kind: String, target: String, port: Option<u16>) -> Resu
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_host(app: State<'_, Shared>, id: String) -> Result<(), String> {
     app.store.remove_host(&id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_models(app: State<'_, Shared>) -> Vec<LocalModel> {
     let mut ms = app.store.models();
     // 本机 agy 没选档位时用它自己的默认（现读它的设置），页面上的模型按钮才能写出「高」
@@ -4007,7 +4007,7 @@ fn local_models(app: State<'_, Shared>) -> Vec<LocalModel> {
 }
 
 /// 在 ADE 的终端里接着聊一个已结束的对话。对话还在别的终端里跑时不接，避免两个进程写同一个会话。
-#[tauri::command]
+#[tauri::command(async)]
 fn resume_conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, cwd: String, prompt: Option<String>) -> Result<Option<String>, String> {
     resume_tracked(&handle, &app, &id, cwd, prompt, true)
 }
@@ -4223,7 +4223,7 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
 }
 
 /// 底部终端：在项目目录里开普通的登录 shell。每个项目可以开好几个（n 是第几个，0 是第一个），已经开着就直接用
-#[tauri::command]
+#[tauri::command(async)]
 fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String, n: Option<u32>) -> Result<String, String> {
     let id = match n.unwrap_or(0) { 0 => format!("shell:{project}"), n => format!("shell:{project}#{n}") };
     if app.terminals.list().iter().any(|t| t.id == id && t.alive) {
@@ -4237,7 +4237,7 @@ fn open_shell(handle: tauri::AppHandle, app: State<'_, Shared>, project: String,
 }
 
 /// 关掉底部的一个 shell（只管 shell，不碰任务的终端）
-#[tauri::command]
+#[tauri::command(async)]
 fn close_shell(app: State<'_, Shared>, id: String) {
     if id.starts_with("shell:") {
         app.terminals.kill(&id);
@@ -4311,7 +4311,7 @@ async fn local_catalog(app: State<'_, Shared>) -> Result<Catalog, String> {
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_role(app: State<'_, Shared>, old: Option<String>, name: String, duty: String, prompt: String, models: Vec<ModelSpec>) -> Result<(), String> {
     catalog::save_role(old.as_deref(), &name, &duty, &prompt).map_err(err)?;
     let models: Vec<ModelSpec> = models.into_iter().filter(valid_spec).collect();
@@ -4322,7 +4322,7 @@ fn save_role(app: State<'_, Shared>, old: Option<String>, name: String, duty: St
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_role(app: State<'_, Shared>, name: String) -> Result<(), String> {
     catalog::delete_role(&name).map_err(err)?;
     app.store.set_setting(&role_models_key(&name), "null").map_err(err)
@@ -4355,7 +4355,7 @@ async fn create_project(app: State<'_, Shared>, name: String, dir: Option<String
     .await?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_project_dirs(app: State<'_, Shared>, project: String, dirs: Vec<String>) -> Result<(), String> {
     app.store.set_project_dirs(&project, &dirs).map_err(err)
 }
@@ -4370,12 +4370,12 @@ fn workspace_root() -> String {
     yade_core::tilde(&yade_core::store::workspace_root().to_string_lossy())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_project(app: State<'_, Shared>, id: String) -> Result<(), String> {
     app.store.remove_project(&id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_project(app: State<'_, Shared>, id: String, name: String) -> Result<(), String> {
     app.store.rename_project(&id, &name).map_err(err)
 }
@@ -4598,7 +4598,7 @@ fn term_menu_of(app: &App, id: &str) -> Option<Menu> {
     parse_menu(&app.terminals.tail(id, 14)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn term_menu(app: State<'_, Shared>, id: String) -> Option<Menu> {
     term_menu_of(&app, &id)
 }
@@ -4662,7 +4662,7 @@ fn choose_menu_of(app: &App, id: &str, key: &str, question: Option<&str>) -> Res
 }
 
 /// 在页面上点了菜单的某一项：先再看一眼菜单还在不在，再按那个数字
-#[tauri::command]
+#[tauri::command(async)]
 fn choose_menu(app: State<'_, Shared>, id: String, key: String, question: Option<String>) -> Result<(), String> {
     choose_menu_of(&app, &id, &key, question.as_deref())
 }
@@ -4759,7 +4759,7 @@ fn codex_asking(id: &str) -> Option<Asking> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pending_question(app: State<'_, Shared>, id: String) -> Option<Asking> {
     asking_now(&app, &id)
 }
@@ -5099,13 +5099,13 @@ fn set_task_model_of(handle: tauri::AppHandle, app: Shared, id: String, model: O
 
 /// 任务中途换型号、档位：先存下来（下次接回用）；Claude 正在跑就等它空闲时打 /model、/effort，当场生效
 /// （照 Relay：Claude 这两个命令带参数直接生效；Codex、agy 没有这种命令：等它停下来，ADE 关掉终端用新型号接上同一段对话）
-#[tauri::command]
+#[tauri::command(async)]
 fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
     set_task_model_of(handle, app.inner().clone(), id, model, effort)
 }
 
 /// 多设备：允许 / 移除一部手机。只有界面上的按钮走得到这里
-#[tauri::command]
+#[tauri::command(async)]
 fn phone_decide(fp: String, ok: bool) -> Result<(), String> {
     phones::decide(&fp, ok)?;
     twomac::kick();
@@ -5158,7 +5158,7 @@ fn asr_stop() {
 }
 #[tauri::command]
 fn asr_cancel() {
-    asr::cancel()
+    asr::cancel_soon()
 }
 #[tauri::command]
 async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<Option<String>, String> {
@@ -5167,7 +5167,7 @@ async fn asr_polish(app: State<'_, Shared>, id: String, text: String) -> Result<
 }
 
 /// 回收站：删掉的主任务（7 天后自动真删）
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_list(app: State<'_, Shared>) -> Vec<serde_json::Value> {
     let projects = app.store.projects();
     app.store
@@ -5176,13 +5176,13 @@ fn trash_list(app: State<'_, Shared>) -> Vec<serde_json::Value> {
         .map(|(t, at)| serde_json::json!({"id": t.id, "title": t.title, "project": t.project, "project_name": projects.iter().find(|p| p.id == t.project).map(|p| p.name.clone()), "cli": t.cli, "deleted_at": at}))
         .collect()
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_restore(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     app.store.restore_task(&id).map_err(err)?;
     let _ = handle.emit("tasks-changed", ());
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_purge(app: State<'_, Shared>, id: String) -> Result<(), String> {
     app.store.purge_task(&id).map_err(err)
 }

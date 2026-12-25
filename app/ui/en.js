@@ -1109,3 +1109,4 @@ EN["语音模式：双击右 ⌘，或点右上角的声波图标，之后一直
 EN["语音模式"] ??= "Voice mode";
 EN["右 ⌘ 两下"] ??= "Right ⌘ twice";
 EN["语音输入"] ??= "Voice input";
+Object.assign(EN, { "只有 {0} 能用": "{0} only", " 等 {0} 个": " and more, {0} in all", "让两家都能用": "Use in both", "在另一家建个链接指过去，不复制文件，原来的不动": "Links to it from the other CLI. Nothing is copied or changed.", "说明文件": "Instructions", "每次对话都会带上的规矩：CLAUDE.md、AGENTS.md。AI 帮你看哪些该删、该改短": "Rules sent with every conversation: CLAUDE.md, AGENTS.md. AI suggests what to cut or shorten.", "AI 体检": "AI check" });

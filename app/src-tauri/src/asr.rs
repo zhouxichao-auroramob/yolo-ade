@@ -242,9 +242,19 @@ pub fn stop() {
     tell("stop");
 }
 
+/// 页面上点了不要：马上摘下来，等它退出的事放后台，窗口不跟着停
+pub fn cancel_soon() {
+    let old = CHILD.lock().unwrap().take();
+    std::thread::spawn(move || end(old));
+}
+
 /// 不要了：直接结束
 pub fn cancel() {
     let old = CHILD.lock().unwrap().take();
+    end(old);
+}
+
+fn end<G>(old: Option<(G, std::process::Child)>) {
     if let Some((_, mut c)) = old {
         if let Some(i) = c.stdin.as_mut() {
             let _ = writeln!(i, "cancel");
