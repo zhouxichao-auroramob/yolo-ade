@@ -47,8 +47,9 @@ case "$1" in
   decided) [ $# -ge 3 ] || { echo '用法：ade decided <编号> "<用户选的那个选项>" [--said "<用户以前定这件事的原话>"]'; exit 1; }
     said=; [ "${4:-}" = --said ] && said=${5:-}
     call decided --data-urlencode "id=$2" --data-urlencode "text=$3" --data-urlencode "said=$said" ;;
-  msg) [ $# -ge 3 ] || { echo '用法：ade msg <人> "<话>"'; exit 1; }
-    call msg --data-urlencode "to=$2" --data-urlencode "text=$3" ;;
+  msg) shift; g=; [ "${1:-}" = --group ] && { g=group:; shift; }
+    [ $# -ge 2 ] || { echo '用法：ade msg <人> "<话>"，发到群里：ade msg --group <群名> "<话>"'; exit 1; }
+    call msg --data-urlencode "to=$g$1" --data-urlencode "text=$2" ;;
   progress) [ -n "$2" ] || { echo '用法：ade progress "<这一阶段做成了什么>"'; exit 1; }
     call progress --data-urlencode "text=$2" ;;
   call) shift; by=; model=; effort=; tmo=300; pf=; stdin=; pos=()
@@ -109,7 +110,7 @@ ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
 ade progress "<阶段成果>"          报一下这一阶段做成了什么（不用停下）
 都能用：
-ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人（只发，不等回复）。话用第一人称「我」写，不写你的名字，也不写「某某让我转告」
+ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人，发到群里写 ade msg --group <群名> "<话>"（只发，不等回复；这个任务开着接待时，对方回的会分回来）。话用第一人称「我」写，不写你的名字，也不写「某某让我转告」
 H
   ;;
 esac

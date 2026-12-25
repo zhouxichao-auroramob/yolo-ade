@@ -2637,6 +2637,28 @@ fn with_carry(app: &App, id: &str, text: &str) -> String {
 }
 
 /// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
+/// 说明后面带上「给人发消息走哪」，记下这个任务已经知道了
+fn with_send(app: &App, id: &str, brief: String) -> String {
+    match reception::send_brief(app, id) {
+        Some(s) => {
+            let _ = app.store.set_setting(&format!("send-brief:{id}"), &s);
+            format!("{brief}\n\n{s}")
+        }
+        None => brief,
+    }
+}
+
+/// 主任务还不知道给人发消息走哪，或者接待后来开了、关了、换了机器人：在这句话前面补一次
+fn with_send_news(app: &App, t: &yade_core::store::Task, text: String) -> String {
+    if t.parent.is_some() || t.host.is_some() {
+        return text;
+    }
+    let key = format!("send-brief:{}", t.id);
+    let Some(s) = reception::send_brief(app, &t.id).filter(|s| app.store.setting(&key).as_deref() != Some(s)) else { return text };
+    let _ = app.store.set_setting(&key, &s);
+    format!("[ADE · Updated instructions. This adds to what you already have.]\n{s}\n\n---\n{text}")
+}
+
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let text = with_carry(app, id, text);
     let text = text.as_str();
@@ -2646,13 +2668,13 @@ fn with_update(app: &App, id: &str, text: &str) -> String {
     // 第 4、5 版主 agent 和角色都改了（自己做为主、只派一层、测什么什么时候测）
     let need = BRIEF_VERSION;
     if had >= need || t.host.is_some() {
-        return text.to_string();
+        return with_send_news(app, &t, text.to_string());
     }
     let _ = app.store.set_setting(&key, &BRIEF_VERSION.to_string());
     let brief = match t.parent.as_deref() {
         Some(_) if is_lead(app, id) => lead_brief(id),
         Some(_) => worker_brief(id),
-        None => main_brief(app, id),
+        None => with_send(app, id, main_brief(app, id)),
     };
     let brief = if t.parent.is_some() { format!("{}\n\n{}", localize(app, brief), role_style()) } else { with_style(app, Some(localize(app, brief))) };
     format!("[ADE · Updated instructions. They replace the ones you got at the start; follow them from now on.]\n{brief}\n\n---\n{text}")
@@ -3070,7 +3092,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         (Some(_), _) => {
             // 新开的主任务：一个 agent loop（不派角色）
             let _ = app.store.set_setting(&format!("mode:{id}"), "solo");
-            (Some(solo_brief()), "User request")
+            (Some(with_send(app, &id, solo_brief())), "User request")
         }
         (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "Your task"),
         _ => (None, ""),
@@ -4129,7 +4151,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     let sys = match task.as_ref().and_then(|t| t.parent.as_ref()) {
         Some(_) => format!("{}\n\n{}", localize(app, if is_lead(app, &id) { lead_brief(&id) } else { worker_brief(&id) }), role_style()),
         None => {
-            let b = with_style(app, Some(localize(app, main_brief(app, &id))));
+            let b = with_style(app, Some(localize(app, with_send(app, &id, main_brief(app, &id)))));
             match reception::brief_for(app, &id) {
                 Some(r) => format!("{b}\n\n{r}"),
                 None => b,

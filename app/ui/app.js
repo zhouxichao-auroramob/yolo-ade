@@ -6542,7 +6542,7 @@ function rcChats(feed, asks) {
     const src = x.choice?.from && byId.get(x.choice.from);
     if (src && src !== x) return of(src);
     if (x.chat && x.chat !== 'me') return get(x.chat, x.chat_name || '', x.chat.startsWith('g:'));
-    if (x.from_owner) return x.to ? get('p:' + x.to, x.to) : get('me', _t('你和接待'));
+    if (x.from_owner) return x.to ? get((x.chat_type === 'group' ? 'g:' : 'p:') + x.to, x.to, x.chat_type === 'group') : get('me', _t('你和接待'));
     if (x.chat_type === 'group') { const g = get('g:' + (x.chat_id ?? ''), '', true); g.who.add(nameOf(x)); return g; }
     return get('p:' + nameOf(x), nameOf(x));
   };

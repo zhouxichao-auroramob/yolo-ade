@@ -167,6 +167,24 @@ pub fn brief_for(app: &crate::App, main: &str) -> Option<String> {
     ))
 }
 
+/// 给主 agent 的说明：替用户给人发消息走哪。不说的话它会自己找一个能发消息的工具，从别的机器人发出去，
+/// 用户看不到发了什么，对方的回复也回不到这个任务
+pub fn send_brief(app: &crate::App, main: &str) -> Option<String> {
+    let name = info()?["name"].as_str().unwrap_or("消息机器人").to_string();
+    Some(send_words(&name, of_main(app, main).filter(|c| c.on).map(|c| c.bot).as_deref()))
+}
+
+fn send_words(name: &str, bot: Option<&str>) -> String {
+    let after = match bot {
+        Some(b) => format!("It goes out from the user's bot \"{b}\", shows up in this task's reception, and the person's reply comes back to this task."),
+        None => "It goes out from the user's bot. No reception is on for this task, so replies don't come back here by themselves; say so if you need the reply.".into(),
+    };
+    format!(
+        "Messaging people: when the user asks you to tell, ask or send something to someone (including \"用{name}发\", \"用机器人发\"), run `ade msg \"<person's name>\" \"<text>\"`, or `ade msg --group \"<group name>\" \"<text>\"` for a group. {after} \
+         Don't ask which account to use, and don't send through any other messaging CLI, skill or bot: the user wouldn't see it and the reply would be lost. Use another channel only when the user names it. If `ade msg` fails, say why instead of switching."
+    )
+}
+
 static PROCS: Mutex<Option<HashMap<String, Child>>> = Mutex::new(None);
 
 fn project_dir(app: &crate::App, main: &str) -> Option<String> {
@@ -1318,7 +1336,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1334,6 +1352,17 @@ mod tests {
         assert_eq!(focus_text("登录改版", "先看下登录的方案", "", "测试机已开好，等小王试连"), "登录改版；负责：先看下登录的方案；最新进展：测试机已开好，等小王试连");
         assert_eq!(focus_text("登录改版", "登录改版", "", ""), "登录改版");
         assert_eq!(focus_text("", "支付", "对账", ""), "负责：支付；现在：对账");
+    }
+
+    #[test]
+    fn main_agent_knows_how_to_message_people() {
+        // 用户说「用机器人发」却没人告诉它走哪：它拿别的机器人发了，页面上看不到，回复也收不到
+        let on = send_words("示例消息", Some("demo.bot"));
+        assert!(on.contains("ade msg ") && on.contains("用示例消息发") && on.contains("demo.bot") && on.contains("comes back to this task"));
+        let off = send_words("示例消息", None);
+        assert!(off.contains("ade msg ") && !off.contains("comes back to this task"));
+        // 接待开了、关了、换了机器人，说明就不一样，会再补一次
+        assert_ne!(on, send_words("示例消息", Some("other.bot")));
     }
 
     #[test]
