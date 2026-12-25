@@ -4507,8 +4507,13 @@ version = "0.2.56"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "block2",
  "flate2",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "portable-pty",
  "qrcode",
  "rcgen",

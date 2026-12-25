@@ -433,15 +433,37 @@ impl Fixer {
     }
     /// 问一句、等它答完；没答上来就别再用它了（迟到的答案会串到下一句）
     pub(crate) fn talk(&mut self, text: &str, wait: std::time::Duration) -> Option<String> {
+        self.talk_see(text, None, wait)
+    }
+    /// 同上，带一张图给它看
+    pub(crate) fn talk_see(&mut self, text: &str, img: Option<&std::path::Path>, wait: std::time::Duration) -> Option<String> {
         while self.rx.try_recv().is_ok() {}
         self.turns += 1;
-        self.ask(text).then_some(())?;
+        self.ask_see(text, img).then_some(())?;
         self.rx.recv_timeout(wait).ok().filter(|r| !r.trim().is_empty())
     }
     fn write(&mut self, v: serde_json::Value) -> Option<()> {
         writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush()).ok()
     }
     fn ask(&mut self, text: &str) -> bool {
+        self.ask_see(text, None)
+    }
+    fn ask_see(&mut self, text: &str, img: Option<&std::path::Path>) -> bool {
+        let v = match (self.cli.as_str(), img) {
+            ("claude", Some(p)) => {
+                let Ok(b) = std::fs::read(p) else { return false };
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)}},
+                    {"type": "text", "text": text}]}})
+            }
+            // agy 不收图片，给路径它自己去看
+            ("agy", Some(p)) => serde_json::json!({"event": "user", "message": {"role": "user", "content": format!("先看这张截图 @{}\n{text}", p.display())}}),
+            (_, Some(p)) => serde_json::json!({"id": 10 + self.turns, "method": "turn/start", "params": {"threadId": self.thread, "effort": self.effort, "input": [{"type": "localImage", "path": p}, {"type": "text", "text": text}]}}),
+            (_, None) => return self.ask_text(text),
+        };
+        self.write(v).is_some()
+    }
+    fn ask_text(&mut self, text: &str) -> bool {
         let v = match self.cli.as_str() {
             "claude" => serde_json::json!({"type": "user", "message": {"role": "user", "content": text}}),
             "agy" => serde_json::json!({"event": "user", "message": {"role": "user", "content": text}}),

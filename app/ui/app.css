@@ -2169,7 +2169,7 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 .composer{container-type:inline-size}
 .composer .bar{flex-wrap:nowrap;height:32px;min-height:32px;align-items:center}
 .composer .bar .lp{flex:1 1 auto;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;height:32px}
-/* 除了模型名，都只放图标：改过默认的图标变蓝，悬停说它是什么、现在选的什么；发给别人时留着名字，免得发错人 */
+/* 除了模型名，都只放图标：开着的、改过默认的图标变蓝，悬停说它是什么、现在选的什么；发给别人时留着名字，免得发错人 */
 .composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]){width:32px;height:32px;padding:0;gap:0;justify-content:center}
 .composer .bar .mpill:not([data-pick^="task:"]):not([data-pick="coord"]) svg{width:17px;height:17px}
 /* 改过默认的只把图标变蓝，不垫底色：一排里垫一块太抢眼 */
@@ -2724,6 +2724,8 @@ pre.code{min-height:38px}
 #pilot .pplan .pt{flex:1;min-width:120px;padding-top:4px;overflow-wrap:anywhere}
 #pilot .pwho{padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--ink)}
 #pilot .pwho:hover{border-color:var(--blue);color:var(--blue)}
+.pilot-hit{position:fixed;z-index:80;pointer-events:none;border:2px solid var(--blue);border-radius:8px;animation:pilothit .7s ease-out forwards}
+@keyframes pilothit{60%{opacity:1}to{opacity:0}}
 #pilot .vring{width:20px;height:20px;transform:rotate(-90deg)}
 #pilot .vring circle{fill:none;stroke-width:3}
 #pilot .vring .bg{stroke:color-mix(in srgb,var(--blue) 22%,transparent)}

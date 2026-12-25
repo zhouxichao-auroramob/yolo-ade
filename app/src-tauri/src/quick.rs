@@ -29,6 +29,10 @@ impl Quick {
 
     /// 问一句。答坏了、没答上来换个新的再问一次；ok 看这次答得能不能用
     pub fn ask<T>(&self, app: &Shared, text: &str, wait: Duration, ok: impl Fn(&str) -> Option<T>) -> Result<T, String> {
+        self.see(app, text, None, wait, ok)
+    }
+    /// 同上，带一张图
+    pub fn see<T>(&self, app: &Shared, text: &str, img: Option<&std::path::Path>, wait: Duration, ok: impl Fn(&str) -> Option<T>) -> Result<T, String> {
         let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..2 {
             if !h.as_mut().is_some_and(|(_, f)| f.turns < 30 && f.alive()) {
@@ -37,7 +41,7 @@ impl Quick {
             }
             let (at, f) = h.as_mut().ok_or("模型没起来")?;
             *at = yade_core::now_ms();
-            if let Some(t) = f.talk(text, wait).as_deref().and_then(&ok) {
+            if let Some(t) = f.talk_see(text, img, wait).as_deref().and_then(&ok) {
                 return Ok(t);
             }
             *h = None;

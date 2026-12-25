@@ -12,6 +12,7 @@ mod stepsum;
 mod doing;
 mod quick;
 mod pilot;
+mod shot;
 mod voiced;
 mod rcsay;
 mod translate;
@@ -2636,7 +2637,6 @@ fn with_carry(app: &App, id: &str, text: &str) -> String {
     format!("{c}\n\n---\n{text}")
 }
 
-/// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 /// 说明后面带上「给人发消息走哪」，记下这个任务已经知道了
 fn with_send(app: &App, id: &str, brief: String) -> String {
     match reception::send_brief(app, id) {
@@ -2659,6 +2659,7 @@ fn with_send_news(app: &App, t: &yade_core::store::Task, text: String) -> String
     format!("[ADE · Updated instructions. This adds to what you already have.]\n{s}\n\n---\n{text}")
 }
 
+/// 这个任务开的时候拿到的说明比现在旧：把新说明放在这句话前面，记下已经更新
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let text = with_carry(app, id, text);
     let text = text.as_str();
@@ -5159,7 +5160,7 @@ async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_j
 fn asr_session_end(app: State<'_, Shared>) {
     asr::session_end(app.inner());
 }
-/// 语音模式：一直听着 / 换一段 / 听懂一句
+/// 语音模式：一直听着 / 换一段 / 想下一步（look：先拍一张自己的窗口给它看）
 #[tauri::command]
 fn pilot_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     pilot::warm(&app);
@@ -5179,9 +5180,13 @@ fn pilot_warm(app: State<'_, Shared>) {
     pilot::warm(&app);
 }
 #[tauri::command]
-async fn pilot_read(app: State<'_, Shared>, id: String, screen: String, said: String, typed: bool) -> Result<serde_json::Value, String> {
+async fn pilot_read(window: tauri::WebviewWindow, app: State<'_, Shared>, id: String, screen: String, said: String, typed: bool, did: String, look: bool) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
-    blocking(move || pilot::read(&app, &id, &screen, &said, typed)).await?
+    blocking(move || {
+        let shot = if look { Some(shot::take(&window, 720.0)?) } else { None };
+        pilot::read(&app, &id, &screen, &said, typed, &did, shot.as_ref().map(|s| s.0.as_path()))
+    })
+    .await?
 }
 #[tauri::command]
 fn asr_stop() {

@@ -754,7 +754,7 @@ async function goAttention(id) {
   // 先找能直接点的：确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
   const card = [$('#menucard'), $('#todocard')].find(x => x && !x.hidden);
   if (card) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
-  else if (convOf(id)?.terminal) { const p = projectOf(S.project); if (p) setCliShown(p.path, true); await toggleDrawer(true); }  // 要去它自己的窗口里点
+  else if (convOf(id)?.terminal) await toggleDrawer(true, false, true);  // 要去它自己的窗口里点
   else toast(_t('它的终端没开着：在输入框里接着跟它说就行'));
 }
 // 一个任务连同它派出去的人里，要你处理的
@@ -2194,7 +2194,7 @@ function renderTabs() {
     return `<button class="${S.sel === id || kid ? 'on' : ''}" data-open="${id}" title="${esc(tabTitle(id))}"><span class="t">${esc(tabTitle(id))}</span>${kid ? `<span class="tkid">› ${esc(kid.role || _t('子任务'))}</span>` : ''}${kid ? `<span class="x" data-tip="${_t(`回到主任务`)}">${icon('x')}</span>` : `<span class="x" data-close="${id}${_t(`" data-tip="关闭">`)}${icon('x')}</span>`}</button>`;
   }).join('')}`);
   setHtml(bar.querySelector('.tabctx'), tabCtx());
-  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${S.pilot?.on() ? 'on' : ''}" data-pilot="open" data-tip="${_t('语音模式：一直听着，说一句做一件')}" data-tip-sub="${_t('双击右 ⌘')}">${icon('audio-lines')}</button><button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}${_t(`" data-drawer data-tip="终端" data-tip-sub="⌘J">`)}${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? _t('退出专注') : _t('专注模式')}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
+  setHtml(bar.querySelector('.tabtools'), `${hudButton()}<button class="tool ${S.pilot?.on() ? 'on' : ''}" data-pilot="open" data-tip="${_t('语音模式：一直听着，说什么它就在 ADE 里替你做什么')}" data-tip-sub="${_t('双击右 ⌘')}">${icon('audio-lines')}</button><button class="tool ${$('#drawer') && !$('#drawer').hidden ? 'on' : ''}${_t(`" data-drawer data-tip="终端" data-tip-sub="⌘J">`)}${icon('term')}</button><button class="tool" data-focus data-tip="${focus ? _t('退出专注') : _t('专注模式')}" data-tip-sub="${focus ? 'Esc' : '⌘\\'}">${icon(focus ? 'unfocus' : 'focus')}</button>`);
 }
 // 子任务的标题去掉前面的「角色：」
 const subTitle = c => c.role && c.title.startsWith(c.role + '：') ? c.title.slice(c.role.length + 1) : c.title;
@@ -2262,7 +2262,8 @@ function renderBody() {
       renderAtts();
     }
     loadTaskOpts(c);
-    if ($('#tgtpick')) setHtml($('#tgtpick'), tgtPill(c.id));
+    // 开没开、有几个，随时会在别处变（开了接待、派了子任务、建了定时）：每次都照现在的样子画，没变就不动
+    for (const [at, html] of [['#tgtpick', tgtPill], ['#kpick', kidPill], ['#rcpill', () => taskReceptPill(c)], ['#schedpick', schedPill]]) if ($(at)) setHtml($(at), html(c.id));
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
     setHtml($('#feedbox'), feedHtml(c));
     renderAttn(c);
@@ -2451,7 +2452,7 @@ function permMenu(btn) {
 function revPill(id) {
   if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
-  if (!s?.forced) return `<button class="mpill kid" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
+  if (!s?.forced) return `<button class="mpill kid ${S.revOff?.[id] === false ? 'on' : ''}" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
   return `<span class="kidwrap"><button class="mpill kid on" data-pick="rev:${id}${_t(`" data-tip="交叉评审一律用这个">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</span></button><button class="kidreset" data-rev-reset="${id}${_t(`" data-tip="改回默认：用和被审的不一样的模型">`)}${icon('x')}</button></span>`;
 }
@@ -3351,19 +3352,19 @@ function restoreDrawer() {
   else if (!want && !dr.hidden) { dr.hidden = true; renderTabs(); }
   else if (!dr.hidden) followDrawer();
 }
-// 底部终端默认就是项目目录的 shell；任务自己的 AI CLI 窗口点「Claude Code」之类的按钮才在旁边打开，每个项目记住
+// 打开终端总是只有项目目录的 shell；任务自己的 AI CLI 窗口点「Claude Code」之类的按钮才在旁边打开，只管这一个任务、开着的这一次
 // （远程项目开不了 shell，就直接是任务的窗口）
 const cliShownMap = () => { try { return JSON.parse(localStorage.getItem('cli-shown') || '{}'); } catch { return {}; } };
-const cliShown = path => !!cliShownMap()[path];
-function setCliShown(path, on) {
-  const m = cliShownMap(); if (on) m[path] = 1; else delete m[path];
+const cliShown = id => !!cliShownMap()[id];
+function setCliShown(id, on) {
+  const m = cliShownMap(); if (on) m[id] = 1; else delete m[id];
   try { localStorage.setItem('cli-shown', JSON.stringify(m)); } catch {}
 }
 const showShellPane = p => !p.host;
-const showCliPane = (p, c) => !!c && (!!p.host || cliShown(p.path));
-async function toggleDrawer(show = $('#drawer').hidden, restoring) {
+const showCliPane = (p, c) => !!c && (!!p.host || cliShown(c.id));
+async function toggleDrawer(show = $('#drawer').hidden, restoring, cli = false) {
   const dr = $('#drawer'); applyDock();
-  if (!restoring) { drawerFor = drawerKey(); saveDrawerOpen(show); }
+  if (!restoring) { drawerFor = drawerKey(); saveDrawerOpen(show); if (drawerTask()) setCliShown(drawerTask().id, show && cli); }
   if (!show) { dr.hidden = true; renderTabs(); return; }
   const p = projectOf(S.project);
   if (!p) { dr.hidden = true; return toast(_t('先建一个项目')); }
@@ -5504,6 +5505,7 @@ document.addEventListener('click', async e => {
     invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
     const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
     toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：方案、代码交回后自动审'));
+    if (!off) openPick('rev:' + id, $('#rvpick button') ?? ro);   // 打开的同时就能选用谁审，不用再点一次
     return;
   }
   const rr = e.target.closest('[data-rev-reset]');
@@ -6152,9 +6154,9 @@ document.addEventListener('click', e => {
 // 抽屉里开 / 收任务自己的 AI CLI 窗口：shell 那栏的「Claude Code」按钮打开；那个窗口的 ✕ 只收起它，shell 还在
 document.addEventListener('click', e => {
   const p = projectOf(S.project); if (!p) return;
-  if (e.target.closest?.('#dcli')) { e.preventDefault(); setCliShown(p.path, true); mountDrawer(p); return; }
+  if (e.target.closest?.('#dcli')) { e.preventDefault(); if (drawerTask()) setCliShown(drawerTask().id, true); mountDrawer(p); return; }
   const x = e.target.closest?.('#dxa');
-  if (x && showShellPane(p)) { e.preventDefault(); e.stopPropagation(); setCliShown(p.path, false); mountDrawer(p, false, true); }
+  if (x && showShellPane(p)) { e.preventDefault(); e.stopPropagation(); if (drawerTask()) setCliShown(drawerTask().id, false); mountDrawer(p, false, true); }
 }, true);
 
 
