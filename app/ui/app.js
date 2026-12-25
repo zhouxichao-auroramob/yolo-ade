@@ -1498,7 +1498,7 @@ function habitsHtml() {
   const edit = S.habitsEdit ? `<div class="hab-edit"><div class="pop-note">${manual ? _t('你改过，以你写的为准；清空保存就交回给 ADE 自动总结。') : _t('猜你下一句时会带上这几行，可以直接改。')}</div>
       <textarea id="habitstext" rows="6" placeholder="${_t('还没总结出来')}">${esc(body)}</textarea>
       <div class="foot"><span style="flex:1"></span><button class="primary" data-habits-save>${_t('保存')}</button></div></div>` : '';
-  return `<div class="pop-title">${_t('我的习惯')}<span class="hab-acts"><button class="link" data-habits-edit>${S.habitsEdit ? _t('收起') : _t('给猜下一句用的')}</button>${pg ? btn : ''}</span></div>
+  return `<div class="pop-title">${_t('我的习惯')}<span class="hab-acts"><button class="link" data-habits-edit>${S.habitsEdit ? _t('收起') : _t('自己写')}</button>${pg ? btn : ''}</span></div>
     ${edit}<div class="pop-body hab-body">${page}</div>`;
 }
 
