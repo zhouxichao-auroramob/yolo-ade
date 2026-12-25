@@ -6489,6 +6489,8 @@ const rcText = (key, t, cls = '') => {
 // 一个人一个会话、一个群一个会话，跟消息软件里一样。会话 key：p:名字 / g:群 / me（你跟接待说的、主任务发起的）
 const rcChat = new Map(), rcChatList = new Map();   // 接待 → 正看着哪个会话 / 有哪些会话
 const rcKey = sub => sub + '|' + (rcChat.get(sub) ?? '');
+// 对方的 AI 代发的，开头都是同一句声明：左边列表里跳过它，露出正文
+const pastNotice = t => t.replace(/^\s*(?:(?:【AI[^\n]*|[^\n]*建议人工复核。)[ \t]*\n\s*)+(?=\S)/, '');
 function rcChats(feed, asks) {
   const names = {}, byId = new Map(feed.map(x => [x.id, x])), chats = new Map();
   for (const x of feed) if (x.sender) names[x.sender_id] = x.sender;
@@ -6506,7 +6508,7 @@ function rcChats(feed, asks) {
   const seen = (h, at, text) => { if (at >= h.at) { h.at = at; if (text) h.text = text; } };
   for (const x of feed) {
     const h = of(x); h.feed.push(x);
-    seen(h, x.at, x.texts.join(' ').trim());
+    seen(h, x.at, x.texts.map(pastNotice).join(' ').trim());
     for (const y of x.replies) seen(h, y.at || x.at, y.text);
     h.wait += x.approvals.filter(a => !a.stale).length;
     if (!x.from_owner && x.state !== 'done') h.busy = true;

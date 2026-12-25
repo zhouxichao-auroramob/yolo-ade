@@ -5370,7 +5370,7 @@ async fn reception_get(app: State<'_, Shared>, sub: String) -> Result<Option<ser
     let app = app.inner().clone();
     blocking(move || {
         let c = reception::get(&app, &sub)?;
-        Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks(&app, &sub), "context": reception::context_text(&app, &c)}))
+        Some(serde_json::json!({"conf": c, "running": reception::running(&sub), "asks": reception::asks_shown(&app, &sub), "context": reception::context_text(&app, &c)}))
     })
     .await
 }

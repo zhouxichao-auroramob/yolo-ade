@@ -1043,7 +1043,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             }
         }
         return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
-            "running": crate::reception::running(id), "asks": crate::reception::asks(app, id), "feed": feed}));
+            "running": crate::reception::running(id), "asks": crate::reception::asks_shown(app, id), "feed": feed}));
     }
     if action == "people" {
         return Ok(json!({"list": crate::reception::people(req["text"].as_str().unwrap_or(""))?}));

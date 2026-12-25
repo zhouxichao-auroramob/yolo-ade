@@ -479,6 +479,37 @@ fn hidden_step(why: &str, effects: &[String]) -> bool {
         })
 }
 
+/// 接待页上看的：自己问的，加上改派过来的消息在原来那个接待里问的。
+/// 不带上的话，这边看不到你定了什么、回了什么，像是没人理
+pub fn asks_shown(app: &crate::App, sub: &str) -> Vec<Ask> {
+    let others: Vec<Ask> = all(app).iter().filter(|c| c.sub != sub).flat_map(|c| asks(app, &c.sub)).filter(|a| !a.from.is_empty()).collect();
+    let own = asks(app, sub);
+    if others.is_empty() {
+        return own;
+    }
+    let known = LAST_FEED.lock().unwrap().as_ref().and_then(|m| m.get(sub).cloned());
+    with_moved(own, others, &known.unwrap_or_else(|| ids_of(&feed(app, sub))))
+}
+
+fn with_moved(mut own: Vec<Ask>, others: Vec<Ask>, here: &[String]) -> Vec<Ask> {
+    own.extend(others.into_iter().filter(|a| here.contains(&a.from)));
+    own.sort_by_key(|a| a.at);
+    own
+}
+
+/// 每个接待里有哪些消息（最近一次看到的）
+static LAST_FEED: Mutex<Option<HashMap<String, Vec<String>>>> = Mutex::new(None);
+
+fn ids_of(feed: &serde_json::Value) -> Vec<String> {
+    feed.as_array().map(|l| l.iter().filter_map(|b| b["id"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// 这件事记在哪个接待里：改派过来的记在原来那个里
+fn holder(app: &crate::App, sub: &str, id: &str) -> String {
+    let has = |s: &str| asks(app, s).iter().any(|a| a.id == id);
+    if has(sub) { sub.to_string() } else { all(app).into_iter().map(|c| c.sub).find(|s| has(s)).unwrap_or_else(|| sub.to_string()) }
+}
+
 /// 旧版本存下来的没有这一项：那时定一件回一件，已经定了的都回过了
 fn before() -> bool {
     true
@@ -605,7 +636,7 @@ fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
 
 /// 你在 ADE 里定了：把决定回给提问的人，再告诉主 agent（要接着做事的由它做）。返回给你看的一句话
 pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, String> {
-    settle(app, sub, id, text, true)
+    settle(app, &holder(app, sub, id), id, text, true)
 }
 
 /// 主任务里问了同一件事、你在那边答了：主 agent 把你的决定交回来，这边的框、渠道里的卡片一起收，对方也收到回复。
@@ -987,7 +1018,9 @@ pub fn running(sub: &str) -> bool {
 /// 每批的经过（桥给出：谁、哪、原话、回复、等批的操作、状态）
 pub fn feed(app: &crate::App, sub: &str) -> serde_json::Value {
     let cwd = get(app, sub).and_then(|c| project_dir(app, &c.main)).unwrap_or_default();
-    call_json(&["feed", sub, &cwd]).unwrap_or(serde_json::json!([]))
+    let f = call_json(&["feed", sub, &cwd]).unwrap_or(serde_json::json!([]));
+    LAST_FEED.lock().unwrap().get_or_insert_with(HashMap::new).insert(sub.to_string(), ids_of(&f));
+    f
 }
 
 /// 任务自己也在收消息的（没经过 ADE、在它的会话里直接开的监听）：那边收到的几条。
@@ -1095,10 +1128,22 @@ fn keep_brief(sub: &str, feed: &serde_json::Value) -> bool {
     }
 }
 
+/// 对方的 AI 代发的消息，开头都是同一句声明：列表里跳过它，露出正文，不然几条看着一模一样
+fn past_notice(t: &str) -> &str {
+    let mut rest = t.trim_start();
+    while let Some((line, more)) = rest.split_once('\n') {
+        if more.trim().is_empty() || !(line.starts_with("【AI") || line.trim().ends_with("建议人工复核。")) {
+            break;
+        }
+        rest = more.trim_start();
+    }
+    rest
+}
+
 /// 别人发来的优先；只有你自己跟它说过话，就写你那句
 fn latest(feed: &serde_json::Value) -> Option<String> {
     let list = feed.as_array()?;
-    let words = |b: &serde_json::Value| b["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+    let words = |b: &serde_json::Value| b["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).flat_map(|t| past_notice(t).split_whitespace()).collect::<Vec<_>>().join(" ");
     let newest = |owner: bool| list.iter().filter(|b| b["from_owner"].as_bool().unwrap_or(false) == owner && !words(b).is_empty()).max_by_key(|b| b["at"].as_i64());
     let named = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     let (b, who) = match newest(false) {
@@ -1159,7 +1204,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_text, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{focus_text, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1178,6 +1223,13 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_message_brings_its_questions_along() {
+        let a = |id: &str, at: i64, from: &str| Ask { id: id.into(), at, from: from.into(), ..Default::default() };
+        let l = with_moved(vec![a("mine", 5, "m2")], vec![a("moved", 3, "m1"), a("elsewhere", 4, "m9")], &["m1".into(), "m2".into()]);
+        assert_eq!(l.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["moved", "mine"]);
+    }
+
+    #[test]
     fn says_what_reception_is_doing() {
         let now = 100_000_000;
         assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), &[], now).0, "listen");
@@ -1188,6 +1240,7 @@ mod tests {
         assert_eq!(latest(&f).as_deref(), Some("小王：导出 又失败了 看下"));
         assert_eq!(latest(&json!([{"at": 9, "from_owner": true, "texts": ["好"]}])).as_deref(), Some("你：好"));
         assert_eq!(latest(&json!([{"at": 9, "texts": [""]}])), None);
+        assert_eq!(latest(&json!([{"at": 9, "sender": "小王", "texts": ["【AI 代发】本条由助手整理。\n关键数字建议人工复核。\n\n导出改好了\n请再看"]}])).as_deref(), Some("小王：导出改好了 请再看"));
         let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
         assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), &[], now).2);
