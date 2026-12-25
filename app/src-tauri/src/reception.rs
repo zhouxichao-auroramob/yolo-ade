@@ -147,11 +147,45 @@ fn short_title(t: &str) -> String {
     if t.chars().count() > 16 { format!("{s}…") } else { s }
 }
 
-fn focus(c: &Conf) -> String {
-    match (c.duty.trim(), c.now.trim()) {
-        (d, "") => d.to_string(),
-        ("", n) => n.to_string(),
-        (d, n) => format!("{d}；现在：{n}"),
+/// 分派消息看的那句话：负责什么、任务现在叫什么、手上在办什么。
+/// 「负责什么」多半是建接待时填的，任务做着做着就变了，只报它会分错，所以标题和最新进展每次都带上
+fn focus(app: &Shared, c: &Conf) -> String {
+    let title = app.store.tasks().into_iter().find(|t| t.id == c.main).map(|t| t.title).unwrap_or_default();
+    let doing = crate::doing::of(&c.main, false).unwrap_or_default();
+    focus_text(&title, &c.duty, &c.now, &doing)
+}
+
+fn focus_text(title: &str, duty: &str, now: &str, doing: &str) -> String {
+    let mut l: Vec<(&str, &str)> = vec![];
+    for (k, v) in [("", title.trim()), ("负责：", duty.trim()), ("现在：", now.trim()), ("最新进展：", doing.trim())] {
+        if !v.is_empty() && !l.iter().any(|x| x.1 == v) {
+            l.push((k, v));
+        }
+    }
+    l.iter().map(|(k, v)| format!("{k}{v}")).collect::<Vec<_>>().join("；")
+}
+
+/// 上次报给渠道的名字和那句话：(名字, 那句话, 什么时候报的)
+static TOLD: Mutex<Option<HashMap<String, (String, String, i64)>>> = Mutex::new(None);
+/// 最快多久报一次（进展一两分钟就变一回，不用次次都报）
+const TELL_EVERY: i64 = 2 * 60_000;
+
+/// 任务改名了、有新进展了：报过去，后面的消息按新的分
+fn keep_told(app: &Shared, c: &Conf) {
+    let (name, f, now) = (shown_name(app, c), focus(app, c), yade_core::now_ms());
+    {
+        let mut t = TOLD.lock().unwrap();
+        let m = t.get_or_insert_with(HashMap::new);
+        if m.get(&c.sub).is_some_and(|(n, x, at)| (*n == name && *x == f) || now - at < TELL_EVERY) {
+            return;
+        }
+        m.insert(c.sub.clone(), (name.clone(), f.clone(), now));
+    }
+    if call(&["report", &c.sub, &name, &f]).is_err() {
+        // 没报成：过两分钟再报
+        if let Some(x) = TOLD.lock().unwrap().as_mut().and_then(|m| m.get_mut(&c.sub)) {
+            x.1.clear();
+        }
     }
 }
 
@@ -256,7 +290,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
     let log_dir = yade_core::store::workspace_root().join("run/reception");
     let _ = std::fs::create_dir_all(&log_dir);
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join(format!("{sub}.log"))).map_err(|e| e.to_string())?;
-    let (name, f) = (shown_name(app, &c), focus(&c));
+    let (name, f) = (shown_name(app, &c), focus(app, &c));
     let child = cmd(&["listen", sub, &c.bot, &name, &f, &c.main])
         .ok_or("没有装消息桥")?
         .current_dir(&dir)
@@ -266,6 +300,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("起不来：{e}"))?;
     map.insert(sub.to_string(), child);
+    TOLD.lock().unwrap().get_or_insert_with(HashMap::new).insert(sub.to_string(), (name, f, yade_core::now_ms()));
     c.on = true;
     c.err = None;
     save(app, &c);
@@ -303,7 +338,7 @@ pub fn update(app: &Shared, sub: &str, patch: &serde_json::Value) -> Result<Conf
     save(app, &c);
     write_context(app, &c);
     if c.on {
-        let _ = call(&["report", sub, &shown_name(app, &c), &focus(&c)]);
+        let _ = call(&["report", sub, &shown_name(app, &c), &focus(app, &c)]);
     }
     Ok(c)
 }
@@ -895,6 +930,7 @@ pub fn supervise(app: Shared) {
                     };
                     let Some(code) = exit else {
                         tell_main(&app, &c);
+                        keep_told(&app, &c);
                         continue;
                     };
                     let reason = match code {
@@ -1123,7 +1159,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
+    use super::{focus_text, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1132,6 +1168,13 @@ mod tests {
         let l = joined(j, vec![serde_json::json!({"id": "b", "at": 2}), serde_json::json!({"id": "c", "at": 3, "state": ""})]);
         assert_eq!(l.as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b", "c"]);
         assert_eq!(l[2]["state"], "done");
+    }
+
+    #[test]
+    fn routing_sees_what_the_task_is_about_now() {
+        assert_eq!(focus_text("登录改版", "先看下登录的方案", "", "测试机已开好，等小王试连"), "登录改版；负责：先看下登录的方案；最新进展：测试机已开好，等小王试连");
+        assert_eq!(focus_text("登录改版", "登录改版", "", ""), "登录改版");
+        assert_eq!(focus_text("", "支付", "对账", ""), "负责：支付；现在：对账");
     }
 
     #[test]
