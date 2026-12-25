@@ -6485,19 +6485,37 @@ let receptTimer = null, rcTarget = null, rcTo = [];
 const rcBusy = new Set(), rcGone = new Set(), rcAps = new Map(); // 正在提交的 / 刚批完的 / 眼前这些审批
 const rcOpen = new Set(), rcSay = {}, rcWork = new Map(), rcAlive = new Map();
 // 它怎么处理这条的：在做时一直摆着最近几步，做完收成一行，点开看
+// 一个进程会接着处理几个人的消息：每一步算在当时手上那条头上，别人的不放进来
+function rcOwn(x, rows, feed) {
+  const same = feed.filter(y => y.handler === x.handler);
+  // 当时手上是哪条：最后接手、还没办完的（刚办完几秒内的收尾也算它）
+  const cur = t => same.filter(y => y.at <= t && (y.done_at == null || t <= y.done_at + 5000)).sort((p, q) => q.at - p.at)[0];
+  let idle = 0;   // 从什么时候起在等新消息
+  return rows.filter(r => {
+    const named = r.said ? [] : same.filter(y => (r.cmd ?? '').includes(y.id));
+    if (!r.said && !named.length && /\bnext --wait\b/.test(r.cmd ?? '')) { idle = r.at; return false; }
+    // 等不到新消息，退出前写的总结：几个人的事混在一起，只是给日志看的
+    if (r.said && idle && !same.some(y => y.at > idle && y.at <= r.at)) return false;
+    if (!r.said) idle = 0;
+    return named.length ? named.includes(x) : (cur(r.at) ?? x) === x;
+  });
+}
 function rcWorkHtml(x) {
   if (!x.handler) return '';
   const key = 'w' + x.id, busy = x.state !== 'done', open = rcOpen.has(key), l = rcWork.get(x.id);
   // 连着发的几条是一起处理的：进度只摆在最后那条下面
   if (busy && x.along) return `<div class="rc-n"><span>${_t('和下面那条一起处理')}</span></div>`;
   if (!busy && !open) return `<button class="rcw-h" data-rc-more="${esc(key)}">${icon('right')}${_t('看它怎么处理的')}</button>`;
-  const rows = (l ?? []).flatMap(m => [...(m.text ? [{at: m.at, said: m.text}] : []), ...(m.ran ?? [])]).sort((p, q) => p.at - q.at);
+  const feed = rcFeeds.get(S.sel) ?? [], me = feed.find(y => y.id === x.id) ?? x;
+  const rows = rcOwn(me, (l ?? []).flatMap(m => [...(m.text ? [{at: m.at, said: m.text}] : []), ...(m.ran ?? [])]).sort((p, q) => p.at - q.at), feed);
+  // 同一个进程正忙着后来的那条
+  const other = busy && feed.some(y => y.handler === x.handler && y.state !== 'done' && y.at > x.at && y.id !== x.id);
   const n = rows.filter(r => !r.said).length, last = rows.at(-1), wait = x.approvals.some(a => !a.stale), run = last && !last.said && !last.done;
   // 等审批时进程本来就会退出，不算停了
   const dead = busy && !wait && rcAlive.get(x.handler) === false, slow = run && Date.now() - last.at > 60e3;
   const few = busy && !open ? rows.slice(-5) : rows, t = rows.length ? Math.max(...rows.map(r => r.done ?? r.at)) : x.at;
   const head = !busy ? `${icon('down')}${n} ${_t('步')}${x.done_at ? ` · ${dur(x.done_at - x.at)}` : ''}`
-    : `${wait || dead ? icon('clock') : '<span class="spin"></span>'}<b>${wait ? _t('停下来等你批') : dead ? _t('处理它的进程停了，还没回完') : run ? _t('正在做') : rows.length ? _t('在想下一步') : _t('刚接手，还没动手')}</b><time data-tick="${run ? last.at : t}">${dur(Date.now() - (run ? last.at : t))}</time><span>${n} ${_t('步')}</span>${rows.length > 5 ? icon(open ? 'up' : 'down') : ''}`;
+    : `${wait || dead || other ? icon('clock') : '<span class="spin"></span>'}<b>${wait ? _t('停下来等你批') : dead ? _t('处理它的进程停了，还没回完') : other ? _t('先在回别的消息，回完接着办') : run ? _t('正在做') : rows.length ? _t('在想下一步') : _t('刚接手，还没动手')}</b><time data-tick="${run ? last.at : t}">${dur(Date.now() - (run ? last.at : t))}</time><span>${n} ${_t('步')}</span>${rows.length > 5 ? icon(open ? 'up' : 'down') : ''}`;
   return `<div class="rcw"><button class="rcw-h" data-rc-more="${esc(key)}">${head}</button>${few.map(r => r.said ? `<div class="rcw-s">${esc(r.said)}</div>`
     : `<div class="rcw-r${r.failed ? ' bad' : ''}${!r.done && busy ? ' now' : ''}" data-tip="${esc((r.cmd ?? '').slice(0, 600))}"><i></i><span>${esc(_tb(r.text))}</span><em>${r.done ? dur(Math.max(0, r.done - r.at)) : busy && !dead ? `<time data-tick="${r.at}">${dur(Date.now() - r.at)}</time>` : ''}</em></div>`).join('')}${slow && !wait && !dead && rcAlive.get(x.handler) ? `<div class="rcw-s">${_t('这一步比较久，还在跑，没有卡住')}</div>` : ''}</div>`;
 }

@@ -881,6 +881,7 @@ EN["接待"] ??= "Reception";
 EN["接待："] ??= "Reception: ";
 EN["收到、分到这个任务的消息，每一批由一个独立的处理进程查代码、查日志后替你回复。它会读这个项目；别人要改东西、往外发，按消息渠道那边的规则找你批。"] ??= "messages routed to this task: each batch is handled by its own process, which checks code and logs, then replies for you. It reads this project. When someone asks for changes or for something to be sent out, you are asked to approve under that channel's rules.";
 EN["和下面那条一起处理"] ??= "Handled together with the one below";
+EN["先在回别的消息，回完接着办"] ??= "Answering another message first, then back to this";
 EN["处理它的进程停了，还没回完"] ??= "The process handling this stopped before replying";
 EN["这一步比较久，还在跑，没有卡住"] ??= "This step is slow. Still running, not stuck";
 EN["回消息用的模型"] ??= "Model used for replies";
