@@ -2674,10 +2674,11 @@ function pickEffort(s) {
   const i = efforts.indexOf(eff), n = efforts.length;
   const frac = n > 1 && i >= 0 ? i / (n - 1) : 0;
   return `<div class="pk-head"><span></span>
-      <div class="pk-title"><b>${eff ? esc(effortCN(eff)) : _t('默认')}</b><button class="pk-model" data-pk-view="models">${esc(name)}${icon('right')}</button></div>
+      <div class="pk-title"><b>${eff ? esc(effortCN(eff)) + (EFFORT_CN[eff] && effortCN(eff).toLowerCase() !== eff ? `<small>${esc(eff)}</small>` : '') : _t('默认')}</b><button class="pk-model" data-pk-view="models">${esc(name)}${icon('right')}</button></div>
       <button class="icon-btn" data-pk-reset data-tip="${_t(`恢复默认`)}">${icon('reset')}</button></div>
     ${n > 1 ? `<div class="pk-slider ${i < 0 ? 'unset' : ''}" data-pk-slider style="--p:${frac}">
-        <i class="fill"></i>${efforts.map((e, j) => `<span class="dot ${j <= i ? 'on' : ''}" style="--x:${j / (n - 1)}"></span>`).join('')}<i class="knob"></i></div>`
+        <i class="fill"></i>${efforts.map((e, j) => `<span class="dot ${j <= i ? 'on' : ''}" style="--x:${j / (n - 1)}"></span>`).join('')}<i class="knob"></i></div>
+      <div class="pk-ticks">${efforts.map((e, j) => `<span class="${j === i ? 'on' : ''}" style="--x:${j / (n - 1)}" data-tip="${esc(e)}">${esc(effortCN(e))}</span>`).join('')}</div>`
       : `<div class="pk-none">${_t(`这个模型不分档位`)}</div>`}`;
 }
 function pickModels(s) {
@@ -2786,7 +2787,7 @@ document.addEventListener('keydown', e => {
   pickChanged();
 });
 document.addEventListener('pointerdown', e => {
-  const sl = e.target.closest('#pick [data-pk-slider]'); if (!sl) return;
+  const sl = e.target.closest('#pick [data-pk-slider], #pick .pk-ticks'); if (!sl) return;
   e.preventDefault(); setEffortAt(e.clientX);
   const move = ev => setEffortAt(ev.clientX);
   const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };

@@ -137,8 +137,28 @@ pub struct Variant {
     pub fail: Option<String>,
 }
 
+/// 读不到 Claude Code 的型号表时用这几档
 const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+/// 见过的所有档位，从低到高：认型号名后面带的档位、排先后用
+const ALL_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// Claude Code 缓存的型号表里，每个型号各有哪几档（型号写法可能带日期：claude-haiku-4-5-20251001）
+fn claude_efforts(catalog: &str) -> Vec<(String, Vec<String>)> {
+    let v: serde_json::Value = serde_json::from_str(catalog.trim()).unwrap_or_default();
+    let list = v.pointer("/catalog/config/models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|m| {
+            let t = m.get("thinking")?;
+            let levels: Vec<String> = t.get("effort_options").and_then(|l| l.as_array()).map(|l| l.iter().filter_map(|e| e.get("id")?.as_str()).filter(|e| safe_arg(e)).map(str::to_string).collect()).unwrap_or_default();
+            // 写着分档却没读到档位：格式变了，当没读到
+            if levels.is_empty() && t.get("type").and_then(|x| x.as_str()) != Some("none") {
+                return None;
+            }
+            Some((m.get("id")?.as_str()?.to_string(), levels))
+        })
+        .collect()
+}
 
 /// 型号、档位只认这些字符，可以直接拼进命令行（本机、远程都一样，不用再转义）
 pub fn safe_arg(s: &str) -> bool {
@@ -170,7 +190,7 @@ pub fn spec_flags(cli: &str, model: Option<&str>, effort: Option<&str>) -> Strin
 fn variants_command(cli: &str) -> Option<&'static str> {
     Some(match cli {
         // 设置里的默认型号 + 装着的 Claude Code 自带的型号表（升级 Claude Code，这里跟着有新型号）
-        "claude" => "cat ~/.claude/settings.json 2>/dev/null; print -r -- @@MODELS; B=$(command -v claude); grep -aoE \"claude-(opus|sonnet|haiku|fable)-[0-9]+(-[0-9]+)?\" \"$(readlink -f \"$B\" 2>/dev/null || echo \"$B\")\" 2>/dev/null | sort -u",
+        "claude" => "cat ~/.claude/settings.json 2>/dev/null; print -r -- @@MODELS; B=$(command -v claude); grep -aoE \"claude-(opus|sonnet|haiku|fable)-[0-9]+(-[0-9]+)?\" \"$(readlink -f \"$B\" 2>/dev/null || echo \"$B\")\" 2>/dev/null | sort -u; print -r -- @@CATALOG; C=~/.claude/cache/model-catalog; F=$(ls -t $C 2>/dev/null | grep -e \"-cc[.]json$\" | head -1); [ -n \"$F\" ] && cat \"$C/$F\"",
         "codex" => "cat ~/.codex/models_cache.json 2>/dev/null; print -r -- @@CONFIG; grep -E '^(model|model_reasoning_effort) *=' ~/.codex/config.toml 2>/dev/null",
         "agy" => "agy models 2>&1 | head -60",
         "kimi" => "cat ~/.kimi-code/config.toml 2>/dev/null",
@@ -212,7 +232,10 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
     let efforts = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     match cli {
         "claude" => {
+            let (out, catalog) = out.split_once("@@CATALOG").unwrap_or((out, ""));
             let (settings, ids) = out.split_once("@@MODELS").unwrap_or((out, ""));
+            let table = claude_efforts(catalog);
+            let levels = |id: &str| table.iter().find(|(m, _)| m == id || m.strip_prefix(id).is_some_and(|r| r.len() == 9 && r.starts_with('-'))).map_or_else(|| efforts(CLAUDE_EFFORTS), |(_, l)| l.clone());
             // 每个系列取版本最新的一个：claude-fable-5-1 → Fable 5.1
             let mut latest: Vec<(&str, (u32, u32), String)> = vec![];
             for id in ids.split_whitespace() {
@@ -229,7 +252,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                 // 读不到型号表（远程机器上 grep 不了之类）：用别名，CLI 自己指到最新
                 order.iter().map(|a| Variant { id: a.to_string(), name: titled(a), efforts: efforts(CLAUDE_EFFORTS), ..Default::default() }).collect()
             } else {
-                latest.iter().map(|(_, _, id)| Variant { id: id.clone(), name: claude_name(id), efforts: efforts(CLAUDE_EFFORTS), ..Default::default() }).collect()
+                latest.iter().map(|(_, _, id)| Variant { id: id.clone(), name: claude_name(id), efforts: levels(id), ..Default::default() }).collect()
             };
             let settings: serde_json::Value = serde_json::from_str(settings.trim()).unwrap_or_default();
             // 设置里写的是别名（opus）或完整型号，都对到列表里的那一项
@@ -284,12 +307,12 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                     continue;
                 }
                 let (base, eff) = match id.rsplit_once('-') {
-                    Some((b, e)) if AGY_EFFORTS.contains(&e) => (b.to_string(), Some(e.to_string())),
+                    Some((b, e)) if ALL_EFFORTS.contains(&e) => (b.to_string(), Some(e.to_string())),
                     _ => (id.to_string(), None),
                 };
                 // 只去掉括号里的档位（「Gemini Neon (High)」）；「Orchestrator (Neon)」「Orchestrator (Carbon)」括号里是型号，要留着，不然两个同名
                 let name = match name.rsplit_once(" (") {
-                    Some((b, e)) if AGY_EFFORTS.contains(&e.trim_end_matches(')').to_lowercase().as_str()) => b.to_string(),
+                    Some((b, e)) if ALL_EFFORTS.contains(&e.trim_end_matches(')').to_lowercase().as_str()) => b.to_string(),
                     _ => name.to_string(),
                 };
                 match variants.iter_mut().find(|v| v.id == base) {
@@ -298,7 +321,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
                 }
             }
             for v in &mut variants {
-                v.efforts.sort_by_key(|e| AGY_EFFORTS.iter().position(|x| x == e));
+                v.efforts.sort_by_key(|e| ALL_EFFORTS.iter().position(|x| x == e));
                 v.efforts.dedup();
             }
             // 列不出型号（要在图形界面里登录过）时，至少能选档位
@@ -812,6 +835,25 @@ mod tests {
         let (v, _, _) = parse_variants("claude", "{}");
         assert_eq!(v[0].id, "opus");
     }
+    #[test]
+    fn claude_levels_follow_its_own_catalog() {
+        let out = r#"{}
+@@MODELS
+claude-opus-4-6
+claude-haiku-4-5
+claude-sonnet-9
+@@CATALOG
+{"catalog":{"config":{"models":[
+ {"id":"claude-opus-4-6","thinking":{"type":"effort","effort_options":[{"id":"low"},{"id":"high"},{"id":"max"}]}},
+ {"id":"claude-haiku-4-5-20251001","thinking":{"type":"none"}},
+ {"id":"claude-sonnet-9","thinking":{"type":"effort"}}]}}}"#;
+        let (v, _, _) = parse_variants("claude", out);
+        let of = |id: &str| v.iter().find(|x| x.id == id).unwrap().efforts.join("/");
+        assert_eq!(of("claude-opus-4-6"), "low/high/max");
+        assert_eq!(of("claude-haiku-4-5"), "");
+        assert_eq!(of("claude-sonnet-9"), "low/medium/high/xhigh/max");
+    }
+
 
     #[test]
     fn builds_spec_flags() {

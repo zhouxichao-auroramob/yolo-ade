@@ -544,6 +544,12 @@ body.rail-min .row .hostb{opacity:0}
 .mo .mpill{margin-right:8px}
 .mo .mo-cli{font-size:12px;color:var(--weak);flex:1}
 .pk-head{align-items:start}.pk-head .icon-btn{margin-top:2px}
+/* 每一档的名字：各家、各型号档数不一样，直接写出来 */
+.pk-title b small{margin-left:6px;font-size:12px;font-weight:400;color:var(--weak)}
+.pk-ticks{position:relative;height:18px;margin-top:6px;cursor:pointer}
+.pk-ticks span{position:absolute;left:calc(18px + (100% - 36px) * var(--x));transform:translateX(-50%);font-size:11.5px;line-height:18px;color:var(--weak);white-space:nowrap}
+.pk-ticks span:hover{color:var(--text)}
+.pk-ticks span.on{color:var(--blue);font-weight:600}
 .pk-slider.unset .fill,.pk-slider.unset .knob{display:none}
 .drow .dmain{font-size:11px;color:var(--blue);background:var(--wash);border-radius:4px;padding:1px 6px}
 /* 新任务：标题在上，输入框贴底 */
