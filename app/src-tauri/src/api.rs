@@ -51,15 +51,16 @@ case "$1" in
     [ $# -ge 2 ] || { echo '用法：ade msg <人> "<话>"，发到群里：ade msg --group <群名> "<话>"'; exit 1; }
     call msg --data-urlencode "to=$g$1" --data-urlencode "text=$2" ;;
   # 要用户输密码的命令：ADE 出卡片（电脑、手机都有），输好了才跑。先等一会儿，没输完就先回去，跑完 ADE 会叫它
-  secret) if [ "${2:-}" = --wait ]; then id=${3:-}; else
-      [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "用法：ade secret \"<为什么要输、输哪个密码>\" '<命令>'；取结果：ade secret --wait <编号>"; exit 1; }
+  secret) [ "${2:-}" = --drop ] && { call secret-drop --data-urlencode "id=${3:-}"; exit; }
+    if [ "${2:-}" = --wait ]; then id=${3:-}; else
+      [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "用法：ade secret \"<为什么要输、输哪个密码>\" '<命令>'；取结果：ade secret --wait <编号>；用不着了收掉卡片：ade secret --drop <编号>"; exit 1; }
       id=$(call secret-start --data-urlencode "why=$2" --data-urlencode "cmd=$3" --data-urlencode "cwd=$PWD" --data-urlencode "path=$PATH")
     fi
     [[ "$id" =~ ^[0-9a-f]{8}$ ]] || { echo "${id:-没写编号}"; exit 1; }
     end=$((SECONDS + 90)); r=WAIT
     while [ "$r" = WAIT ] && [ $SECONDS -lt $end ]; do r=$(call secret-wait --data-urlencode "id=$id"); done
     case "$r" in
-      WAIT) echo "卡片已经在用户的电脑和手机上了（编号 ${id}），用户还没输完或命令还在跑。不用等、别反复来问：先做别的，或者说清楚在等什么就停下；跑完 ADE 会叫你，再用 ade secret --wait $id 取输出。" ;;
+      WAIT) echo "卡片已经在用户的电脑和手机上了（编号 ${id}），用户还没输完或命令还在跑。不用等、别反复来问：先做别的，或者说清楚在等什么就停下；跑完 ADE 会叫你，再用 ade secret --wait $id 取输出。用户自己在别处跑过了、或者用不着了：ade secret --drop $id 收掉卡片。" ;;
       DONE*) c=${r%%$'\n'*}; printf '%s\n' "${r#*$'\n'}"; c=${c#DONE }; [[ "$c" =~ ^[0-9]+$ ]] || c=1; echo "（退出码 ${c}）"; exit "$c" ;;
       *) echo "$r"; exit 1 ;;
     esac ;;

@@ -752,8 +752,9 @@ function noticeAttention(convs) {
 async function goAttention(id) {
   if (S.sel !== id) await open(id);
   menuSig = null; await pollMenu(id);
-  // 先找能直接点的：确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
-  const card = [$('#menucard'), $('#todocard')].find(x => x && !x.hidden);
+  // 先找能直接点的：输密码的卡、确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
+  const card = [$('#secretcard .scard'), $('#menucard'), $('#todocard')].find(x => x && !x.hidden);
+  card?.querySelector('form input')?.focus();
   if (card) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
   else if (convOf(id)?.terminal) await toggleDrawer(true, false, true);  // 要去它自己的窗口里点
   else toast(_t('它的终端没开着：在输入框里接着跟它说就行'));
@@ -781,7 +782,9 @@ function attnBanner(c) {
   const DECIDE = /^要你定|^\d+ decisions? for you|^Decisions? for you/i;
   // 刚在卡片上点了确认：后台状态要过几秒才更新，这几秒里横条别再喊同一个确认
   const justPicked = x => S.menuPicked?.[x.id] && Date.now() - S.menuPicked[x.id] < 8000;
-  const list = attnOf(c).filter(x => !(x.id === c.id && STUCK.test(x.attention)) && !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
+  // 要输密码的卡片就摆在上面（自己的、派出去的都在），或者刚输完还没刷新：横条不再说一遍
+  const typed = x => /^要你输一下|^Needs your input/.test(x.attention) && (!!$('#secretcard .scard') || Date.now() - (S.secretAt ?? 0) < 8000);
+  const list = attnOf(c).filter(x => !typed(x) && !(x.id === c.id && STUCK.test(x.attention)) && !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标

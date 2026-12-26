@@ -4,6 +4,7 @@ async function loadSecrets(id) {
   const list = await invoke('secret_cards', {id}).catch(() => []), box = $('#secretcard');
   if (!box || S.sel !== id) return;
   setHtml(box, (list ?? []).map(secretHtml).join(''));
+  if (S.detail?.conversation?.id === id) renderAttn(S.detail.conversation);  // 卡片出来了，横条里同一件事就收起
 }
 function secretHtml(j) {
   const who = j.from ? `「${esc(j.from)}」` : esc(modelName(convOf(S.sel)?.cli ?? 'claude'));
@@ -19,11 +20,12 @@ document.addEventListener('submit', e => {
   const card = e.target.closest('.scard'); if (!card) return;
   e.preventDefault();
   const inp = card.querySelector('input'), text = inp.value; if (!text) return inp.focus();
-  inp.value = ''; inp.disabled = true;
-  invoke('secret_answer', {id: card.dataset.job, text}).catch(err => { inp.disabled = false; toast(String(err)); }).then(() => loadSecrets(S.sel));
+  inp.value = ''; inp.disabled = true; S.secretAt = Date.now();
+  invoke('secret_answer', {id: card.dataset.job, text}).catch(err => { inp.disabled = false; S.secretAt = 0; toast(String(err)); }).then(() => loadSecrets(S.sel));
 });
 document.addEventListener('click', e => {
   const no = e.target.closest('[data-secret-no]'); if (!no) return;
+  S.secretAt = Date.now();
   invoke('secret_cancel', {id: no.closest('.scard').dataset.job}).catch(err => toast(String(err))).then(() => loadSecrets(S.sel));
 });
 window.__TAURI__.event.listen('secret-changed', () => { if (S.sel && S.sel !== 'new') loadSecrets(S.sel); });

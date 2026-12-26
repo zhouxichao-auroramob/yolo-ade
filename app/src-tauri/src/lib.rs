@@ -2671,10 +2671,10 @@ fn main_brief(app: &App, id: &str) -> String {
 /// 要用户输密码的命令怎么跑（主任务、子任务都一样）
 const SECRET_RULE: &str = "When a command needs a password, passphrase or one-time code typed by the user (a database, sudo, ssh, a login), never open a Terminal window for it, ask for the secret in chat, or put it in a file: run `ade secret \"<why, and which password>\" '<command>'`. \
 The user sees the command and types it in ADE on the computer or the phone, only then does the command run (so nothing times out), and you get its output with the secret removed. \
-Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished.";
+Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished. If the card is no longer needed (they ran it themselves and pasted the output, or the plan changed), remove it with `ade secret --drop <id>`.";
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 8;
+const BRIEF_VERSION: u32 = 9;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -3727,6 +3727,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         }
         if path == "secret-wait" {
             return secret::wait(&me.id, &get("id").ok_or("要写编号")?);
+        }
+        if path == "secret-drop" {
+            return secret::withdraw(&me.id, &get("id").ok_or("要写编号")?);
         }
         // 找人：经消息桥（本机装了才有）替你发一条给某人（只发，不等回复）
         if path == "msg" {

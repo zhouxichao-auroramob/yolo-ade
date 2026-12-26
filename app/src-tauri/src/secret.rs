@@ -145,7 +145,9 @@ pub fn cards(app: &crate::App, id: &str) -> Vec<Value> {
     jobs.iter()
         .filter_map(|j| {
             let t = tasks.iter().find(|t| t.id == j.task)?;
-            let kid = t.parent.as_deref() == Some(id);
+            // 派出去的、再往下派的都算：横条提的是哪几层，卡片就出哪几层
+            let up = t.parent.as_deref();
+            let kid = up == Some(id) || up.and_then(|p| tasks.iter().find(|t| t.id == p)).is_some_and(|p| p.parent.as_deref() == Some(id));
             (t.id == id || kid).then(|| {
                 let (state, prompt, hidden) = match &j.state {
                     State::Again { prompt, hidden } => ("again", prompt.as_str(), *hidden),
@@ -190,6 +192,24 @@ pub fn answer(id: &str, text: String) -> Result<(), String> {
     }
     changed();
     Ok(())
+}
+
+/// agent 自己收掉用不着的卡片（用户已经在别处跑过了、换了做法）。只收还没开始跑的
+pub fn withdraw(task: &str, id: &str) -> Result<String, String> {
+    with(id, |j| {
+        if j.task != task {
+            return Err("没有这个编号");
+        }
+        if !matches!(j.state, State::Ask) {
+            return Err("这条已经开始跑或跑完了，收不了");
+        }
+        j.state = State::Done { code: None, text: "卡片已经收掉了".into() };
+        j.given = true;
+        Ok(())
+    })
+    .ok_or("没有这个编号")??;
+    changed();
+    Ok("卡片收掉了".into())
 }
 
 /// 用户不想输：没跑的取消，在跑的停掉
@@ -431,6 +451,15 @@ mod tests {
             State::Done { code, text } => (code, text),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn agent_can_withdraw_a_card_nobody_needs() {
+        let id = go("read -rs p; echo ran");
+        let task = with(&id, |j| j.task.clone()).unwrap();
+        assert!(withdraw("别的任务", &id).is_err());
+        assert!(withdraw(&task, &id).is_ok() && attention(&task, false).is_none());
+        assert!(answer(&id, "x".into()).is_err() && withdraw(&task, &id).is_err());
     }
 
     #[test]

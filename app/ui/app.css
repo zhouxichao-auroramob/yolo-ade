@@ -1101,7 +1101,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .attnbar .ar{display:flex;align-items:center;gap:10px;font-size:13px}
 .attnbar .ar span{flex:1;min-width:0}
 #attnbox:empty{display:none}
-#menucard.flash{animation:menu-flash 1.2s ease-out 2}
+#menucard.flash,.scard.flash{animation:menu-flash 1.2s ease-out 2}
 @keyframes menu-flash{0%{box-shadow:0 0 0 0 rgba(245,158,11,.9)}100%{box-shadow:0 0 0 10px rgba(245,158,11,0)}}
 .kst.attn{color:var(--orange,#f59e0b)}
 .msg.note.gone{display:none !important}
