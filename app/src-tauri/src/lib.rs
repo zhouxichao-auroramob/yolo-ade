@@ -5,6 +5,7 @@ mod api;
 mod reception;
 mod schedules;
 mod asr;
+mod media;
 mod mobile;
 mod phones;
 mod twomac;
@@ -1392,6 +1393,7 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
         handle,
         app,
         StartReq {
+            ultra: false,
             project: t.project.clone(),
             prompt: prompt.clone(),
             cli: Some(spec.cli.clone()),
@@ -1873,6 +1875,9 @@ struct StartReq {
     /// 权限模式：auto / manual / acceptEdits / plan / bypassPermissions；不填跟上级任务，再没有就 auto
     #[serde(default)]
     perm: Option<String>,
+    /// 开着 Claude 的 Ultracode 启动
+    #[serde(default)]
+    ultra: bool,
     /// 主 agent 派出的「人」：这个任务里这个角色的负责人，主 agent 的活都交给他，他自己决定要不要找帮手
     #[serde(default)]
     lead: bool,
@@ -2460,6 +2465,73 @@ fn migrate_agy_perm(app: &App) {
 /// 子任务一律用的模型（用户在主任务输入框下面选的）；没选就是 None：跟主 agent / 角色 / 主 agent 按难度定
 fn kid_spec(app: &App, id: &str) -> Option<ModelSpec> {
     app.store.setting(&format!("kid-spec:{id}")).and_then(|v| serde_json::from_str(&v).ok()).filter(valid_spec)
+}
+
+/// Claude 的 Ultracode：每件事都可以自己拆成多个 agent 一起做，跟档位分开开关，只对这个任务有效
+fn ultra_of(app: &App, id: &str) -> bool {
+    app.store.setting(&format!("ultra:{id}")).as_deref() == Some("1")
+}
+
+fn ultra_flag(cli: &str, on: bool) -> &'static str {
+    if cli == "claude" && on { r#" --settings '{"ultracode":true}'"# } else { "" }
+}
+
+/// 开关 Ultracode：先记下（下次接回照这个开）；正在跑就等它空闲时打 /effort ultracode，当场生效
+fn set_ultra_of(app: &Shared, id: &str, on: bool) -> Result<String, String> {
+    let task = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("没有这个任务")?;
+    if task.cli != "claude" {
+        return Err("只有 Claude 有 Ultracode".into());
+    }
+    if ultra_of(app, id) == on {
+        return Ok(if on { "Ultracode 已经开着" } else { "Ultracode 已经关了" }.into());
+    }
+    app.store.set_setting(&format!("ultra:{id}"), if on { "1" } else { "" }).map_err(err)?;
+    if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
+        return Ok(if on { "下次接着聊时开着 Ultracode" } else { "下次接着聊时不开 Ultracode" }.into());
+    }
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        // 等的时候又点了回去：按最后点的打
+        let now_on = app.clone();
+        let key = id.clone();
+        type_when_idle(&app, &id, move || vec![format!("/effort ultracode {}", if ultra_of(&now_on, &key) { "on" } else { "off" })]);
+    });
+    Ok(if on { "它停下来就开 Ultracode" } else { "它停下来就关 Ultracode" }.into())
+}
+
+#[tauri::command(async)]
+fn set_task_ultra(app: State<'_, Shared>, id: String, on: bool) -> Result<String, String> {
+    set_ultra_of(&app, &id, on)
+}
+
+#[tauri::command]
+fn task_ultra(app: State<'_, Shared>, id: String) -> bool {
+    ultra_of(&app, &id)
+}
+
+/// 它在干活就等，最多等 20 分钟；空闲、没菜单、没人在打字时把命令打进去。一次只打一组，别跟别的设置命令混在一行
+fn type_when_idle(app: &Shared, id: &str, cmds: impl Fn() -> Vec<String>) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
+    while std::time::Instant::now() < deadline {
+        let now = yade_core::now_ms();
+        let idle = app.terminals.activity(id).is_some_and(|(alive, last)| alive && now - last > 3000)
+            && app.terminals.last_input(id).is_none_or(|t| now - t > 5000)
+            && !in_menu(app, id)
+            && merged_overview(app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
+        if idle {
+            if let Ok(_g) = ONE.try_lock() {
+                for c in cmds() {
+                    let _ = app.terminals.write(id, &c);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = app.terminals.write(id, "\r");
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
 }
 
 fn set_perm_of(app: &App, id: &str, perm: &str) -> Result<String, String> {
@@ -3184,7 +3256,11 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         .unwrap_or_else(|| default_perm(&cli).into());
     let perm = if cli == "agy" && perm == "auto" && r.parent.is_some() { default_perm(&cli).to_string() } else { perm };
     let _ = app.store.set_setting(&format!("perm:{id}"), &perm);
-    let flags = models::spec_flags(&cli, model.as_deref(), effort.as_deref()) + &perm_flags(&cli, &perm);
+    let ultra = r.ultra && cli == "claude";
+    if ultra {
+        let _ = app.store.set_setting(&format!("ultra:{id}"), "1");
+    }
+    let flags = models::spec_flags(&cli, model.as_deref(), effort.as_deref()) + &perm_flags(&cli, &perm) + ultra_flag(&cli, ultra);
     // --add-dir 会把后面跟着的都当成目录：放最前面，不能挨着要说的话
     let command = format!("{cli}{session}{add_dirs}{flags}{sys_flag}{with_prompt}");
     let project_dir = project.clone();
@@ -3774,6 +3850,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     &handle,
                     &app,
                     StartReq {
+                        ultra: false,
                         project: row.id.clone(),
                         prompt: prompt.clone(),
                         cli: Some(spec.cli.clone()),
@@ -4147,7 +4224,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     if !saved && !fresh {
         return Err("对话记录没存下来，接不上".into());
     }
-    let flags = task.as_ref().map(|t| models::spec_flags("claude", t.model.as_deref(), t.effort.as_deref())).unwrap_or_default() + &perm_flags("claude", &perm_of(app, &id));
+    let flags = task.as_ref().map(|t| models::spec_flags("claude", t.model.as_deref(), t.effort.as_deref())).unwrap_or_default() + &perm_flags("claude", &perm_of(app, &id)) + ultra_flag("claude", ultra_of(app, &id));
     // 接回的对话不带上次的系统提示：说明和回复写法再给一遍
     let sys = match task.as_ref().and_then(|t| t.parent.as_ref()) {
         Some(_) => format!("{}\n\n{}", localize(app, if is_lead(app, &id) { lead_brief(&id) } else { worker_brief(&id) }), role_style()),
@@ -5030,6 +5107,7 @@ pub(crate) fn switch_vendor_of(handle: &tauri::AppHandle, app: &Shared, id: Stri
             &handle,
             &app,
             StartReq {
+                ultra: false,
                 project: old.project.clone(),
                 prompt,
                 cli: Some(spec.cli.clone()),
@@ -5105,27 +5183,7 @@ fn set_task_model_of(handle: tauri::AppHandle, app: Shared, id: String, model: O
     if effort != task.effort {
         cmds.extend(effort.map(|e| format!("/effort {e}")));
     }
-    // 它在干活就等，最多等 20 分钟；空闲、没菜单、没人在打字时再打进去
-    std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
-        while std::time::Instant::now() < deadline {
-            let now = yade_core::now_ms();
-            let idle = app.terminals.activity(&id).is_some_and(|(alive, last)| alive && now - last > 3000)
-                && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000)
-                && !in_menu(&app, &id)
-                && merged_overview(&app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
-            if idle {
-                for c in &cmds {
-                    let _ = app.terminals.write(&id, c);
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    let _ = app.terminals.write(&id, "\r");
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                }
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-    });
+    std::thread::spawn(move || type_when_idle(&app, &id, || cmds.clone()));
     Ok("它停下来就换".into())
 }
 
@@ -5679,7 +5737,7 @@ pub fn run() {
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
-            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, task_ultra, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

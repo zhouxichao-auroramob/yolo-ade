@@ -550,6 +550,8 @@ body.rail-min .row .hostb{opacity:0}
 .pk-ticks span{position:absolute;left:calc(18px + (100% - 36px) * var(--x));transform:translateX(-50%);font-size:11.5px;line-height:18px;color:var(--weak);white-space:nowrap}
 .pk-ticks span:hover{color:var(--text)}
 .pk-ticks span.on{color:var(--blue);font-weight:600}
+.pk-ultra{border-radius:0;display:flex;align-items:center;gap:12px;width:100%;margin-top:10px;padding:10px 0 0;border-top:1px solid var(--line);text-align:left;color:var(--text)}
+.pk-ultra .trn{flex:1}
 .pk-slider.unset .fill,.pk-slider.unset .knob{display:none}
 .drow .dmain{font-size:11px;color:var(--blue);background:var(--wash);border-radius:4px;padding:1px 6px}
 /* 新任务：标题在上，输入框贴底 */
@@ -2652,13 +2654,13 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 /* 转翻译 */
 .trmenu{min-width:280px}
 .trmenu button{gap:16px;text-align:left}
-.trmenu .trn{display:flex;flex-direction:column;gap:2px;min-width:0}
-.trmenu .trn b{font-weight:500}
-.trmenu .trn em{font-style:normal;font-size:12px;color:var(--weak)}
-.trmenu .trsw{flex:none;width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
-.trmenu .trsw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
-.trmenu .on .trsw{background:var(--blue)}
-.trmenu .on .trsw::after{transform:translateX(12px)}
+.trmenu .trn,.pk-ultra .trn{display:flex;flex-direction:column;gap:2px;min-width:0}
+.trmenu .trn b,.pk-ultra .trn b{font-weight:500}
+.trmenu .trn em,.pk-ultra .trn em{font-style:normal;font-size:12px;color:var(--weak)}
+.trmenu .trsw,.pk-ultra .trsw{flex:none;width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
+.trmenu .trsw::after,.pk-ultra .trsw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.trmenu .on .trsw,.pk-ultra.on .trsw{background:var(--blue)}
+.trmenu .on .trsw::after,.pk-ultra.on .trsw::after{transform:translateX(12px)}
 .trraw.on{color:var(--blue);opacity:1}
 .trspin{width:11px;height:11px}
 

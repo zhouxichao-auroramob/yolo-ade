@@ -1128,6 +1128,7 @@ EN["不会按这个键"] ??= "Can't press that key";
 EN["不能填字"] ??= " can't be typed into";
 EN["位置不对"] ??= "Bad position";
 EN["力度滑杆"] ??= "Effort slider";
+EN["每件事都可以拆成多个 agent 一起做，做得更细，也更费额度"] ??= "Lets it split any task across several agents: more thorough, uses more quota";
 EN["在终端里跑"] ??= "Run in terminal";
 EN["在终端里跑了"] ??= "Ran in terminal";
 EN["填了"] ??= " set to";

@@ -2423,7 +2423,7 @@ function shortSpec(s) {
 function pill(s, key) {
   const {eff, name} = specInfo(s);
   const host = s.host && (hostOf(s.host)?.name ?? s.host);
-  return `<button class="mpill" data-pick="${key}">${host ? `<span class="mh">${esc(host)}</span>` : ''}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}</button>`;
+  return `<button class="mpill" data-pick="${key}">${host ? `<span class="mh">${esc(host)}</span>` : ''}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}${S.ultra?.[ultraId(key)] && canUltra(s) ? '<em>Ultracode</em>' : ''}</button>`;
 }
 // ---------- 权限模式（只有 Claude Code 和 Codex 有）、子任务一律用的模型 ----------
 const PERMS = [
@@ -2615,6 +2615,11 @@ async function trSend(id, text) {
   return q[id] = (q[id] ?? Promise.resolve()).then(go, go);
 }
 async function loadTaskOpts(c) {
+  if (c.cli === 'claude') invoke('task_ultra', {id: c.id}).then(on => {
+    if (!!S.ultra?.[c.id] === !!on) return;
+    (S.ultra ??= {})[c.id] = !!on;
+    document.querySelectorAll(`[data-pick="task:${c.id}"]`).forEach(b => { b.outerHTML = pill(taskSpec(c), 'task:' + c.id); });
+  }).catch(() => {});
   invoke('translate_get', {id: c.id}).then(t => { S.tr[trRoot(c.id)] = t ?? {}; if (S.sel === c.id) setHtml($('#trpill'), trPill(c.id)); }).catch(() => {});
   loadSlash(c.cli, c.cwd);
   try {
@@ -2679,7 +2684,21 @@ function pickEffort(s) {
     ${n > 1 ? `<div class="pk-slider ${i < 0 ? 'unset' : ''}" data-pk-slider style="--p:${frac}">
         <i class="fill"></i>${efforts.map((e, j) => `<span class="dot ${j <= i ? 'on' : ''}" style="--x:${j / (n - 1)}"></span>`).join('')}<i class="knob"></i></div>
       <div class="pk-ticks">${efforts.map((e, j) => `<span class="${j === i ? 'on' : ''}" style="--x:${j / (n - 1)}" data-tip="${esc(e)}">${esc(effortCN(e))}</span>`).join('')}</div>`
-      : `<div class="pk-none">${_t(`这个模型不分档位`)}</div>`}`;
+      : `<div class="pk-none">${_t(`这个模型不分档位`)}</div>`}${ultraRow(s)}`;
+}
+// Claude 的 Ultracode：跟档位分开的开关，只管这一个任务（派出去的人、评审、翻译这些不需要）
+const ultraId = key => key === 'coord' ? 'new' : key.startsWith('task:') ? key.slice(5) : null;
+const canUltra = s => s?.cli === 'claude' && specInfo(s).efforts.includes('xhigh');
+function ultraRow(s) {
+  const id = ultraId(pk.key); if (!id || !canUltra(s)) return '';
+  const on = !!S.ultra?.[id];
+  return `<button class="pk-ultra ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-pk-ultra="${esc(id)}"><span class="trn"><b>Ultracode</b><em>${_t('每件事都可以拆成多个 agent 一起做，做得更细，也更费额度')}</em></span><i class="trsw"></i></button>`;
+}
+function setUltra(id, on) {
+  const old = !!S.ultra?.[id]; (S.ultra ??= {})[id] = on;
+  document.querySelectorAll(`[data-pick="${pk.key}"]`).forEach(b => { b.outerHTML = pill(specTarget(pk.key), pk.key); });
+  renderPick();
+  if (id !== 'new') invoke('set_task_ultra', {id, on}).then(toast).catch(e => { S.ultra[id] = old; toast(String(e)); if (pk) renderPick(); });
 }
 function pickModels(s) {
   const machines = [['', _t('本机')], ...S.hosts.map(h => [h.id, h.name])];
@@ -2794,7 +2813,7 @@ document.addEventListener('pointerdown', e => {
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 });
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-pick],[data-pk-view],[data-pk-reset],[data-pk-model],[data-pk-host],[data-pk-custom],[data-pk-bad]');
+  const t = e.target.closest('[data-pick],[data-pk-view],[data-pk-reset],[data-pk-model],[data-pk-host],[data-pk-custom],[data-pk-bad],[data-pk-ultra]');
   if (!t) { if (pk && !e.target.closest('#pick')) closePick(); return; }
   const d = t.dataset;
   if (d.pick) { e.stopPropagation(); return openPick(d.pick, t); }
@@ -2803,6 +2822,7 @@ document.addEventListener('click', e => {
   if (d.pkView) { pk.view = d.pkView; return renderPick(); }
   if (d.pkCustom) { pk.custom = d.pkCustom; renderPick(); return $('#pkcustom')?.focus(); }
   if (d.pkBad) { pk.showBad ??= new Set(); pk.showBad.has(d.pkBad) ? pk.showBad.delete(d.pkBad) : pk.showBad.add(d.pkBad); return renderPick(); }
+  if (d.pkUltra) return setUltra(d.pkUltra, !S.ultra?.[d.pkUltra]);
   if ('pkReset' in d) { s.effort = null; return pickChanged(); }
   if ('pkHost' in d) {
     s.host = d.pkHost || null;
@@ -3666,8 +3686,10 @@ async function start(prompt) {
     let remote = null;
     if (h) remote = await prepareRemote(p, h);
     if (h && !remote) { putBack(); return; }
-    const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, host: h ? h.id : null, remoteDir: remote?.dir ?? null};
+    const req = {project: S.project, prompt, coordinate: true, perm: S.perm.new ?? (d?.cli === 'agy' ? 'bypassPermissions' : 'auto'), cli: d?.cli ?? null, model: d?.model ?? null, effort: d?.effort ?? null, ultra: !!S.ultra?.new && canUltra(d), host: h ? h.id : null, remoteDir: remote?.dir ?? null};
     const {id, typed} = await invoke('start_conversation', {req});
+    // 只管这一个任务：下一个新任务从关着开始
+    if (S.ultra?.new) { S.ultra[id] = req.ultra; S.ultra.new = false; }
     saveDraft('new:' + (req.project ?? ''), '');
     if (S.bridge && S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || '', bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
     closePop();
