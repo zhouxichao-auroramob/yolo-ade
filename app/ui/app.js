@@ -4429,7 +4429,7 @@ T.event.listen('send-stuck', ({payload: p}) => {
 });
 document.addEventListener('click', async e => {
   const pn = e.target.closest?.('[data-pend-now]');
-  if (pn) { pn.disabled = true; pn.textContent = _t('正在发…'); invoke('flush_queued', {id: pn.dataset.pendNow}).catch(err => { toast(String(err)); pn.disabled = false; }); return; }
+  if (pn) { pn.disabled = true; const was = pn.textContent; pn.textContent = _t('正在发…'); const back = () => { pn.disabled = false; pn.textContent = was; }; invoke('flush_queued', {id: pn.dataset.pendNow}).then(() => setTimeout(back, 4000), err => { toast(String(err)); back(); }); return; }
   const b = e.target.closest?.('[data-pend-back]'); if (!b) return;
   const id = b.dataset.id, p = pending[id]?.[+b.dataset.pendBack]; if (!p) return;
   await invoke('cancel_relaunch', {id}).catch(() => {});

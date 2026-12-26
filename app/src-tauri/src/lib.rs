@@ -2251,7 +2251,9 @@ fn revive_hung(handle: &tauri::AppHandle, app: &App) {
         let _ = app.store.set_setting(&key, &serde_json::json!({"cwd": cwd, "prompt": text, "at": at}).to_string());
         // 真在干活的终端一直在刷新：半分钟没有任何输出，就不管屏幕上那几个字像不像在干活
         let quiet = app.terminals.activity(&id).map_or(0, |(_, l)| now - l);
-        let working = quiet < 30_000 && app.terminals.tail(&id, 30).is_some_and(|s| live::working_on_screen(&s));
+        let seen = app.terminals.tail(&id, 30).unwrap_or_default();
+        // 话在它那儿排着：收下了，等它做完手上的，不是丢了（十分钟一个字都没刷新才算卡死）
+        let working = quiet < 30_000 && live::working_on_screen(&seen) || quiet < 600_000 && live::queued_on_screen(&seen);
         let typed = app.terminals.last_input(&id).unwrap_or(0);
         // 带着话重开、话却丢了，正停在空输入框上：直接打进去，跟你手打一样（再重开一次还会照样丢）。
         // 打进去的按 45 秒接着盯，还没动静才重开
@@ -4934,6 +4936,15 @@ async fn flush_queued(app: State<'_, Shared>, id: String) -> Result<(), String> 
     let app = app.inner().clone();
     blocking(move || {
         let busy = |a: &Shared| a.terminals.tail(&id, 30).is_some_and(|t| live::working_on_screen(&t));
+        let queued = |a: &Shared| a.terminals.tail(&id, 30).is_some_and(|t| live::queued_on_screen(&t));
+        // Gemini 自己有「马上发」（Alt+M）：正在跑的命令转到后台接着跑，不用打断
+        if app.store.tasks().iter().any(|t| t.id == id && t.cli == "agy") && queued(&app) && !app.terminals.tail(&id, 14).is_some_and(|t| menu_on_screen(&t)) {
+            app.terminals.write(&id, "\x1bm").map_err(|_| "它已经没在跑了".to_string())?;
+            for _ in 0..75 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if !queued(&app) { return Ok(()); }
+            }
+        }
         if busy(&app) {
             interrupt_of(&app, &id)?;
             for _ in 0..40 {
@@ -4947,7 +4958,7 @@ async fn flush_queued(app: State<'_, Shared>, id: String) -> Result<(), String> 
         }
         // 输入框是空的、对话里也没有这句话：光按回车没用，把话重新打进去
         let lost = SENT.lock().unwrap().as_ref().and_then(|m| m.get(&id)).map(|s| (s.texts.join("\n\n"), s.at));
-        if let Some((text, at)) = lost {
+        if let Some((text, at)) = lost.filter(|_| !queued(&app)) {
             if app.terminals.tail(&id, 14).is_some_and(|t| status_idle_prompt(&t)) && !prompt_landed(&app, &id, &text, at) {
                 return if submit(&app, &id, &text) { Ok(()) } else { Err("它已经没在跑了".to_string()) };
             }

@@ -316,7 +316,18 @@ pub(crate) fn is_working_line(l: &str) -> bool {
             d.len() < w.len() && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())
         })
     });
-    low.contains("esc to interrupt") || low.contains("(esc to cancel") || timed
+    // Gemini 1.6 起：「⣽ Running command... 2s」，转圈的点阵开头，不再写 esc to cancel
+    let low = low.trim_start();
+    let spinning = low.starts_with(|c: char| ('\u{2801}'..='\u{28ff}').contains(&c)) && (low.contains("...") || low.contains('…'));
+    low.contains("esc to interrupt") || low.contains("(esc to cancel") || timed || spinning
+}
+
+/// 话已经收下、在终端里排着，等手上这一步做完就送（Gemini、Codex、Claude 各自的提示）
+pub(crate) fn queued_on_screen(tail: &str) -> bool {
+    tail.lines().any(|l| {
+        let l = l.to_lowercase();
+        l.contains("(alt+m to send") || l.contains("⎿  sending to agent") || l.contains("to be submitted after") || l.contains("edit queued message")
+    })
 }
 
 /// 终端里 Claude「✻ Pondering… (12s · ↓ 340 tokens · esc to interrupt)」、Codex「• Working (12s • esc to interrupt)」这一行
@@ -453,6 +464,17 @@ pub(crate) fn working_on_screen(tail: &str) -> bool {
 
 #[cfg(test)]
 mod think_tests {
+    #[test]
+    fn gemini_queue_is_not_a_lost_message() {
+        let busy = "● Running (sleep 25; echo DONE1) (ctrl+o to expand)\n⣽ Running command... 2s\n└ Tip: Press ctrl+o to expand or collapse tool details.\n▸ 再看下 b (alt+m to send immediately)\n────\n>\n────\nGemini Neon (Low) | gemini-5h: 85.9% (3h26m)";
+        assert!(super::working_on_screen(busy) && super::queued_on_screen(busy));
+        assert!(super::queued_on_screen("▸ 再看下 b\n  ⎿  Sending to agent..."));
+        assert!(super::working_on_screen("⣟ Mapping logic translates external region responses into codes using a c... 28s"));
+        // 停下来了、打断了：都不算在干活，也没有排着的
+        let idle = "● Ran (sleep 25) (ctrl+o to expand)\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n────\n> 再看下 b\n────\nGemini Neon (Low) | gemini-5h: 85.9% (3h26m)";
+        assert!(!super::working_on_screen(idle) && !super::queued_on_screen(idle));
+    }
+
     #[test]
     fn working_indicator_means_thinking() {
         assert!(super::thinking_on_screen("> 看一下\n\n• Working (5m 12s • esc to interrupt)\n\n  Context 66% left · 475K window\n"));
