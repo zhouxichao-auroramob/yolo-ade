@@ -435,6 +435,11 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// 从打开到现在这个库改过多少行：没变就是没人写过（不用查表）
+    pub fn writes(&self) -> u64 {
+        self.conn.lock().unwrap().total_changes() as u64
+    }
+
     pub fn remove_setting(&self, key: &str) -> Result<()> {
         self.conn.lock().unwrap().execute("DELETE FROM setting WHERE key = ?1", params![key])?;
         Ok(())

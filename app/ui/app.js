@@ -8,6 +8,7 @@ let clicked = null;
 document.addEventListener('click', e => { clicked = e.target.closest?.('button') ?? null; setTimeout(() => { clicked = null; }); }, true);
 const invoke = (cmd, a, o) => {
   const p = T.core.invoke(cmd, a, o), b = clicked;
+  if (PREF_CMD.test(cmd) && a?.id) touchPrefs(a.id, p);
   if (b && SLOW_CMD.test(cmd)) {
     const t = setTimeout(() => { b.dataset.waiting = 1; b.classList.add('busy'); }, 150);
     const end = () => { clearTimeout(t); if (b.dataset.waiting) { delete b.dataset.waiting; b.classList.remove('busy'); } };
@@ -2615,23 +2616,8 @@ async function trSend(id, text) {
   return q[id] = (q[id] ?? Promise.resolve()).then(go, go);
 }
 async function loadTaskOpts(c) {
-  if (c.cli === 'claude') invoke('task_ultra', {id: c.id}).then(on => {
-    if (!!S.ultra?.[c.id] === !!on) return;
-    (S.ultra ??= {})[c.id] = !!on;
-    document.querySelectorAll(`[data-pick="task:${c.id}"]`).forEach(b => { b.outerHTML = pill(taskSpec(c), 'task:' + c.id); });
-  }).catch(() => {});
-  invoke('translate_get', {id: c.id}).then(t => { S.tr[trRoot(c.id)] = t ?? {}; if (S.sel === c.id) setHtml($('#trpill'), trPill(c.id)); }).catch(() => {});
   loadSlash(c.cli, c.cwd);
-  try {
-    const [perm, kid, rev] = await Promise.all([invoke('task_perm', {id: c.id}), c.parent ? null : invoke('get_kid_spec', {id: c.id}), c.parent ? null : invoke('get_review_spec', {id: c.id})]);
-    if (rev) S.revSpec[c.id] = {...rev, forced: true}; else if (!S.revSpec[c.id]?.forced) delete S.revSpec[c.id];
-    if (!c.parent) (S.revOff ??= {})[c.id] = await invoke('get_review_off', {id: c.id}).catch(() => false);
-    const rp = $('#rvpick'); if (rp) rp.innerHTML = revPill(c.id);
-    S.perm[c.id] = perm;
-    if (kid) S.kidSpec[c.id] = {...kid, forced: true}; else if (!S.kidSpec[c.id]?.forced) delete S.kidSpec[c.id];
-    const pp = $('#ppick'); if (pp) pp.innerHTML = permPill(c.id, c.cli);
-    const kp = $('#kpick'); if (kp) kp.innerHTML = kidPill(c.id);
-  } catch {}
+  loadPrefs(c.id);
 }
 
 // 任务自己的模型（左下角那个胶囊改的就是它）

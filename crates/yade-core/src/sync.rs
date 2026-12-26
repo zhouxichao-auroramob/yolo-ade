@@ -14,12 +14,13 @@ use std::collections::BTreeMap;
 
 /// 快照格式的版本：两边对不上就不同步（提示升级）
 /// 2：会话按内容比对、关闲着的终端再写（要两边都认得 sync-keys / sync-quiet）
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// 跟着任务走的设置（`前缀:任务id`）。重开列表、默认模型这类每台机器自己的不同步
 const TASK_SETTINGS: &[&str] = &[
     "perm", "thread", "report", "lead", "reviewed", "brief-ver", "review-rounds", "ask", "reviewer",
     "review-spec", "review-off", "retitled", "moved-to", "moved-from", "carry", "mode", "pin", "pinp", "named",
+    "kid-spec", "translate", "ultra",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

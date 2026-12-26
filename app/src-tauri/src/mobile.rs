@@ -1482,7 +1482,7 @@ fn mutate(
     if action == "set_task_model" {
         let model = req["model"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let effort = req["effort"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-        let note = set_task_model_of(handle.clone(), app.clone(), id.to_owned(), model, effort)?;
+        let note = set_task_model_of(app.clone(), id.to_owned(), model, effort)?;
         return Ok(json!({"id": id, "note": note}));
     }
     if action == "set_kid_spec" {

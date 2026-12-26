@@ -7,6 +7,7 @@ mod schedules;
 mod asr;
 mod media;
 mod mobile;
+mod prefs;
 mod phones;
 mod twomac;
 mod stepsum;
@@ -2489,49 +2490,12 @@ fn set_ultra_of(app: &Shared, id: &str, on: bool) -> Result<String, String> {
     if !app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
         return Ok(if on { "下次接着聊时开着 Ultracode" } else { "下次接着聊时不开 Ultracode" }.into());
     }
-    let (app, id) = (app.clone(), id.to_string());
-    std::thread::spawn(move || {
-        // 等的时候又点了回去：按最后点的打
-        let now_on = app.clone();
-        let key = id.clone();
-        type_when_idle(&app, &id, move || vec![format!("/effort ultracode {}", if ultra_of(&now_on, &key) { "on" } else { "off" })]);
-    });
     Ok(if on { "它停下来就开 Ultracode" } else { "它停下来就关 Ultracode" }.into())
 }
 
 #[tauri::command(async)]
 fn set_task_ultra(app: State<'_, Shared>, id: String, on: bool) -> Result<String, String> {
     set_ultra_of(&app, &id, on)
-}
-
-#[tauri::command]
-fn task_ultra(app: State<'_, Shared>, id: String) -> bool {
-    ultra_of(&app, &id)
-}
-
-/// 它在干活就等，最多等 20 分钟；空闲、没菜单、没人在打字时把命令打进去。一次只打一组，别跟别的设置命令混在一行
-fn type_when_idle(app: &Shared, id: &str, cmds: impl Fn() -> Vec<String>) {
-    static ONE: Mutex<()> = Mutex::new(());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
-    while std::time::Instant::now() < deadline {
-        let now = yade_core::now_ms();
-        let idle = app.terminals.activity(id).is_some_and(|(alive, last)| alive && now - last > 3000)
-            && app.terminals.last_input(id).is_none_or(|t| now - t > 5000)
-            && !in_menu(app, id)
-            && merged_overview(app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
-        if idle {
-            if let Ok(_g) = ONE.try_lock() {
-                for c in cmds() {
-                    let _ = app.terminals.write(id, &c);
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    let _ = app.terminals.write(id, "\r");
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                }
-                return;
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    }
 }
 
 fn set_perm_of(app: &App, id: &str, perm: &str) -> Result<String, String> {
@@ -5139,59 +5103,19 @@ pub(crate) fn switch_vendor_of(handle: &tauri::AppHandle, app: &Shared, id: Stri
     }
 }
 
-fn set_task_model_of(handle: tauri::AppHandle, app: Shared, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+fn set_task_model_of(app: Shared, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
     let (model, effort) = (model.filter(|m| models::safe_arg(m)), effort.filter(|e| models::safe_arg(e)));
     let task = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("没有这个任务")?;
     app.store.set_task_spec(&id, model.as_deref(), effort.as_deref()).map_err(err)?;
-    let running = app.terminals.activity(&id).is_some_and(|(alive, _)| alive);
-    if !running {
-        return Ok("下次接着聊时用新的".into());
-    }
-    // Codex、Gemini 没有当场换型号的命令：等它这一轮停下来、没人在打字，关掉终端用新型号接上同一段对话（对话都在）
-    if task.cli != "claude" {
-        let name = models::display_name(&task.cli);
-        std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
-            while std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                if !app.terminals.activity(&id).is_some_and(|(alive, _)| alive) {
-                    return; // 终端已经关了：下次接上时自然用新的
-                }
-                let now = yade_core::now_ms();
-                let quiet = app.terminals.activity(&id).is_some_and(|(_, last)| now - last > 3000) && app.terminals.last_input(&id).is_none_or(|t| now - t > 5000) && !in_menu(&app, &id);
-                let idle = quiet && merged_overview(&app).conversations.iter().find(|c| c.id == id).is_some_and(|c| c.status != "busy");
-                if !idle || terminal_jobs(&app).get(&id).is_some_and(|j| !j.is_empty()) {
-                    continue;
-                }
-                let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return };
-                let Some(cwd) = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)) else { return };
-                app.terminals.kill(&id);
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                if let Err(e) = resume_task(&handle, &app, &id, cwd, None, false) {
-                    eprintln!("换型号后没接上 {id}：{e}");
-                }
-                let _ = handle.emit("tasks-changed", ());
-                return;
-            }
-        });
-        return Ok(format!("{name} 这一轮停下来就用新型号接着聊（对话不会丢）"));
-    }
-    let mut cmds = vec![];
-    if model != task.model {
-        cmds.push(format!("/model {}", model.clone().unwrap_or_else(|| "default".into())));
-    }
-    if effort != task.effort {
-        cmds.extend(effort.map(|e| format!("/effort {e}")));
-    }
-    std::thread::spawn(move || type_when_idle(&app, &id, || cmds.clone()));
-    Ok("它停下来就换".into())
+    // 正开着的由 prefs 等它空下来换
+    Ok(prefs::note(&app, &id, &task.cli))
 }
 
 /// 任务中途换型号、档位：先存下来（下次接回用）；Claude 正在跑就等它空闲时打 /model、/effort，当场生效
 /// （照 Relay：Claude 这两个命令带参数直接生效；Codex、agy 没有这种命令：等它停下来，ADE 关掉终端用新型号接上同一段对话）
 #[tauri::command(async)]
-fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
-    set_task_model_of(handle, app.inner().clone(), id, model, effort)
+fn set_task_model(app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+    set_task_model_of(app.inner().clone(), id, model, effort)
 }
 
 /// 多设备：允许 / 移除一部手机。只有界面上的按钮走得到这里
@@ -5645,6 +5569,7 @@ pub fn run() {
         .setup(|app| {
             boot_ms();
             tauri::Listener::listen(app, "tasks-changed", |_| { mobile::changed(); twomac::kick(); });
+            prefs::watch(app.handle().clone());
             // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
             // 个人习惯：开机 5 分钟后看一次，之后每小时看一次（一天才真算一次）
             {
@@ -5737,7 +5662,7 @@ pub fn run() {
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
-            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, task_ultra, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())
