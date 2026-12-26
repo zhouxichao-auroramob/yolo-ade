@@ -989,6 +989,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "suggest": suggest,
             "messages": messages,
             "menu": menu,
+            "secrets": crate::secret::cards(app, id),
             "context": d.context,
             "activity": d.activity,
             "perm": perm_of(app, id),
@@ -1140,6 +1141,8 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "tags"
             | "interrupt"
             | "stop_job"
+            | "secret_answer"
+            | "secret_cancel"
             | "perm"
             | "ultra"
             | "translate"
@@ -1442,6 +1445,15 @@ fn mutate(
         let text = crate::take_relaunch(app, id).unwrap_or_default();
         let _ = handle.emit("tasks-changed", ());
         return Ok(json!({"id": id, "text": text}));
+    }
+    // 要输密码的命令：输的东西直接交过去，不进回执、不进日志
+    if action == "secret_answer" {
+        crate::secret::answer(req["job"].as_str().unwrap_or(""), req["text"].as_str().unwrap_or("").to_string())?;
+        return Ok(json!({"id": id}));
+    }
+    if action == "secret_cancel" {
+        crate::secret::cancel(req["job"].as_str().unwrap_or(""))?;
+        return Ok(json!({"id": id}));
     }
     if action == "perm" {
         let perm = req["text"].as_str().unwrap_or("").trim();

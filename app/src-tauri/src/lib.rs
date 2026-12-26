@@ -26,6 +26,7 @@ mod profile;
 mod progress;
 mod live;
 mod updater;
+mod secret;
 mod selfup;
 mod pty;
 
@@ -57,6 +58,9 @@ fn err(e: impl std::fmt::Display) -> String {
 /// 内置终端里正在跑的任务：标上「可以在 ADE 里交互」。Claude 以外的模型没有会话文件，靠终端判断在不在跑。
 /// 要用户本人处理的：屏幕上在等确认（权限、选项），或者报了要登录 / 没权限这种重试没用的错
 fn attention_of(app: &App, id: &str) -> Option<String> {
+    if let Some(a) = secret::attention(id, english(app)) {
+        return Some(a);
+    }
     let tail = app.terminals.tail(id, 14)?;
     if menu_on_screen(&tail) {
         let what = parse_menu(&tail).map(|m| m.title).filter(|t| !t.trim().is_empty());
@@ -2661,11 +2665,16 @@ fn is_solo(app: &App, id: &str) -> bool {
 
 /// 主任务的说明：新任务一个 loop，老任务派角色
 fn main_brief(app: &App, id: &str) -> String {
-    if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) }
+    format!("{}\n{SECRET_RULE}", if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) })
 }
 
+/// 要用户输密码的命令怎么跑（主任务、子任务都一样）
+const SECRET_RULE: &str = "When a command needs a password, passphrase or one-time code typed by the user (a database, sudo, ssh, a login), never open a Terminal window for it, ask for the secret in chat, or put it in a file: run `ade secret \"<why, and which password>\" '<command>'`. \
+The user sees the command and types it in ADE on the computer or the phone, only then does the command run (so nothing times out), and you get its output with the secret removed. \
+Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished.";
+
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 7;
+const BRIEF_VERSION: u32 = 8;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -2764,7 +2773,7 @@ fn report_rules(id: &str) -> String {
          Write an HTML report (at {html}, local only, never publish it; it is also read on a phone: viewport meta, readable at 360px wide) only if asked.\n\
          If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait. You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\"; the lead decides or asks the user.\n\
          On long work, `ade progress \"<one sentence>\"` shows your progress on the user's page without interrupting the lead.\n\
-         Follow-ups may come from the lead or straight from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them."
+         Follow-ups may come from the lead or straight from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them.\n{SECRET_RULE}"
     )
 }
 
@@ -3711,6 +3720,13 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             let _ = handle.emit("tasks-changed", ());
             mobile::changed();
             return Ok(r);
+        }
+        // 要用户输密码的命令
+        if path == "secret-start" {
+            return secret::start(&me.id, &get("why").unwrap_or_default(), &get("cmd").unwrap_or_default(), &get("cwd").unwrap_or_default(), &get("path").unwrap_or_default());
+        }
+        if path == "secret-wait" {
+            return secret::wait(&me.id, &get("id").ok_or("要写编号")?);
         }
         // 找人：经消息桥（本机装了才有）替你发一条给某人（只发，不等回复）
         if path == "msg" {
@@ -5581,6 +5597,7 @@ pub fn run() {
             boot_ms();
             tauri::Listener::listen(app, "tasks-changed", |_| { mobile::changed(); twomac::kick(); });
             prefs::watch(app.handle().clone());
+            secret::boot(app.handle().clone());
             // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
             // 个人习惯：开机 5 分钟后看一次，之后每小时看一次（一天才真算一次）
             {
@@ -5673,7 +5690,7 @@ pub fn run() {
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
-            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, secret::secret_cards, secret::secret_answer, secret::secret_cancel, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

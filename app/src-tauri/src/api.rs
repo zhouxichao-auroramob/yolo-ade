@@ -50,6 +50,19 @@ case "$1" in
   msg) shift; g=; [ "${1:-}" = --group ] && { g=group:; shift; }
     [ $# -ge 2 ] || { echo '用法：ade msg <人> "<话>"，发到群里：ade msg --group <群名> "<话>"'; exit 1; }
     call msg --data-urlencode "to=$g$1" --data-urlencode "text=$2" ;;
+  # 要用户输密码的命令：ADE 出卡片（电脑、手机都有），输好了才跑。先等一会儿，没输完就先回去，跑完 ADE 会叫它
+  secret) if [ "${2:-}" = --wait ]; then id=${3:-}; else
+      [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "用法：ade secret \"<为什么要输、输哪个密码>\" '<命令>'；取结果：ade secret --wait <编号>"; exit 1; }
+      id=$(call secret-start --data-urlencode "why=$2" --data-urlencode "cmd=$3" --data-urlencode "cwd=$PWD" --data-urlencode "path=$PATH")
+    fi
+    [[ "$id" =~ ^[0-9a-f]{8}$ ]] || { echo "${id:-没写编号}"; exit 1; }
+    end=$((SECONDS + 90)); r=WAIT
+    while [ "$r" = WAIT ] && [ $SECONDS -lt $end ]; do r=$(call secret-wait --data-urlencode "id=$id"); done
+    case "$r" in
+      WAIT) echo "卡片已经在用户的电脑和手机上了（编号 ${id}），用户还没输完或命令还在跑。不用等、别反复来问：先做别的，或者说清楚在等什么就停下；跑完 ADE 会叫你，再用 ade secret --wait $id 取输出。" ;;
+      DONE*) c=${r%%$'\n'*}; printf '%s\n' "${r#*$'\n'}"; c=${c#DONE }; [[ "$c" =~ ^[0-9]+$ ]] || c=1; echo "（退出码 ${c}）"; exit "$c" ;;
+      *) echo "$r"; exit 1 ;;
+    esac ;;
   progress) [ -n "$2" ] || { echo '用法：ade progress "<这一阶段做成了什么>"'; exit 1; }
     call progress --data-urlencode "text=$2" ;;
   call) shift; by=; model=; effort=; tmo=300; pf=; stdin=; pos=()
@@ -110,6 +123,8 @@ ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
 ade progress "<阶段成果>"          报一下这一阶段做成了什么（不用停下）
 都能用：
+ade secret "<为什么要输、输哪个密码>" '<命令>'
+                                  命令里要用户输密码、验证码时用：用户在 ADE（电脑、手机都行）里看到命令、输好了才跑，输出回给你，你看不到密码
 ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人，发到群里写 ade msg --group <群名> "<话>"（只发，不等回复；这个任务开着接待时，对方回的会分回来）。话用第一人称「我」写，不写你的名字，也不写「某某让我转告」
 H
   ;;
@@ -227,7 +242,7 @@ mod tests {
         std::fs::write(&f, ADE).unwrap();
         let ok = std::process::Command::new("bash").arg("-n").arg(&f).status().unwrap();
         assert!(ok.success());
-        for want in ["ADE_CALL_DEPTH", "--permission-mode plan", "--no-session-persistence", "--ephemeral -s read-only", "--mode plan", "kill -TERM -\"$pid\"", "tmo=300"] {
+        for want in ["ADE_CALL_DEPTH", "--permission-mode plan", "--no-session-persistence", "--ephemeral -s read-only", "--mode plan", "kill -TERM -\"$pid\"", "tmo=300", "secret-wait"] {
             assert!(ADE.contains(want), "{want}");
         }
         let _ = std::fs::remove_dir_all(&dir);
