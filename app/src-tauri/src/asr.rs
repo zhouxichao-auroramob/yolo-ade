@@ -244,8 +244,15 @@ fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<S
         text += &t.project;
         text.push('\n');
     }
-    for m in msgs.iter().rev().take(12) {
-        text += &m.text.chars().take(3000).collect::<String>();
+    for (i, m) in msgs.iter().rev().take(120).enumerate() {
+        let t: String = m.text.chars().take(if i < 12 { 3000 } else { 800 }).collect();
+        // 整段英文的话（代码、日志、译文）：只要缩写和专名，普通单词（the、again）不算术语
+        let zh = t.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count() * 8 > t.len() / 3;
+        if zh {
+            text += &t;
+        } else {
+            text += &t.split(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c))).filter(|w| w.chars().skip(1).any(|c| c.is_ascii_uppercase())).collect::<Vec<_>>().join(" ");
+        }
         text.push('\n');
     }
     for (_, l) in background(app).into_iter().filter(|x| x.0 != id) {
@@ -259,7 +266,9 @@ fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<S
     let mut count: std::collections::HashMap<String, usize> = Default::default();
     let mut add = |w: &str, n: usize| {
         let w = w.trim_matches(|c: char| ".-_".contains(c));
-        if w.len() >= 3 && w.len() <= 40 && w.chars().any(|c| c.is_ascii_alphabetic()) && !w.chars().all(|c| c.is_ascii_digit()) {
+        if w.len() >= 3 && w.len() <= 40 && w.chars().any(|c| c.is_ascii_alphabetic()) && !w.chars().all(|c| c.is_ascii_digit())
+            // 提交号、任务编号这种乱码：没人会念
+            && !(w.len() >= 4 && w.chars().any(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_hexdigit() || c == '-')) {
             *count.entry(w.to_string()).or_default() += n;
         }
     };
@@ -269,7 +278,8 @@ fn names_in(app: &Shared, id: &str, msgs: &[yade_core::model::Message]) -> Vec<S
         let mut part = String::new();
         let chars: Vec<char> = w.chars().collect();
         for (i, &c) in chars.iter().enumerate() {
-            let upper_start = c.is_ascii_uppercase() && i > 0 && (chars[i - 1].is_ascii_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()));
+            // eCPM、iOS 是一个词，不拆出 CPM
+            let upper_start = c.is_ascii_uppercase() && i > 1 && (chars[i - 1].is_ascii_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()));
             if "_-.".contains(c) || upper_start {
                 if part != w { add(&part, 2); }
                 part.clear();
@@ -759,7 +769,7 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     // 场景在开始说话时就给过了；说着话时对话又长了也不重给，免得它停下来重读一大段
     let given = FIXER.lock().unwrap().as_ref().is_some_and(|f| f.bg_id == id);
     let bg = if given { String::new() } else { scene(app, id, &k) };
-    let near = crate::sounds::alike(ctx["dictated"].as_str().unwrap_or(text), &k.words).into_iter().map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join("\n");
+    let near = crate::sounds::alike(ctx["dictated"].as_str().unwrap_or(text), &k.words).into_iter().chain(crate::sounds::alike_en(ctx["dictated"].as_str().unwrap_or(text), &k.en)).map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join("\n");
     let msg = format!(
         "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<sounds_like>\n{near}\n</sounds_like>\n\n<timeline>\n{}\n</timeline>",
         s("title"),
@@ -777,7 +787,14 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     let out = out?;
     let start = out.find('{')?;
     let end = out.rfind('}')?;
-    let v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
+    let mut v: serde_json::Value = serde_json::from_str(&out[start..=end]).ok()?;
+    // 才听到几个字就编了一句不相干的：还用听到的原话，等你说完
+    let heard = ctx["dictated"].as_str().unwrap_or(text);
+    if v["act"].is_null() && !v["clean"].as_str().unwrap_or("").contains("@@") && crate::sounds::made_up(heard, v["clean"].as_str().unwrap_or("")) {
+        v["clean"] = heard.into();
+        v["send"] = "wait".into();
+        v["sendSrc"] = serde_json::Value::Null;
+    }
     let send = v["send"].as_str()?;
     if !matches!(send, "now" | "countdown" | "slow" | "wait" | "hold") || v["clean"].as_str().is_none() {
         return None;

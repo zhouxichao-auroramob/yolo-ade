@@ -398,5 +398,83 @@
       "clean_has": "平衡",
       "clean_not": "关卡"
     }
+  },
+  {
+    "name": "X 不是 Y：只留 X",
+    "conversation": "- user: 把两个广告平台的报表对一下\n- assistant: 两边口径不一样，我列了张对照表。\n- user: 甲平台的 eCPM 和乙平台的 CPM 分开列",
+    "prev": "录像不能只看前 10 分钟的，得看前 45 分钟的。",
+    "timeline": "[0.0s] [NEW] 录像录像不能只看前 10分钟的，得看前 45分钟的。前 45分钟不是 -45分钟\n[12.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "前 45 分钟",
+      "clean_not": "不是"
+    },
+    "terms": ""
+  },
+  {
+    "name": "擦掉：是改字的口令",
+    "conversation": "- user: 把两个广告平台的报表对一下\n- assistant: 两边口径不一样，我列了张对照表。\n- user: 甲平台的 eCPM 和乙平台的 CPM 分开列",
+    "prev": "录像不能只看前 10 分钟的，得看前 45 分钟的。前 45 分钟不是 -45 分钟",
+    "timeline": "[0.0s] 录像录像不能只看前 10分钟的，得看前 45分钟的。前 45分钟不是 -45分钟\n[12.0s] (停顿 6.0 秒)\n[18.0s] [NEW] 擦掉擦掉擦掉\n[20.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "前 45 分钟",
+      "clean_not": "擦掉"
+    },
+    "terms": ""
+  },
+  {
+    "name": "擦掉前面那句",
+    "prev": "看一下昨天的留存。顺便把日报也发一下。",
+    "timeline": "[0.0s] 看一下昨天的留存。顺便把日报也发一下\n[5.0s] (停顿 1.5 秒)\n[6.5s] [NEW] 这句不要，擦掉\n[8.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "留存",
+      "clean_not": "日报"
+    },
+    "terms": ""
+  },
+  {
+    "name": "删掉是正文",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 把首页的广告位删掉，然后重新打个包\n[4.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "广告位删掉"
+    },
+    "terms": ""
+  },
+  {
+    "name": "英文缩写听错",
+    "conversation": "- user: 把两个广告平台的报表对一下\n- assistant: 两边口径不一样，我列了张对照表。\n- user: 甲平台的 eCPM 和乙平台的 CPM 分开列",
+    "terms": "eCPM, CPM, CPI",
+    "prev": "",
+    "near": "ESPM → eCPM\nESPM → CPM",
+    "timeline": "[0.0s] [NEW] 甲平台的 ESPM比上周高了，你再查一下。乙平台的 CPM是不是也高了？\n[9.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "eCPM",
+      "clean_not": "ESPM"
+    }
+  },
+  {
+    "name": "真是另一个缩写：不换",
+    "conversation": "- user: 把两个广告平台的报表对一下\n- assistant: 两边口径不一样，我列了张对照表。\n- user: 甲平台的 eCPM 和乙平台的 CPM 分开列",
+    "terms": "eCPM, CPM, CPI",
+    "prev": "",
+    "near": "CPA → CPI",
+    "timeline": "[0.0s] [NEW] 投放那边改按 CPA 出价，你把 CPA 和 CPI 都列出来\n[5.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "CPA"
+    }
+  },
+  {
+    "name": "只听到几个字：不编",
+    "conversation": "- user: 把两个广告平台的报表对一下\n- assistant: 两边口径不一样，我列了张对照表。\n- user: 甲平台的 eCPM 和乙平台的 CPM 分开列",
+    "prev": "",
+    "timeline": "[0.0s] [NEW] 献丑的一\n[5.1s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_not": "你好",
+      "send_in": [
+        "wait",
+        "slow"
+      ]
+    },
+    "terms": ""
   }
 ]

@@ -127,9 +127,77 @@ pub fn alike(heard: &str, words: &Words) -> Vec<(String, String)> {
     out.into_iter().map(|h| (h.3, h.4)).collect()
 }
 
+/// 单个字母念着像的：ESPM 其实是 eCPM，BPI 其实是 CPI
+fn letters(a: char, b: char) -> f32 {
+    const L: [&str; 6] = ["bcdegptvz", "ajkh", "flmnsx", "iy", "quw", "scxz"];
+    if a == b { 0.0 } else if L.iter().any(|g| g.contains(a) && g.contains(b)) { 0.35 } else { 1.0 }
+}
+
+/// 听到的英文词、缩写，像对话里的哪个：（听到的, 可能是）。本来就在对话里的不提，每个最多给两个
+pub fn alike_en(heard: &str, terms: &[String]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for h in heard.split(|c: char| !c.is_ascii_alphanumeric()).filter(|h| (2..=14).contains(&h.len()) && h.chars().any(|c| c.is_ascii_alphabetic())) {
+        if terms.iter().any(|t| t.eq_ignore_ascii_case(h)) || out.iter().any(|o| o.0 == h) {
+            continue;
+        }
+        let a: Vec<char> = h.to_ascii_lowercase().chars().collect();
+        let mut l: Vec<(f32, &String)> = terms
+            .iter()
+            .filter(|t| t.len() >= 2 && t.len().abs_diff(h.len()) <= 2)
+            .map(|t| {
+                let b: Vec<char> = t.to_ascii_lowercase().chars().collect();
+                let mut row: Vec<f32> = (0..=b.len()).map(|x| x as f32).collect();
+                for (i, x) in a.iter().enumerate() {
+                    let mut diag = row[0];
+                    row[0] = i as f32 + 1.0;
+                    for (j, y) in b.iter().enumerate() {
+                        let v = (diag + letters(*x, *y)).min(row[j] + 1.0).min(row[j + 1] + 1.0);
+                        diag = std::mem::replace(&mut row[j + 1], v);
+                    }
+                }
+                (row[b.len()] / a.len().max(b.len()) as f32, t)
+            })
+            .filter(|x| x.0 <= 0.34)
+            .collect();
+        l.sort_by(|x, y| x.0.total_cmp(&y.0));
+        out.extend(l.into_iter().take(2).map(|x| (h.to_string(), x.1.clone())));
+    }
+    out.truncate(6);
+    out
+}
+
+/// 整理出来的话是不是凭空编的：里面的字，一半以上在听到的话里找不到念着像的（「献丑的一」→「你好」）
+pub fn made_up(heard: &str, clean: &str) -> bool {
+    let h: Vec<char> = heard.chars().filter(|c| han(*c)).collect();
+    let c: Vec<char> = clean.chars().filter(|c| han(*c)).collect();
+    if c.len() < 2 || h.is_empty() {
+        return false;
+    }
+    let miss = c.iter().filter(|x| h.iter().all(|y| apart(**x, *y) >= 0.5)).count();
+    miss * 2 > c.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_terms_by_letter_sound() {
+        let t: Vec<String> = ["eCPM", "CPM", "CPI", "Puzzle", "Redshift"].map(String::from).into();
+        let got = alike_en("变现的 ESPM 降了，投放的 CPM 呢？看下 Puzle 和 Redshift", &t);
+        assert_eq!(got[0], ("ESPM".into(), "eCPM".into()), "{got:?}");
+        assert!(got.contains(&("Puzle".into(), "Puzzle".into())), "{got:?}");
+        assert!(got.iter().all(|x| x.0 != "CPM" && x.0 != "Redshift"), "{got:?}");
+        assert!(alike_en("打开 Chrome 看 UI", &t).is_empty());
+    }
+
+    #[test]
+    fn spots_invented_text() {
+        assert!(made_up("献丑的一", "你好"));
+        assert!(!made_up("叫他平衡一下", "交叉评审一下"));
+        assert!(!made_up("嗯看一下留存", "看一下留存"));
+        assert!(!made_up("月球基地的观察", "月球基地的关卡"));
+    }
 
     #[test]
     fn finds_words_that_sound_the_same() {
