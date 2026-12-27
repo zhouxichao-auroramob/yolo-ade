@@ -34,7 +34,7 @@ code{font:.88em/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)
 .hero{padding:clamp(48px,8vw,104px) 0 0}
 .hero p{max-width:35em;margin-top:24px;font-size:clamp(17px,1.7vw,20px)}
 .acts{display:flex;flex-wrap:wrap;align-items:center;gap:14px 26px;margin-top:34px}
-.btn{background:var(--blue);color:var(--on-blue);padding:12px 24px;border-radius:10px;font-weight:600;text-decoration:none}
+.btn{display:inline-block;background:var(--blue);color:var(--on-blue);padding:12px 24px;border-radius:10px;font-weight:600;text-decoration:none}
 .btn:hover{filter:brightness(1.1)}
 .acts small{flex-basis:100%;font-size:14px;color:var(--soft)}
 .shot{border-radius:12px;overflow:hidden;box-shadow:var(--shade);background:var(--bg)}
@@ -197,7 +197,7 @@ footer span{margin-right:auto}
   <div class="wrap">
     <h2>出门了，用手机接着管</h2>
     <p class="lead">任务一直在你的 Mac 上跑，安卓手机连回来看和回。手机和 Mac 之间端到端加密，中转服务器只转发密文。</p>
-    <p><a class="btn" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a></p>
+    <p style="margin:24px 0 14px"><a class="btn" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a></p>
     <p class="small">先在 Mac 上装好 ADE，在「多设备」里生成二维码，手机装好后扫码登录。目前只有安卓。</p>
     <div class="phones">
       <figure><img src="img/phone-home.webp" width="720" height="1560" loading="lazy" alt="手机上的任务列表"><figcaption>所有项目在一页，哪个在问你、哪个在跑，都标着。</figcaption></figure>
