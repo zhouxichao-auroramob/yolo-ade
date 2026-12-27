@@ -5451,9 +5451,9 @@ async fn reception_stop(app: State<'_, Shared>, sub: String) -> Result<String, S
     blocking(move || reception::stop(&app, &sub)).await?
 }
 #[tauri::command]
-async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<(), String> {
+async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<String, String> {
     let app = app.inner().clone();
-    blocking(move || reception::start(&app, &sub)).await?
+    blocking(move || reception::open(&app, &sub)).await?
 }
 #[tauri::command]
 async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {

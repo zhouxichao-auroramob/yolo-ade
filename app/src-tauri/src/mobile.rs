@@ -1046,7 +1046,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             }
         }
         let (model, effort) = crate::reception::model_of(app, &c);
-        return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on, "err": c.err,
+        return Ok(json!({"name": c.name, "bot": c.bot, "duty": c.duty, "on": c.on && !c.relogin, "relogin": c.relogin, "err": c.err,
             "spec": {"cli": "claude", "model": model, "effort": effort}, "own": c.model.is_some() || c.effort.is_some(),
             "running": crate::reception::running(id), "asks": crate::reception::asks_shown(app, id), "targets": crate::reception::targets(app, id), "feed": feed}));
     }
@@ -1303,7 +1303,7 @@ fn mutate(
                 let v = |k: &str| req["spec"][k].as_str().map(str::to_string);
                 crate::reception::set_model(app, id, v("model"), v("effort")).map(|_| if req["spec"].is_null() { "改回跟主任务了" } else { "下一条消息就用新的" }.to_string())?
             }
-            _ if req["on"].as_bool().unwrap_or(true) => crate::reception::start(app, id).map(|_| "开始接待了".to_string())?,
+            _ if req["on"].as_bool().unwrap_or(true) => crate::reception::open(app, id)?,
             _ => crate::reception::stop(app, id).map(|_| "停了".to_string())?,
         };
         return Ok(json!({"id": id, "text": said}));

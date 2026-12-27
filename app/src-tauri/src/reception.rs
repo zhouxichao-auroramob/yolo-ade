@@ -40,6 +40,9 @@ pub struct Conf {
     pub on: bool,
     pub err: Option<String>,
     pub restarts: u32,
+    /// 消息渠道的登录失效了：还算要接待，登录好了自己接上
+    #[serde(default)]
+    pub relogin: bool,
     /// 单独给它选的型号、档位；没选过就是空的，跟主任务
     #[serde(default)]
     pub model: Option<String>,
@@ -398,6 +401,46 @@ pub fn create(app: &Shared, main: &str, name: &str, bot: &str, duty: &str) -> Re
     Ok(get(app, &c.sub).unwrap_or(c))
 }
 
+const EXPIRED: &str = "登录失效了，收不到新消息";
+/// 刚重新登录过：别等下一轮，马上看看能不能接上
+static PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 消息渠道现在登录着没有：能列出机器人就是登录着
+fn signed_in() -> bool {
+    call_json(&["bots"]).is_some_and(|v| v.as_array().is_some_and(|l| !l.is_empty()))
+}
+
+/// 重新登录用的命令：桥在 info 的 login 里给；没给就是监听那个工具的 login
+fn login_cmd(info: &serde_json::Value) -> Option<String> {
+    let own = info["login"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    own.or_else(|| info["listen"].as_str()?.split_whitespace().next().map(|t| format!("{t} login")))
+}
+
+/// 用户点「开始接待」「重新登录」：登录失效了就出一张卡片让用户贴新凭证，没失效直接接上
+pub fn open(app: &Shared, sub: &str) -> Result<String, String> {
+    if get(app, sub).is_some_and(|c| c.relogin) && !signed_in() {
+        let i = info().ok_or("没有装消息桥")?;
+        let cmd = login_cmd(&i).ok_or("不知道怎么重新登录")?;
+        let why = i["login_tip"].as_str().unwrap_or("登录过期了：去机器人平台换一个新的个人 Key，贴在这里");
+        let path = Command::new("/bin/zsh").args(["-l", "-c", r#"print -r -- "$HOME/.yolo/ade/bin:$PATH""#]).stdin(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        crate::secret::start(sub, why, &cmd, "", &path)?;
+        return Ok("把新的凭证贴到输入框上面那张卡片里".into());
+    }
+    PROBE.store(true, std::sync::atomic::Ordering::Relaxed);
+    start(app, sub).map(|_| "开始接待了".into())
+}
+
+/// 重新登录的命令跑完了：成了就都接上，没成把原因写出来
+pub fn login_done(app: &Shared, sub: &str, code: Option<i32>, text: &str) {
+    if code == Some(0) {
+        PROBE.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if let (Some(mut c), Some(_)) = (get(app, sub).filter(|c| c.relogin), code) {
+        let last = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("没登录上");
+        c.err = Some(format!("{EXPIRED}（{}）", last.chars().take(120).collect::<String>()));
+        save(app, &c);
+    }
+}
+
 /// 开始 / 接着接待
 pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
     let mut c = get(app, sub).ok_or("找不到这个接待")?;
@@ -428,8 +471,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
         .map_err(|e| format!("起不来：{e}"))?;
     map.insert(sub.to_string(), child);
     TOLD.lock().unwrap().get_or_insert_with(HashMap::new).insert(sub.to_string(), (name, f, yade_core::now_ms()));
-    c.on = true;
-    c.err = None;
+    (c.on, c.relogin, c.err) = (true, false, None);
     save(app, &c);
     Ok(())
 }
@@ -437,7 +479,7 @@ pub fn start(app: &Shared, sub: &str) -> Result<(), String> {
 /// 停止：立刻撤监听；返回桥列出的还没回完的消息
 pub fn stop(app: &Shared, sub: &str) -> Result<String, String> {
     let mut c = get(app, sub).ok_or("找不到这个接待")?;
-    c.on = false;
+    (c.on, c.relogin) = (false, false);
     c.err = Some("你停了".into());
     save(app, &c);
     let out = call(&["stop", sub]).unwrap_or_else(|e| e);
@@ -1136,10 +1178,23 @@ fn renew_bridge(app: &Shared) {
 pub fn supervise(app: Shared) {
     std::thread::spawn(move || {
         renew_bridge(&app);
+        // 老版本碰上登录失效就关掉接待，换了凭证也不接：改回「要接待」
+        for mut c in all(&app).into_iter().filter(|c| !c.on && c.err.as_deref().is_some_and(|e| e.starts_with("凭证失效了"))) {
+            (c.on, c.relogin, c.err) = (true, true, Some(EXPIRED.into()));
+            save(&app, &c);
+        }
+        let mut probed = 0i64;
         let mut wait: HashMap<String, (i64, u32)> = HashMap::new();
         loop {
             crate::profile::close_idle();
             if bridge().is_some() {
+                // 登录失效的一起看一次就行：每分钟一次，刚重新登录过的马上看
+                let now = yade_core::now_ms();
+                let poke = PROBE.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let back = all(&app).iter().any(|c| c.on && c.relogin) && (poke || now - probed > 60_000) && {
+                    probed = now;
+                    signed_in()
+                };
                 for mut c in all(&app).into_iter().filter(|c| c.on) {
                     if !app.store.tasks().iter().any(|t| t.id == c.sub && !t.archived) {
                         // 删了 / 归档了：还在听就停掉（不改「要接待」，从回收站拿回来会接着听）
@@ -1149,6 +1204,12 @@ pub fn supervise(app: Shared) {
                                 let _ = ch.kill();
                                 let _ = ch.wait();
                             }
+                        }
+                        continue;
+                    }
+                    if c.relogin {
+                        if back {
+                            let _ = start(&app, &c.sub);
                         }
                         continue;
                     }
@@ -1178,9 +1239,13 @@ pub fn supervise(app: Shared) {
                         let _ = keep_model(&app, &c);
                         continue;
                     };
+                    if code == Some(2) {
+                        (c.relogin, c.err) = (true, Some(EXPIRED.into()));
+                        save(&app, &c);
+                        continue;
+                    }
                     let reason = match code {
                         Some(0) => Some("在消息渠道那边取消了接待"),
-                        Some(2) => Some("凭证失效了：重新登录后再开"),
                         Some(3) => Some("没有这个机器人的权限，或者它不存在"),
                         _ => None,
                     };
@@ -1210,7 +1275,12 @@ pub fn supervise(app: Shared) {
                     let _ = start(&app, &c.sub);
                 }
             }
-            std::thread::sleep(std::time::Duration::from_secs(15));
+            for _ in 0..15 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if PROBE.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+            }
         }
     });
 }
@@ -1293,6 +1363,11 @@ pub fn now_of(app: &crate::App, sub: &str) -> (String, String, bool) {
     let c = get(app, sub).unwrap_or_default();
     if !c.on {
         return ("ended".into(), match c.err.as_deref() { Some(e) if e != "你停了" => format!("没在接待：{e}"), _ => "没在接待".into() }, false);
+    }
+    if c.relogin {
+        // 几个接待一起失效是同一件事：只有一个标「要你处理」，免得一下弹好几条
+        let first = all(app).into_iter().filter(|x| x.on && x.relogin).map(|x| x.sub).min();
+        return ("ended".into(), "登录失效了，收不到新消息：点开重新登录".into(), first.as_deref() == Some(sub));
     }
     if !running(sub) {
         return ("ended".into(), "正在接上…".into(), false);
@@ -1432,6 +1507,15 @@ mod tests {
         assert_eq!(l[2]["state"], "done");
     }
 
+    #[test]
+    fn signing_in_again_uses_the_channels_own_tool() {
+        assert_eq!(super::login_cmd(&serde_json::json!({"listen": "my-relay consume"})).as_deref(), Some("my-relay login"));
+        assert_eq!(super::login_cmd(&serde_json::json!({"listen": "my-relay consume", "login": "my-relay auth"})).as_deref(), Some("my-relay auth"));
+        assert_eq!(super::login_cmd(&serde_json::json!({})), None);
+        // 老版本存的设置里没有这一项，也要读得出来
+        let c: super::Conf = serde_json::from_str(r#"{"sub":"a","main":"b","name":"","bot":"","duty":"","now":"","notes":"","pending":"","on":true,"err":null,"restarts":0}"#).unwrap();
+        assert!(!c.relogin);
+    }
     #[test]
     fn routing_sees_what_the_task_is_about_now() {
         assert_eq!(focus_text("登录改版", "先看下登录的方案", "", "测试机已开好，等小王试连"), "登录改版；负责：先看下登录的方案；最新进展：测试机已开好，等小王试连");

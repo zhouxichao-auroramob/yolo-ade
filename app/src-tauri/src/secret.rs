@@ -244,8 +244,14 @@ pub fn cancel(id: &str) -> Result<(), String> {
 fn finish(id: &str, code: Option<i32>, text: String) {
     with(id, |j| {
         let text = if j.stopped { format!("用户中途停掉了。\n{text}") } else { text };
-        j.state = State::Done { code, text };
+        j.state = State::Done { code, text: text.clone() };
         (j.typed, j.pid) = (None, None);
+        // 接待重新登录用的：没有 agent 在等它
+        let app = APP.lock().unwrap().as_ref().map(|h| tauri::Manager::state::<Shared>(h).inner().clone());
+        if let Some(app) = app.filter(|a| crate::reception::get(a, &j.task).is_some()) {
+            crate::reception::login_done(&app, &j.task, code, &text);
+            j.given = true;
+        }
     });
     tell_later(id);
     changed();
@@ -257,7 +263,8 @@ fn tell_later(id: &str) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
         let task = with(&id, |j| (matches!(j.state, State::Done { .. }) && !j.given).then(|| j.task.clone())).flatten();
-        if let Some(t) = task {
+        let app = APP.lock().unwrap().as_ref().map(|h| tauri::Manager::state::<Shared>(h).inner().clone());
+        if let Some(t) = task.filter(|t| app.is_none_or(|a| crate::reception::get(&a, t).is_none())) {
             crate::progress::tell_now(&t, format!("[ADE] The `ade secret` command {id} has ended. Get its output with: ade secret --wait {id}"));
         }
     });
