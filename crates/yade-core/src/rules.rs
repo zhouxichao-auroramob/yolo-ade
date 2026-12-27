@@ -99,6 +99,52 @@ fn save(root: &Path, s: &State) -> Result<()> {
     write_atomic(&root.join("run/rules-review.json"), serde_json::to_string(s)?.as_bytes())
 }
 
+/// ADE 默认给每家 agent 的根规则里写上的一条
+const IRON: [(&str, &str); 2] = [
+    ("绝不复制别人的代码和资源", "# 铁律\n\n- **绝不复制别人的代码和资源**（代码、图片、图标、音频、字体、文案等，网上找到的、竞品的、开源的都算）。需要就自己重新写、重新生成一份。用包管理器正常引用依赖库不算复制。\n"),
+    ("Never copy other people's code or assets", "# Hard rule\n\n- **Never copy other people's code or assets** (code, images, icons, audio, fonts, copy; from the web, competitors or open source alike). If you need it, write or generate your own. Using a dependency through a package manager is not copying.\n"),
+];
+
+/// 装好 ADE 后写一次：装了哪家就写哪家，后来装的下次启动补上。用户删掉或改掉以后不再写回去
+pub fn seed(english: bool) {
+    if let Some(h) = std::env::var_os("HOME") {
+        let _ = seed_in(Path::new(&h), &root(), english);
+    }
+}
+
+fn seed_in(home: &Path, root: &Path, english: bool) -> Result<()> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mark = root.join("run/rules-seeded.json");
+    let mut done: Vec<String> = std::fs::read_to_string(&mark).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for (dir, file) in [(".claude", "CLAUDE.md"), (".codex", "AGENTS.md"), (".gemini", "GEMINI.md")] {
+        if done.iter().any(|d| d == dir) || !home.join(dir).is_dir() {
+            continue;
+        }
+        // Codex 有 override 就只看 override
+        let over = home.join(dir).join("AGENTS.override.md");
+        let p = if dir == ".codex" && over.metadata().is_ok_and(|m| m.len() > 0) { over } else { home.join(dir).join(file) };
+        // 是链接就改它指向的那份，链接留着
+        let p = p.canonicalize().unwrap_or(p);
+        let old = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+            Err(_) => continue,
+        };
+        // 不是文字的不碰
+        let Ok(text) = std::str::from_utf8(&old) else { continue };
+        if !IRON.iter().any(|i| text.contains(i.0)) {
+            if !text.trim().is_empty() {
+                write_atomic(&root.join(format!("rules-backup/seed-{}-{file}", crate::now_ms())), &old)?;
+            }
+            let add = IRON[english as usize].1;
+            write_atomic(&p, if text.trim().is_empty() { add.to_string() } else { format!("{add}\n{text}") }.as_bytes())?;
+        }
+        done.push(dir.into());
+        write_atomic(&mark, serde_json::to_string(&done)?.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// 找出所有说明文件。roots：本机的项目目录和关联目录
 pub fn find(home: &Path, roots: &[String]) -> Vec<RuleFile> {
     let mut out: BTreeMap<PathBuf, RuleFile> = BTreeMap::new();
@@ -429,6 +475,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn default_rule_is_written_once_per_agent() {
+        let h = tmp("seed");
+        let _ = std::fs::remove_dir_all(&h);
+        let (r, c, x, g) = (h.join("ade"), h.join(".claude/CLAUDE.md"), h.join(".codex/AGENTS.md"), h.join(".gemini/GEMINI.md"));
+        std::fs::create_dir_all(h.join(".claude")).unwrap();
+        std::fs::create_dir_all(h.join(".codex")).unwrap();
+        std::fs::write(h.join("real.md"), "我的规则\n").unwrap();
+        std::os::unix::fs::symlink(h.join("real.md"), &c).unwrap();
+        seed_in(&h, &r, false).unwrap();
+        let t = std::fs::read_to_string(&c).unwrap();
+        assert!(t.starts_with("# 铁律") && t.ends_with("\n我的规则\n"));
+        assert!(c.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&x).unwrap(), IRON[0].1);
+        assert!(!g.exists());
+        // 用户删掉了不写回去；后来装的那家补上
+        std::fs::write(&c, "我的规则\n").unwrap();
+        std::fs::create_dir_all(h.join(".gemini")).unwrap();
+        seed_in(&h, &r, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "我的规则\n");
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), IRON[1].1);
     }
 
     #[test]
