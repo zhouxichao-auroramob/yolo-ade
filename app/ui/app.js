@@ -2605,14 +2605,8 @@ function trMenu(el, id) {
   setTimeout(() => { const off = ev => { if (m.contains(ev.target)) return; m.remove(); removeEventListener('click', off); }; addEventListener('click', off); }, 0);
 }
 document.addEventListener('click', e => {
-  const x = e.target.closest?.('[data-trn-reset]'); if (x) { closePick(); trSave(x.dataset.trnReset, {spec: null}); return; }
-  const w = e.target.closest?.('[data-tr-raw]'); if (!w) return;
-  // 译文和原文来回换
-  const ks = w.dataset.trRaw.split(','), on = ks.every(k => S.trRaw.has(k));
-  for (const k of ks) on ? S.trRaw.delete(k) : S.trRaw.add(k);
-  if (S.detail) renderBody();
+  const x = e.target.closest?.('[data-trn-reset]'); if (x) { closePick(); trSave(x.dataset.trnReset, {spec: null}); }
 });
-S.trRaw = new Set();
 // 要发的话先翻成英文；没开、本来就是英文、是命令的原样发。按发的先后排队，前一句没翻完后一句不会抢先
 async function trSend(id, text) {
   if (!trConf(id).in || !/[\u3400-\u9fff]/.test(text) || /^\s*!/.test(text) || isSlash(text)) return text;
@@ -3882,7 +3876,7 @@ function noteWho(t) {
 }
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
-  d = {...d, messages: (d.messages ?? []).map(m => m.raw && S.trRaw.has(m.role + m.at) ? {...m, text: m.raw, israw: true} : m).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
+  d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
   const keyOf = m => (m.trwait ? 'w' : m.raw ? 't' : '') + m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
   picShown = new Set(d.messages.filter(m => m.role === 'image' || m.role === 'user-image').map(m => absOf(m.text)));
@@ -4012,7 +4006,7 @@ function renderMsgs(d, c, fresh) {
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.parts.some(p => p.voice) ? VMARK() : ''}${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>${trMark(g)}</div>
-      <div class="bubble">${g.role === 'user' ? userBubble(text) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
+      <div class="bubble">${g.role === 'user' ? userBubble(text) + sentEn(g) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
   }
   if (inPlace) {
     const t = document.createElement('template'); t.innerHTML = parts.join('');
@@ -5063,17 +5057,27 @@ function closeFile() {
 // 眼下在做的那一步：同时发了几步时，先发的可能还在跑，不能只看最后一步
 const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
 // 它说的几段话，做过的步骤夹在中间原来的位置
-// 翻过的消息：一个翻译图标，点了看原文、再点看译文；正在翻的转圈
-function trMark(g) {
-  if (g.parts.some(p => p.trwait)) return `<i class="spin trspin" data-tip="${_t('正在翻译')}"></i>`;
-  const l = g.parts.filter(p => p.raw); if (!l.length) return '';
-  const raw = l.every(p => p.israw);
-  return `<button class="mcopy trraw ${raw ? 'on' : ''}" data-tr-raw="${l.map(p => p.role + p.at).join(',')}" data-tip="${raw ? _t('看译文') : g.role === 'user' ? _t('看发出去的英文') : _t('看原文')}">${icon('languages')}</button>`;
+// 转翻译时真正发出去的那句：放在原话下面，一眼能核对有没有翻歪
+function sentEn(g) {
+  const t = g.parts.filter(p => p.raw).map(p => ownWords(p.raw).trim()).filter(Boolean).join('\n');
+  return t ? `<div class="sent-en" data-tip="${_t('发给 agent 的是这句')}">${esc(t)}</div>` : '';
+}
+const trMark = g => g.parts.some(p => p.trwait) ? `<i class="spin trspin" data-tip="${_t('正在翻译')}"></i>` : '';
+// 翻过的回复：一段原文、下面跟着这段的译文。段数对不上就整篇原文在上、译文在下
+function twoLang(raw, text) {
+  const cut = t => {
+    const out = []; let fence = false, buf = [];
+    const end = () => { const b = buf.join('\n'); if (b.trim()) { const list = x => /^\s*([-*•]|\d+[.)])\s/.test(x); if (out.length && list(b) && list(out.at(-1))) out[out.length - 1] += '\n\n' + b; else out.push(b); } buf = []; };
+    for (const l of t.split('\n')) { if (/^\s*```/.test(l)) fence = !fence; if (!l.trim() && !fence) end(); else buf.push(l); }
+    end(); return out;
+  };
+  const a = cut(raw), b = cut(text), pair = (x, y) => x === y ? md(y) : `<div class="tr-src">${md(x)}</div>${md(y)}`;
+  return a.length === b.length ? a.map((x, i) => pair(x, b[i])).join('') : pair(raw, text);
 }
 function saidHtml(parts) {
   let out = '', buf = [];
   const flush = () => { if (buf.length) { const h = md(buf.join('\n\n')); out += h + picsIn(h); } buf = []; };
-  for (const p of parts) { buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; } }
+  for (const p of parts) { if (p.raw) { flush(); out += twoLang(p.raw, p.text) + picsIn(md(p.text)); } else buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; } }
   flush();
   // 命令收在整段回复最后一行，不夹在每句话中间；改了文件的留在原位置，点了看改动
   return out + ranHtml(parts.flatMap(p => p.ran ?? []));
