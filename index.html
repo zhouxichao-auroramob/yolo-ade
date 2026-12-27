@@ -119,7 +119,7 @@ footer span{margin-right:auto}
       <a class="btn" id="dl-mac" href="dl/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
       <a class="btn alt" id="dl-apk" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a>
       <a href="https://github.com/zhouxichao-auroramob/yolo-ade">看源码</a>
-      <small>0.2.59，12 月 25 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
+      <small>0.2.62，12 月 27 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
     </div>
   </div>
   <div class="shot"><picture><source srcset="img/window-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/window.webp" width="2480" height="1600" alt="YOLO ADE 主窗口：左边是项目，中间是按状态分组的任务，右边是对话，输入框上面有一张要你选的卡片"></picture></div>
@@ -179,7 +179,7 @@ footer span{margin-right:auto}
 
 <section class="sec wrap">
   <h2>按 ⌘J，终端就在下面</h2>
-  <p class="lead">右边是项目目录的 shell，左边是这个任务的 CLI 原样的界面。想直接在里面打字，随时可以。</p>
+  <p class="lead">打开就是项目目录的 shell。点一下，这个任务的 CLI 原样的界面开在旁边，想直接在里面打字，随时可以。</p>
   <div class="shot" style="margin-top:44px"><picture><source srcset="img/terminal-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/terminal.webp" width="2480" height="1280" loading="lazy" alt="窗口底部打开了两个终端，左边是 Codex，右边是项目的 shell"></picture></div>
 </section>
 
@@ -188,6 +188,7 @@ footer span{margin-right:auto}
     <h2>懒得打字就说</h2>
     <p class="lead">按住右边的 <kbd>⌘</kbd> 说话，字直接进输入框，听错的文件名和英文词会照着上下文改过来。</p>
     <p class="lead">点麦克风说也行，说完停三四秒自己发出去。想再想想，说一句「先别发」。</p>
+    <p class="lead">手上腾不开，双击右 <kbd>⌘</kbd> 让它一直听着。打开终端、给任务改名、问做到哪了，说一声就行，做完了它念给你听。</p>
   </div>
   <div class="shot"><picture><source srcset="img/voice-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/voice.webp" width="1288" height="474" loading="lazy" alt="正在听写，说的话已经出现在输入框里"></picture></div>
 </section>
@@ -216,6 +217,8 @@ footer span{margin-right:auto}
       <div><h3>@ 别的任务</h3><p>在输入框里打 @，把另一个任务最近的结论带过来。</p></div>
       <div><h3>两台 Mac 同步</h3><p>项目、任务和对话记录走 SSH 同步，代码还是走 git。</p></div>
       <div><h3>远程机器</h3><p>项目可以放在另一台能 SSH 上的机器，终端就开在那台。</p></div>
+      <div><h3>中文说，英文发</h3><p>你的话翻成英文再发给 agent，它的回复配上中文，两样能分开开关。</p></div>
+      <div><h3>要输密码的命令</h3><p>在 ADE 或手机上输，密码只交给那条命令，不保存，agent 看不到。</p></div>
       <div><h3>删错了能找回</h3><p>删掉的任务在回收站放 7 天，代码不会动。</p></div>
     </div>
   </div>
@@ -230,7 +233,7 @@ footer span{margin-right:auto}
   </ol>
   <dl class="keys">
     <div><dt>新任务</dt><dd><kbd>⌘N</kbd></dd></div><div><dt>终端</dt><dd><kbd>⌘J</kbd></dd></div><div><dt>语音输入</dt><dd><kbd>⌘⇧M</kbd></dd></div>
-    <div><dt>按住说话</dt><dd><kbd>右 ⌘</kbd></dd></div><div><dt>引用选中的话</dt><dd><kbd>⌘L</kbd></dd></div><div><dt>专注模式</dt><dd><kbd>⌘\</kbd></dd></div>
+    <div><dt>按住说话</dt><dd><kbd>右 ⌘</kbd></dd></div><div><dt>语音模式</dt><dd><kbd>右 ⌘ 两下</kbd></dd></div><div><dt>引用选中的话</dt><dd><kbd>⌘L</kbd></dd></div><div><dt>专注模式</dt><dd><kbd>⌘\</kbd></dd></div>
   </dl>
 </section>
 
