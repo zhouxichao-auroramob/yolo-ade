@@ -1,0 +1,149 @@
+//! 听错的字多半是读音相近的另一个词。把刚说的每一小段，跟这个任务的对话、你平时说的话里反复出现的词比读音，
+//! 像的列给改错字的模型看，换不换由它按场景定。词都来自对话本身，没有写死的词表。
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::Mutex;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFStringTransformMandarinLatin: *const c_void;
+    static kCFStringTransformStripCombiningMarks: *const c_void;
+    fn CFStringCreateMutable(alloc: *const c_void, max: isize) -> *mut c_void;
+    fn CFStringAppendCharacters(s: *mut c_void, chars: *const u16, n: isize);
+    fn CFStringTransform(s: *mut c_void, range: *mut c_void, transform: *const c_void, reverse: u8) -> u8;
+    fn CFStringGetCString(s: *const c_void, buf: *mut i8, size: isize, enc: u32) -> u8;
+    fn CFRelease(s: *const c_void);
+}
+
+fn han(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+/// 一个字的读音：声母、韵母（系统自带的转换，不带声调）
+fn sound(c: char) -> (String, String) {
+    static C: Mutex<Option<HashMap<char, (String, String)>>> = Mutex::new(None);
+    let mut g = C.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new)
+        .entry(c)
+        .or_insert_with(|| {
+            let mut u = [0u16; 2];
+            let u = c.encode_utf16(&mut u);
+            let mut buf = [0i8; 64];
+            // 建一个只装这个字的字符串，转成拼音再去掉声调；用完就放掉
+            let py = unsafe {
+                let s = CFStringCreateMutable(std::ptr::null(), 0);
+                if s.is_null() {
+                    return Default::default();
+                }
+                CFStringAppendCharacters(s, u.as_ptr(), u.len() as isize);
+                CFStringTransform(s, std::ptr::null_mut(), kCFStringTransformMandarinLatin, 0);
+                CFStringTransform(s, std::ptr::null_mut(), kCFStringTransformStripCombiningMarks, 0);
+                let ok = CFStringGetCString(s, buf.as_mut_ptr(), 64, 0x0800_0100) != 0;
+                CFRelease(s);
+                if ok { std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().to_lowercase() } else { String::new() }
+            };
+            let n = if py.starts_with("zh") || py.starts_with("ch") || py.starts_with("sh") { 2 } else if py.starts_with(['a', 'e', 'o']) { 0 } else { 1 };
+            (py.chars().take(n).collect(), py.chars().skip(n).collect())
+        })
+        .clone()
+}
+
+/// 两个字念起来差多少：0 一样，1 完全不像
+fn apart(a: char, b: char) -> f32 {
+    if a == b {
+        return 0.0;
+    }
+    let ((ai, af), (bi, bf)) = (sound(a), sound(b));
+    if af.is_empty() || bf.is_empty() {
+        return 1.0;
+    }
+    let near = |x: &str, y: &str, l: &[(&str, &str)]| l.iter().any(|p| (p.0 == x && p.1 == y) || (p.1 == x && p.0 == y));
+    let i = if ai == bi { 0.0 } else if near(&ai, &bi, &[("z", "zh"), ("c", "ch"), ("s", "sh"), ("n", "l"), ("f", "h"), ("r", "l")]) { 0.15 } else { 0.5 };
+    let f = if af == bf { 0.0 } else if af.strip_suffix('g') == Some(&bf) || bf.strip_suffix('g') == Some(&af) { 0.1 } else { 0.5 };
+    i + f
+}
+
+/// 对话里反复出现的 2～5 个字的词，和出现了几次
+pub type Words = HashMap<Vec<char>, u32>;
+
+const EDGE: &str = "的了是我你他她它这那就在有和也不吗呢吧啊都要把被给让再还很会能可以个一上下里着过得地与及并等或对为从到";
+
+pub fn words(text: &str) -> Words {
+    let mut m = Words::new();
+    for run in text.split(|c: char| !han(c)) {
+        let r: Vec<char> = run.chars().collect();
+        for n in 2..=5usize {
+            for w in r.windows(n).filter(|w| !EDGE.contains(w[0]) && !EDGE.contains(w[n - 1])) {
+                *m.entry(w.to_vec()).or_default() += 1;
+            }
+        }
+    }
+    // 两个字的凑巧碰上的多，多出现一次才算
+    m.retain(|w, n| *n >= if w.len() == 2 { 3 } else { 2 });
+    m
+}
+
+/// 刚说的话里，哪一段念起来像对话里的哪个词：（听到的, 可能是）。最像的在前，最多 8 个
+pub fn alike(heard: &str, words: &Words) -> Vec<(String, String)> {
+    let mut hits: Vec<(f32, usize, usize, String, String)> = vec![];
+    let mut base = 0;
+    for run in heard.split(|c: char| !han(c)) {
+        let r: Vec<char> = run.chars().collect();
+        for (w, n) in words {
+            for (at, h) in r.windows(w.len()).enumerate() {
+                let known = words.get(h).copied().unwrap_or(0);
+                // 听到的本来就是常说的词：不提
+                if h == w.as_slice() || known >= *n {
+                    continue;
+                }
+                let d: Vec<f32> = h.iter().zip(w).map(|(a, b)| apart(*a, *b)).collect();
+                let avg = d.iter().sum::<f32>() / d.len() as f32;
+                let close = d.iter().filter(|x| **x <= 0.15).count();
+                if close * 2 < d.len() || avg > if d.len() == 2 { 0.25 } else { 0.3 } {
+                    continue;
+                }
+                // 长的、常说的、念得更像的优先
+                let score = w.len() as f32 * (1.0 - 2.0 * avg) + (*n as f32).ln() * 0.4;
+                hits.push((score, base + at, w.len(), h.iter().collect(), w.iter().collect()));
+            }
+        }
+        base += r.len() + 1;
+    }
+    hits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.4.cmp(&b.4)));
+    // 同一处只留最好的两个
+    let mut out: Vec<(f32, usize, usize, String, String)> = vec![];
+    for h in hits {
+        // 已经有更长的包着它（叫他平衡 → 交叉评审）：半截的不要
+        if out.iter().any(|o| h.1 >= o.1 && h.1 + h.2 <= o.1 + o.2 && o.4.contains(&h.4)) {
+            continue;
+        }
+        if out.iter().filter(|o| h.1 < o.1 + o.2 && o.1 < h.1 + h.2).count() < 2 {
+            out.push(h);
+        }
+        if out.len() == 8 {
+            break;
+        }
+    }
+    out.into_iter().map(|h| (h.3, h.4)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_words_that_sound_the_same() {
+        let w = words("做完交叉评审再给我看。交叉评审过了吗？这一关的关卡太难，关卡数据也差，看下关卡。再做交叉评审");
+        for (said, heard, word) in [
+            ("然后你跟叫他平衡一下", "叫他平衡", "交叉评审"),
+            ("做出来之后做加查评审", "加查评审", "交叉评审"),
+            ("这个过了交叉凭什么", "交叉凭什", "交叉评审"),
+            ("月球基地的观察", "观察", "关卡"),
+        ] {
+            let got = alike(said, &w);
+            assert!(got.contains(&(heard.into(), word.into())), "{said} → {got:?}");
+        }
+        assert!(alike("今天天气不错，出去走走", &w).is_empty());
+        assert!(alike("做一下交叉评审", &w).iter().all(|x| x.0 != "交叉评审"));
+    }
+}

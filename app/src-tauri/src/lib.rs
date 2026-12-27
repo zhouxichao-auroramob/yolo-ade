@@ -21,6 +21,7 @@ mod translate;
 mod suggest;
 mod rules_review;
 mod skill_review;
+mod sounds;
 mod codex_account;
 mod profile;
 mod progress;
@@ -5641,6 +5642,7 @@ pub fn run() {
             apply_compact_env(compact_at(app.state::<Shared>().inner()));
             start_compactor(app.state::<Shared>().inner().clone());
             translate::start_reaper();
+            yade_core::rules::seed(english(app.state::<Shared>().inner()));
             {
                 let h = app.handle().clone();
                 doing::start(app.state::<Shared>().inner().clone(), move || {
