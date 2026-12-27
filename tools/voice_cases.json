@@ -476,5 +476,100 @@
       ]
     },
     "terms": ""
+  },
+  {
+    "name": "没说完就把听错的词重说一遍（缓存）",
+    "prev": "",
+    "conversation": "user: 每次请求都要更新一下有效期\nassistant: 已改好，只写改过的列。",
+    "near": "法群 → 缓存（缓存 是停下后单独说的，念着像前面的「法群」）",
+    "timeline": "[0.0s] [NEW] 注意一下性能问题，这些是不是应该先办法群里边\n[5.2s] (停顿 1.4 秒)\n[6.6s] [NEW] 缓存\n[7.8s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "缓存里",
+      "clean_not": "办法",
+      "clean_count": [
+        "缓存",
+        1
+      ]
+    }
+  },
+  {
+    "name": "重说一遍：没有读音线索",
+    "prev": "",
+    "conversation": "user: 每次请求都要更新一下有效期\nassistant: 已改好，只写改过的列。",
+    "near": "",
+    "timeline": "[0.0s] [NEW] 注意一下性能问题，这些是不是应该先办法群里边\n[5.2s] (停顿 1.4 秒)\n[6.6s] [NEW] 缓存\n[7.8s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "缓存里",
+      "clean_not": "办法",
+      "clean_count": [
+        "缓存",
+        1
+      ]
+    }
+  },
+  {
+    "name": "重说一遍：索引",
+    "prev": "",
+    "conversation": "user: 订单列表打开要 5 秒\nassistant: 慢在按时间查订单表。",
+    "near": "所以 → 索引（索引 是停下后单独说的，念着像前面的「所以」）",
+    "timeline": "[0.0s] [NEW] 这个表查得太慢了，要不要先见个所以呢\n[5.2s] (停顿 1.4 秒)\n[6.6s] [NEW] 索引\n[7.8s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "个索引",
+      "clean_not": "所以",
+      "clean_count": [
+        "索引",
+        1
+      ]
+    }
+  },
+  {
+    "name": "重说一遍：验证码",
+    "prev": "",
+    "conversation": "user: 登录接口被人刷了\nassistant: 昨晚同一个地址试了 3 万次。",
+    "near": "",
+    "timeline": "[0.0s] [NEW] 登录这块是不是要加个燕正马在里面\n[5.2s] (停顿 1.4 秒)\n[6.6s] [NEW] 验证码\n[7.8s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "验证码",
+      "clean_not": "燕",
+      "clean_count": [
+        "验证码",
+        1
+      ]
+    }
+  },
+  {
+    "name": "停下后补的限定，不是改字",
+    "prev": "",
+    "conversation": "",
+    "near": "",
+    "timeline": "[0.0s] [NEW] 帮我查一下线上的报错\n[5.2s] (停顿 1.4 秒)\n[6.6s] [NEW] 按天列出来\n[7.8s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "send_in": [
+        "countdown",
+        "slow"
+      ],
+      "clean_has": "报错",
+      "clean_not": "无",
+      "clean_count": [
+        "按天",
+        1
+      ]
+    }
   }
 ]

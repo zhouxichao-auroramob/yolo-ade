@@ -127,6 +127,36 @@ pub fn alike(heard: &str, words: &Words) -> Vec<(String, String)> {
     out.into_iter().map(|h| (h.3, h.4)).collect()
 }
 
+/// 时间线最后一段是停下后单独说的一个词（2～6 个字）：前面哪一段念着最像它。
+/// 听错时常常连声母带韵母都差一点（「放缓存」听成「办法群」），所以比 alike 松；像不像、换不换由模型定
+pub fn said_again(timeline: &str) -> Option<(String, String)> {
+    let mut said: Vec<Vec<char>> = vec![];
+    for l in timeline.lines() {
+        let t = l.split_once("] ").map_or(l, |x| x.1).trim();
+        if !t.starts_with("(停顿") {
+            said.push(t.trim_start_matches("[NEW]").chars().filter(|c| han(*c)).collect());
+        }
+    }
+    let word = said.pop().filter(|w| (2..=6).contains(&w.len()))?;
+    let before = said.concat();
+    if before.windows(word.len()).any(|w| w == word.as_slice()) {
+        return None;
+    }
+    let loose = |a: char, b: char| {
+        let ((ai, af), (bi, bf)) = (sound(a), sound(b));
+        let group = |x: &str, l: &[&[&str]]| l.iter().position(|g| g.contains(&x));
+        let i = if ai == bi { 0.0 } else if group(&ai, INITIAL).is_some_and(|g| group(&bi, INITIAL) == Some(g)) { 0.2 } else { 0.5 };
+        // 韵母去掉介音、鼻音比：huan / fa，qun / cun
+        let core = |f: &str| f.trim_end_matches(['g', 'n']).trim_start_matches(['i', 'u']).to_string();
+        let f = if af == bf { 0.0 } else if core(&af) == core(&bf) { 0.2 } else { 0.5 };
+        i + f
+    };
+    let score = |w: &[char]| w.iter().zip(&word).map(|(a, b)| loose(*a, *b)).sum::<f32>() / word.len() as f32;
+    let best = before.windows(word.len()).min_by(|a, b| score(a).total_cmp(&score(b)))?;
+    (score(best) <= 0.45).then(|| (best.iter().collect(), word.iter().collect()))
+}
+const INITIAL: &[&[&str]] = &[&["f", "h"], &["z", "zh", "j"], &["c", "ch", "q"], &["s", "sh", "x"], &["n", "l", "r"], &["b", "p"], &["d", "t"], &["g", "k"]];
+
 /// 单个字母念着像的：ESPM 其实是 eCPM，BPI 其实是 CPI
 fn letters(a: char, b: char) -> f32 {
     const L: [&str; 6] = ["bcdegptvz", "ajkh", "flmnsx", "iy", "quw", "scxz"];
@@ -189,6 +219,18 @@ mod tests {
         assert!(got.contains(&("Puzle".into(), "Puzzle".into())), "{got:?}");
         assert!(got.iter().all(|x| x.0 != "CPM" && x.0 != "Redshift"), "{got:?}");
         assert!(alike_en("打开 Chrome 看 UI", &t).is_empty());
+    }
+
+    #[test]
+    fn a_word_said_again_points_at_what_it_replaces() {
+        let t = |a: &str, b: &str| said_again(&format!("[0.0s] [NEW] {a}\n[4.0s] (停顿 1.2 秒)\n[5.2s] [NEW] {b}\n[6.0s] (停顿中，已 0.9 秒)"));
+        let p = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(t("这些是不是应该先办法群里边。", "缓存"), p("法群", "缓存"));
+        assert_eq!(t("今天的数据和流程怎么样？", "留存"), p("流程", "留存"));
+        assert_eq!(t("这个表要不要先见个所以呢", "索引"), p("所以", "索引"));
+        assert_eq!(t("帮我查一下线上的报错", "按天列出来"), None);
+        assert_eq!(t("先看缓存", "缓存"), None, "前面已经是对的");
+        assert_eq!(said_again("[0.0s] [NEW] 缓存"), None);
     }
 
     #[test]

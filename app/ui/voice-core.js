@@ -21,6 +21,8 @@
   const OPEN = /(然后|还有|另外|而且|如果|因为|但是|不过|所以|或者|以及|比如|比如说|就是|就是说|的话|之后|那个|这个|[嗯呃和跟把给在与及])$/;
   // 模型最近这么慢（毫秒）时，说着话就先不整理：它一次只答一句，占着的话停下来的那次判断得排队
   const SLOW = 2500;
+  // 停下这么久还没答上来：不等了
+  const GIVE_UP = 15000;
   // 停顿之后单独说的一句「发了」：不用问模型，马上发
   const GO = /^(发|发了|发吧|发送|发出去|发出去吧|直接发|就这样发|发送吧)$/;
 
@@ -88,12 +90,10 @@
         else if (this.key.length - (this.readKey ?? '').length >= 18 && this.took < SLOW) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
       }
       let d = this.decision;
-      // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等
-      // 从最后出字算起：刚说的这句还没给模型看过，不能照原话发
+      // 模型没答上来：没改过错字的话不自动发，留在框里告诉你一声（说「发了」、按回车照样能发）。晚到的答案照用
       const late = this.done ? t - this.doneAt : Math.min(quiet, t - this.textAt);
-      if (!d && ((!this.busy && this.fails >= 2) || late >= 4500)) {
-        if (this.key.length < 5) { if (this.done) { this.say('failed'); return this.end(); } }
-        else d = this.decision = {send: 'countdown'};
+      if (!d && ((!this.busy && this.fails >= 2) || late >= GIVE_UP)) {
+        this.unring(); this.say('failed'); if (this.done) this.end(); return;
       }
       if (this.ringAt) return;
       if (!d && this.key.length >= 5 && !OPEN.test(this.key) && (this.done || (!this.on && quiet >= EARLY.after && t - this.textAt >= 500)) && this.h.canSend()) return this.ring(EARLY.ring);

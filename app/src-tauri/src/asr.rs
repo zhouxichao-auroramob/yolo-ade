@@ -175,9 +175,11 @@ fn known(app: &Shared, id: &str) -> Known {
         }
     }
     // 开了转翻译的，会话里你说的是英文：换回你的原话，不然读音对不上
-    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 300).map(|mut d| { crate::translate::put(app, &mut d); d.messages }).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
+    let msgs: Vec<_> = app.scanner.detail_n(&app.store, id, 300).map(|mut d| { crate::translate::put(app, &mut d); crate::voiced::attach(id, &mut d.messages); d.messages }).unwrap_or_default().into_iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.text.trim_start().starts_with("[ADE")).collect();
     let talk = talk_of(&msgs);
-    let words = std::sync::Arc::new(crate::sounds::words(&format!("{talk}\n{}", my_words(app))));
+    // 「常说的词」不从语音来的话里学：没改对就发出去的错字会被当成你常说的，下次反过来把对的带偏
+    let typed: Vec<_> = msgs.iter().filter(|m| !m.voice).cloned().collect();
+    let words = std::sync::Arc::new(crate::sounds::words(&format!("{}\n{}", talk_of(&typed), my_words(app))));
     let k = Known { en: names_in(app, id, &msgs), talk, words };
     *C.lock().unwrap() = Some((id.to_string(), now, k.clone()));
     k
@@ -198,8 +200,9 @@ fn my_words(app: &Shared) -> String {
     for c in l.into_iter().take(12) {
         let Some(mut d) = app.scanner.detail_n(&app.store, &c.id, 150) else { continue };
         crate::translate::put(app, &mut d);
-        // 短的才是随口说的；长的多半是贴进来的
-        said.extend(d.messages.into_iter().filter(|m| m.role == "user" && !m.text.trim_start().starts_with(['[', '<', '/', '!']) && m.text.chars().count() <= 200).map(|m| (m.at, m.text.split_whitespace().collect::<Vec<_>>().join(" "))));
+        crate::voiced::attach(&c.id, &mut d.messages);
+        // 短的才是随口说的；长的多半是贴进来的。语音来的不算，里面可能有没改对的字
+        said.extend(d.messages.into_iter().filter(|m| m.role == "user" && !m.voice && !m.text.trim_start().starts_with(['[', '<', '/', '!']) && m.text.chars().count() <= 200).map(|m| (m.at, m.text.split_whitespace().collect::<Vec<_>>().join(" "))));
     }
     said.sort_by_key(|x| std::cmp::Reverse(x.0));
     let (mut out, mut left) = (vec![], 5000usize);
@@ -228,7 +231,7 @@ fn talk_of(msgs: &[yade_core::model::Message]) -> String {
             break;
         }
         left -= n;
-        out.push(format!("- {}: {t}", m.role));
+        out.push(format!("- {}{}: {t}", m.role, if m.voice { "（语音转的，可能有错字）" } else { "" }));
     }
     out.reverse();
     out.join("\n")
@@ -352,7 +355,8 @@ pub fn polish(app: &Shared, id: &str, text: &str) -> Option<String> {
 }
 
 // ---------- 边说边纠错：一个一直开着的便宜模型，一句定下来就送去改 ----------
-// 哪一家：这台电脑上这周剩得最多的那家（Claude / Codex / agy），用它最便宜的型号、最低一档；没登录、答不上来就换下一家。
+// 哪一家：agy、Codex、Claude 依次来（同一套 voice_cases 比过，最便宜那档改听错的字 agy 最准最快）；没有、慢、答不上来就换下一家；都用最便宜的型号、最低一档。
+// 旁边还备着另一家：头一家几秒没回，同一句马上也问它，谁先答用谁
 // 每次现起一个 CLI 要 3～8 秒；一直开着，一句 1～3 秒。
 // 问了 15 次以上，这次说完后在旁边起一个新的换上（对话越攒越长会变慢，也顺便重新看哪家剩得多）
 
@@ -371,26 +375,33 @@ pub(crate) struct Fixer {
     bg_id: String,
     /// 最近几次答一句花了多久（毫秒）
     took: Vec<i64>,
+    /// 替补顶上来的：这次说完就换回来
+    stand_in: bool,
 }
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
+/// 备着的另一家
+static SPARE: Mutex<Option<Fixer>> = Mutex::new(None);
+/// 头一家这么久没回，就同时问替补；一共最多等这么久
+const HEDGE: std::time::Duration = std::time::Duration::from_millis(3500);
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(10);
 /// 刚试过不行的几家（没登录、没额度）：10 分钟内不再试
 static BAD: Mutex<Vec<(String, i64)>> = Mutex::new(vec![]);
 /// 最近答得慢的几家：10 分钟内排到后面（都慢就还是按剩得多的来）。说完一句要等它判断发不发，慢几秒就很明显
 static SLOW: Mutex<Vec<(String, i64)>> = Mutex::new(vec![]);
-const SLOW_MS: i64 = 3000;
+const SLOW_MS: i64 = 4500;
 
 /// 语音的系统提示（跟 GPT、Gemini 一起定的：整理全文 + 判断指令 + 判断发不发；拿到的是带停顿的时间线）
 const FIX_SYSTEM: &str = include_str!("voice_prompt.txt");
 const HELLO: &str = "<trigger>pause</trigger>\n\n<timeline>\n[0.0s] [NEW] 你好\n</timeline>";
 
 /// 起一个能用的：按剩余从多到少一家家试，真答出 JSON 才算
-fn spawn_fixer(app: &Shared) -> Option<Fixer> {
+fn spawn_fixer(app: &Shared, not: Option<&str>) -> Option<Fixer> {
     let now = yade_core::now_ms();
     BAD.lock().unwrap().retain(|x| now - x.1 < 600_000);
     let slow: Vec<String> = { let mut l = SLOW.lock().unwrap(); l.retain(|x| now - x.1 < 600_000); l.iter().map(|x| x.0.clone()).collect() };
     let mut order = crate::suggest::by_room(app);
-    order.sort_by_key(|c| slow.contains(c));
+    order.sort_by_key(|c| (not == Some(c.as_str()), slow.contains(c), ["agy", "codex"].iter().position(|x| x == c).unwrap_or(9)));
     for cli in order {
         if BAD.lock().unwrap().iter().any(|x| x.0 == cli) {
             continue;
@@ -478,7 +489,7 @@ impl Fixer {
                 }
             }
         });
-        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, effort: level, bg: String::new(), bg_id: String::new(), took: vec![] };
+        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, effort: level, bg: String::new(), bg_id: String::new(), took: vec![], stand_in: false };
         let wait = std::time::Duration::from_secs(25);
         if cli == "codex" {
             f.write(serde_json::json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "yolo-ade", "version": "1"}}}))?;
@@ -557,10 +568,10 @@ pub fn session_end(app: &Shared) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Ok(_one) = SWAP.try_lock() else { return };
-        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15 && !lagging(f)) {
+        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15 && !f.stand_in && !lagging(f)) {
             return;
         }
-        if let Some(n) = spawn_fixer(&app) {
+        if let Some(n) = spawn_fixer(&app, None) {
             let old = FIXER.lock().unwrap().replace(n);
             drop(old);
         }
@@ -590,7 +601,19 @@ pub fn warm(app: &Shared) {
     std::thread::spawn(move || {
         let mut g = FIXER.lock().unwrap();
         if !g.as_mut().is_some_and(|f| f.alive()) {
-            *g = spawn_fixer(&app);
+            *g = spawn_fixer(&app, None);
+        }
+    });
+}
+
+/// 替补：没有就在旁边起一个，跟正在用的不是同一家（只装了一家就是同一家再开一个）
+fn warm_spare(app: &Shared) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(cli) = FIXER.lock().unwrap().as_ref().map(|f| f.cli.clone()) else { return };
+        let mut g = SPARE.lock().unwrap();
+        if !g.as_mut().is_some_and(|f| f.alive() && f.turns < 15) {
+            *g = spawn_fixer(&app, Some(&cli));
         }
     });
 }
@@ -769,7 +792,10 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     // 场景在开始说话时就给过了；说着话时对话又长了也不重给，免得它停下来重读一大段
     let given = FIXER.lock().unwrap().as_ref().is_some_and(|f| f.bg_id == id);
     let bg = if given { String::new() } else { scene(app, id, &k) };
-    let near = crate::sounds::alike(ctx["dictated"].as_str().unwrap_or(text), &k.words).into_iter().chain(crate::sounds::alike_en(ctx["dictated"].as_str().unwrap_or(text), &k.en)).map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join("\n");
+    let near = crate::sounds::alike(ctx["dictated"].as_str().unwrap_or(text), &k.words).into_iter().chain(crate::sounds::alike_en(ctx["dictated"].as_str().unwrap_or(text), &k.en)).map(|(a, b)| format!("{a} → {b}"));
+    // 停下后单独说的一个词，念着像前面哪一段：多半是看到屏幕上写错了，在改它
+    let again = crate::sounds::said_again(&timeline).map(|(a, b)| format!("{a} → {b}（{b} 是停下后单独说的，念着像前面的「{a}」）"));
+    let near = again.into_iter().chain(near).collect::<Vec<_>>().join("\n");
     let msg = format!(
         "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<sounds_like>\n{near}\n</sounds_like>\n\n<timeline>\n{}\n</timeline>",
         s("title"),
@@ -834,7 +860,38 @@ pub fn prime(app: &Shared, id: &str) {
         if FIXER.lock().unwrap().as_ref().is_none_or(|f| f.bg != bg) {
             fix(&app, &id, HELLO, &bg);
         }
+        warm_spare(&app);
     });
+}
+
+/// 头一家没按时回：同一句也问替补，两边一起等，谁先答用谁。替补先答的话连它一起交回去
+fn hedge(app: &Shared, id: &str, ask: &str, first: &mut Fixer) -> Option<(String, Option<Fixer>)> {
+    let until = std::time::Instant::now() + GIVE_UP - HEDGE;
+    let good = |r: &String| r.contains("\"clean\"");
+    // 替补还在起的不等它
+    let mut spare = SPARE.try_lock().ok().and_then(|mut g| g.take());
+    if let Some(s) = spare.as_mut() {
+        let bg = scene(app, id, &known(app, id));
+        let msg = if s.bg == bg { ask.to_string() } else { format!("{bg}\n\n{ask}") };
+        (s.bg, s.bg_id, s.stand_in) = (bg, id.to_string(), true);
+        s.turns += 1;
+        if !s.alive() || !s.ask(&msg) {
+            spare = None;
+        }
+    }
+    while std::time::Instant::now() < until {
+        if let Some(o) = first.rx.try_recv().ok().filter(good) {
+            // 替补那边还欠着一个答案，不能留着
+            drop(spare);
+            warm_spare(app);
+            return Some((o, None));
+        }
+        if let Some(o) = spare.as_ref().and_then(|s| s.rx.try_recv().ok()).filter(good) {
+            return Some((o, spare));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    None
 }
 
 /// 问一句（原样发给它，原样拿回来）
@@ -845,12 +902,16 @@ fn fix(app: &Shared, id: &str, text: &str, bg: &str) -> Option<String> {
     }
     let mut g = FIXER.lock().unwrap();
     if !g.as_mut().is_some_and(|f| f.alive()) {
-        *g = spawn_fixer(app);
+        *g = spawn_fixer(app, None);
     }
     let f = g.as_mut()?;
     f.turns += 1;
+    // 问之前以为它看过这个任务的场景，其实刚换了新的：补给它，不然它不知道在聊什么
+    let own = if bg.is_empty() && f.bg_id != id { scene(app, id, &known(app, id)) } else { bg.to_string() };
+    let bg = own.as_str();
     // 别的任务在做什么：变了才给，它记得上次的
     let new_bg = !bg.is_empty() && f.bg != bg;
+    let plain = t;
     let t = if new_bg {
         f.bg = bg.to_string();
         f.bg_id = id.to_string();
@@ -858,10 +919,27 @@ fn fix(app: &Shared, id: &str, text: &str, bg: &str) -> Option<String> {
     } else {
         t.to_string()
     };
-    // 头一次要先读完一长段对话，慢一些是正常的：这时掐掉重来，新的又得从头读，就永远答不上来
-    let wait = std::time::Duration::from_secs(if new_bg { 25 } else { 8 });
     let at = yade_core::now_ms();
-    let out = if f.ask(&t) { f.rx.recv_timeout(wait).ok() } else { None };
+    // 只是先给它看场景（还没说话）：慢一些是正常的，这时掐掉重来，新的又得从头读
+    let out = if plain == HELLO {
+        if f.ask(&t) { f.rx.recv_timeout(std::time::Duration::from_secs(25)).ok() } else { None }
+    } else {
+        let out = if f.ask(&t) { f.rx.recv_timeout(HEDGE).ok().filter(|r| r.contains("\"clean\"")) } else { None };
+        match out {
+            Some(o) => Some(o),
+            None => match hedge(app, id, plain, f) {
+                Some((o, None)) => Some(o),
+                // 替补先答的：换它顶上（原来那个迟到的答案会串到下一句，不能再用）
+                Some((o, Some(s))) => {
+                    *g = Some(s);
+                    drop(g);
+                    warm_spare(app);
+                    return Some(o.trim().to_string());
+                }
+                None => None,
+            },
+        }
+    };
     let Some(out) = out else {
         // 卡住了：关掉，马上在旁边起个新的等下一次，不占着
         *g = None;
@@ -932,6 +1010,29 @@ mod voice_tests {
         assert_eq!(answer_of("agy", &j(r#"{"event":"result","result":{"response":"b"}}"#), &mut p).as_deref(), Some("b"));
         assert_eq!(answer_of("codex", &j(r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"c"}}}"#), &mut p), None);
         assert_eq!(answer_of("codex", &j(r#"{"method":"turn/completed","params":{}}"#), &mut p).as_deref(), Some("c"));
+    }
+
+    /// 头一家卡死时替补顶上（真模型）：YADE_T=会话编号
+    #[test]
+    #[ignore]
+    fn spare_answers_when_the_first_hangs() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: Shared = std::sync::Arc::new(crate::App { store, scanner: Default::default(), terminals: Default::default() });
+        let id = std::env::var("YADE_T").unwrap();
+        *SPARE.lock().unwrap() = spawn_fixer(&app, None);
+        let mut child = std::process::Command::new("/bin/sleep").arg("60").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let bg = scene(&app, &id, &known(&app, &id));
+        *FIXER.lock().unwrap() = Some(Fixer { cli: "claude".into(), stdin: child.stdin.take().unwrap(), child, rx, thread: String::new(), turns: 0, effort: "low".into(), bg, bg_id: id.clone(), took: vec![], stand_in: false });
+        let said = "看一下昨天的留存有多少";
+        for _ in 0..2 {
+            let t = std::time::Instant::now();
+            let v = read(&app, &id, said, &serde_json::json!({"dictated": said}));
+            println!("用时 {:?} {:?}", t.elapsed(), v.as_ref().map(|v| v["clean"].to_string()));
+            assert!(v.is_some());
+        }
+        assert!(FIXER.lock().unwrap().as_ref().unwrap().stand_in);
+        (*FIXER.lock().unwrap(), *SPARE.lock().unwrap()) = (None, None);
     }
 
     /// 真模型 + 真会话：YADE_T=会话编号
