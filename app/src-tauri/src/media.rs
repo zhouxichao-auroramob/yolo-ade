@@ -92,15 +92,27 @@ fn poster(real: &Path, dir: &Path, key: &str) -> Option<PathBuf> {
     png.filter(|_| ok)
 }
 
-/// 图片、视频封面：用系统自带的 sips 缩成 JPEG（缩略图 480、点开看 1600），按路径 + 修改时间缓存，返回 base64
+/// 图片、视频封面：用系统自带的 sips 缩成 JPEG（缩略图 480、点开看 1600，放大 3200），按路径 + 修改时间缓存，返回 base64
 pub fn image_for(app: &Shared, id: &str, path: &str, size: u64) -> Result<Value, String> {
     let real = locate(app, id, path, &[&IMG[..], &VID[..]].concat())?;
     thumb(&real, size, &yade_core::store::workspace_root().join("thumbs"))
 }
 
+/// 图的长边多少像素
+fn longest(real: &Path) -> Option<u64> {
+    let o = Command::new("/usr/bin/sips").args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(real).output().ok()?;
+    String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split_once(": ")?.1.trim().parse().ok()).max()
+}
+
 fn thumb(real: &Path, size: u64, dir: &Path) -> Result<Value, String> {
     let video = VID.contains(&ext_of(real).as_str());
-    let size = if size > 480 { 1600 } else { 480 };
+    // 3200：手机上放大看时要的；原图没这么大就按原图，不硬撑
+    let size = match size {
+        0..=480 => 480,
+        481..=1600 => 1600,
+        _ if video => 1600,
+        _ => longest(real).unwrap_or(1600).clamp(1600, 3200),
+    };
     let (key, _) = key_of(real, size)?;
     let out = dir.join(format!("{key}.jpg"));
     if !out.is_file() {
@@ -212,6 +224,22 @@ fn part(real: &Path, offset: u64, dir: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zoomed_picture_is_as_sharp_as_the_original_allows() {
+        let dir = std::env::temp_dir().join(format!("ade-sharp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.png");
+        for (side, want) in [(2400u64, 2400), (4000, 3200), (900, 1600)] {
+            let src = dir.join(format!("{side}.png"));
+            assert!(run(Command::new("/usr/bin/sips").args(["-Z", &side.to_string()]).arg(&icon).arg("--out").arg(&src), Duration::from_secs(30)));
+            let p = thumb(&src, 3200, &dir).unwrap();
+            let out = dir.join("out.jpg");
+            std::fs::write(&out, base64::engine::general_purpose::STANDARD.decode(p["data"].as_str().unwrap()).unwrap()).unwrap();
+            assert_eq!(longest(&out), Some(want));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// 要真视频：ADE_VIDEO=/路径 cargo test media -- --ignored
     #[test]
