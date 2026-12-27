@@ -15,6 +15,12 @@
   // 停下多久开始转圈、圈转多久。圈每次都转满：判断慢了、你按了停止，都不从圈里扣，不然只闪一下就发了，来不及拦。
   // 没说完的也会发，只是等得久；只有你说了先别发才一直不发
   const SEND = {countdown: {after: 1000, ring: 2500}, slow: {after: 1500, ring: 3000}, wait: {after: 4000, ring: 3000}};
+  // 圈不等模型：停够这么久、话又不像没说完，先转起来，判断在圈里同时做。圈转完还没答，就等到它答（或者超时）才发
+  // 得是真没声音了：连着说的时候识别器出字会慢一拍，光看出字，圈会一闪一闪
+  const EARLY = {after: 800, ring: 2500};
+  const OPEN = /(然后|还有|另外|而且|如果|因为|但是|不过|所以|或者|以及|比如|比如说|就是|就是说|的话|之后|那个|这个|[嗯呃和跟把给在与及])$/;
+  // 模型最近这么慢（毫秒）时，说着话就先不整理：它一次只答一句，占着的话停下来的那次判断得排队
+  const SLOW = 2500;
   // 停顿之后单独说的一句「发了」：不用问模型，马上发
   const GO = /^(发|发了|发吧|发送|发出去|发出去吧|直接发|就这样发|发送吧)$/;
 
@@ -31,7 +37,7 @@
     constructor(h, now = () => performance.now()) {
       this.h = h; this.now = now; const t = now();
       Object.assign(this, {raw: '', key: '', skip: 0, clean: null, seen: 0, lines: [], t0: t, on: false, real: false, onAt: t, offAt: t, textAt: t,
-        busy: false, readKey: null, fails: 0, decision: null, ringAt: 0, done: false, over: false, status: ''});
+        busy: false, took: 0, held: false, readKey: null, fails: 0, decision: null, ringAt: 0, done: false, over: false, status: ''});
     }
     // ---- 进 ----
     text(full) {
@@ -48,7 +54,7 @@
         // 音量没听出来（声音小）但字在长：你还在说。识别器常常一个字一个字地吐，多一个字也算
         if (!this.on && k.length > this.key.length && t - this.offAt > 800) this.offAt = t - 300;
         if (this.on) this.real = true;
-        this.decision = null; this.unring();
+        this.decision = null; this.held = false; this.unring();
       }
       this.raw = s; this.key = k; this.h.show(this.shown());
     }
@@ -74,14 +80,13 @@
     tick() {
       if (this.over) return;
       const t = this.now(), quiet = this.silence();
-      if (this.ringAt) { if (t >= this.ringEnd && !this.maybe()) { this.ringAt = 0; this.send(); return; } }
+      if (this.ringAt) { if (t >= this.ringEnd && !this.maybe() && this.decision) { this.ringAt = 0; this.send(); return; } if (t >= this.ringEnd && !this.decision) this.say('judging'); }
       if (!this.key) return;
       if (!this.done && !this.ringAt && quiet >= 350 && this.go()) return;
       if (!this.busy && this.key !== this.readKey && this.fails < 2) {
         if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
-        else if (this.key.length - (this.readKey ?? '').length >= 18) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
+        else if (this.key.length - (this.readKey ?? '').length >= 18 && this.took < SLOW) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
       }
-      if (this.ringAt) return;
       let d = this.decision;
       // 模型没答上来：短的（可能是指令）留着，成句的照原话发，不干等
       // 从最后出字算起：刚说的这句还没给模型看过，不能照原话发
@@ -90,6 +95,8 @@
         if (this.key.length < 5) { if (this.done) { this.say('failed'); return this.end(); } }
         else d = this.decision = {send: 'countdown'};
       }
+      if (this.ringAt) return;
+      if (!d && this.key.length >= 5 && !OPEN.test(this.key) && (this.done || (!this.on && quiet >= EARLY.after && t - this.textAt >= 500)) && this.h.canSend()) return this.ring(EARLY.ring);
       if (!d) {
         return this.say(this.busy && quiet >= 350 ? 'judging' : 'listening');
       }
@@ -98,15 +105,16 @@
       const {after, ring: ms} = SEND[d.send] ?? SEND.slow;
       if (quiet < after || this.maybe()) return this.say(d.send === 'wait' ? 'wait' : 'judging');
       if (!this.h.canSend()) { if (this.done) this.end(); return; }
-      this.ringAt = t; this.ringEnd = t + ms; this.say('ring'); this.h.ring(true, ms);
+      this.ring(ms);
     }
+    ring(ms) { this.ringAt = this.now(); this.ringEnd = this.ringAt + ms; this.say('ring'); this.h.ring(true, ms); }
     say(s) { if (s !== this.status) { this.status = s; this.h.status?.(s); } }
     unring() { if (this.ringAt) { this.ringAt = 0; this.h.ring(false); this.say('listening'); } }
     // 你点了「先别发」：这次的判断作废，接着说会重新判断
-    hold() { this.unring(); this.decision = {send: 'hold'}; }
+    hold() { this.unring(); this.held = true; this.decision = {send: 'hold'}; }
     go() {
       const at = this.lines.at(-1)?.at; if (!at || at < this.seen || !GO.test(this.key.slice(at))) return false;
-      const text = this.clean?.n === at ? this.clean.text : cut(this.raw, at)[0];
+      const text = this.clean?.n === at ? this.clean.text : this.raw.slice(0, cut(this.raw, at)[0]);
       this.setText(text.replace(/[，,、\s]+$/, '')); this.send(); return true;
     }
     send() { if (this.over) return; this.h.send(); this.end(); }
@@ -114,24 +122,34 @@
     // ---- 读 ----
     async read(trigger) {
       const key = this.key, raw = this.raw, seen = this.seen;
-      this.busy = true; this.readKey = key;
+      const at = this.now(); this.busy = true; this.readKey = key;
       let res = null;
       try { res = await this.h.read({text: cut(raw, seen)[1], dictated: raw, timeline: this.timeline(), prev_clean: this.clean?.text ?? '', trigger}); } catch { }
-      this.busy = false;
+      this.busy = false; this.took = this.took ? (this.took + this.now() - at) / 2 : this.now() - at;
       if (this.over) return;
       if (!res) { this.fails++; if (this.key === key) this.readKey = null; return this.tick(); }
       this.fails = 0;
       const fresh = this.key === key || small(key, this.key);
+      const was = norm(this.shown());
       if (fresh || this.key.startsWith(key)) { this.clean = {n: key.length, tail: key.slice(-4), text: res.clean}; this.h.show(this.shown()); }
-      if (!fresh || trigger === 'speaking') { if (fresh) this.readKey = null; return this.tick(); }
+      // 说着话时问的，答回来你正好停在这儿：直接用，不再问一遍
+      if (!fresh || (trigger === 'speaking' && !this.done && (this.key !== key || this.silence() < 350))) { if (fresh) this.readKey = null; return this.tick(); }
+      if (this.held) return;                       // 等它答的时候你点了「先别发」
       // 指令、「发了」必须真是刚说的原话，防止把正文当指令
       const said = src => !!src && !!norm(src) && key.slice(seen).includes(norm(src));
       if (res.act) {
+        this.unring();
         if (said(res.act.src)) { this.seen = key.length; this.h.act(res.act); }
         if (!this.over) this.decision = {send: 'hold'};
         return this.tick();
       }
       this.decision = {send: res.send === 'now' && !said(res.sendSrc) ? 'slow' : res.send};
+      // 圈已经在转：像没说完、说了先别发，收掉；拿不准的多等一会；字刚被改过，留半秒多让你看清
+      if (this.ringAt) {
+        const s = this.decision.send, t = this.now();
+        if (s === 'wait' || s === 'hold') this.unring();
+        else { const end = Math.max(this.ringEnd + (s === 'slow' ? 1000 : 0), norm(this.shown()) !== was ? t + 700 : 0); if (end > this.ringEnd) { this.ringEnd = end; this.h.ring(true, end - t); } }
+      }
       this.tick();
     }
     timeline() {

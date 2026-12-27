@@ -1123,6 +1123,8 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     // 手机开始说话：先把改错字的模型起好（第一句要等它起来）
     if action == "voice_warm" {
         crate::asr::warm(app);
+        // 对话也先给它看过，松手后那次判断就不用从头读
+        crate::asr::prime(app, id);
         return Ok(json!({"ok": true}));
     }
     if action == "file" {

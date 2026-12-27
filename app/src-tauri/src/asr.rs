@@ -115,8 +115,9 @@ fn keep_new() -> Option<std::path::PathBuf> {
 
 fn trace(ask: &str, answer: Option<&str>) {
     let Some(p) = KEEP.lock().unwrap().as_ref().map(|p| p.with_extension("jsonl")) else { return };
+    let by = FIXER.lock().unwrap().as_ref().map(|f| (f.cli.clone(), f.took.last().copied())).unwrap_or_default();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-        let _ = writeln!(f, "{}", serde_json::json!({"at": yade_core::now_ms(), "ask": ask, "answer": answer}));
+        let _ = writeln!(f, "{}", serde_json::json!({"at": yade_core::now_ms(), "ask": ask, "answer": answer, "cli": by.0, "ms": by.1}));
     }
 }
 
@@ -356,11 +357,18 @@ pub(crate) struct Fixer {
     effort: String,
     /// 上次给过它的背景（别的任务在做什么、常联系的人）：没变就不重复给
     bg: String,
+    /// 上面那份背景是哪个任务的
+    bg_id: String,
+    /// 最近几次答一句花了多久（毫秒）
+    took: Vec<i64>,
 }
 
 static FIXER: Mutex<Option<Fixer>> = Mutex::new(None);
 /// 刚试过不行的几家（没登录、没额度）：10 分钟内不再试
 static BAD: Mutex<Vec<(String, i64)>> = Mutex::new(vec![]);
+/// 最近答得慢的几家：10 分钟内排到后面（都慢就还是按剩得多的来）。说完一句要等它判断发不发，慢几秒就很明显
+static SLOW: Mutex<Vec<(String, i64)>> = Mutex::new(vec![]);
+const SLOW_MS: i64 = 3000;
 
 /// 语音的系统提示（跟 GPT、Gemini 一起定的：整理全文 + 判断指令 + 判断发不发；拿到的是带停顿的时间线）
 const FIX_SYSTEM: &str = include_str!("voice_prompt.txt");
@@ -370,7 +378,10 @@ const HELLO: &str = "<trigger>pause</trigger>\n\n<timeline>\n[0.0s] [NEW] 你好
 fn spawn_fixer(app: &Shared) -> Option<Fixer> {
     let now = yade_core::now_ms();
     BAD.lock().unwrap().retain(|x| now - x.1 < 600_000);
-    for cli in crate::suggest::by_room(app) {
+    let slow: Vec<String> = { let mut l = SLOW.lock().unwrap(); l.retain(|x| now - x.1 < 600_000); l.iter().map(|x| x.0.clone()).collect() };
+    let mut order = crate::suggest::by_room(app);
+    order.sort_by_key(|c| slow.contains(c));
+    for cli in order {
         if BAD.lock().unwrap().iter().any(|x| x.0 == cli) {
             continue;
         }
@@ -457,7 +468,7 @@ impl Fixer {
                 }
             }
         });
-        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, effort: level, bg: String::new() };
+        let mut f = Fixer { cli: cli.to_string(), child, stdin, rx, thread: String::new(), turns: 0, effort: level, bg: String::new(), bg_id: String::new(), took: vec![] };
         let wait = std::time::Duration::from_secs(25);
         if cli == "codex" {
             f.write(serde_json::json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "yolo-ade", "version": "1"}}}))?;
@@ -536,7 +547,7 @@ pub fn session_end(app: &Shared) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Ok(_one) = SWAP.try_lock() else { return };
-        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15) {
+        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15 && !lagging(f)) {
             return;
         }
         if let Some(n) = spawn_fixer(&app) {
@@ -544,6 +555,19 @@ pub fn session_end(app: &Shared) {
             drop(old);
         }
     });
+}
+
+/// 最近三次的中位数超过 3 秒：算慢，记下来，换下一家
+fn lagging(f: &Fixer) -> bool {
+    let mut l = f.took.clone();
+    l.sort();
+    let slow = l.len() >= 3 && l[l.len() / 2] > SLOW_MS;
+    if slow {
+        let mut s = SLOW.lock().unwrap();
+        s.retain(|x| x.0 != f.cli);
+        s.push((f.cli.clone(), yade_core::now_ms()));
+    }
+    slow
 }
 
 /// 按下麦克风 / ADE 启动：没起就先起好；别的任务的近况、常联系的人也先备好
@@ -732,7 +756,9 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
     if caps["people"] != false && !caps["people"].is_null() && !often.is_empty() {
         caps["people"] = often.into();
     }
-    let bg = scene(app, id, &k);
+    // 场景在开始说话时就给过了；说着话时对话又长了也不重给，免得它停下来重读一大段
+    let given = FIXER.lock().unwrap().as_ref().is_some_and(|f| f.bg_id == id);
+    let bg = if given { String::new() } else { scene(app, id, &k) };
     let near = crate::sounds::alike(ctx["dictated"].as_str().unwrap_or(text), &k.words).into_iter().map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join("\n");
     let msg = format!(
         "<context>\ntask_title: {}\nterms: {}\nrecent_messages:\n{}\n</context>\n\n<capabilities>\n{}\n</capabilities>\n\n<box>\nbefore: {}\nafter: {}\n</box>\n\n<prev_clean>\n{}\n</prev_clean>\n\n<trigger>{}</trigger>\n\n<sounds_like>\n{near}\n</sounds_like>\n\n<timeline>\n{}\n</timeline>",
@@ -746,7 +772,7 @@ fn read(app: &Shared, id: &str, text: &str, ctx: &serde_json::Value) -> Option<s
         ctx["trigger"].as_str().unwrap_or("pause"),
         timeline
     );
-    let out = fix(app, &msg, &bg);
+    let out = fix(app, id, &msg, &bg);
     trace(&msg, out.as_deref());
     let out = out?;
     let start = out.find('{')?;
@@ -784,18 +810,18 @@ fn scene(app: &Shared, id: &str, k: &Known) -> String {
 }
 
 /// 刚开始说话时先把场景给它看过：等你说完第一句，它已经读完了
-fn prime(app: &Shared, id: &str) {
+pub fn prime(app: &Shared, id: &str) {
     let (app, id) = (app.clone(), id.to_string());
     std::thread::spawn(move || {
         let bg = scene(&app, &id, &known(&app, &id));
         if FIXER.lock().unwrap().as_ref().is_none_or(|f| f.bg != bg) {
-            fix(&app, HELLO, &bg);
+            fix(&app, &id, HELLO, &bg);
         }
     });
 }
 
 /// 问一句（原样发给它，原样拿回来）
-fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
+fn fix(app: &Shared, id: &str, text: &str, bg: &str) -> Option<String> {
     let t = text.trim();
     if t.chars().count() < 2 {
         return None;
@@ -810,12 +836,14 @@ fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
     let new_bg = !bg.is_empty() && f.bg != bg;
     let t = if new_bg {
         f.bg = bg.to_string();
+        f.bg_id = id.to_string();
         format!("{bg}\n\n{t}")
     } else {
         t.to_string()
     };
     // 头一次要先读完一长段对话，慢一些是正常的：这时掐掉重来，新的又得从头读，就永远答不上来
     let wait = std::time::Duration::from_secs(if new_bg { 25 } else { 8 });
+    let at = yade_core::now_ms();
     let out = if f.ask(&t) { f.rx.recv_timeout(wait).ok() } else { None };
     let Some(out) = out else {
         // 卡住了：关掉，马上在旁边起个新的等下一次，不占着
@@ -824,6 +852,11 @@ fn fix(app: &Shared, text: &str, bg: &str) -> Option<String> {
         warm(app);
         return None;
     };
+    if !new_bg {
+        f.took.push(yade_core::now_ms() - at);
+        let n = f.took.len().saturating_sub(3);
+        f.took.drain(..n);
+    }
     let out = out.trim().to_string();
     (!out.is_empty()).then_some(out)
 }

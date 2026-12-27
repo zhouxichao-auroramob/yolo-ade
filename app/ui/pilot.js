@@ -215,12 +215,14 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     }
     return 'now';
   }
+  // 从你说完那会儿算起，听懂花掉的时间不再另加；但至少留 0.9 秒看得清、来得及喊停
+  const grace = () => Math.max(900, GRACE + 600 - (ear.key ? Math.min(ear.silence(), 60_000) : 0));
   const drop = () => { const p = plan; plan = null; job++; p?.answer(false); };
   const yes = () => { const p = plan; plan = null; p?.answer(true); };
   function no() { const had = plan || ear.key || state === 'work'; drop(); if (state === 'work') state = 'listen'; again(had ? _t('没做') : ''); }
   function wait(a, stage, key) {
     if (state === 'work') state = 'listen';
-    return new Promise(answer => { plan = {v: a, key, stage, until: performance.now() + (stage === 'grace' ? GRACE : CONFIRM), answer};
+    return new Promise(answer => { plan = {v: a, key, stage, until: performance.now() + (stage === 'grace' ? grace() : CONFIRM), answer};
       if (stage !== 'confirm') return paint();
       again('');
       const l = a.options ?? [];
