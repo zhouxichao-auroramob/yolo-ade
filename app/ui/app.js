@@ -5057,12 +5057,20 @@ function closeFile() {
 // 眼下在做的那一步：同时发了几步时，先发的可能还在跑，不能只看最后一步
 const nowStep = L => L?.steps?.findLast(s => !s.done) ?? L?.steps?.at(-1);
 // 它说的几段话，做过的步骤夹在中间原来的位置
-// 转翻译时真正发出去的那句：放在原话下面，一眼能核对有没有翻歪
+// 转翻译时真正发出去的那句：平时收着，名字旁边写「已翻译」，点了在原话下面展开
+const sentText = g => g.role === 'user' ? g.parts.filter(p => p.raw).map(p => ownWords(p.raw).trim()).filter(Boolean).join('\n') : '';
+S.trOpen = new Set();
 function sentEn(g) {
-  const t = g.parts.filter(p => p.raw).map(p => ownWords(p.raw).trim()).filter(Boolean).join('\n');
-  return t ? `<div class="sent-en" data-tip="${_t('发给 agent 的是这句')}">${esc(t)}</div>` : '';
+  const t = sentText(g);
+  return t ? `<div class="sent-en"${S.trOpen.has(String(g.at)) ? '' : ' hidden'} data-tip="${_t('发给 agent 的是这句')}">${esc(t)}</div>` : '';
 }
-const trMark = g => g.parts.some(p => p.trwait) ? `<i class="spin trspin" data-tip="${_t('正在翻译')}"></i>` : '';
+const trMark = g => g.parts.some(p => p.trwait) ? `<i class="spin trspin" data-tip="${_t('正在翻译')}"></i>`
+  : sentText(g) ? `<button class="trtag" data-tr-open="${g.at}" aria-expanded="${S.trOpen.has(String(g.at))}" data-tip="${_t('点开看发给 agent 的译文')}">${icon('languages')}${_t('已翻译')}</button>` : '';
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-tr-open]'); if (!b) return;
+  const k = b.dataset.trOpen, on = !S.trOpen.has(k); on ? S.trOpen.add(k) : S.trOpen.delete(k);
+  b.setAttribute('aria-expanded', on); const t = b.closest('.msg')?.querySelector('.sent-en'); if (t) t.hidden = !on;
+});
 // 翻过的回复：一段原文、下面跟着这段的译文。段数对不上就整篇原文在上、译文在下
 function twoLang(raw, text) {
   const cut = t => {
