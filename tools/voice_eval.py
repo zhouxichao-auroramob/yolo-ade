@@ -47,7 +47,7 @@ for c in cases:
     caps = {"interrupt": True, "terminal": True, "buttons": c.get("buttons", []), "tasks": [], "people": c.get("people", True), "actions": [{"id": a} for a in c.get("actions", [])]}
     msg = (f"<conversation>\n{c['conversation']}\n</conversation>\n\n" if c.get("conversation") else "") + (f"<other_tasks>\n{c['other']}\n</other_tasks>\n\n" if c.get("other") else "") + (f"<context>\ntask_title: 测试\nterms: {c.get('terms','')}\nrecent_messages:\n{c.get('recent','')}\n</context>\n\n"
            f"<capabilities>\n{json.dumps(caps, ensure_ascii=False)}\n</capabilities>\n\n<box>\nbefore: {json.dumps(c.get('before',''), ensure_ascii=False)}\nafter: \"\"\n</box>\n\n"
-           f"<prev_clean>\n{c['prev']}\n</prev_clean>\n\n<trigger>pause</trigger>\n\n<timeline>\n{c['timeline']}\n</timeline>")
+           f"<prev_clean>\n{c['prev']}\n</prev_clean>\n\n<trigger>pause</trigger>\n\n<sounds_like>\n{c.get('near','')}\n</sounds_like>\n\n<timeline>\n{c['timeline']}\n</timeline>")
     t = time.time(); out = ask(msg); dt = time.time() - t
     try: v = json.loads(out[out.index("{"):out.rindex("}") + 1])
     except Exception: v = {}

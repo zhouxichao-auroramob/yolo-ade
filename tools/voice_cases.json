@@ -366,5 +366,37 @@
         1
       ]
     }
+  },
+  {
+    "name": "识别器改口后跟着改",
+    "conversation": "- user: 首页改完做一下交叉评审，没问题再给我看\n- assistant: 好，交叉评审过了我再打开。\n- user: 这个月球关卡太短",
+    "prev": "困的话可以再参考一下",
+    "timeline": "[0.0s] [NEW] 功能的话可以再参考一下另一个版本\n[4.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "功能的话",
+      "clean_not": "困的话"
+    }
+  },
+  {
+    "name": "按读音换成常说的词",
+    "conversation": "- user: 首页改完做一下交叉评审，没问题再给我看\n- assistant: 好，交叉评审过了我再打开。\n- user: 这个月球关卡太短",
+    "prev": "",
+    "near": "叫他平衡 → 交叉评审",
+    "timeline": "[0.0s] [NEW] 有点刺眼了然后你跟叫他平衡一下\n[4.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "交叉评审",
+      "clean_not": "平衡"
+    }
+  },
+  {
+    "name": "读音像但原话就通：不换",
+    "conversation": "- user: 首页改完做一下交叉评审，没问题再给我看\n- assistant: 好，交叉评审过了我再打开。\n- user: 这个月球关卡太短",
+    "prev": "",
+    "near": "再平衡 → 再评审\n观察 → 关卡",
+    "timeline": "[0.0s] [NEW] 颜色再平衡一下，先别上线，观察两天\n[4.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "平衡",
+      "clean_not": "关卡"
+    }
   }
 ]

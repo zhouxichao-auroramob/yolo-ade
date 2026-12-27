@@ -159,5 +159,9 @@
     setText(text) { this.clean = {n: this.key.length, tail: this.key.slice(-4), text}; this.h.show(this.shown()); }
     clear() { this.skip += this.key.length; Object.assign(this, {raw: '', key: '', clean: null, seen: 0, lines: [], readKey: null, decision: null}); this.h.show(''); }
   }
-  root.VoiceCore = VoiceCore; root.VoiceCore.norm = norm;
+  // ADE 不在最前面时要先叫名字：「小优小优」「你好小优」（识别器写成同音字也算）。返回名字后面的话；没叫是 null
+  const NAME = '[小晓肖笑校][优悠幽尤由游油有右又友佑诱忧]';
+  const CALL = new RegExp(`(?:${NAME}[，,。.！!\\s]*${NAME}|(?:嘿|嗨|喂|你好|哈喽|hey|hi)[，,\\s]*${NAME})`, 'gi');
+  const called = raw => { const m = [...raw.matchAll(CALL)].at(-1); return m ? raw.slice(m.index + m[0].length).replace(PUNCT, '') : null; };
+  root.VoiceCore = VoiceCore; Object.assign(root.VoiceCore, {norm, called});
 })(typeof window === 'undefined' ? globalThis : window);

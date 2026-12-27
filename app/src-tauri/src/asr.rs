@@ -79,6 +79,14 @@ pub fn next() {
     tell("next");
 }
 
+/// 念一句 / 别念了（小工具开着时才有声音）
+pub fn say(text: &str) {
+    tell(&format!("say {}", text.split_whitespace().collect::<Vec<_>>().join(" ")));
+}
+pub fn hush() {
+    tell("hush");
+}
+
 /// 这个任务最近的对话，最多 n 个字：语音模式按场景改听错的字用
 pub fn talk_tail(app: &Shared, id: &str, n: usize) -> String {
     tail_of(&known(app, id).talk, n)

@@ -1,13 +1,18 @@
-// ---------- 语音模式：双击右 ⌘（或点右上角的声波图标）打开，之后一直听着。说一句，它看着屏幕一步步做完，做完接着听；也能在小条里打字 ----------
+// ---------- 语音模式：双击右 ⌘（或点右上角的声波图标）打开，之后一直听着，切到别的 App 也不停、下次开 ADE 自动接着。
+// 说一句，它看着屏幕一步步做完，做完接着听；要紧的念出来（问你的、你问的、你交代的活做完了）。也能在小条里打字 ----------
 // 想下一步在 pilot.rs（小模型）；看画面、动手在 hands.js；这里管：什么时候算说完、做之前留不留反悔的时间、一步步做到完
 ICONS['audio-lines'] ??= ICONS.mic;
+ICONS['sound-on'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.6 7.6 0 0 1 0 11"/>';
+ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>';
 (() => {
   const norm = VoiceCore.norm;
   // 这几句不问模型，马上算数
   const STOP = /^(停|停下|算了|算了吧|别|别发|先别发|不要了|取消|等等|等一下)$/;
   const YES = /^(发|发了|发吧|发送|发出去|确认|确定)$/;
   const GRACE = 1500;                                            // 会发话、会改东西的：留 1.5 秒，接着说就并进去
-  const IDLE = 5 * 60_000;
+  const OPEN = 8000;                                             // 它刚跟你说完话：这么久里接着说，不用再叫名字
+  const CONFIRM = 20_000;                                        // 等你说「确定」最多这么久，过了只能点
+  const keep = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
   const STEPS = 14;                                              // 一句话最多来回这么多次，免得原地打转
   // 只看不改的终端命令：留 1.5 秒就跑；别的先问
   const PEEK = /^(ls|pwd|git (status|log|diff|branch|show)|head|tail|wc|df|du|ps|date|which|echo)\b[^;&|><`$\n]*$/;
@@ -16,6 +21,8 @@ ICONS['audio-lines'] ??= ICONS.mic;
   class Ear extends VoiceCore { tick() {} finish() {} }
 
   let on = false, ear = null, state = 'off', plan = null, fresh = true, lastHeard = 0, resume = false, seq = 0, note = '', did = [], refs = new Map(), job = 0;
+  let loud = keep('pilot-quiet') !== '1', talking = '', openTill = 0, talkEnd = 0, held = '', tries = 0;
+  const away = () => !document.hasFocus();
   const bar = () => $('#pilot');
   const listening = () => state !== 'off' && state !== 'muted';
   const cur = () => { const id = S.sel && S.sel !== 'new' ? S.sel : null; return id ? convOf(id) : null; };
@@ -34,6 +41,7 @@ ICONS['audio-lines'] ??= ICONS.mic;
       `项目：${(S.overview?.projects ?? []).map(p => p.name).join('、')}`,
       `终端：${$('#drawer').hidden ? '没开' : '开着'}`,
       `能给同事发消息：${S.bridge ? '是' : '否'}`,
+      away() ? '用户没在看屏幕，只听得到：结果用 tell 说一句' : '',
       `刚做过的：${did.slice(-3).join('；') || '无'}`,
       plan?.stage === 'confirm' && plan.v.do === 'person' ? `正等用户确认：发给「${plan.v.name}」：${plan.v.text}。这句如果是在改这条消息，用 person 写出改好的整条${plan.v.options?.length ? `。还没定是哪一位：${plan.v.options.join('、')}` : ''}` : '',
       Hands.look(),
@@ -45,7 +53,7 @@ ICONS['audio-lines'] ??= ICONS.mic;
     if (bar()) return;
     const el = Object.assign(document.createElement('div'), {id: 'pilot'});
     el.innerHTML = `<div class="prow"><span class="pwave">${'<i></i>'.repeat(5)}</span><input id="pilot-in" autocomplete="off" spellcheck="false">
-      <button class="icon-btn" data-pilot="mute"></button><button class="icon-btn" data-pilot="close" data-tip="${_t('关掉语音模式')}" data-tip-sub="${_t('双击右 ⌘')}">${icon('x')}</button></div><div class="pout" hidden></div>`;
+      <button class="icon-btn" data-pilot="loud"></button><button class="icon-btn" data-pilot="mute"></button><button class="icon-btn" data-pilot="close" data-tip="${_t('关掉语音模式')}" data-tip-sub="${_t('双击右 ⌘')}">${icon('x')}</button></div><div class="pout" hidden></div>`;
     document.body.append(el);
   }
   function paint() {
@@ -54,7 +62,9 @@ ICONS['audio-lines'] ??= ICONS.mic;
     const m = el.querySelector('[data-pilot="mute"]');
     m.innerHTML = icon('mic'); m.classList.toggle('off', state === 'muted');
     m.dataset.tip = state === 'muted' ? _t('接着听') : _t('先不听');
-    $('#pilot-in').placeholder = {muted: _t('没在听，点麦克风接着说，也可以打字'), starting: _t('正在打开麦克风…'), think: _t('在想…'), work: _t('在做…')}[state] ?? _t('在听，直接说；也可以打字');
+    const l = el.querySelector('[data-pilot="loud"]');
+    l.innerHTML = icon(loud ? 'sound-on' : 'sound-off'); l.classList.toggle('off', !loud); l.dataset.tip = loud ? _t('不用念出来') : _t('结果念给我听');
+    $('#pilot-in').placeholder = held && listening() ? (held === 'lock' ? _t('锁屏了，先不听') : _t('别的 App 在用麦克风，用完我接着听')) : talking ? _t('在说，说「停」就停') : {muted: _t('没在听，点麦克风接着说，也可以打字'), starting: _t('正在打开麦克风…'), think: _t('在想…'), work: _t('在做…')}[state] ?? _t('在听，直接说；也可以打字');
     const out = el.querySelector('.pout'), said = ear?.raw?.trim() ?? '';
     let h = '';
     if (plan?.stage) {
@@ -82,6 +92,21 @@ ICONS['audio-lines'] ??= ICONS.mic;
     try { await invoke('pilot_start', {id: cur()?.id ?? ''}); if (!on) invoke('asr_cancel').catch(() => {}); }
     catch (e) { state = 'muted'; note = String(e); paint(); }
   }
+  // 说出来。说的时候只认「停」：麦克风也听得到它自己的声音
+  function speak(t) {
+    t = String(t ?? '').replace(/```[\s\S]*?```/g, '').replace(/https?:\/\/\S+/g, _t('链接')).replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    if (!on || !loud || !t || held || !listening() || S.vox?.busy()) return;
+    talking = (talking ? talking + ' ' : '') + t; talkEnd = Date.now() + 4000 + talking.length * 350; invoke('pilot_say', {text: t}).catch(() => { talking = ''; }); paint();
+  }
+  // 听到了、做完了：响一声就够
+  let ac = null;
+  function chime(up = true) {
+    if (!loud) return;
+    try {
+      ac ??= new AudioContext(); ac.resume(); const t = ac.currentTime;
+      [up ? 660 : 880, up ? 880 : 660].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + i * .09); g.gain.linearRampToValueAtTime(.06, t + i * .09 + .015); g.gain.exponentialRampToValueAtTime(.0008, t + i * .09 + .16); o.connect(g).connect(ac.destination); o.start(t + i * .09); o.stop(t + i * .09 + .18); });
+    } catch { }
+  }
   // 停掉麦克风。听写正用着的时候不能停它的
   function mute(why = '') {
     resume = false;
@@ -99,16 +124,20 @@ ICONS['audio-lines'] ??= ICONS.mic;
   T.event.listen('asr', ({payload: p}) => {
     if (!on || !listening() || S.vox?.busy()) return;
     if (p.error) { mute(p.error); return; }
-    if (p.end) { mute(_t('麦克风停了，点一下接着听')); return; }
+    // 自己断了：接上；连着三次起不来才停
+    if (p.end) { talking = ''; if (++tries <= 3) setTimeout(() => { if (on && listening()) listen(); }, 800); else mute(_t('麦克风停了，点一下接着听')); return; }
+    if (p.paused != null) { held = p.paused; talking = ''; if (held) { if (plan?.stage !== 'confirm') drop(); newEar(); wave(0); } else next(); paint(); return; }
+    if (p.saying === false) { talking = ''; openTill = Date.now() + OPEN; lastHeard = Date.now(); next(); paint(); return; }
     if (p.fresh) { fresh = true; return; }
     if (p.ready && state === 'starting') { state = 'listen'; paint(); }
-    if (p.level != null) wave(p.level);
+    if (p.level != null) { wave(p.level); tick(); }              // 窗口被挡住时网页的定时器会变慢，跟着麦克风走
     if (p.voice != null) ear.voice(p.voice);
-    if (p.partial != null && fresh) heard(p.partial);
+    if (p.partial != null && fresh) { tries = 0; heard(p.partial); }
   });
   function heard(t) {
     const was = ear.key; ear.text(t);
     if (ear.key === was) return;
+    if (talking) { if (/(停|停下|别说了|好了好了)$/.test(ear.key) && !/停/.test(talking)) { talking = ''; invoke('pilot_hush').catch(() => {}); } return; }
     lastHeard = Date.now(); note = '';
     // 还没做就又开口了：并进去重新听懂（等确认的那条留着，看这句是不是「发」）
     if (plan?.stage === 'grace') drop();
@@ -116,22 +145,42 @@ ICONS['audio-lines'] ??= ICONS.mic;
   }
 
   setInterval(() => {
-    if (!on || !listening()) return;
-    if (Date.now() - lastHeard > IDLE && !plan && state === 'listen') return mute(_t('五分钟没说话，先不听了'));
+    if (talking && Date.now() > talkEnd) { talking = ''; next(); paint(); }   // 没等到「念完了」：不能一直不听
+    tick(); watch();
+  }, 100);
+  let ticked = 0;
+  function tick() {
+    if (!on || !listening() || talking || held || performance.now() - ticked < 60) return;
+    ticked = performance.now();
     // 正做着：说「停」就停；说别的，做完这件再听
     if (state === 'work') { if (ear.key && STOP.test(ear.key)) no(); return; }
     if (state === 'starting') return;
     const quiet = ear.silence(), t = performance.now();
     if (plan?.stage === 'grace' && t >= plan.until && !ear.maybe()) return yes();
+    if (plan?.stage === 'confirm' && t > plan.until && !plan.stale) { plan.stale = true; paint(); }
     if (!ear.key || quiet < 350) return;
+    // ADE 不在最前面：没叫名字的话不理，也不交给模型
+    const mineNow = !away() || Date.now() < openTill || plan || ear.half, after = VoiceCore.called(ear.raw);
+    if (!mineNow && after == null) { if (quiet > 900 || ear.key.length > 60) next(); return; }
+    if (after != null && !norm(after)) { if (quiet > 700) { openTill = Date.now() + OPEN; chime(); again(_t('在，说吧')); } return; }
+    const words = after ?? ear.raw;
+    if (away()) openTill = Date.now() + OPEN;
     // 停一下又说「算了」：前面那句也不要了，不能并进去发出去
     if (STOP.test(ear.key.slice(ear.lines.at(-1)?.at ?? 0))) return no();
-    if (plan?.stage === 'confirm' && YES.test(ear.key) && !plan.v.options?.length) return yes();
-    if (state !== 'think' && ear.key !== ear.readKey && ear.fails < 2 && quiet >= 600 && t - ear.textAt >= 300) return think(ear.raw, ear.key);
+    if (plan?.stage === 'confirm' && !plan.stale) {
+      if (YES.test(norm(words)) && !plan.v.options?.length) return yes();
+      const who = pickWho(norm(words)); if (who) { plan.v.name = who; delete plan.v.options; return yes(); }
+    }
+    if (state !== 'think' && ear.key !== ear.readKey && ear.fails < 2 && quiet >= 600 && t - ear.textAt >= 300) return think(words, ear.key);
     if (ear.fails >= 2 && quiet > 1500) { $('#pilot-in').value = ear.raw; return again(_t('没听懂，字放进框里了，改一下按回车')); }
     // 只说了半句就停了：字放进框里，不丢
     if (ear.half === ear.key && quiet > 6000) { if (!$('#pilot-in').value) $('#pilot-in').value = ear.raw; again(_t('这句没说完，字放进框里了')); }
-  }, 100);
+  }
+  // 几个同名的里选：说名字，或者「第二个」
+  function pickWho(k) {
+    const l = plan.v.options ?? [], n = k.match(/第([一二两三四五六1-6])个/)?.[1];
+    return n ? l[{一: 0, 二: 1, 两: 1, 三: 2, 四: 3, 五: 4, 六: 5}[n] ?? n - 1] : l.find(x => k.includes(norm(x)));
+  }
 
   // ---- 听懂 ----
   const ask = (raw, typed, log = [], look = false) => invoke('pilot_read', {id: cur()?.id ?? '', screen: screen(), said: raw, typed: !!typed, did: log.join('\n').slice(-6000), look});
@@ -171,7 +220,12 @@ ICONS['audio-lines'] ??= ICONS.mic;
   function no() { const had = plan || ear.key || state === 'work'; drop(); if (state === 'work') state = 'listen'; again(had ? _t('没做') : ''); }
   function wait(a, stage, key) {
     if (state === 'work') state = 'listen';
-    return new Promise(answer => { plan = {v: a, key, stage, until: performance.now() + GRACE, answer}; if (stage === 'confirm') again(''); else paint(); });
+    return new Promise(answer => { plan = {v: a, key, stage, until: performance.now() + (stage === 'grace' ? GRACE : CONFIRM), answer};
+      if (stage !== 'confirm') return paint();
+      again('');
+      const l = a.options ?? [];
+      speak(l.length ? `${_t('发给哪一位？')}${l.join('、')}` : `${verb(a)}${what(a)}。${_t('确定吗？')}`);
+    });
   }
   async function go(v, raw, key, typed) {
     drop();
@@ -205,6 +259,7 @@ ICONS['audio-lines'] ??= ICONS.mic;
           }
           begin();
           const r = await act(a);
+          if ((a.do === 'say' || a.do === 'new') && !typed) follow(a.do === 'new' ? S.sel : refs.get(a.id) ?? cur()?.id);
           if (a.do === 'tell') said = r; else { log.push(`${step + 1}. ${r}`); note = r.split('\n')[0]; }
           if (a.do === 'read' || (a.do === 'terminal' && a.text)) peek = true;
         } catch (e) { bad = true; said = String(e?.message ?? e); log.push(`${step + 1}. 没做成 ${a.do} ${a.id ?? ''}：${said}`); }
@@ -230,6 +285,33 @@ ICONS['audio-lines'] ??= ICONS.mic;
     if (first) next();
     if (!ear.key) note = said || last;
     lastHeard = Date.now(); paint();
+    if (typed) return;
+    if (said) speak(said); else if (last) away() ? speak(last.split('：')[0]) : chime();
+  }
+
+  // ---- 你交代的活：做完了、要你拿主意了，主动说一声 ----
+  const mind = new Map();                                        // 任务 → {busy, stopAt, was, told}
+  const follow = id => { if (id && id !== 'new') mind.set(id, {busy: false, sentAt: Date.now(), was: convOf(id)?.doing ?? ''}); };
+  let watched = 0;
+  function watch() {
+    if (!on || !loud || Date.now() - watched < 1000) return;
+    watched = Date.now();
+    if (talking || held || plan || !listening() || state === 'think' || state === 'work' || ear.key) return;   // 你在说、它在做：等一等再报
+    const out = [];
+    for (const [id, m] of mind) {
+      const c = convOf(id); if (!c || c.archived) { mind.delete(id); continue; }
+      const need = c.attention ?? attnOf(c)[0]?.attention;
+      if (need) { if (m.told !== attnKind(need)) { m.told = attnKind(need); out.push(`「${name(c)}」${need}`); } continue; }
+      m.told = '';
+      if (working(c)) { m.busy = true; m.stopAt = 0; m.was = c.doing ?? ''; continue; }
+      if (!m.busy) { if (Date.now() - m.sentAt > 30 * 60_000) mind.delete(id); continue; }
+      m.stopAt ||= Date.now();
+      const gone = Date.now() - m.stopAt;
+      // 停稳了再说；列表里那行结果是停下后重写的，等它换好
+      if (gone < 5000 || ((c.doing ?? '') === m.was && gone < 20_000)) continue;
+      mind.delete(id); out.push(`「${name(c)}」${_t('做完了')}${c.doing ? '：' + c.doing : ''}`);
+    }
+    if (out.length) { note = out.join('\n'); speak(out.slice(0, 3).join('。') + (out.length > 3 ? `。${_t('还有')} ${out.length - 3} ${_t('个')}` : '')); }
   }
   const need = (x, msg) => { if (!x) throw new Error(msg); return x; };
   async function act(v) {
@@ -299,11 +381,11 @@ ICONS['audio-lines'] ??= ICONS.mic;
 
   // ---- 开关 ----
   function toggle() {
-    if (on) { mute(); drop(); on = false; state = 'off'; note = ''; bar()?.remove(); return mark(); }
-    on = true; note = ''; did = []; mount(); mark(); listen();
+    if (on) { mute(); drop(); on = false; state = 'off'; note = ''; talking = held = ''; mind.clear(); keep('pilot-on', ''); bar()?.remove(); return mark(); }
+    on = true; note = ''; did = []; tries = 0; keep('pilot-on', '1'); mount(); mark(); listen();
   }
   const mark = () => $('[data-pilot="open"]')?.classList.toggle('on', on);
-  const mic = () => listening() ? mute() : listen();
+  const mic = () => { tries = 0; listening() ? mute() : listen(); };
   S.pilot = {toggle, on: () => on, get state() { return state; }};
 
   // 点小条不能把开着的菜单、面板带关了（正等着确认的就是里面的东西）：在最前面接住，不往下传
@@ -313,7 +395,7 @@ ICONS['audio-lines'] ??= ICONS.mic;
     e.stopImmediatePropagation();
     if (!b) return;
     if (b.dataset.pilotWho && plan) { plan.v.name = plan.v.options[+b.dataset.pilotWho]; delete plan.v.options; return yes(); }   // 名字是你点的，话也看见了：直接发
-    ({open: toggle, close: toggle, mute: mic, yes, no})[b.dataset.pilot]?.();
+    ({open: toggle, close: toggle, mute: mic, yes, no, loud: () => { loud = !loud; keep('pilot-quiet', loud ? '' : '1'); if (!loud && talking) { talking = ''; invoke('pilot_hush').catch(() => {}); next(); } paint(); }})[b.dataset.pilot]?.();
   }, true);
   document.addEventListener('keydown', e => {
     if (!on) return;
@@ -332,10 +414,10 @@ ICONS['audio-lines'] ??= ICONS.mic;
     if (!downAt || e.timeStamp - downAt > 280) { tapAt = 0; return; }
     if (tapAt && e.timeStamp - tapAt < 450) { tapAt = 0; toggle(); } else tapAt = e.timeStamp;
   }, true);
-  // 切到别的 App 就不听了，回来接着听；听写（按住右 ⌘ / 输入框的麦克风）用麦克风时让给它
-  const pause = () => { if (on && listening()) { mute(); resume = true; } };
-  const back = () => { if (on && resume && document.hasFocus()) { resume = false; listen(); } };
-  addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) pause(); }, 200));
-  addEventListener('focus', back);
+  // 听写（按住右 ⌘ / 输入框的麦克风）用麦克风时让给它，用完接着听；切到别的 App 不停
+  const pause = () => { if (on && listening()) { talking = held = ''; mute(); resume = true; } };
+  const back = () => { if (on && resume) { resume = false; listen(); } };
   addEventListener('dictate', e => { if (e.detail) pause(); else setTimeout(back, 300); });
+  // 上次没关：开 ADE 就接着听
+  if (keep('pilot-on') === '1') { const go = () => S.overview ? on || toggle() : setTimeout(go, 500); setTimeout(go, 1500); }
 })();
