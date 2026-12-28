@@ -236,12 +236,16 @@ const ADE = (() => {
   const sendable = b => b.send?.length > 0;
   // 快捷按钮里已经带上了表单的值：不用再另给一个「发送」
   const selfSent = all => [...all.values()].some(p => p.t === 'buttons' && p.items.some(x => x.say?.some(s => typeof s === 'object')));
+  // 它问完以后你已经说了别的：这一块过去了，不能再点（要改主意点「重新选择」）
+  const past = el => { const {b, all} = el._ade; return !!b.done && !b.sent && !el._again && (sendable(b) || [...all.values()].some(p => p.t === 'buttons')); };
+  const LOCKS = /\bpt-(form|pick|compare|review|rank|buttons)\b/;
   function foot(el) {
     const {b, st, all} = el._ade, f = el.querySelector('.ab-f'); if (!f) return;
-    const text = fill(b, st, b.send), sent = b.sent && !el._again, busy = el._busy;
-    const sig = [text, sent, busy, b.done].join('\u0001'); if (f._sig === sig) return; f._sig = sig;
+    const text = fill(b, st, b.send), sent = b.sent && !el._again, busy = el._busy, over = past(el);
+    const sig = [text, sent, busy, b.done, over].join('\u0001'); if (f._sig === sig) return; f._sig = sig;
     const acted = f.contains(document.activeElement) ? document.activeElement.dataset.a : null;
     f.innerHTML = sent ? `<span class="ab-ok">${icon('check')}${_t('已发送')}</span><span class="ab-pv" title="${esc(b.sent.text)}">${esc(b.sent.text)}</span>${sendable(b) ? ib('again', 'pencil', _t('改一下再发')) : ''}`
+      : over ? `<span class="ab-pv">${_t('已经接着往下聊了，这里不用再选')}</span>${ib('again', 'pencil', _t('重新选择'))}`
       : selfSent(all) || !sendable(b) ? '' : `<span class="ab-pv" title="${esc(text ?? '')}">${text == null ? _t('还没选完') : esc(text)}</span>${ib('put', 'pencil', _t('放进输入框'), text == null ? 'disabled' : '')}<button class="${b.done ? 'ghost' : 'primary'} sm" data-a="send" ${text == null || busy ? 'disabled' : ''}>${busy ? `<i class="spin"></i>` : ''}${_t('发送')}</button>`;
     f.hidden = !f.innerHTML;
     if (acted) f.querySelector(`[data-a="${acted}"]`)?.focus();
@@ -250,8 +254,10 @@ const ADE = (() => {
   function sync(el) {
     const {b, st, all} = el._ade;
     el.querySelectorAll('[data-x]').forEach(x => { const [k, i] = x.dataset.x.split(':'), v = all.get(k).items[i].val, t = unitOf(show(calc(b, st, v.expr)), T(b, v.unit)); if (x.textContent !== t) x.textContent = t; });
-    el.querySelectorAll('[data-a="say"]').forEach(x => { const s = fill(b, st, all.get(x.dataset.p).items[x.dataset.i].say); x.disabled = s == null || !!el._busy; x.title = s ?? ''; x.classList.toggle('on', !!b.sent && b.sent.text === s && !el._again); });
-    el.classList.toggle('sent', !!b.sent && !el._again);
+    el.querySelectorAll('[data-a="say"]').forEach(x => { const s = fill(b, st, all.get(x.dataset.p).items[x.dataset.i].say); x.disabled = s == null || !!el._busy || past(el); x.title = s ?? ''; x.classList.toggle('on', !!b.sent && b.sent.text === s && !el._again); });
+    const over = past(el), sent = !!b.sent && !el._again;
+    el.classList.toggle('sent', sent); el.classList.toggle('over', over);
+    el.querySelectorAll('.ab-p').forEach(x => { if (LOCKS.test(x.className)) x.inert = over || sent && !x.classList.contains('pt-buttons'); });
     foot(el);
   }
   function draw(el) {

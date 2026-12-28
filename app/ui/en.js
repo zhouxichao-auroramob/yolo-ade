@@ -1187,7 +1187,7 @@ Object.assign(EN, {
   '确认运行': 'Run it', '这条命令会删除或改动系统里的东西': 'This command deletes or changes things on your system',
   '打开这个小页面': 'Open this page', '小页面': 'Page', '不能联网，也不能替你发送内容': 'No network access, and it can’t send anything for you',
   '看数据表': 'Show as table', '占比': 'Share', '数值': 'Value', '图表': 'Chart', '项': 'items',
-  '还没选完': 'Not everything is answered yet', '放进输入框': 'Put in the message box', '改一下再发': 'Change and send again',
+  '还没选完': 'Not everything is answered yet', '放进输入框': 'Put in the message box', '改一下再发': 'Change and send again', '已经接着往下聊了，这里不用再选': 'The conversation has moved on, no need to answer this', '重新选择': 'Choose anyway',
   '先回答下面卡片里的问题，再发这个': 'Answer the question in the card below first', '点一下排序': 'Click to sort', '筛选': 'Filter',
   '复制表格': 'Copy table', '能直接粘贴到电子表格': 'Pastes straight into a spreadsheet',
 });

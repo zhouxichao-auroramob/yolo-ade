@@ -3017,9 +3017,10 @@ body:has(#pilot) .toast{top:130px}
 .ab-ok{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:13px;color:var(--green)}
 .ab-ok svg{width:15px;height:15px}
 .ab-f .primary,.ab-f .ghost{flex:none}
-.ade-b.sent .ab-p:not(.pt-group){pointer-events:none}
-.ade-b.sent .ab-p :is(.icon-btn,.imgcard,summary,[role=tab],.ab-plot,.ab-scroll,.ab-share i,.ab-html,a,.tbl){pointer-events:auto}
-.ade-b.sent .ab-rank .icon-btn,.ade-b.sent .ab-yn .icon-btn,.ade-b.sent [data-a=reset]{pointer-events:none;opacity:.4}
+/* 发过了、或者你已经接着往下聊了：选项锁上，图表、标签页、复制这些照常能用 */
+.ade-b .ab-p[inert] :is(.icon-btn,.link){opacity:.4}
+.ade-b.over .ab-p[inert]{opacity:.5}
+.ade-b.over .ab-p[inert] :is(button:disabled,.icon-btn,.link){opacity:1}
 /* 普通表格、代码块 */
 .tblw{position:relative}
 .tblbar{position:absolute;z-index:1;top:4px;right:4px;display:flex;gap:2px;border-radius:var(--r-btn);background:var(--surface);opacity:0;transition:opacity .12s}
