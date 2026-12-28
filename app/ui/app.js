@@ -150,11 +150,13 @@ function cliUpdHead(host) {
       <button class="link" data-cli-upd="" data-cli-host="${esc(host ?? '')}" ${any ? 'disabled' : ''}>${_t('全部检查更新')}</button>`;
 }
 // 回复里列了 A / B / C 几个选项（「**A. 卸掉 1.0.8 再装（推荐）**：代价是…」）：拆出来做成能点的选项
+const CHOICE_LINE = /^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:方案|选项)?\s*([A-F])\s*([（(]\s*(?:推荐|建议|[Rr]ecommended)\s*[)）])?\s*(?:\*\*)?\s*[.、．:：)）]\s*(.+)$/;
+const noChoiceLines = body => body.split('\n').filter(l => !CHOICE_LINE.test(l)).join('\n').trim();   // 选项已经做成按钮，问题里不再列一遍
 function choicesOf(text) {
   const out = [];
   for (const l of text.split('\n')) {
     // 「A（推荐）：」「A（建议）：」「A (recommended):」都算
-    const m = l.match(/^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:方案|选项)?\s*([A-F])\s*([（(]\s*(?:推荐|建议|[Rr]ecommended)\s*[)）])?\s*(?:\*\*)?\s*[.、．:：)）]\s*(.+)$/);
+    const m = l.match(CHOICE_LINE);
     if (!m) continue;
     const letter = m[1], rest = (m[2] ? '（推荐）' : '') + m[3];
     if (letter.charCodeAt(0) - 65 !== out.length) { if (letter === 'A') out.length = 0; else continue; }
@@ -498,7 +500,8 @@ function setTodo(d, c) {
   if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) return stay();
   if (items.length) return drawTodo(box, c, key, m.at, items, replied);
   box.hidden = false; box._sig = null; box._todo = {key, items, id: c.id, at: m.at};
-  const main = opts ? `${body ? `<div class="bubble q">${md(body)}</div>` : ''}${pick}` : `<div class="bubble">${md(body)}</div>`;
+  const ask = opts && body ? noChoiceLines(body) : '';
+  const main = opts ? `${ask ? `<div class="bubble q">${md(ask)}</div>` : ''}${pick}` : `<div class="bubble">${md(body)}</div>`;
   queueMicrotask(foldTodoSection);
   setHtml(box, todoHead(key, opts) + main);
 }
