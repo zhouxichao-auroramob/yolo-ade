@@ -581,6 +581,23 @@ pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
     Some(p)
 }
 
+/// 第 from 步往后调工具的那些步骤（原始内容），和现在到第几步了；读不了是 None
+pub(crate) fn tool_steps(db: &Path, from: i64) -> Option<(Vec<Vec<u8>>, i64)> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    let last: Option<i64> = c.query_row("select max(idx) from steps", [], |r| r.get(0)).ok()?;
+    let mut st = c.prepare("select step_payload from steps where step_type = 132 and idx >= ?1 order by idx").ok()?;
+    let rows = st.query_map([from], |r| r.get::<_, Option<Vec<u8>>>(0)).ok()?.flatten().flatten().collect();
+    Some((rows, last.unwrap_or(0)))
+}
+
+/// 会话的第一步（原始内容）：子代理的角色写在里面
+pub(crate) fn first_step_raw(db: &Path) -> Option<Vec<u8>> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = c.busy_timeout(std::time::Duration::from_millis(300));
+    c.query_row("select step_payload from steps order by idx limit 1", [], |r| r.get(0)).ok()
+}
+
 /// 第一句用户的话：几点、原文
 fn rows_head(db: &Path) -> Option<(i64, String)> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;

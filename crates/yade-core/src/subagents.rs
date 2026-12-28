@@ -140,18 +140,26 @@ pub fn codex(rollout: &Path, now: i64) -> Vec<SubAgent> {
 }
 
 /// agy：主会话 DB → 它开的子代理（结果里的 conversationId 对上同目录的 DB）
-static AGY_KIDS: Mutex<Option<HashMap<PathBuf, (i64, Vec<String>)>>> = Mutex::new(None);
+static AGY_KIDS: Mutex<Option<HashMap<PathBuf, (i64, Vec<String>, i64)>>> = Mutex::new(None);
 static AGY_ROLE: Mutex<Option<HashMap<PathBuf, (String, String)>>> = Mutex::new(None);
 
 pub fn agy(db: &Path, now: i64) -> Vec<SubAgent> {
-    let key = mtime(db).max(mtime(&db.with_extension("db-wal")));
-    let cached = AGY_KIDS.lock().unwrap().get_or_insert_with(HashMap::new).get(db).filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
+    // 空的 -wal 只是有人打开看了一眼（我们自己读也会建一个），不算有新内容
+    let wal = db.with_extension("db-wal");
+    let key = mtime(db).max(if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) { mtime(&wal) } else { 0 });
+    let cached = AGY_KIDS.lock().unwrap().get_or_insert_with(HashMap::new).get(db).cloned();
     let seen = match cached {
-        Some(v) => v,
-        None => {
-            let v = agy_kids(db);
-            AGY_KIDS.lock().unwrap().get_or_insert_with(HashMap::new).insert(db.to_path_buf(), (key, v.clone()));
-            v
+        Some((k, v, _)) if k == key => v,
+        old => {
+            let (had, from) = old.map_or((vec![], 0), |(_, v, n)| (v, n));
+            match agy_kids(db, had.clone(), from) {
+                Some((v, last)) => {
+                    AGY_KIDS.lock().unwrap().get_or_insert_with(HashMap::new).insert(db.to_path_buf(), (key, v.clone(), last));
+                    v
+                }
+                // 正在写、这会儿读不到：先用上次的
+                None => had,
+            }
         }
     };
     let dir = db.parent().unwrap_or(Path::new("."));
@@ -164,7 +172,7 @@ pub fn agy(db: &Path, now: i64) -> Vec<SubAgent> {
         let last = mtime(&p).max(mtime(&p.with_extension("db-wal")));
         let known = AGY_ROLE.lock().unwrap().get_or_insert_with(HashMap::new).get(&p).cloned();
         let (role, kind) = known.unwrap_or_else(|| {
-            let sub = String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()).into_owned();
+            let sub = String::from_utf8_lossy(&crate::agy_log::first_step_raw(&p).unwrap_or_default()).into_owned();
             let grab = |k: &str| sub.find(&format!("\"{k}\":\"")).map(|i| sub[i + k.len() + 4..].chars().take_while(|c| *c != '"').collect::<String>()).unwrap_or_default();
             let v = (grab("Role"), grab("TypeName"));
             if !v.0.is_empty() {
@@ -178,24 +186,23 @@ pub fn agy(db: &Path, now: i64) -> Vec<SubAgent> {
     out
 }
 
-fn agy_kids(db: &Path) -> Vec<String> {
-    let Ok(bytes) = std::fs::read(db) else { return vec![] };
-    let mut wal = std::fs::read(db.with_extension("db-wal")).unwrap_or_default();
-    let mut all = bytes;
-    all.append(&mut wal);
-    let text = String::from_utf8_lossy(&all);
+/// 已经找到的接着往后找：只读新写的那些步骤（回头多看 200 步，结果可能后补），长会话有上百 MB，不能每次整份读
+fn agy_kids(db: &Path, mut seen: Vec<String>, from: i64) -> Option<(Vec<String>, i64)> {
     let me = db.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let mut seen = vec![];
-    let mut rest = &text[..];
-    while let Some(i) = rest.find("\"conversationId\"") {
-        rest = &rest[i + 16..];
-        let s = rest.trim_start_matches([':', ' ', '"']);
-        let id: String = s.chars().take_while(|c| c.is_ascii_hexdigit() || *c == '-').collect();
-        if id.len() == 36 && id != me && !seen.contains(&id) {
-            seen.push(id);
+    let (rows, last) = crate::agy_log::tool_steps(db, from - 200)?;
+    for raw in rows {
+        let text = String::from_utf8_lossy(&raw);
+        let mut rest = &text[..];
+        while let Some(i) = rest.find("\"conversationId\"") {
+            rest = &rest[i + 16..];
+            let s = rest.trim_start_matches([':', ' ', '"']);
+            let id: String = s.chars().take_while(|c| c.is_ascii_hexdigit() || *c == '-').collect();
+            if id.len() == 36 && id != me && !seen.contains(&id) {
+                seen.push(id);
+            }
         }
     }
-    seen
+    Some((seen, last))
 }
 
 /// 同一个会话 5 秒内不重算（列表刷新很勤）
