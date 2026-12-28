@@ -17,6 +17,8 @@ use crate::model::{Activity, Message, Step, Turn};
 use crate::transcript::shorten;
 
 static FOUND: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+/// 会话文件 → 第一句话是几点
+static BEGAN: std::sync::LazyLock<Mutex<HashMap<PathBuf, i64>>> = std::sync::LazyLock::new(Default::default);
 
 fn dir() -> PathBuf {
     crate::home().join(".gemini/antigravity-cli/conversations")
@@ -199,12 +201,62 @@ impl Row {
     }
 }
 
+/// 会话库现在的样子：主文件和 -wal 的大小、时间。没变就是没写过，用上次算好的。
+/// SQLite 每打开一次就要重建 -shm（写 32 KB），列表几秒刷一遍、几十个会话都打开一次，一天能写几百 GB
+type Stamp = [u128; 4];
+
+fn stamp(db: &Path) -> Stamp {
+    let m = |p: &Path| {
+        let m = std::fs::metadata(p).ok().filter(|m| m.len() > 0);
+        let at = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        (m.map_or(0, |m| m.len() as u128), at)
+    };
+    let (a, b) = (m(db), m(&PathBuf::from(format!("{}-wal", db.display()))));
+    [a.0, a.1, b.0, b.1]
+}
+
+struct Memo<T>(Mutex<Vec<(PathBuf, i64, Stamp, T)>>);
+
+impl<T: Clone> Memo<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+    /// 会话库没变就用上次的；keep 说这次的结果能不能留着用，最多留 max 份（最近用的在后面）
+    fn get(&self, db: &Path, arg: i64, max: usize, keep: impl FnOnce(&T) -> bool, make: impl FnOnce() -> T) -> T {
+        let now = stamp(db);
+        {
+            let mut m = self.0.lock().unwrap();
+            if let Some(i) = m.iter().position(|x| x.1 == arg && x.2 == now && x.0 == db) {
+                let hit = m.remove(i);
+                let v = hit.3.clone();
+                m.push(hit);
+                return v;
+            }
+        }
+        // 先记样子再读：读的时候又写了，下次样子对不上会重读。算的时候不占着锁
+        let v = make();
+        if now[0] > 0 && keep(&v) {
+            let mut m = self.0.lock().unwrap();
+            m.retain(|x| x.0 != db || x.1 != arg);
+            m.push((db.to_path_buf(), arg, now, v.clone()));
+            let extra = m.len().saturating_sub(max);
+            m.drain(..extra);
+        }
+        v
+    }
+}
+
 fn rows(db: &Path) -> Vec<Row> {
+    rows_from(db, "0")
+}
+
+/// from：从第几步读起（SQL）
+fn rows_from(db: &Path, from: &str) -> Vec<Row> {
     let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX) else {
         return vec![];
     };
     let _ = c.busy_timeout(std::time::Duration::from_millis(300));
-    let Ok(mut st) = c.prepare("select step_type, step_payload from steps order by idx") else { return vec![] };
+    let Ok(mut st) = c.prepare(&format!("select step_type, step_payload from steps where idx >= {from} order by idx")) else { return vec![] };
     st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)))
         .map(|it| {
             it.flatten()
@@ -300,6 +352,11 @@ fn user_words(t: &str) -> String {
 
 /// 消息、最近的步骤（Gemini 的记录里没有型号名，型号由 ADE 自己记）
 pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
+    static SEEN: Memo<(Vec<Message>, Activity, Option<String>)> = Memo::new();
+    SEEN.get(db, limit as i64, 8, |x| !x.0.is_empty(), || read_now(db, limit))
+}
+
+fn read_now(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let mut messages = vec![];
     let mut steps = crate::model::Ran::default();
     let mut compacting = false;
@@ -342,7 +399,12 @@ pub fn read(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>)
 
 /// 最后一句用户的话之后：几点开始、做过的步骤；最后一步是模型回了话（不再调工具）就算这一轮做完了
 pub fn steps_since_prompt(db: &Path) -> Turn {
-    turn_of(&rows(db), crate::now_ms())
+    static SEEN: Memo<Turn> = Memo::new();
+    let now = crate::now_ms();
+    // 没做完的那一轮，隔一阵没动静也会算停（见 turn_of）：要等过了那段时间，结果才不会再变
+    let settled = |t: &Turn| t.ended.is_some() || (t.started.is_some() && now - modified_ms(db) > 180_000);
+    // 只读最后一句用户的话往后的：前面的不影响这一轮，长会话整份读一遍要几十毫秒
+    SEEN.get(db, 0, 300, settled, || turn_of(&rows_from(db, "coalesce((select max(idx) from steps where step_type = 14), 0)"), now))
 }
 
 /// 压缩上下文那一步（/compact，或者满了自己压的）：30.5 是压出来的摘要
@@ -420,7 +482,12 @@ fn turn_of(rows: &[Row], now: i64) -> Turn {
 
 /// 会话里最后一步是什么时候（列表排序、「多久以前」用）；读不到就看文件时间
 pub fn last_at(db: &Path) -> i64 {
-    let at = || {
+    static SEEN: Memo<Option<i64>> = Memo::new();
+    SEEN.get(db, 0, 2000, Option::is_some, || last_at_now(db)).unwrap_or_else(|| modified_ms(db))
+}
+
+fn last_at_now(db: &Path) -> Option<i64> {
+    {
         let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
         let _ = c.busy_timeout(std::time::Duration::from_millis(300));
         let p: Vec<u8> = c.query_row("select step_payload from steps order by idx desc limit 1", [], |r| r.get(0)).ok()?;
@@ -428,8 +495,13 @@ pub fn last_at(db: &Path) -> i64 {
         walk(&p, &mut vec![], &mut fields, 0);
         let r = Row { kind: 0, fields };
         Some(r.at().max(r.int(&[5, 8, 1]).map_or(0, |s| s as i64 * 1000))).filter(|t| *t > 0)
-    };
-    at().unwrap_or_else(|| modified_ms(db))
+    }
+}
+
+/// 对照用：整份读一遍算出来的这一轮（和 steps_since_prompt 应该一样）
+#[doc(hidden)]
+pub fn turn_from_all(db: &Path) -> Turn {
+    turn_of(&rows(db), crate::now_ms())
 }
 
 pub fn turn_done(db: &Path) -> bool {
@@ -461,12 +533,11 @@ pub fn known(task: &str) -> Option<PathBuf> {
 }
 
 pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
-    let mut found = FOUND.lock().unwrap();
-    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
-    if let Some(p) = map.get(task) {
-        return Some(p.clone());
+    if let Some(p) = known(task) {
+        return Some(p);
     }
-    let taken: Vec<PathBuf> = map.values().cloned().collect();
+    // 翻会话的时候不占着锁：几千个会话要翻一阵，占着锁别的地方（任务列表、对话）全得等
+    let taken: std::collections::HashSet<PathBuf> = FOUND.lock().unwrap().iter().flat_map(|m| m.values().cloned()).collect();
     let hint: String = title.chars().take(16).collect();
     let mut cands: Vec<(bool, i64, PathBuf)> = std::fs::read_dir(dir())
         .into_iter()
@@ -475,7 +546,13 @@ pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db") && !taken.contains(p) && modified_ms(p) >= since_ms - 60_000)
         .filter_map(|p| {
+            // 第一句话是几点不会变，读过就记着；时间对不上的不用再打开
+            let began = BEGAN.lock().unwrap().get(&p).copied();
+            if began.is_some_and(|at| at < since_ms - 15_000 || at > since_ms + 180_000) {
+                return None;
+            }
             let first = rows_head(&p)?;
+            BEGAN.lock().unwrap().insert(p.clone(), first.0);
             // 子任务的标题是 ADE 起的，不一定在第一句话里：对不上标题时只认开始时间挨得很近的
             let named = hint.chars().count() >= 4 && first.1.contains(&hint);
             let near = first.0 >= since_ms - 15_000 && first.0 <= since_ms + if named { 180_000 } else { 60_000 };
@@ -488,6 +565,15 @@ pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
         return None;
     }
     let p = cands.into_iter().next()?.2;
+    let mut found = FOUND.lock().unwrap();
+    let map = found.get_or_insert_with(Default::default);
+    // 翻的这会儿别处已经给它对上了，或者这份被别的任务认走了
+    if let Some(had) = map.get(task) {
+        return Some(had.clone());
+    }
+    if map.values().any(|x| *x == p) {
+        return None;
+    }
     map.insert(task.to_string(), p.clone());
     if let Ok(t) = serde_json::to_string(map) {
         let _ = std::fs::write(map_file(), t);
@@ -507,6 +593,11 @@ fn rows_head(db: &Path) -> Option<(i64, String)> {
 
 /// 当前会话占了多少上下文：gen_metadata 从后往前第一行有数的，1.9.10.1 是送进去的 token 数、1.9.10.4 是上限
 pub fn context_of(db: &Path) -> Option<crate::model::ContextUse> {
+    static SEEN: Memo<Option<crate::model::ContextUse>> = Memo::new();
+    SEEN.get(db, 0, 300, Option::is_some, || context_now(db))
+}
+
+fn context_now(db: &Path) -> Option<crate::model::ContextUse> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
     let _ = c.busy_timeout(std::time::Duration::from_millis(300));
     // 压缩完还没再调过模型：手上只有压缩前的数，不能当现在的用（不然隔 10 分钟又替它压一次）
@@ -559,6 +650,11 @@ fn first_step(data: &[u8]) -> Option<u64> {
 /// 这个会话用了多少 token：gen_metadata 一行是一次调模型。1.4.2 新输入、1.4.5 读缓存、1.4.3 输出、1.4.9 思考（按输出算），
 /// 1.19 是型号；第 2 个字段是这次调用对应的步骤号（打包的变长整数），取第一步的时间
 pub fn usage(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
+    static SEEN: Memo<crate::tokens::ByModel> = Memo::new();
+    SEEN.get(db, tz_ms, 2000, |u| !u.is_empty(), || usage_now(db, tz_ms))
+}
+
+fn usage_now(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
     let mut out = crate::tokens::ByModel::new();
     let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return out };
     let _ = c.busy_timeout(std::time::Duration::from_millis(300));
@@ -609,6 +705,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_unchanged_conversation_is_not_opened_again() {
+        let db = std::env::temp_dir().join(format!("yade-memo-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("pragma journal_mode=wal; create table steps(idx integer primary key, step_type integer, step_payload blob)").unwrap();
+        // 5.1.1 = 几点（秒）；19.2 = 用户的话
+        let add = |i: i64, kind: i64, sec: u64, said: &str| {
+            let mut at = vec![0x08];
+            put_varint(sec, &mut at);
+            let at = [vec![0x0a, at.len() as u8], at].concat();
+            let mut p = [vec![0x2a, at.len() as u8], at].concat();
+            if !said.is_empty() {
+                p.extend([0x9a, 0x01, said.len() as u8 + 2, 0x12, said.len() as u8]);
+                p.extend(said.as_bytes());
+            }
+            c.execute("insert into steps values(?1, ?2, ?3)", rusqlite::params![i, kind, p]).unwrap();
+        };
+        add(0, 14, 1_700_000_000, "first question here");
+        add(1, 14, 1_700_000_050, "second question here");
+        assert_eq!(last_at(&db), 1_700_000_050_000);
+        assert_eq!(steps_since_prompt(&db).started, Some(1_700_000_050_000));
+        assert_eq!(read(&db, 10).0.len(), 2);
+        // 写了新的一步：马上看得到
+        add(2, 14, 1_700_000_100, "third question here");
+        assert_eq!(last_at(&db), 1_700_000_100_000);
+        assert_eq!(steps_since_prompt(&db).started, Some(1_700_000_100_000));
+        assert_eq!(read(&db, 10).0.len(), 3);
+        // 没变：不再去算
+        static SEEN: Memo<i64> = Memo::new();
+        assert_eq!(SEEN.get(&db, 0, 9, |_| true, || 7), 7);
+        assert_eq!(SEEN.get(&db, 0, 9, |_| true, || panic!("没变还去读")), 7);
+        assert_eq!(SEEN.get(&db, 1, 9, |_| false, || 8), 8);
+        assert_eq!(SEEN.get(&db, 1, 9, |_| true, || 9), 9);
+        drop(c);
+        let _ = std::fs::remove_file(&db);
+    }
 
     #[test]
     fn a_folder_from_another_mac_is_replaced_on_resume() {
