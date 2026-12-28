@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>YOLO ADE：同时管几个编程 agent 的 Mac 应用</title>
-<meta name="description" content="把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。哪个在等你、哪个还在干、哪个做完了，列表上直接写着。开源，MIT 协议。">
+<title>YOLO ADE：统一管理多个 AI 编程任务的 Mac 应用</title>
+<meta name="description" content="在一个 Mac 窗口里同时运行 Claude Code、Codex 和 Gemini，任务状态一目了然，需要你决定时点一下即可回复。开源免费。">
 <meta property="og:title" content="YOLO ADE">
-<meta property="og:description" content="把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。">
+<meta property="og:description" content="在一个 Mac 窗口里统一管理 Claude Code、Codex 和 Gemini 任务。">
 <meta property="og:image" content="https://zhouxichao-auroramob.github.io/yolo-ade/img/share.png">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="img/logo.svg" type="image/svg+xml">
@@ -113,56 +113,56 @@ footer span{margin-right:auto}
 <main>
 <section class="hero">
   <div class="wrap">
-    <h1>同时开着几个 agent，<br>先看哪个？</h1>
-    <p>YOLO ADE 把 Claude Code、Codex、Gemini 的任务放进一个 Mac 窗口。哪个在等你、哪个还在干、哪个做完了，列表上直接写着。</p>
+    <h1>多个 AI 编程任务，<br>一个窗口统一管理</h1>
+    <p>YOLO ADE 是一款 Mac 应用，可同时运行 Claude Code、Codex 和 Gemini。哪个任务在等你确认、哪个正在执行、哪个已经完成，在任务列表里一目了然。</p>
     <div class="acts">
       <a class="btn" id="dl-mac" href="dl/YOLO-ADE-arm64.dmg">下载 Mac 版</a>
       <a class="btn alt" id="dl-apk" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a>
-      <a href="https://github.com/zhouxichao-auroramob/yolo-ade">看源码</a>
-      <small>0.2.68，12 月 28 日更新。需要 Apple 芯片的 Mac。开源，MIT 协议，不收费。</small>
+      <a href="https://github.com/zhouxichao-auroramob/yolo-ade">查看源码</a>
+      <small>0.2.68，12 月 28 日更新。仅支持 Apple 芯片的 Mac。基于 MIT 协议开源，免费使用。</small>
     </div>
   </div>
   <div class="shot"><picture><source srcset="img/window-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/window.webp" width="2480" height="1600" alt="YOLO ADE 主窗口：左边是项目，中间是按状态分组的任务，右边是对话，输入框上面有一张要你选的卡片"></picture></div>
 </section>
 
 <section class="sec wrap" id="idea">
-  <h2>你开个头，拿个主意，最后看结果</h2>
-  <p class="lead">一个任务从头到尾由一个 agent 做。改动大的时候，换一家的模型来审，审完的意见它自己接着改。只有拿不准的事才来问你。</p>
-  <div class="lane"><svg viewBox="0 0 1120 300" role="img" aria-label="一个任务的过程：你说要做什么，agent 干活，另一家模型评审，agent 按意见改，中间问你一次，最后你看结果">
+  <h2>你负责提需求和做决定，其余交给 Agent</h2>
+  <p class="lead">每个任务由一个 Agent 全程负责。改动较大时，可由另一家厂商的模型进行评审，Agent 再根据意见修改。只有需要你决定的事，才会来问你。</p>
+  <div class="lane"><svg viewBox="0 0 1120 300" role="img" aria-label="任务流程：你提出需求，Agent 执行，另一家模型评审，Agent 按意见修改，中途请你确认一次，最后由你验收">
     <path class="rule" d="M0 .5H1120M0 100.5H1120M0 200.5H1120M0 299.5H1120"/>
     <text class="n" x="0" y="46">你</text>
-    <text class="n" x="0" y="146">干活的 agent</text><text class="s" x="0" y="169">比如 Claude Code</text>
-    <text class="n" x="0" y="246">评审的模型</text><text class="s" x="0" y="269">比如 Codex</text>
-    <rect class="b" x="212" y="130" width="330" height="40" rx="6"/><text class="t" x="230" y="155">读代码、改代码、跑测试</text>
-    <rect class="b" x="560" y="230" width="150" height="40" rx="6"/><text class="t" x="578" y="255">把改动审一遍</text>
-    <rect class="b" x="728" y="130" width="128" height="40" rx="6"/><text class="t" x="746" y="155">按意见改</text>
-    <rect class="b" x="892" y="130" width="128" height="40" rx="6"/><text class="t" x="910" y="155">做完收尾</text>
-    <circle class="you" cx="212" cy="50" r="7"/><text class="t" x="228" y="55">说要做什么</text>
-    <circle class="you" cx="874" cy="50" r="7"/><text class="t" x="858" y="55" text-anchor="end">选 A 还是 B</text>
-    <circle class="you" cx="1038" cy="50" r="7"/><text class="t" x="1054" y="55">看结果</text>
+    <text class="n" x="0" y="146">执行 Agent</text><text class="s" x="0" y="169">如 Claude Code</text>
+    <text class="n" x="0" y="246">评审模型</text><text class="s" x="0" y="269">如 Codex</text>
+    <rect class="b" x="212" y="130" width="330" height="40" rx="6"/><text class="t" x="230" y="155">阅读代码、修改代码、运行测试</text>
+    <rect class="b" x="560" y="230" width="150" height="40" rx="6"/><text class="t" x="578" y="255">评审代码改动</text>
+    <rect class="b" x="728" y="130" width="128" height="40" rx="6"/><text class="t" x="746" y="155">按意见修改</text>
+    <rect class="b" x="892" y="130" width="128" height="40" rx="6"/><text class="t" x="910" y="155">完成收尾</text>
+    <circle class="you" cx="212" cy="50" r="7"/><text class="t" x="228" y="55">提出需求</text>
+    <circle class="you" cx="874" cy="50" r="7"/><text class="t" x="858" y="55" text-anchor="end">确认方案</text>
+    <circle class="you" cx="1038" cy="50" r="7"/><text class="t" x="1054" y="55">验收</text>
     <path class="v" d="M212 63V122M542 150h9V250h1M710 250h9V150h1M856 150h18V65M874 65M1020 150h18V65"/>
     <path class="v" d="M880 63V150h4"/>
     <path class="arrow" d="M208 121h8l-4 7zM552 246v8l7-4zM720 146v8l7-4zM870 67h8l-4-7zM1034 67h8l-4-7zM884 146v8l7-4z"/>
   </svg></div>
-  <ol class="flow"><li class="y"><b>你</b>说要做什么</li><li><b>干活的 agent</b>读代码、改代码、跑测试</li><li><b>评审的模型</b>把改动审一遍</li><li><b>干活的 agent</b>按意见改</li><li class="y"><b>你</b>选 A 还是 B</li><li><b>干活的 agent</b>做完收尾</li><li class="y"><b>你</b>看结果</li></ol>
+  <ol class="flow"><li class="y"><b>你</b>提出需求</li><li><b>执行 Agent</b>阅读代码、修改代码、运行测试</li><li><b>评审模型</b>评审代码改动</li><li><b>执行 Agent</b>按意见修改</li><li class="y"><b>你</b>确认方案</li><li><b>执行 Agent</b>完成收尾</li><li class="y"><b>你</b>验收</li></ol>
   <div class="three">
-    <div><h3>CLI 还是你自己的</h3><p>每个任务都是官方 CLI 跑在真终端里，用你的账号、配置和技能。关掉 ADE，会话在你自己的终端里照样能接着用。</p></div>
-    <div><h3>权限由 CLI 来问</h3><p>ADE 只在启动时带上你选的权限参数，不会替你点同意。</p></div>
-    <div><h3>小事用便宜的模型</h3><p>起任务名、改语音里的错字，这些用最便宜的一档。写代码用你给任务选的那个。</p></div>
+    <div><h3>使用官方 CLI</h3><p>每个任务都在真实终端里运行官方 CLI，沿用你自己的账号、配置和技能。关闭 ADE 后，也可以在自己的终端里继续之前的会话。</p></div>
+    <div><h3>权限由你掌控</h3><p>ADE 只在启动任务时传入你选择的权限模式，不会替你确认授权。</p></div>
+    <div><h3>节省模型用量</h3><p>生成任务名称、修正语音错字等简单工作使用低成本模型，编写代码则使用你为任务选择的模型。</p></div>
   </div>
 </section>
 
 <section class="band">
   <div class="wrap pair list-l">
-    <div class="shot"><picture><source srcset="img/list-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/list.webp" width="520" height="1200" loading="lazy" alt="任务列表，按要你处理、在干活、等你回复、没在跑分成四组"></picture></div>
+    <div class="shot"><picture><source srcset="img/list-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/list.webp" width="520" height="1200" loading="lazy" alt="任务列表，按要你处理、在干活、等你回复、没在跑四种状态分组"></picture></div>
     <div>
-      <h2>从上往下看就行</h2>
-      <p class="lead">等你处理的排在最上面。状态是 ADE 读终端画面和对话记录得出来的，不用一个个点进去看。</p>
+      <h2>任务状态一目了然</h2>
+      <p class="lead">需要你处理的任务排在最前面。ADE 会根据终端画面和对话记录自动判断状态，无需逐个打开查看。</p>
       <dl class="states">
-        <div><dt class="a">要你处理</dt><dd>停在确认框，或者要你登录。Mac 上只有这种会弹提醒。</dd></div>
-        <div><dt class="b">在干活</dt><dd>写着跑了多久。它开了子代理，也列在下面。</dd></div>
-        <div><dt class="g">等你回复</dt><dd>这一轮做完了，什么时候看都行。</dd></div>
-        <div><dt class="o">没在跑</dt><dd>发句话就接着原来的对话往下做。</dd></div>
+        <div><dt class="a">要你处理</dt><dd>任务停在确认提示，或需要你登录。Mac 上只有这类任务会弹出通知。</dd></div>
+        <div><dt class="b">在干活</dt><dd>显示已运行时长。任务启动的子代理也会列在下方。</dd></div>
+        <div><dt class="g">等你回复</dt><dd>本轮工作已完成，你可以随时查看。</dd></div>
+        <div><dt class="o">没在跑</dt><dd>发送一条消息，即可接着原来的对话继续。</dd></div>
       </dl>
     </div>
   </div>
@@ -170,39 +170,47 @@ footer span{margin-right:auto}
 
 <section class="sec wrap pair wide-r">
   <div>
-    <h2>要你定的事，点一下就答完</h2>
-    <p class="lead">它在回复里给了 A 和 B，ADE 就把它们变成按钮，它推荐哪个也标出来。都不合适，在下面写你的。</p>
-    <p class="lead">它还在干活时你也能发话，会先排着，手上这步做完它就收到。</p>
+    <h2>需要你决定时，点一下即可回复</h2>
+    <p class="lead">当 Agent 给出 A、B 等方案时，ADE 会自动生成选项按钮，并标出推荐项。如果都不合适，也可以直接输入你的想法。</p>
+    <p class="lead">任务执行过程中也可以发送消息。消息会先排队，当前步骤完成后自动送达。</p>
   </div>
-  <div class="shot"><picture><source srcset="img/choose-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/choose.webp" width="1288" height="884" loading="lazy" alt="要你选的卡片，两个选项，A 标着推荐"></picture></div>
-</section>
-
-<section class="sec wrap">
-  <h2>按 ⌘J，终端就在下面</h2>
-  <p class="lead">打开就是项目目录的 shell。点一下，这个任务的 CLI 原样的界面开在旁边，想直接在里面打字，随时可以。</p>
-  <div class="shot" style="margin-top:44px"><picture><source srcset="img/terminal-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/terminal.webp" width="2480" height="1280" loading="lazy" alt="窗口底部打开了两个终端，左边是 Codex，右边是项目的 shell"></picture></div>
+  <div class="shot"><picture><source srcset="img/choose-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/choose.webp" width="1288" height="760" loading="lazy" alt="要你选的卡片，两个选项，A 标着推荐"></picture></div>
 </section>
 
 <section class="sec wrap pair wide-r">
   <div>
-    <h2>懒得打字就说</h2>
-    <p class="lead">按住右边的 <kbd>⌘</kbd> 说话，字直接进输入框，听错的文件名和英文词会照着上下文改过来。</p>
-    <p class="lead">点麦克风说也行，说完停三四秒自己发出去。想再想想，说一句「先别发」。</p>
-    <p class="lead">手上腾不开，双击右 <kbd>⌘</kbd> 让它一直听着。打开终端、给任务改名、问做到哪了，说一声就行，做完了它念给你听。</p>
+    <h2>在回复中直接调整参数、对比方案</h2>
+    <p class="lead">需要确认多项内容时，回复中会显示滑块、开关、勾选框和方案对比。设置好后点击「发送」，Agent 会按你的选择继续执行。</p>
+    <p class="lead">耗时、用量、进度等数据会以图表展示，更容易看出变化。表格支持排序和筛选，代码改动会用颜色区分。</p>
   </div>
-  <div class="shot"><picture><source srcset="img/voice-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/voice.webp" width="1288" height="474" loading="lazy" alt="正在听写，说的话已经出现在输入框里"></picture></div>
+  <div class="shot"><picture><source srcset="img/blocks-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/blocks.webp" width="1288" height="1646" loading="lazy" alt="Agent 的回复中包含接口耗时折线图、缓存设置表单和待处理接口的勾选列表"></picture></div>
+</section>
+<section class="sec wrap">
+  <h2>按 ⌘J 打开内置终端</h2>
+  <p class="lead">终端默认进入项目目录。你也可以在旁边打开当前任务的 CLI 原始界面，直接在里面操作。</p>
+  <div class="shot" style="margin-top:44px"><picture><source srcset="img/terminal-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/terminal.webp" width="2480" height="1520" loading="lazy" alt="窗口底部打开了两个终端，左边是 Codex，右边是项目的 shell"></picture></div>
+</section>
+
+<section class="sec wrap pair wide-r">
+  <div>
+    <h2>支持语音输入</h2>
+    <p class="lead">按住右侧 <kbd>⌘</kbd> 键说话，内容会实时显示在输入框里。识别有误的文件名和英文术语，会结合上下文自动修正；停顿后重说一遍正确的词，也能替换前面的错词。</p>
+    <p class="lead">也可以点击麦克风说话，停顿三四秒后自动发送。暂时不想发送，说「先别发」即可。</p>
+    <p class="lead">不方便动手时，双击右侧 <kbd>⌘</kbd> 键进入语音模式，可以用语音打开终端、重命名任务、查询进度，任务完成后还会语音播报。</p>
+  </div>
+  <div class="shot"><picture><source srcset="img/voice-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/voice.webp" width="1288" height="532" loading="lazy" alt="正在听写，说的话已经出现在输入框里"></picture></div>
 </section>
 
 <section class="band" id="phone">
   <div class="wrap">
-    <h2>出门了，用手机接着管</h2>
-    <p class="lead">任务一直在你的 Mac 上跑，安卓手机连回来看和回。手机和 Mac 之间端到端加密，中转服务器只转发密文。</p>
+    <h2>离开电脑，用手机继续处理</h2>
+    <p class="lead">任务始终在你的 Mac 上运行，你可以用安卓手机远程查看和回复。手机与 Mac 之间采用端到端加密，中转服务器只转发密文。</p>
     <p style="margin:24px 0 14px"><a class="btn" href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版</a></p>
-    <p class="small">先在 Mac 上装好 ADE，在「多设备」里生成二维码，手机装好后扫码登录。目前只有安卓。</p>
+    <p class="small">先在 Mac 版 ADE 的「多设备」里生成二维码，再用手机 App 扫码登录。目前仅支持安卓。</p>
     <div class="phones">
-      <figure><img src="img/phone-home.webp" width="720" height="1560" loading="lazy" alt="手机上的任务列表"><figcaption>所有项目在一页，哪个在问你、哪个在跑，都标着。</figcaption></figure>
-      <figure><img src="img/phone-pay.webp" width="720" height="1560" loading="lazy" alt="手机上的要你选卡片"><figcaption>Mac 上要你选的，手机上也能直接点。</figcaption></figure>
-      <figure><img src="img/phone-test.webp" width="720" height="1560" loading="lazy" alt="手机上看任务进展"><figcaption>看它跑到哪一步，要停就点「打断」。</figcaption></figure>
+      <figure><img src="img/phone-home.webp" width="720" height="1560" loading="lazy" alt="手机上的任务列表"><figcaption>集中查看所有项目，任务状态清晰可见。</figcaption></figure>
+      <figure><img src="img/phone-pay.webp" width="720" height="1560" loading="lazy" alt="手机上的要你选卡片"><figcaption>需要你确认的选项，在手机上也能直接选择。</figcaption></figure>
+      <figure><img src="img/phone-test.webp" width="720" height="1560" loading="lazy" alt="手机上看任务进展"><figcaption>实时查看任务进度，需要停止时点击「打断」。</figcaption></figure>
     </div>
   </div>
 </section>
@@ -210,16 +218,22 @@ footer span{margin-right:auto}
 <section class="sec wrap pair wide-r">
   <div class="shot" style="max-width:400px"><picture><source srcset="img/usage-dark.webp" media="(prefers-color-scheme:dark)"><img src="img/usage.webp" width="760" height="648" loading="lazy" alt="三家的额度用了多少、什么时候重置"></picture></div>
   <div>
-    <h2>还有这些</h2>
+    <h2>更多功能</h2>
     <div class="more" style="margin-top:32px">
-      <div><h3>各家额度</h3><p>用了多少、几点重置，都在一处看。</p></div>
-      <div><h3>随时换模型</h3><p>每个任务单独选模型和思考档位，对话接着原来的。</p></div>
-      <div><h3>@ 别的任务</h3><p>在输入框里打 @，把另一个任务最近的结论带过来。</p></div>
-      <div><h3>两台 Mac 同步</h3><p>项目、任务和对话记录走 SSH 同步，代码还是走 git。</p></div>
-      <div><h3>远程机器</h3><p>项目可以放在另一台能 SSH 上的机器，终端就开在那台。</p></div>
-      <div><h3>中文说，英文发</h3><p>你的话翻成英文再发给 agent，它的回复配上中文，两样能分开开关。</p></div>
-      <div><h3>要输密码的命令</h3><p>在 ADE 或手机上输，密码只交给那条命令，不保存，agent 看不到。</p></div>
-      <div><h3>删错了能找回</h3><p>删掉的任务在回收站放 7 天，代码不会动。</p></div>
+      <div><h3>定时任务</h3><p>告诉 Agent「每天 10 点运行一次」即可创建，所有定时任务可集中查看、暂停和删除。</p></div>
+      <div><h3>中断后自动继续</h3><p>因断网或 ADE 重启而中断的任务会自动恢复；任务卡住时会及时提醒。</p></div>
+      <div><h3>查看代码改动</h3><p>修改过的文件会列在对话中，点击即可在右侧查看具体改动。</p></div>
+      <div><h3>预测下一条消息</h3><p>根据你的使用习惯推荐下一条消息，按 Tab 键即可填入。</p></div>
+      <div><h3>技能与规则检查</h3><p>检查已安装的技能和 CLAUDE.md、AGENTS.md，给出精简和修改建议，支持撤销。</p></div>
+      <div><h3>12 种外观</h3><p>提供浅色、深色和德古拉、Nord 等经典配色，鼠标悬停即可预览。</p></div>
+      <div><h3>额度查看</h3><p>集中查看各账号的额度用量和重置时间。</p></div>
+      <div><h3>随时切换模型</h3><p>每个任务可单独设置模型和思考档位，切换后继续原来的对话。</p></div>
+      <div><h3>引用其他任务</h3><p>在输入框中输入 @，即可引用另一个任务的最新结论。</p></div>
+      <div><h3>两台 Mac 同步</h3><p>项目、任务和对话记录通过 SSH 同步，代码仍通过 Git 同步。</p></div>
+      <div><h3>远程机器</h3><p>可以在支持 SSH 连接的远程机器上运行项目和终端。</p></div>
+      <div><h3>中英互译</h3><p>可将你的中文消息译成英文再发给 Agent，并为英文回复附上中文翻译，两项可分别开启。</p></div>
+      <div><h3>安全输入密码</h3><p>命令需要密码时，可在 ADE 或手机上输入。密码仅供该命令使用，不会保存，Agent 也无法看到。</p></div>
+      <div><h3>误删可恢复</h3><p>删除的任务会在回收站保留 7 天，项目代码不受影响。</p></div>
     </div>
   </div>
 </section>
@@ -227,31 +241,31 @@ footer span{margin-right:auto}
 <section class="sec wrap" id="start">
   <h2>安装</h2>
   <ol class="steps">
-    <li><div><h3>下载，拖进「应用程序」</h3><p><a href="dl/YOLO-ADE-arm64.dmg">下载 .dmg</a>（旧版本在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a>）。安装包没有苹果开发者签名，第一次打不开的话，在终端里运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
-    <li><div><h3>装好要用的 CLI，登录</h3><p>支持 Claude Code、Codex 和 Antigravity（Gemini）。先确认它们在你自己的终端里能跑，代理和 PATH 会跟着你的 shell 设置走。Kimi 和 Cursor Agent 也能开，目前只能在终端里看。</p></div></li>
-    <li><div><h3>添加项目，说要做什么</h3><p>选一个目录，按 <kbd>⌘N</kbd> 新建任务，选好模型，写第一句话。</p></div></li>
+    <li><div><h3>下载并安装</h3><p><a href="dl/YOLO-ADE-arm64.dmg">下载安装包</a>，打开后将 YOLO ADE 拖入「应用程序」（历史版本见 <a href="https://github.com/zhouxichao-auroramob/yolo-ade/releases">GitHub Releases</a>）。安装包暂未使用苹果开发者证书签名，如果首次打开时被系统拦截，请在终端运行：</p><pre>xattr -dr com.apple.quarantine "/Applications/YOLO ADE.app"</pre></div></li>
+    <li><div><h3>安装并登录 CLI</h3><p>支持 Claude Code、Codex 和 Antigravity（Gemini），请先确认它们能在你的终端里正常使用。ADE 会沿用终端的代理和 PATH 设置。Kimi 和 Cursor Agent 也可以使用，但目前只能在终端里查看对话。</p></div></li>
+    <li><div><h3>添加项目并新建任务</h3><p>选择项目目录，按 <kbd>⌘N</kbd> 新建任务，选择模型后输入需求即可开始。</p></div></li>
   </ol>
   <dl class="keys">
     <div><dt>新任务</dt><dd><kbd>⌘N</kbd></dd></div><div><dt>终端</dt><dd><kbd>⌘J</kbd></dd></div><div><dt>语音输入</dt><dd><kbd>⌘⇧M</kbd></dd></div>
-    <div><dt>按住说话</dt><dd><kbd>右 ⌘</kbd></dd></div><div><dt>语音模式</dt><dd><kbd>右 ⌘ 两下</kbd></dd></div><div><dt>引用选中的话</dt><dd><kbd>⌘L</kbd></dd></div><div><dt>专注模式</dt><dd><kbd>⌘\</kbd></dd></div>
+    <div><dt>按住说话</dt><dd><kbd>右 ⌘</kbd></dd></div><div><dt>语音模式</dt><dd><kbd>双击右 ⌘</kbd></dd></div><div><dt>引用选中内容</dt><dd><kbd>⌘L</kbd></dd></div><div><dt>专注模式</dt><dd><kbd>⌘\</kbd></dd></div>
   </dl>
 </section>
 
 <section class="sec wrap" id="faq">
   <h2>常见问题</h2>
   <div class="faq">
-    <details><summary>代码和对话会传到别处吗</summary><p>ADE 不上传代码和对话，项目、任务和设置都存在你的 Mac 上。调模型的请求由各家 CLI 用你自己的账号发出。开了手机联动后，内容会经过中转服务器，但是加密的，服务器看不到。</p></details>
-    <details><summary>和直接在终端里开 CLI 有什么区别</summary><p>跑的是同一个 CLI。ADE 多做的是把对话整理成好读的页面、标出每个任务的状态、把要你选的变成按钮，再帮你叫另一家的模型来审。</p></details>
-    <details><summary>交叉评审什么时候会跑</summary><p>你在任务上打开以后才会跑。一轮做完，改动到了 3 个提交、300 行或 8 个文件，就请另一家的模型审一遍。小改动不审。</p></details>
-    <details><summary>手机 App 在哪下载</summary><p><a href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版 .apk</a>，还是体验版，目前只有安卓，<a href="https://github.com/zhouxichao-auroramob/yolo-ade-android">代码在 GitHub</a>。装好后在电脑的「多设备」里生成二维码，手机扫码登录。</p></details>
-    <details><summary>怎么更新</summary><p>有新版时，Mac 在左下角、手机在首页会提示，点「更新」就行。0.2.0 和更早的 Mac 版没有这个提示，要重新下载装一次。</p></details>
-    <details><summary>要花钱吗</summary><p>ADE 免费。模型的费用按你在各家的账号算。</p></details>
-    <details><summary>用什么写的</summary><p>后台是 Rust（Tauri 2），界面是原生 JavaScript，终端用 xterm.js。从源码构建的方法在 <a href="https://github.com/zhouxichao-auroramob/yolo-ade#readme">README</a> 里。</p></details>
+    <details><summary>ADE 会上传我的代码和对话吗？</summary><p>不会。项目、任务和设置都保存在你的 Mac 上，模型请求由各 CLI 通过你自己的账号发出。开启手机联动后，数据会经过中转服务器，但全程端到端加密，服务器无法查看内容。</p></details>
+    <details><summary>和直接在终端里使用 CLI 有什么区别？</summary><p>运行的是同一个 CLI。ADE 在此基础上提供了更易读的对话界面、任务状态提示和选项按钮，还可以调用另一家厂商的模型进行交叉评审。</p></details>
+    <details><summary>什么时候会触发交叉评审？</summary><p>需要先在任务中开启。开启后，如果一轮改动达到 3 个提交、300 行代码或 8 个文件，就会自动调用另一家厂商的模型进行评审，较小的改动不会触发。</p></details>
+    <details><summary>手机 App 在哪里下载？</summary><p><a href="dl/YOLO-ADE-android.apk" data-apk>下载安卓版安装包</a>。目前为体验版，仅支持安卓，<a href="https://github.com/zhouxichao-auroramob/yolo-ade-android">源码已在 GitHub 公开</a>。安装后，在电脑端「多设备」里生成二维码，用手机扫码登录。</p></details>
+    <details><summary>如何更新？</summary><p>有新版本时，Mac 版会在左下角提示，手机版会在首页提示，点击「更新」即可。Mac 版 0.2.0 及更早版本不支持更新提示，需要重新下载安装。</p></details>
+    <details><summary>需要付费吗？</summary><p>ADE 免费使用。模型费用由各厂商按你的账号计费。</p></details>
+    <details><summary>ADE 使用了哪些技术？</summary><p>后端使用 Rust（Tauri 2），界面使用原生 JavaScript，终端基于 xterm.js。从源码构建的方法见 <a href="https://github.com/zhouxichao-auroramob/yolo-ade#readme">README</a>。</p></details>
   </div>
 </section>
 </main>
 
-<footer><div class="wrap"><span>YOLO ADE，MIT 协议</span><a href="https://github.com/zhouxichao-auroramob/yolo-ade">源码</a><a href="https://github.com/zhouxichao-auroramob/yolo-ade/issues">反馈问题</a></div></footer>
+<footer><div class="wrap"><span>YOLO ADE，MIT 协议</span><a href="https://github.com/zhouxichao-auroramob/yolo-ade">源码</a><a href="https://github.com/zhouxichao-auroramob/yolo-ade/issues">问题反馈</a></div></footer>
 <div id="wx" hidden>↗<br>微信里下载不了安装包<br>点右上角「···」<br>选「在浏览器打开」再点下载</div>
 <script>
 if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('onphone');

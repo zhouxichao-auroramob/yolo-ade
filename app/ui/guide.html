@@ -1,122 +1,124 @@
 <!-- 设置 →「使用说明」：图为主，字只当图注。ADE 把这一段直接放进抽屉（颜色跟着主题走），手机也用同一份。结构和 site/index.html 一致 -->
 <div class="gd">
 
-  <p class="gd-lead">每个任务就是一个官方 CLI（Claude Code、Codex、Gemini）跑在真终端里。ADE 读它们自己写的对话记录，告诉你谁在干活、谁在等你；要你定的事，点一下就行。</p>
+  <p class="gd-lead">每个任务都在真实终端里运行一个官方 CLI（Claude Code、Codex 或 Gemini）。ADE 会读取 CLI 的对话记录，显示各任务的状态；需要你决定时，点击选项即可回复。</p>
 
   <h2>① 项目和任务</h2>
   <div class="g-fl">
-    <div class="g-nd g-you">你说一句</div><i class="g-ar"></i>
-    <div class="g-nd g-main">任务<small>一个 agent，从头做到尾</small></div><i class="g-ar"></i>
-    <div class="g-nd g-ok">结果给你</div>
+    <div class="g-nd g-you">你提出需求</div><i class="g-ar"></i>
+    <div class="g-nd g-main">任务<small>由一个 Agent 全程负责</small></div><i class="g-ar"></i>
+    <div class="g-nd g-ok">交付结果</div>
   </div>
   <div class="g-br">
-    <div class="g-nd g-sm">技能<small>用到才加载</small></div>
-    <div class="g-nd g-sm">子代理<small>CLI 自己开的，挂在任务下面</small></div>
-    <div class="g-nd g-sm g-warn">交叉评审<small>另一家模型、单独终端</small></div>
-    <div class="g-nd g-sm">ade call<small>问别家一句</small></div>
+    <div class="g-nd g-sm">技能<small>按需加载</small></div>
+    <div class="g-nd g-sm">子代理<small>由 CLI 启动，显示在任务下方</small></div>
+    <div class="g-nd g-sm g-warn">交叉评审<small>由另一家模型在独立终端执行</small></div>
+    <div class="g-nd g-sm">ade call<small>向另一家模型提问</small></div>
   </div>
-  <p class="g-cap">项目是一个或几个目录，同一个目录也能建多个项目。<code>⌘N</code> 新任务，选模型和思考档位。ADE 重启后，任务接回原来的对话。</p>
+  <p class="g-cap">一个项目可以包含一个或多个目录，同一目录也可以创建多个项目。按 <code>⌘N</code> 新建任务，并选择模型和思考档位。ADE 重启后，任务会自动恢复原来的对话。</p>
   <div class="g-st" style="margin-top:12px">
     <span><i class="g-dot g-busy"></i>在干活</span>
     <span><i class="g-dot g-attn"></i>要你处理</span>
     <span><i class="g-dot g-done"></i>等你回复</span>
     <span><i class="g-dot g-idle"></i>后台在跑 / 没在跑</span>
   </div>
-  <p class="g-cap">卡了几分钟、崩了会不会自动重试、是不是登录或额度出了问题，列表里一行写清楚。它说「接着做」其实停了，会出「让它接着做」。</p>
+  <p class="g-cap">任务卡住、异常退出，或遇到登录、额度问题时，列表里会直接显示原因。如果 Agent 说要继续但实际已停止，会出现「让它接着做」按钮。</p>
 
-  <h2>② 它要你做事时</h2>
+  <h2>② 需要你处理时</h2>
   <div class="g-fl">
-    <div class="g-nd">它停下来</div><i class="g-ar"></i>
-    <div class="g-nd g-warn">卡片<small>问你 / 确认 / 要你做的</small></div><i class="g-ar"></i>
-    <div class="g-nd g-you">你点一下</div><i class="g-ar"></i>
-    <div class="g-nd g-main">马上发出，它接着做</div>
+    <div class="g-nd">任务暂停</div><i class="g-ar"></i>
+    <div class="g-nd g-warn">显示卡片<small>提问 / 确认 / 待办</small></div><i class="g-ar"></i>
+    <div class="g-nd g-you">你选择或回复</div><i class="g-ar"></i>
+    <div class="g-nd g-main">立即发送，任务继续</div>
   </div>
-  <p class="g-cap">卡片叫「要你选」或「要你做的」。A/B/C 选项是按钮，标「推荐」的高亮；都不合适点「其他」自己写，回车到下一条。</p>
-  <p class="g-cap">要一次定好几样、或者要比较几个方案时，回复里会直接出现能操作的内容：滑块、勾选、方案对比、排序、图表、进度。调好点「发送」，或者点铅笔放进输入框再改。没发的选择会一直留着。想要哪种直接说，比如「把这几个参数做成能调的」「画成折线图」。</p>
-  <p class="g-cap">普通表格点表头就能排序，JSON 和文件树能收起。</p>
+  <p class="g-cap">卡片标题为「要你选」或「要你做的」。A/B/C 选项会显示为按钮，推荐项高亮显示。如果都不合适，点击「其他」自行填写，按回车键进入下一项。</p>
+  <p class="g-cap">需要一次确认多项内容或比较多个方案时，回复中会直接显示可操作的组件，如滑块、勾选框、方案对比、排序、图表和进度。设置好后点击「发送」，或点击铅笔图标放入输入框继续编辑，未发送的选择会一直保留。你也可以直接提出要求，例如「把这几个参数做成可调节的」「画成折线图」。</p>
+  <p class="g-cap">点击表头可对表格排序，JSON 和文件目录支持折叠。</p>
 
-  <h2>③ 你发的话不会丢</h2>
+  <h2>③ 消息不会丢失</h2>
   <div class="g-fl">
-    <div class="g-nd g-you">你发话</div><i class="g-ar"></i>
-    <div class="g-dec">它在干活？</div>
+    <div class="g-nd g-you">你发送消息</div><i class="g-ar"></i>
+    <div class="g-dec">任务状态</div>
   </div>
   <div class="g-two">
-    <div class="g-lane"><b>是</b><div class="g-nd g-sm">排队，这一步做完就收到</div><div class="g-nd g-sm">要它停：■ 打断</div></div>
-    <div class="g-lane"><b>终端关了</b><div class="g-nd g-sm">自动重发</div><div class="g-nd g-sm g-warn">还没送到 · 取回</div></div>
+    <div class="g-lane"><b>执行中</b><div class="g-nd g-sm">消息排队，当前步骤完成后送达</div><div class="g-nd g-sm">需要立即停止：点击 ■ 打断</div></div>
+    <div class="g-lane"><b>终端已关闭</b><div class="g-nd g-sm">自动重新发送</div><div class="g-nd g-sm g-warn">仍未送达时，可点击「取回」</div></div>
   </div>
 
   <h2>④ 交叉评审</h2>
   <div class="g-fl">
-    <div class="g-nd">一轮改动</div><i class="g-ar"></i>
-    <div class="g-nd g-warn">另一家模型审<small>单独的终端</small></div><i class="g-ar"></i>
-    <div class="g-nd g-main">结论交回原任务<small>它接着改</small></div>
+    <div class="g-nd">完成一轮改动</div><i class="g-ar"></i>
+    <div class="g-nd g-warn">另一家模型评审<small>在独立终端运行</small></div><i class="g-ar"></i>
+    <div class="g-nd g-main">评审意见返回原任务<small>Agent 继续修改</small></div>
   </div>
-  <p class="g-cap">任务顶上点「交叉评审」，或在输入框下面打开开关。只想问别家一句：agent 自己用 <code>ade call --by codex "…"</code>。</p>
+  <p class="g-cap">点击任务右上角的交叉评审图标，或在输入框下方开启自动评审。如果只想征求另一家模型的意见，可以让 Agent 使用 <code>ade call --by codex "…"</code>。</p>
 
   <h2>⑤ 底部终端</h2>
   <div class="g-fl">
     <div class="g-nd g-you">⌘J</div><i class="g-ar"></i>
-    <div class="g-nd g-main">项目的 shell<small>默认打开</small></div><i class="g-ar"></i>
-    <div class="g-nd">点 shell 栏上的「Claude Code」等<small>任务自己的 CLI 窗口在旁边打开</small></div>
+    <div class="g-nd g-main">项目终端<small>默认打开</small></div><i class="g-ar"></i>
+    <div class="g-nd">点击终端栏的「Claude Code」等按钮<small>在旁边打开当前任务的 CLI 窗口</small></div>
   </div>
-  <p class="g-cap">CLI 窗口的 ✕ 只是收起来，任务照样在跑；下次再开终端，还是只有 shell。权限提示仍由 CLI 自己问你。</p>
+  <p class="g-cap">点击 CLI 窗口的 ✕ 只会收起窗口，任务会继续运行；下次打开终端时，默认只显示项目终端。权限确认仍由 CLI 发起。</p>
 
   <h2>⑥ 语音输入</h2>
   <div class="g-fl">
-    <div class="g-nd g-you">点麦克风<small>或 ⌘⇧M，或按住右 ⌘</small></div><i class="g-ar"></i>
-    <div class="g-nd">字随着说直接进输入框</div><i class="g-ar"></i>
-    <div class="g-nd g-main">一句说定了<small>小模型改错字、补标点，原地换掉</small></div>
+    <div class="g-nd g-you">点击麦克风<small>或按 ⌘⇧M，或按住右 ⌘</small></div><i class="g-ar"></i>
+    <div class="g-nd">语音实时转成文字，显示在输入框里</div><i class="g-ar"></i>
+    <div class="g-nd g-main">说完一句<small>自动修正错字、补全标点</small></div>
   </div>
   <div class="g-two">
-    <div class="g-lane"><b>随时接手</b><div class="g-nd g-sm">在输入框里点一下或打字<small>停止听写，字留着，后面的修正不再动它</small></div></div>
-    <div class="g-lane"><b>不要了</b><div class="g-nd g-sm">按 Esc<small>丢掉这次说的</small></div></div>
+    <div class="g-lane"><b>手动修改</b><div class="g-nd g-sm">点击输入框或直接打字<small>停止听写并保留文字，之后不再自动修正</small></div></div>
+    <div class="g-lane"><b>取消输入</b><div class="g-nd g-sm">按 Esc<small>清除本次语音内容</small></div></div>
   </div>
-  <p class="g-cap">用 Mac 自带的语音识别，会带上这个任务里的项目名、文件名和英文术语。手机上说的交给电脑转成字。</p>
-  <p class="g-cap">语音模式：双击右 ⌘，或点右上角的声波图标，之后一直听着，切到别的 App 也不停，下次开 ADE 自动接着。它看得见 ADE 的画面，你用鼠标键盘能做的都可以直接说：「打开终端」「把这个任务改名叫…再置顶」「外观换成德古拉」「终端里报了什么错」。人在别的 App 里时，先叫一声「小优小优」再说。你问的、你交代的活做完了、要你拿主意的，它会念出来，说「停」就不念。发话前留 1.5 秒，说「算了」就不做；删除、停止、批准权限、发给同事，要你说「确定」。锁屏、开会时自动停听，之后自己接上。</p>
+  <p class="g-cap">使用 Mac 自带的语音识别，并结合当前任务中的项目名、文件名和英文术语提高准确率。手机端的语音由电脑转成文字。</p>
+  <p class="g-cap">语音模式：双击右 ⌘ 键或点击右上角的声波图标，即可开启持续聆听。切换到其他 App 时仍会保持开启，下次打开 ADE 也会自动恢复。</p>
+  <p class="g-cap">你可以用语音完成大部分鼠标和键盘操作，例如「打开终端」「把这个任务重命名为……并置顶」「外观换成德古拉」「终端里报了什么错」。使用其他 App 时，请先说「小优小优」唤醒。</p>
+  <p class="g-cap">任务完成、需要你决定或回答你的提问时，会语音播报，说「停」可结束播报。指令执行前会等待 1.5 秒，说「算了」即可取消；删除、停止、批准权限、给同事发消息等操作，需要你说「确定」才会执行。锁屏或开会时会自动暂停聆听，结束后自动恢复。</p>
 
-  <h2>⑦ 任务之间</h2>
+  <h2>⑦ 引用其他任务</h2>
   <div class="g-fl">
-    <div class="g-nd g-you">输入框打 <b>@</b><small>行首或空格后</small></div><i class="g-ar"></i>
-    <div class="g-nd">选一个任务<small>同项目的在前，也能搜别的项目</small></div><i class="g-ar"></i>
-    <div class="g-nd g-main">发出去<small>它拿到那个任务的 id 和最近结论</small></div>
+    <div class="g-nd g-you">在输入框输入 <b>@</b><small>需位于行首或空格后</small></div><i class="g-ar"></i>
+    <div class="g-nd">选择任务<small>优先显示同项目任务，也可搜索其他项目</small></div><i class="g-ar"></i>
+    <div class="g-nd g-main">发送<small>附带所选任务的编号和最新结论</small></div>
   </div>
-  <p class="g-cap">@ 只是引用：不替你给那个任务发话。要看全文它会自己 <code>ade read</code>，真要对方帮忙才 <code>ade send</code>。另一台电脑上的任务只能看。</p>
+  <p class="g-cap">@ 仅用于引用，不会向对方任务发送消息。Agent 需要查看完整内容时会使用 <code>ade read</code>，需要对方协助时才会使用 <code>ade send</code>。另一台电脑上的任务仅支持查看。</p>
   <div class="g-fl" style="margin-top:16px">
-    <div class="g-nd">一轮做完</div><i class="g-ar"></i>
-    <div class="g-nd g-sm">猜你下一句<small>结合「我的习惯」</small></div><i class="g-ar"></i>
-    <div class="g-nd g-you">快捷短语最前面 ✦<small>点一下或按 Tab 填进去，不直接发</small></div>
+    <div class="g-nd">本轮完成</div><i class="g-ar"></i>
+    <div class="g-nd g-sm">预测你的下一条消息<small>参考「我的习惯」</small></div><i class="g-ar"></i>
+    <div class="g-nd g-you">快捷短语最前面的 ✦<small>点击或按 Tab 键填入，不会直接发送</small></div>
   </div>
-  <p class="g-cap">「我的习惯」在设置里：每天从你说过的话里总结一次；你改过就以你写的为准。</p>
+  <p class="g-cap">「我的习惯」可在左下角打开，每天根据你的历史消息自动总结一次。如果你手动修改过，则以你的内容为准。</p>
 
   <h2>⑧ 手机联动</h2>
   <div class="g-fl">
-    <div class="g-nd">手机<small>看、回、发话、发图、语音</small></div><i class="g-ar g-both"></i>
-    <div class="g-nd g-sm">中转<small>只转密文</small></div><i class="g-ar g-both"></i>
-    <div class="g-nd g-main">电脑<small>代码、任务、对话都在这</small></div>
+    <div class="g-nd">手机<small>查看、回复、发送图片、语音输入</small></div><i class="g-ar g-both"></i>
+    <div class="g-nd g-sm">中转服务器<small>只转发密文</small></div><i class="g-ar g-both"></i>
+    <div class="g-nd g-main">电脑<small>保存代码、任务和对话</small></div>
   </div>
-  <p class="g-cap">设置 →「多设备」生成登录二维码，手机扫码登录。端到端加密，中转看不到内容。电脑只让你允许过的手机连：扫码登录自动允许；用邮箱登录的，到电脑「多设备」里核对安全码，再点允许。离开 App 后有事会推通知，设置里能关。</p>
+  <p class="g-cap">在电脑端「多设备」里生成二维码，用手机扫码登录。全程端到端加密，中转服务器无法查看内容。只有经过你允许的手机才能连接：扫码登录会自动允许；使用邮箱登录时，需要在电脑端「多设备」里核对安全码并点击允许。App 不在前台时，有需要处理的事项会推送通知，可在设置中关闭。</p>
 
-  <h2>⑨ 两台电脑</h2>
+  <h2>⑨ 两台电脑同步</h2>
   <div class="g-fl">
     <div class="g-nd g-you">手机<small>设置 → 切换电脑</small></div><i class="g-ar g-both"></i>
-    <div class="g-nd g-sm">中转</div><i class="g-ar g-both"></i>
-    <div class="g-nd g-main">这台 Mac<small>主</small></div><i class="g-ar g-both"></i>
+    <div class="g-nd g-sm">中转服务器</div><i class="g-ar g-both"></i>
+    <div class="g-nd g-main">这台 Mac<small>主电脑</small></div><i class="g-ar g-both"></i>
     <div class="g-nd g-main">另一台 Mac</div>
   </div>
   <div class="g-two">
-    <div class="g-lane"><b>各用各的</b><div class="g-nd g-sm">AI 登录、key、额度</div><div class="g-nd g-sm">每台自己的 CLI 干活</div></div>
-    <div class="g-lane"><b>两边一样</b><div class="g-nd g-sm">项目、任务、对话记录<small>每 2 分钟自动同步；两边改了同一处听主的（主 = 这台）</small></div><div class="g-nd g-sm">代码走 git</div></div>
+    <div class="g-lane"><b>各自独立</b><div class="g-nd g-sm">AI 账号、Key、额度</div><div class="g-nd g-sm">任务由各自电脑上的 CLI 执行</div></div>
+    <div class="g-lane"><b>保持同步</b><div class="g-nd g-sm">项目、任务、对话记录<small>每 2 分钟自动同步；如有冲突，以主电脑为准</small></div><div class="g-nd g-sm">代码通过 Git 同步</div></div>
   </div>
-  <p class="g-cap">手机选了哪台就一直记住，连不上会提示，不会自己换。在另一台上开新任务：手机切到它，再新建。</p>
+  <p class="g-cap">手机会记住你选择的电脑，连接失败时只会提示，不会自动切换。如果要在另一台电脑上新建任务，请先在手机上切换到该电脑。</p>
 
-  <h2>⑩ 顺手的</h2>
+  <h2>⑩ 其他实用功能</h2>
   <div class="gd-cards">
-    <div class="gd-card"><b>用量</b><span>各账号额度和重置时间，按天、按小时的 token（合计、输入、输出、缓存）。</span></div>
-    <div class="gd-card"><b>上下文 %</b><span>输入框底栏右边，快满了变橙；点它设「用到 x% 自动压缩」。</span></div>
-    <div class="gd-card"><b>回收站</b><span>删掉的任务连同子任务放 7 天，能拿回来；代码和 CLI 的对话记录不动。</span></div>
-    <div class="gd-card"><b>技能</b><span>看各家装了哪些技能，体检给出保留 / 改进 / 合并 / 删掉的建议；删掉的能恢复。</span></div>
-    <div class="gd-card"><b>我先睡了</b><span>一键发出常用的托付交代，右键改这句话。</span></div>
-    <div class="gd-card"><b>远程机器</b><span>项目可以跑在另一台能 SSH 上的机器上。</span></div>
+    <div class="gd-card"><b>用量</b><span>查看各账号的额度和重置时间，以及按天、按小时统计的 Token 用量（总量、输入、输出、缓存）。</span></div>
+    <div class="gd-card"><b>上下文 %</b><span>位于输入框右下方，接近上限时变为橙色。点击可设置达到指定百分比后自动压缩。</span></div>
+    <div class="gd-card"><b>回收站</b><span>删除的任务及其子任务会保留 7 天，期间可以恢复。项目代码和 CLI 对话记录不受影响。</span></div>
+    <div class="gd-card"><b>技能</b><span>查看各 CLI 已安装的技能。「AI 体检」会给出保留、改进、合并或删除的建议，删除后可恢复。</span></div>
+    <div class="gd-card"><b>我先睡了</b><span>一键发送预设的托管指令，让任务自行推进。右键可修改指令内容。</span></div>
+    <div class="gd-card"><b>远程机器</b><span>可以在支持 SSH 连接的其他机器上运行项目。</span></div>
   </div>
 
   <h2>⑪ 快捷键</h2>
@@ -125,12 +127,12 @@
     <div><kbd>⌘J</kbd>底部终端</div>
     <div><kbd>⌘⇧M</kbd>语音输入</div>
     <div><kbd>右 ⌘</kbd>按住说话</div>
-    <div><kbd>右 ⌘ 两下</kbd>语音模式</div>
-    <div><kbd>⌘S</kbd>暂存输入框</div>
-    <div><kbd>⌘L</kbd>引用选中的话</div>
-    <div><kbd>↑ ↓</kbd>找回说过的话</div>
-    <div><kbd>Tab</kbd>填入猜的下一句</div>
-    <div><kbd>@</kbd>提到别的任务</div>
+    <div><kbd>双击右 ⌘</kbd>语音模式</div>
+    <div><kbd>⌘S</kbd>暂存输入内容</div>
+    <div><kbd>⌘L</kbd>引用选中内容</div>
+    <div><kbd>↑ ↓</kbd>查找历史消息</div>
+    <div><kbd>Tab</kbd>填入预测的消息</div>
+    <div><kbd>@</kbd>引用其他任务</div>
     <div><kbd>/</kbd>斜杠命令</div>
     <div><kbd>■</kbd>打断</div>
     <div><kbd>%</kbd>上下文 / 用量</div>
