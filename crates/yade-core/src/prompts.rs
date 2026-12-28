@@ -1,63 +1,94 @@
 //! 输入框里的「常用的话」：从用户自己最近 30 天发给 Claude / Codex 的短消息里数出最常说的几句。
 //! 意思一样的说法并成一句（「现在如何了 / 好了吗 / 进度如何」都是问进度），带 prod、上线、发布的不放（一点就发，误点代价太大）。
 
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::grow::Mark;
+
+const DAY: i64 = 86_400_000;
 
 const DAYS: u64 = 30;
 /// 数据不够时补上的
 const DEFAULTS: [&str; 5] = ["继续", "现在进度怎么样了？", "好的", "还需要我做什么？", "先停一下，说说你的打算"];
 
-static CACHE: Mutex<Option<(i64, Vec<String>)>> = Mutex::new(None);
+/// 一个记录文件里数到的：哪天 → 哪句 → 几次
+#[derive(Default, Clone, Serialize, Deserialize)]
+struct Said {
+    mark: Mark,
+    days: BTreeMap<i64, HashMap<String, usize>>,
+}
 
-/// 最常说的 n 句（一小时算一次）
+/// 数过的存盘：记录加起来十几 GB，每次打开都从头数会把硬盘占满，别的都跟着慢
+#[derive(Default, Serialize, Deserialize)]
+struct Counted {
+    at: i64,
+    list: Vec<String>,
+    files: HashMap<PathBuf, Said>,
+}
+
+const FILE: &str = "prompts.json";
+static LIST: Mutex<Option<(i64, Vec<String>)>> = Mutex::new(None);
+
+/// 最常说的 n 句：马上给上次数好的；过了一小时就在后台接着数新的
 pub fn top(n: usize) -> Vec<String> {
-    let now = crate::now_ms();
-    if let Some((at, list)) = CACHE.lock().unwrap().as_ref() {
-        if now - at < 3_600_000 {
-            return list.iter().take(n).cloned().collect();
-        }
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let (at, list) = LIST.lock().unwrap().get_or_insert_with(|| {
+        let c: Counted = crate::grow::load(FILE);
+        (c.at, c.list)
+    }).clone();
+    if crate::now_ms() - at >= 3_600_000 && !BUSY.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(|| {
+            // 刚打开时让别的先来
+            std::thread::sleep(Duration::from_secs(60));
+            let c = count(crate::grow::load(FILE), Duration::from_millis(4));
+            *LIST.lock().unwrap() = Some((c.at, c.list));
+            BUSY.store(false, Ordering::Relaxed);
+        });
     }
-    let list = compute(n.max(5));
-    *CACHE.lock().unwrap() = Some((now, list.clone()));
-    list.into_iter().take(n).collect()
+    let own = list.iter().map(String::as_str);
+    own.chain(DEFAULTS.into_iter().filter(|d| !list.iter().any(|x| x == d))).take(n).map(str::to_string).collect()
 }
 
-fn compute(n: usize) -> Vec<String> {
-    let mut count: HashMap<String, usize> = HashMap::new();
+fn count(mut c: Counted, pause: Duration) -> Counted {
     let home = crate::home();
-    for f in recent(&home.join(".claude/projects"), 2) {
-        for t in claude_prompts(&f) {
-            add(&mut count, &t);
+    let (claude, codex) = (recent(&home.join(".claude/projects"), 2), recent(&home.join(".codex/sessions"), 4));
+    let keep: HashSet<&PathBuf> = claude.iter().chain(&codex).collect();
+    c.files.retain(|p, _| keep.contains(p));
+    let mut saved = Instant::now();
+    for (f, codex) in claude.iter().map(|f| (f, false)).chain(codex.iter().map(|f| (f, true))) {
+        let s = c.files.entry(f.clone()).or_default();
+        crate::grow::read(&mut s.mark, f, &mut s.days, pause, |d| d.clear(), |d, l| {
+            if let Some((day, t)) = said(l, codex) {
+                *d.entry(day).or_default().entry(t).or_default() += 1;
+            }
+        });
+        // 第一次要数几分钟，中途退出不白数
+        if saved.elapsed() > Duration::from_secs(15) {
+            crate::grow::save(FILE, &c);
+            saved = Instant::now();
         }
     }
-    for f in recent(&home.join(".codex/sessions"), 4) {
-        for t in codex_prompts(&f) {
-            add(&mut count, &t);
-        }
+    let from = crate::now_ms() / DAY - DAYS as i64;
+    let mut count: HashMap<&String, usize> = HashMap::new();
+    for s in c.files.values_mut() {
+        s.days.retain(|d, _| *d >= from);
     }
-    let mut list: Vec<(String, usize)> = count.into_iter().filter(|(_, c)| *c >= 3).collect();
-    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut out: Vec<String> = list.into_iter().map(|(t, _)| t).take(n).collect();
-    for d in DEFAULTS {
-        if out.len() >= n {
-            break;
-        }
-        if !out.iter().any(|x| x == d) {
-            out.push(d.to_string());
-        }
+    for (t, n) in c.files.values().flat_map(|s| s.days.values().flatten()) {
+        *count.entry(t).or_default() += n;
     }
-    out
-}
-
-fn add(count: &mut HashMap<String, usize>, raw: &str) {
-    if let Some(t) = canonical(raw) {
-        *count.entry(t).or_default() += 1;
-    }
+    let mut list: Vec<(&String, usize)> = count.into_iter().filter(|(_, n)| *n >= 3).collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    c.list = list.into_iter().map(|(t, _)| t.clone()).take(10).collect();
+    c.at = crate::now_ms();
+    crate::grow::save(FILE, &c);
+    c
 }
 
 /// 一句话归到它的「说法」：短的、人说的才算；意思一样的并成一句
@@ -118,39 +149,27 @@ fn recent(root: &Path, depth: usize) -> Vec<PathBuf> {
     out
 }
 
-fn lines(f: &Path) -> impl Iterator<Item = String> {
-    std::fs::File::open(f).ok().map(BufReader::new).into_iter().flat_map(|r| r.lines().map_while(Result::ok))
-}
-
-/// 这一行是不是最近 30 天的（文件是最近改过的，里面可能还有很早的话）
-fn fresh(v: &Value) -> bool {
-    let cutoff = crate::now_ms() - (DAYS as i64) * 86_400_000;
-    v.get("timestamp").and_then(Value::as_str).and_then(crate::transcript::parse_rfc3339_ms).is_none_or(|t| t >= cutoff)
-}
-
-/// Claude：人打的话（不是工具结果、隐藏消息、子 agent）
-fn claude_prompts(f: &Path) -> Vec<String> {
-    lines(f)
-        .filter(|l| l.len() < 20_000 && l.contains("\"type\":\"user\"") && !l.contains("\"isMeta\":true") && !l.contains("\"isSidechain\":true") && !l.contains("tool_result"))
-        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
-        .filter(fresh)
-        .filter_map(|v| match v.pointer("/message/content")? {
-            Value::String(s) => Some(s.clone()),
-            Value::Array(a) => Some(a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Codex：user_message 那几行
-fn codex_prompts(f: &Path) -> Vec<String> {
-    lines(f)
-        .filter(|l| l.len() < 20_000 && l.contains("\"user_message\""))
-        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
-        .filter(fresh)
-        .filter(|v| v.pointer("/payload/type").and_then(Value::as_str) == Some("user_message"))
-        .filter_map(|v| v.pointer("/payload/message").and_then(Value::as_str).map(str::to_string))
-        .collect()
+/// 这一行是人打的话的话：(哪天, 归到哪句)。Claude 不算工具结果、隐藏消息、子 agent；Codex 只看 user_message
+fn said(raw: &[u8], codex: bool) -> Option<(i64, String)> {
+    let has = |k: &str| memchr::memmem::find(raw, k.as_bytes()).is_some();
+    if raw.len() >= 20_000 || !has(if codex { "\"user_message\"" } else { "\"type\":\"user\"" }) {
+        return None;
+    }
+    if !codex && ["\"isMeta\":true", "\"isSidechain\":true", "tool_result"].iter().any(|k| has(k)) {
+        return None;
+    }
+    let v = serde_json::from_slice::<Value>(raw).ok()?;
+    let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::transcript::parse_rfc3339_ms).unwrap_or_else(crate::now_ms);
+    let t = if codex {
+        (v.pointer("/payload/type")?.as_str()? == "user_message").then(|| v.pointer("/payload/message")?.as_str().map(str::to_string)).flatten()?
+    } else {
+        match v.pointer("/message/content")? {
+            Value::String(s) => s.clone(),
+            Value::Array(a) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+            _ => return None,
+        }
+    };
+    Some((at / DAY, canonical(&t)?))
 }
 
 #[cfg(test)]
@@ -172,5 +191,16 @@ mod tests {
         assert_eq!(canonical("先别接着改了").as_deref(), Some("先别接着改了"));
         assert_eq!(canonical("Don't continue").as_deref(), Some("Don't continue"));
         assert_eq!(canonical("继续").as_deref(), Some("继续"));
+    }
+
+    /// 拿本机真实记录数一遍（会存盘）：cargo test --release -p yade-core counts_real -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn counts_real() {
+        for _ in 0..2 {
+            let i = std::time::Instant::now();
+            let c = super::count(crate::grow::load(super::FILE), Default::default());
+            println!("{} ms，{} 个文件：{:?}", i.elapsed().as_millis(), c.files.len(), c.list);
+        }
     }
 }

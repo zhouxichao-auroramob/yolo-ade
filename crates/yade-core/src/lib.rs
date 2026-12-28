@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod codex_log;
 pub mod edits;
 pub mod gitdiff;
+pub mod grow;
 pub mod model;
 pub mod models;
 pub mod prompts;

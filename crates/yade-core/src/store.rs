@@ -429,8 +429,8 @@ impl Store {
     /// 以某个前缀开头的设置：(去掉前缀的 key, value)
     pub fn settings_with_prefix(&self, prefix: &str) -> Vec<(String, String)> {
         let conn = self.conn.lock().unwrap();
-        let Ok(mut st) = conn.prepare("SELECT key, value FROM setting WHERE substr(key, 1, length(?1)) = ?1") else { return vec![] };
-        st.query_map(params![prefix], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        let Ok(mut st) = conn.prepare_cached("SELECT key, value FROM setting WHERE key >= ?1 AND key < ?2") else { return vec![] };
+        st.query_map(params![prefix, format!("{prefix}\u{10FFFF}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map(|rows| rows.flatten().map(|(k, v)| (k[prefix.len()..].to_string(), v)).collect())
             .unwrap_or_default()
     }

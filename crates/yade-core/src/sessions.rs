@@ -81,7 +81,23 @@ fn modified_ms(p: &Path) -> i64 {
 }
 
 /// 会话 id → (记录文件, 修改时间)
-fn transcripts() -> HashMap<String, (PathBuf, i64)> {
+type Files = std::sync::Arc<HashMap<String, (PathBuf, i64)>>;
+
+/// 有几千个文件，刚打开时十几处同时要：一秒内的共用一次，不各扫各的
+fn transcripts() -> Files {
+    static LAST: Mutex<Option<(std::time::Instant, Files)>> = Mutex::new(None);
+    let mut g = LAST.lock().unwrap();
+    if let Some((at, f)) = g.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(1) {
+            return f.clone();
+        }
+    }
+    let f = std::sync::Arc::new(scan_transcripts());
+    *g = Some((std::time::Instant::now(), f.clone()));
+    f
+}
+
+fn scan_transcripts() -> HashMap<String, (PathBuf, i64)> {
     let mut out = HashMap::new();
     let Ok(dirs) = fs::read_dir(home().join(".claude/projects")) else { return out };
     for d in dirs.flatten() {

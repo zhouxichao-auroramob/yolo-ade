@@ -676,6 +676,7 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
             projects.entry(t.project.clone()).or_default().add(&u);
             out.top.push(TaskTokens { id: t.id, title: t.title, cli: t.cli, project, parent: t.parent, all: u.all, today: u.since(today), week: u.since(today - 6), d14: u.since(today - 13) });
         }
+        yade_core::tokens::save();
         let sum = |t: &yade_core::tokens::Tokens| t.input + t.output + t.cache_read + t.cache_write;
         out.days = (today - 29..=today).map(|d| (d * 86_400_000 - tz_ms, total.days.get(&d).copied().unwrap_or_default())).collect();
         let h0 = hour_of(today * 86_400_000 - tz_ms, tz_ms);

@@ -668,7 +668,12 @@ fn first_step(data: &[u8]) -> Option<u64> {
 /// 1.19 是型号；第 2 个字段是这次调用对应的步骤号（打包的变长整数），取第一步的时间
 pub fn usage(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
     static SEEN: Memo<crate::tokens::ByModel> = Memo::new();
-    SEEN.get(db, tz_ms, 2000, |u| !u.is_empty(), || usage_now(db, tz_ms))
+    SEEN.get(db, tz_ms, 2000, |u| !u.is_empty(), || {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        stamp(db).hash(&mut h);
+        crate::tokens::of_db(db, h.finish(), tz_ms, || usage_now(db, tz_ms))
+    })
 }
 
 fn usage_now(db: &Path, tz_ms: i64) -> crate::tokens::ByModel {
