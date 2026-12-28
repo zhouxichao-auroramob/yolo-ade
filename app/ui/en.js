@@ -703,7 +703,7 @@ Object.assign(EN, Object.fromEntries(Object.entries({ [` 问你`]: ` is asking y
 Object.assign(EN, Object.fromEntries(Object.entries({ [`打断`]: `Stop`, [`排队发送`]: `Queue`, [`打断它手上这一步，对话还在`]: `Stop the current step; the chat stays`, [`它在干活：这句先排着，手上这步做完就收到`]: `It’s working: this waits until the current step finishes`, [`暂存`]: `Stash`, [`暂存了的话：点开取回`]: `Stashed messages: open to restore`, [`把输入框里的话先存起来，空出来说别的`]: `Put what you typed aside for now`, [`暂存了，点输入框下面的「暂存」取回`]: `Stashed; get it back from “Stash” below the input`, [`暂存输入框里的话`]: `Stash what you typed`, [`点一条放回输入框`]: `Click one to put it back`, [`（输入框里的会先存起来）`]: ` (what’s in the box gets stashed first)`, [`还没有暂存的话`]: `Nothing stashed`, [`删掉`]: `Delete` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`更早还有对话 · 往前看`]: `Earlier messages · load more`, [`在读更早的…`]: `Loading earlier…` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`在这里写`]: `Write here`, [`不用`]: `Skip` }).filter(([k]) => !(k in EN))));
-Object.assign(EN, Object.fromEntries(Object.entries({ [`使用说明`]: `Guide`, [`更新内容`]: `What's new`, [`怎么用`]: `How to`, [`更早的版本`]: `Earlier versions`, [`正在用`]: `Installed`, [`正在打开…`]: `Opening…` }).filter(([k]) => !(k in EN))));
+Object.assign(EN, Object.fromEntries(Object.entries({ [`使用说明`]: `Guide`, [`更新内容`]: `What's new`, [`怎么用`]: `How to`, [`历史版本`]: `Earlier versions`, [`当前版本`]: `Installed`, [`正在打开…`]: `Opening…` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了：`]: `Not usable: `, [`还没检测`]: `Not checked yet`, [`用不了`]: `Not usable`, [`个用不了`]: `not usable` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({ [`用不了的`]: `Not usable:`, [`家`]: `tools` }).filter(([k]) => !(k in EN))));
 Object.assign(EN, Object.fromEntries(Object.entries({
@@ -812,8 +812,8 @@ Object.assign(EN, {
 // ADE 自己的新版
 Object.assign(EN, {
   "有新版": "Update", "没更新成": "failed", "更新": "Update", "正在下载": "Downloading", "正在安装": "Installing", "YOLO ADE 有新版": "YOLO ADE update available:", "，点左下角的「更新」": ". Click Update at the bottom left",
-  "已经是最新的": "Up to date", "新版": "Version", "现在是": "you have", "正在安装，马上重开": "Installing, reopening in a moment", "个任务在干活：更新时会停一下，重开后接着做": "task(s) working: they pause for the update and continue after ADE reopens",
-  "更新完自动重开，任务都还在": "ADE reopens by itself; your tasks stay", "再试一次": "Try again", "更新并重开": "Update and reopen", "到网页下载": "Download from the web", "看有没有新版": "Check for updates", "看改了什么，点一下就更新": "See what changed and update",
+  "已经是最新的": "Up to date", "新版": "Version", "正在安装，即将自动重启": "Installing, reopening in a moment", "个任务正在运行，更新时会暂停，重启后自动继续": "task(s) working: they pause for the update and continue after ADE reopens",
+  "更新后会自动重启，任务不受影响": "ADE reopens by itself; your tasks stay", "再试一次": "Try again", "更新并重启": "Update and reopen", "手动下载": "Download from the web", "检查更新": "Check for updates", "查看更新内容并更新": "See what changed and update",
   "没下载下来：网络不通，或者文件不完整": "Download failed: no connection, or the file is incomplete", "安装包打不开": "The package can't be opened", "安装包核对不过，没有装": "The package didn't pass verification and wasn't installed",
   "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去": "No permission to replace ADE in Applications. Download it from the website and drag it in", "先把 ADE 拖进「应用程序」再更新": "Drag ADE into Applications first, then update", "没连上更新地址，稍后会再试": "Can't reach the update address; ADE will try again later",
 });
@@ -995,7 +995,7 @@ EN["马上自动接着做"] ??= "Continuing automatically";
 EN["上一版问的，你答了还没发"] ??= "Asked earlier; your answer isn't sent yet";
 EN["之前问的「"] ??= "Earlier question \"";
 EN["定完会一起回给对方"] ??= "Sent with your decision";
-EN["修好的问题"] ??= "Fixed";
+EN["问题修复"] ??= "Fixed";
 EN["搜不了："] ??= "Can't search: ";
 EN["开始于"] ??= "Started";
 EN["停掉这条命令"] ??= "Stop this command";
