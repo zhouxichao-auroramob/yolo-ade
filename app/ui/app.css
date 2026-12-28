@@ -2813,3 +2813,16 @@ body:has(#pilot) .toast{top:130px}
 .msg.assistant .bubble .tr-src:first-child{margin-top:0}
 .msg.assistant .bubble .tr-src > :last-child{margin-bottom:3px}
 .msg.assistant .bubble .tr-src :is(h3,h4){font-size:13px;padding-top:0;border-top:0;margin:0}
+/* 正文疏密：同一组的靠近（行、条目、标题和它下面的内容），不同组的拉开（段落、小节、消息） */
+.msg.assistant .bubble{line-height:22px}
+.msg.assistant .bubble p{margin-bottom:10px}
+.msg.assistant .bubble :is(ul,ol){margin:0 0 10px}
+.msg.assistant .bubble li{margin:2px 0}
+.msg.assistant .bubble p:has(+ :is(ul,ol)){margin-bottom:4px}
+.msg.assistant .bubble :is(h2,h3,h4){margin:16px 0 4px}
+.msg.assistant .bubble > :first-child{margin-top:0}
+.msg.assistant .bubble > :last-child{margin-bottom:0}
+.msg.assistant .bubble .tbl{margin:6px 0 10px}
+.msg.assistant .bubble :is(th,td){padding:5px 12px}
+.msg .who{margin-bottom:4px}
+.msgs{gap:24px}
