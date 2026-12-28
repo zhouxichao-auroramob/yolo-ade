@@ -211,7 +211,8 @@ function replyOpts(text) {
   // 引号里还套着引号（「2B 试试「选中改写」和「右 Option」」）：按层数配对，取最外面那一层
   const quoted = (str, i) => {
     const out = [];
-    const SEP = /^\s*(?:或者|或是|或|、|\/|，|,|or)?\s*/i;
+    // 「1A」（推荐）或「1B」：引号后面的括号说明跳过去，接着认后面几个
+    const SEP = /^\s*(?:[（(][^（）()\n]{0,40}[)）])?\s*(?:或者|或是|还是|或|、|\/|，|,|；|;|or)?\s*(?:回复?\s*(?=[「“"]))?/i;
     while (i < str.length) {
       const open = str[i], close = {'「': '」', '“': '”', '"': '"'}[open];
       if (!close) break;
@@ -222,7 +223,7 @@ function replyOpts(text) {
       }
       if (depth !== 0) break;
       const inner = str.slice(i + 1, j).trim();
-      if (inner && inner.length <= 80) out.push(inner);
+      if (inner && inner.length <= 160) out.push(inner);
       i = j + 1;
       i += str.slice(i).match(SEP)[0].length;
     }
@@ -259,7 +260,7 @@ function optsOf(it) {
   if (tag === '操作' || tag === 'action') return [{l: _t('做完了'), v: _t('做完了')}];
   if (tag === '填写' || tag === 'input' || tag === '引用' || tag === 'ref') return null;
   const said = replyOpts(text);
-  if (said) return [...said.map(q => ({l: q, v: q, raw: true})), ...(wantsOther(text) || said.length < 2 ? other : [])];
+  if (said) return [...said.map(q => ({l: q, v: q, raw: true, rec: saidRec(text, q)})), ...(wantsOther(text) || said.length < 2 ? other : [])];
   const abc = choicesOf(text);
   if (abc) return [...abc.map(o => ({l: `${o.letter}${o.rec ? _t('（推荐）') : ''}`, v: `${_t('选')} ${o.letter}：${o.title}`, tip: o.title})), ...other];
   // 它没写回法：能看出是「A 还是 B」「要不要…？」这种的，也给按钮（尽量点，不用打字）；猜得不对还有「其他…」
@@ -380,11 +381,13 @@ function carryTodo(old, items, answered) {
 }
 // 句尾那句「回「A」或「B」」：下面已经有一样的按钮，就不再念一遍（只管显示，发出去的不变）。
 // 引号里的每一句都有对应的按钮才去掉，后面还跟着别的说明的也不动
-const REPLY_TAIL = /\s*[，,；;]?\s*(?:请?回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^「」“”"]+[」”"]\s*(?:或者?|还是|or|[\/、，,])?\s*(?:回复?)?\s*)+)[。.]?\s*$/i;
+const REPLY_TAIL = /\s*[，,；;]?\s*(?:请?回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^「」“”"]+[」”"]\s*(?:[（(][^（）()\n]{0,40}[)）])?\s*(?:或者?|还是|or|[\/、，,])?\s*(?:回复?)?\s*)+)[。.]?\s*$/i;
+// 「回「1A」（推荐）或「1B」」：引号后面写着推荐的那个，按钮上标出来
+const saidRec = (text, q) => { const t = text.replace(/`/g, ''), i = t.indexOf(q); return i >= 0 && /^[」”"]\s*[（(]\s*(推荐|建议|recommended)/i.test(t.slice(i + q.length)); };
 function dropReplyTail(text, opts) {
   const m = text.match(REPLY_TAIL); if (!m || !m.index || !opts?.length) return text;
   const has = new Set(opts.flatMap(o => typeof o === 'string' ? [o] : [o.v, o.l]));
-  return [...m[1].matchAll(/[「“"]([^「」“”"]+)[」”"]/g)].every(x => has.has(x[1].trim())) ? text.slice(0, m.index) : text;
+  return [...m[1].matchAll(/[「“"]([^「」“”"]+)[」”"]/g)].every(x => has.has(x[1].replace(/`/g, '').trim())) ? text.slice(0, m.index) : text;
 }
 // 选项名字里写的「（推荐）」：显示成小标签
 function optName(label) {
@@ -409,7 +412,7 @@ function todoForm(key, items) {
     // 都不想选：每组选项后面都有个「其他」，点了在下面写自己的
     const os0 = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o);
     const os = os0.some(o => o.v === OTHER) ? os0 : [...os0, {l: _t('其他'), v: OTHER, tip: _t('都不选，自己写')}], wide = os0.some(o => o.l.length > 6);
-    return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? o.v)}">${esc(o.l)}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</button>`).join('')}</span>${note(k, text, os)}`;
+    return `<span class="tbtns${wide ? ' wide' : ''}" role="radiogroup">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" role="radio" aria-checked="${picks[k] === o.v}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? o.v)}">${optName(o.l)}${o.rec && !/<em>/.test(optName(o.l)) ? _t('<em>推荐</em>') : ''}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
   const solo = items.length === 1 && !items[0].old;   // 只有一条：不用标「1」

@@ -2724,7 +2724,7 @@ The user sees the command and types it in ADE on the computer or the phone, only
 Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished. If the card is no longer needed (they ran it themselves and pasted the output, or the plan changed), remove it with `ade secret --drop <id>`.";
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 10;
+const BRIEF_VERSION: u32 = 11;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -2784,7 +2784,7 @@ fn reply_style(en: bool) -> String {
     format!(
         "Replies to the user: write in {lang}. Open with one sentence on state and conclusion (done / in progress / stuck), then short points: at most two levels, one or two sentences each, no filler, code formatting for commands, files and branches. \
          When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons the user clicks). \
-         Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
+         Two or more decisions at once, or options that differ on several points: ask with one `ade` block (below) instead of this section. Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
          A quoted reply is sent as is on click, so it must be complete by itself; when the user has to add something (command output, an ID, a screenshot), mark the spot with braces, e.g. {hole}, and ADE opens a box for it. \
          If work remains, keep working instead of replying that you'll continue: a reply ends the turn.\n\n{}",
         BLOCKS.replace("{head}", head)
