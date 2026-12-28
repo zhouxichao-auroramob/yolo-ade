@@ -1176,7 +1176,7 @@ function settingsList() {
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
-    ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')} ${esc(up.next)}</i>` : up?.now ? 'v' + up.now : ''],
+    ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')}</i>` : up?.now ? 'v' + up.now : ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
@@ -1196,7 +1196,7 @@ setTimeout(loadUpdate, 1500);
 function relNotes(list) {
   const fix = /^(修复：|Fixed: )/, sep = LANG === 'en' ? ': ' : '：';
   const news = list.filter(n => !fix.test(n)), fixes = list.filter(n => fix.test(n)).map(n => n.replace(fix, ''));
-  const row = n => { const i = n.indexOf(sep); return i < 0 ? `<li><b>${esc(n)}</b></li>` : `<li><b>${esc(n.slice(0, i))}</b><span>${esc(n.slice(i + sep.length))}</span></li>`; };
+  const row = n => { const i = n.indexOf(sep); return i < 0 ? `<li><b>${esc(n.replace(/[。.]$/, ''))}</b></li>` : `<li><b>${esc(n.slice(0, i))}</b><span>${esc(n.slice(i + sep.length))}</span></li>`; };
   return `${news.length ? `<ul class="un">${news.map(row).join('')}</ul>` : ''}${fixes.length ? `<div class="uf"><b>${_t('修好的问题')}</b>${fixes.map(n => `<p>${esc(n)}</p>`).join('')}</div>` : ''}`;
 }
 // 版本号旁边：有新版就是按钮，点开看改了什么、更新；没有就是「看有没有新版」
@@ -1207,25 +1207,40 @@ function updBtn() {
   return `<button class="updnew" data-upd-open title="${_t('看改了什么，点一下就更新')}">${icon('download')}${t}</button>`;
 }
 function updateHtml() {
-  const u = S.upd ?? {}, busy = u.phase === 'downloading' || u.phase === 'installing';
+  const u = S.upd ?? {};
   if (!u.next) return `<div class="pop-title">${_t('更新')}</div><div class="pop-body"><div class="empty">${_t('已经是最新的')} v${esc(u.now ?? '')}</div></div>`;
-  const notes = (LANG === 'en' ? u.notes?.en : u.notes?.zh) ?? [];
+  return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('现在是')} ${esc(u.now)}</span></div><div class="pop-body updbox">${updBody(u)}</div>`;
+}
+// 新版改了什么 + 更新按钮：左栏「有新版」的抽屉和「使用说明」最上面用同一份
+function updBody(u) {
+  const busy = u.phase === 'downloading' || u.phase === 'installing', notes = (LANG === 'en' ? u.notes?.en : u.notes?.zh) ?? [];
   const run = (S.overview?.conversations ?? []).filter(c => !c.host && working(c)).length;
-  return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('现在是')} ${esc(u.now)}</span></div><div class="pop-body updbox">
-    ${relNotes(notes)}
+  return `${relNotes(notes)}
     ${busy ? `<div class="updbar"><i style="width:${u.phase === 'installing' ? 100 : u.pct}%"></i></div><p class="hint">${u.phase === 'installing' ? _t('正在安装，马上重开') : `${_t('正在下载')} ${u.pct}%`}</p>`
       : `${u.phase === 'failed' ? `<p class="bad">${esc(_tb(u.error))}</p>` : ''}<p class="hint">${run ? `${_t('有')} ${run} ${_t('个任务在干活：更新时会停一下，重开后接着做')}` : _t('更新完自动重开，任务都还在')}</p>
-      <div class="acts"><button class="primary" data-upd-go>${u.phase === 'failed' ? _t('再试一次') : _t('更新并重开')}</button><button class="ghost" data-url="https://github.com/zhouxichao-auroramob/yolo-ade/releases">${_t('到网页下载')}</button></div>`}</div>`;
+      <div class="acts"><button class="primary" data-upd-go>${u.phase === 'failed' ? _t('再试一次') : _t('更新并重开')}</button><button class="ghost" data-url="https://github.com/zhouxichao-auroramob/yolo-ade/releases">${_t('到网页下载')}</button></div>`}`;
+}
+// 每个版本改了什么（notes.json，发版时自动加一条）：左边版本和日期，右边内容；最近几版展开，再早的收着
+function relHistory() {
+  const u = S.upd ?? {}, cur = u.now ?? '', list = S.relNotes ?? [];
+  const day = d => { const [, m, dd] = d.split('-'); return LANG === 'en' ? `${m}/${dd}` : `${+m} 月 ${+dd} 日`; };
+  const one = (r, body) => `<section class="rel${r.v === u.next ? ' next' : ''}"><header><b>${esc(r.v)}</b><span>${r.date ? day(r.date) : ''}</span>${r.v === u.next ? `<em>${_t('新版')}</em>` : r.v === cur ? `<em>${_t('正在用')}</em>` : ''}</header><div class="updbox">${body}</div></section>`;
+  const notes = r => relNotes((LANG === 'en' && r.notes_en?.length ? r.notes_en : r.notes) ?? []);
+  const old = list.filter(r => r.v !== u.next);
+  return `${u.next ? one({v: u.next}, updBody(u)) : ''}${old.slice(0, 3).map(r => one(r, notes(r))).join('')}${old.length > 3 ? `<details class="relold" ${S.relOld ? 'open' : ''}><summary>${_t('更早的版本')}</summary>${old.slice(3).map(r => one(r, notes(r))).join('')}</details>` : ''}`;
 }
 document.addEventListener('click', async e => {
   if (e.target.closest?.('[data-upd-go]')) { e.stopPropagation(); return invoke('ade_update_install').catch(err => toast(String(err), true)); }
   const w = e.target.closest?.('.updbox [data-url]'); if (w) { e.stopPropagation(); return invoke('open_link', {url: w.dataset.url}).catch(() => {}); }
+  const gt = e.target.closest?.('[data-gd-tab]'); if (gt) { e.stopPropagation(); S.guideTab = gt.dataset.gdTab; renderPop(); const b = document.querySelector('.pop-body.guide'); if (b) b.scrollTop = 0; return; }
   if (e.target.closest?.('[data-upd-open]')) { e.stopPropagation(); S.pop = {...S.pop, kind: 'update'}; return renderPop(); }
   const k = e.target.closest?.('[data-upd-check]'); if (!k) return;
   e.stopPropagation(); k.disabled = true;
   try { const u = await invoke('ade_update_check'); S.upd = u; renderSettings(); if (u.next) { S.pop = {...S.pop, kind: 'update'}; renderPop(); } else toast(_t('已经是最新的')); }
   catch (err) { toast(String(err), true); } finally { k.disabled = false; }
 }, true);
+// 展开过的「更早的版本」重画后还开着
+document.addEventListener('toggle', e => { if (e.target.matches?.('.relold')) S.relOld = e.target.open; }, true);
 const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
 function syncSum() {
   const sy = S.sync; if (!sy?.peer) return '';
@@ -1594,8 +1609,11 @@ function popHtml(kind) {
   if (kind === 'update') return updateHtml();
 
   if (kind === 'guide') {
+    const how = S.guideTab === 'how';
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
-    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span>${updBtn()}</div><div class="pop-body guide">${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}</div>`;
+    if (S.relNotes == null) { S.relNotes = []; fetch('notes.json').then(r => r.json()).then(t => { S.relNotes = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.relNotes = null; }); }
+    const tabs = `<div class="seg2 gd-tabs">${[['new', _t('更新内容')], ['how', _t('怎么用')]].map(([k, l]) => `<button class="${(k === 'how') === how ? 'on' : ''}" data-gd-tab="${k}">${l}</button>`).join('')}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span>${S.upd?.next && !how ? '' : updBtn()}</div><div class="pop-body guide">${tabs}${how ? `${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}` : relHistory()}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {

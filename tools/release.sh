@@ -10,8 +10,8 @@ v=$1 pem=$2 notes=$3 repo=https://github.com/zhouxichao-auroramob/yolo-ade web=h
 again() { for i in 1 2 3 4 5; do "$@" && return; sleep 5; done; return 1; }
 tmp=$(mktemp -d); trap 'git worktree remove --force "$tmp/src" 2>/dev/null || true' EXIT
 mail=$(git log -1 --format=%ae); ci() { git diff --cached --quiet || git -c user.email="$mail" commit -q -m "$1" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"; }
-python3 -I - "$v" <<'PY'
-import re, sys, datetime
+python3 -I - "$v" "$notes" <<'PY'
+import json, re, sys, datetime
 v = sys.argv[1]; d = datetime.date.today()
 def sub(p, pat, to, n=1):
     s = open(p).read(); s, k = re.subn(pat, to, s, count=n, flags=re.M); assert k == n, (p, k); open(p, 'w').write(s)
@@ -21,9 +21,13 @@ sub('app/src-tauri/tauri.conf.json', r'"version": "[^"]+"', f'"version": "{v}"')
 sub('app/package.json', r'"version": "[^"]+"', f'"version": "{v}"')
 sub('app/package-lock.json', r'"version": "[^"]+"', f'"version": "{v}"', 2)
 sub('site/index.html', r'\d+\.\d+\.\d+，\d+ 月 \d+ 日更新', f'{v}，{d.month} 月 {d.day} 日更新')
+# ADE「使用说明 → 更新内容」里的一条
+n = json.load(open(sys.argv[2])); f = 'app/ui/notes.json'
+old = [x for x in json.load(open(f)) if x['v'] != v]
+open(f, 'w').write('[\n' + ',\n'.join(json.dumps(x, ensure_ascii=False) for x in [{'v': v, 'date': str(d), 'notes': n['notes'], 'notes_en': n['notes_en']}, *old]) + '\n]\n')
 PY
 git diff --stat | cat
-git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json app/package.json app/package-lock.json site/index.html; ci "$v"
+git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json app/package.json app/package-lock.json site/index.html app/ui/notes.json; ci "$v"
 git worktree add -q --detach "$tmp/src" HEAD; ln -s "$PWD/app/node_modules" "$tmp/src/app/node_modules"
 export CARGO_TARGET_DIR="$PWD/target/public"
 (cd "$tmp/src/app" && RUSTFLAGS="--remap-path-prefix=$HOME=/home/user" npx tauri build --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' > "$tmp/build.log" 2>&1) || { tail -20 "$tmp/build.log"; exit 1; }
