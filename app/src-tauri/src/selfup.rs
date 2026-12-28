@@ -1,7 +1,7 @@
 //! ADE 自己的更新：定时看官网上的版本说明，有新的就在左栏提示，点了下载、校验、换掉、重开。
 //!
 //! - 版本说明带签名（私钥只在发布的人手里）：网站或中间线路被改了也装不进别的东西；包再按说明里的 sha256 核对。
-//! - 只有公开发的安装包才换自己；自己从源码装的（标识不同、签名是自己的）不提示。
+//! - 自己签名装的也能更新：换上官网的包时沿用原来的标识和签名，麦克风、钥匙串这些授权不用重点。
 //! - 手机连不上下载地址时，由这台电脑代下，一段一段传过去。
 
 use base64::Engine;
@@ -191,7 +191,48 @@ fn unpack(dmg: &Path, app: &Path, version: &str) -> Result<PathBuf, String> {
         let _ = std::fs::remove_dir_all(&next);
         return Err(if copied { "安装包核对不过，没有装".into() } else { "没有权限换掉「应用程序」里的 ADE，请到官网下载后自己拖进去".into() });
     }
+    keep_identity(app, &next);
     Ok(next)
+}
+
+/// 正在用的是自己签名的：新的也换成同一个标识、同一张证书，macOS 才认它是原来那个 App。
+/// 证书不在这台电脑上就用官网包原样的
+fn keep_identity(app: &Path, next: &Path) {
+    let tmp = dir().join("sign");
+    let _ = std::fs::remove_dir_all(&tmp);
+    if std::fs::create_dir_all(&tmp).is_err() || !ok(Command::new("/usr/bin/codesign").current_dir(&tmp).args(["-d", "--extract-certificates"]).arg(app)) {
+        return;
+    }
+    // 官网包是临时签名，没有证书
+    let Ok(cert) = std::fs::read(tmp.join("codesign0")) else { return };
+    let sha: String = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &cert).as_ref().iter().map(|b| format!("{b:02X}")).collect();
+    let (mine, id) = (tmp.join("YOLO ADE.app"), plist(app, "CFBundleIdentifier"));
+    if id.is_empty() || !ok(Command::new("/usr/bin/ditto").arg(next).arg(&mine)) {
+        return;
+    }
+    let sign = |what: &Path, bin: &Path| {
+        let ent = tmp.join("ent.plist");
+        let _ = std::fs::remove_file(&ent);
+        let _ = ok(Command::new("/usr/bin/codesign").args(["-d", "--xml", "--entitlements"]).arg(&ent).arg(bin));
+        let mut c = Command::new("/usr/bin/codesign");
+        c.args(["--force", "--options", "runtime", "-s", &sha]);
+        if ent.metadata().is_ok_and(|m| m.len() > 0) {
+            c.arg("--entitlements").arg(&ent);
+        }
+        ok(c.arg(what))
+    };
+    // 里面带的小工具先签，再签外面
+    let bins = mine.join("Contents/MacOS");
+    let main = plist(&mine, "CFBundleExecutable");
+    let inner = std::fs::read_dir(&bins).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.ends_with(&main)).all(|p| sign(&p, &p));
+    let done = inner
+        && ok(Command::new("/usr/bin/plutil").args(["-replace", "CFBundleIdentifier", "-string", &id]).arg(mine.join("Contents/Info.plist")))
+        && sign(&mine, &bins.join(&main))
+        && ok(Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--deep"]).arg(&mine));
+    if done && std::fs::remove_dir_all(next).is_ok() {
+        let _ = ok(Command::new("/usr/bin/ditto").arg(&mine).arg(next));
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// 等 ADE 退干净再换；换不成就把旧的放回去。最后都重新打开
@@ -234,8 +275,9 @@ fn install(h: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn offered(h: &tauri::AppHandle) -> bool {
-    h.config().identifier == PUBLIC_ID
+fn offered() -> bool {
+    // 开发时直接跑的没有 .app，不提示
+    bundle().is_some()
 }
 
 pub fn start(h: tauri::AppHandle) {
@@ -258,7 +300,7 @@ pub fn start(h: tauri::AppHandle) {
 pub fn ade_update(app: tauri::AppHandle) -> Value {
     let s = STATE.lock().unwrap();
     let now = app.package_info().version.to_string();
-    let next = s.feed.as_ref().and_then(|f| f["version"].as_str()).filter(|v| offered(&app) && newer(v, &now));
+    let next = s.feed.as_ref().and_then(|f| f["version"].as_str()).filter(|v| offered() && newer(v, &now));
     json!({"now": now, "next": next, "notes": s.feed.as_ref().filter(|_| next.is_some()).map(|f| json!({"zh": f["notes"], "en": f["notes_en"]})), "phase": s.phase, "pct": s.pct, "error": s.error})
 }
 
@@ -271,8 +313,8 @@ pub async fn ade_update_check(app: tauri::AppHandle) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn ade_update_install(app: tauri::AppHandle) -> Result<(), String> {
-    if !offered(&app) {
-        return Err("这是自己从源码装的 ADE，重新构建安装就行".into());
+    if !offered() {
+        return Err("现在不是从「应用程序」里打开的，更新不了".into());
     }
     {
         let mut s = STATE.lock().unwrap();
@@ -377,5 +419,19 @@ mod tests {
         assert!(run());
         assert_eq!(std::fs::read_to_string(app.join("v")).unwrap(), "new");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// 要有真装着的自签版和一份官网包，平时不跑：YADE_OLD=…app YADE_NEXT=…app cargo test -- --ignored keeps_identity
+    #[test]
+    #[ignore]
+    fn keeps_identity_of_a_self_signed_install() {
+        let (old, next) = (PathBuf::from(std::env::var("YADE_OLD").unwrap()), PathBuf::from(std::env::var("YADE_NEXT").unwrap()));
+        let req = |a: &Path| String::from_utf8_lossy(&Command::new("/usr/bin/codesign").args(["-d", "-r-"]).arg(a).output().unwrap().stdout).to_string();
+        let version = plist(&next, "CFBundleShortVersionString");
+        assert_ne!(req(&old), req(&next));
+        keep_identity(&old, &next);
+        assert_eq!(req(&old), req(&next));
+        assert_eq!(plist(&next, "CFBundleShortVersionString"), version);
+        assert!(ok(Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--deep"]).arg(&next)));
     }
 }
