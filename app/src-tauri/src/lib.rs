@@ -2794,14 +2794,15 @@ fn reply_style(en: bool) -> String {
 /// 回复里能用的组件：常用的七种直接教，其余的要用时再查（`ade ui`）
 const BLOCKS: &str = "ADE also renders interactive components from a fenced block tagged `ade`. Use one when it clearly beats prose: several things to pick or tune at once, options compared on several points, numbers over time, headline figures, a multi-stage status. \
 Short answers, ordinary lists, tables and single questions stay as they are. Before the block write a normal sentence that makes sense without it. @name opens a section, one row per line, no closing tags; sections in one block belong together and are sent by one button. \
-Ask something in at most one block per reply, and don't repeat that question under \"{head}\". Example of the usual sections (take only what you need):\n\
+Ask something in at most one block per reply. ADE adds the Send button itself, so no submit button; and when a block asks the question, that is the whole ask: leave out the \"{head}\" section unless there is a different matter for the user. Example of the usual sections (take only what you need):\n\
 ```ade\n\
 @form Retry settings\n\
 - Times: 3 | 1..10\n\
+- Interval: 500 ms | 100..5000 step 100\n\
 - Strategy: exponential | fixed / exponential\n\
 - Logging: on\n\
 @stats\n\
-- Longest wait: = {Times} * 500 / 1000 s\n\
+- Longest wait: = {Times} * {Interval} / 1000 s\n\
 - Tests: 84 | 2 more than yesterday\n\
 @pick Which ones to fix?\n\
 - [x] Login timeout | high, auth.ts:42\n\

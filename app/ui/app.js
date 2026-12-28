@@ -230,8 +230,9 @@ function replyOpts(text) {
   };
   for (const m of plain.matchAll(/(?:回复?|答|reply(?: with)?)\s*[：:]?\s*(?=[「“"])/gi)) {
     // 「不要回复「同意」」「别回『好』」：是叫你别这么回，不是按钮
-    if (/(不要|别|不用|无需|don'?t|do not)\s*$/i.test(plain.slice(Math.max(0, m.index - 6), m.index))) continue;
-    for (const x of quoted(plain, m.index + m[0].length)) if (!qs.includes(x)) qs.push(x);
+    // 「要回「1A」，不用回「1B」」：引号里是选项编号，「不用」是在说这个选项的意思，照样给按钮
+    const not = /(不要|别|不用|无需|don'?t|do not)\s*$/i.test(plain.slice(Math.max(0, m.index - 6), m.index));
+    for (const x of quoted(plain, m.index + m[0].length)) if (!qs.includes(x) && (!not || /^\d*[A-F](?![A-Za-z])/.test(x))) qs.push(x);
   }
   // 「选「A」（…）还是「B」（…）」：选 + 两个短的引号选项，中间用「还是 / 或」连着
   if (!qs.length) {
