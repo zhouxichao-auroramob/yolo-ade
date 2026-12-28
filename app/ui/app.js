@@ -1241,7 +1241,7 @@ document.addEventListener('click', async e => {
 }, true);
 // 展开过的「更早的版本」重画后还开着
 document.addEventListener('toggle', e => { if (e.target.matches?.('.relold')) S.relOld = e.target.open; }, true);
-const renderSettings = () => { if ($('#settings')) $('#settings').innerHTML = settingsList(); };
+const renderSettings = () => { const el = $('#settings'); if (el) keepUi(el, () => { el.innerHTML = settingsList(); }); };
 function syncSum() {
   const sy = S.sync; if (!sy?.peer) return '';
   const st = sy.status; return !st ? _t('还没同步') : st.ok ? _t('已同步') : _t('同步失败');
@@ -2663,12 +2663,14 @@ function closePick() { if (pk?.key.startsWith('rc:')) delete S.rcSpec[pk.key.sli
 function renderPick() {
   const el = $('#pick'), s = pk && specTarget(pk.key);
   if (!s) return closePick();
-  el.innerHTML = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
+  // 开着的时候会被后台的同步反复重画：没变就不动，变了也留住滚到哪
+  const html = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
     + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
     + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
     + (pk.key.startsWith('rc:') ? `<div class="pk-foot">${s.own ? `<button class="link keep" data-rc-model-reset="${esc(pk.key.slice(3))}">${_t('改回跟主任务')}</button>` : ''}<span>${_t('下一条消息开始用')}</span></div>` : '')
     // 工具条上只有图标，改回默认放在这里
     + (s.forced && /^(kid|rev):/.test(pk.key) ? `<div class="pk-foot"><button class="link keep" data-${pk.key.slice(0, 3)}-reset="${pk.key.slice(4)}">${pk.key.startsWith('kid:') ? _t('改回跟主 agent') : _t('改回默认')}</button><span>${pk.key.startsWith('kid:') ? _t('派出去的人跟主 agent 用一样的模型') : _t('用和被审的不一样的模型')}</span></div>` : '');
+  setHtml(el, html);
   el.hidden = false;
   // 贴着胶囊放：下面放得下放下面，放不下放上面
   const a = (pk.anchor.isConnected ? pk.anchor : $(`[data-pick="${pk.key}"]`) ?? pk.anchor).getBoundingClientRect();
