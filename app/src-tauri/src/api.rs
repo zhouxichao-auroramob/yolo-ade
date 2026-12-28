@@ -25,6 +25,7 @@ case "$1" in
     [ ${#pos[@]} -ge 2 ] || { echo '用法：ade dispatch <角色> "<要做的事>" "<短标题>" [--model <型号>] [--effort <档位>]'; exit 1; }
     call dispatch --data-urlencode "role=${pos[0]}" --data-urlencode "prompt=${pos[1]}" --data-urlencode "title=${pos[2]:-}" --data-urlencode "model=$model" --data-urlencode "effort=$effort" ;;
   models) call models ;;
+  ui) call ui ;;
   review) shift; pos=(); by=; model=; effort=; pf=
     while [ $# -gt 0 ]; do case "$1" in -h|--help) echo '用法：ade review [<编号>] ["<重点>"] [--prompt-file <文件>] [--by claude|codex|gemini] [--model <型号>] [--effort <档位>]；不写编号就是审你自己这个任务，不写 --by 就用用户选的评审模型'; exit 0 ;; --prompt-file) pf=$2; shift 2 ;; --by) by=$2; shift 2 ;; --model) model=$2; shift 2 ;; --effort) effort=$2; shift 2 ;; *) pos+=("$1"); shift ;; esac; done
     f=${pos[1]:-}; if [ -n "$pf" ]; then [ -r "$pf" ] || { echo "读不到 $pf"; exit 1; }; f="$f"$'\n'"$(cat "$pf")"; fi
@@ -124,6 +125,7 @@ ade done "<做了什么、怎么验证的>"   做完交回，主 agent 会验收
 ade ask "<问题>"                   卡住了问主 agent
 ade progress "<阶段成果>"          报一下这一阶段做成了什么（不用停下）
 都能用：
+ade ui                            回复里能用的组件（选择、表单、图表、流程图……）怎么写
 ade secret "<为什么要输、输哪个密码>" '<命令>'
                                   命令里要用户输密码、验证码时用：用户在 ADE（电脑、手机都行）里看到命令、输好了才跑，输出回给你，你看不到密码
 ade msg <人> "<话>"                 本机装了消息桥时，替你发一条消息给某人，发到群里写 ade msg --group <群名> "<话>"（只发，不等回复；这个任务开着接待时，对方回的会分回来）。话用第一人称「我」写，不写你的名字，也不写「某某让我转告」

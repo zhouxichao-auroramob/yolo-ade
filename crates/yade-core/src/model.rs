@@ -120,6 +120,9 @@ pub struct Message {
     /// 这句是语音说的（或者有一部分是）
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub voice: bool,
+    /// 回复里的组件（```ade 代码块），按出现的顺序
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ade: Vec<crate::blocks::Block>,
 }
 
 /// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）

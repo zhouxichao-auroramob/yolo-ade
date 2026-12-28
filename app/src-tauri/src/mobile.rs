@@ -768,7 +768,7 @@ fn with_mentions(app: &Shared, text: &str, mentions: &Value) -> String {
         let Some(id) = id.as_str() else { continue };
         if !text.contains(&format!("@「{title}」")) { continue }
         let Some(t) = tasks.iter().find(|t| t.id == id && t.parent.is_none()) else { continue };
-        let last = app.scanner.detail_n(&app.store, id, 8).and_then(|d| d.messages.into_iter().rev().find(|m| m.role == "assistant" && m.text.trim().chars().count() > 20)).map(|m| m.text).unwrap_or_default();
+        let last = app.scanner.detail_n(&app.store, id, 8).and_then(|d| d.messages.into_iter().rev().find(|m| m.role == "assistant" && m.text.trim().chars().count() > 20)).map(|m| yade_core::blocks::plain(&m.text)).unwrap_or_default();
         let flat = last.split_whitespace().collect::<Vec<_>>().join(" ");
         let n = flat.chars().count();
         let tail: String = flat.chars().skip(n.saturating_sub(600)).collect();
@@ -841,7 +841,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                     d.messages
                         .last()
                         .filter(|m| m.role == "assistant")
-                        .and_then(|m| decision_preview(&m.text))
+                        .and_then(|m| decision_preview(&yade_core::blocks::without(&m.text)).or_else(|| crate::uiblocks::waiting(&c.id, m).filter(|t| !t.is_empty())))
                 }) {
                     c.attention = Some(line);
                 }
@@ -962,6 +962,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         // 猜的下一句（跟电脑上同一份；一轮做完才有）
         let last_key = d.messages.iter().rev().find(|m| m.role == "assistant").map(|m| format!("{}:{}", m.at, m.text.len())).unwrap_or_default();
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
+        crate::uiblocks::attach(id, &mut d.messages);
         crate::translate::attach(app, handle, &mut d);
         crate::voiced::attach(id, &mut d.messages);
         // 手机上命令只看个大概：每条留开头，流量省一点
@@ -1145,6 +1146,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "stop_job"
             | "secret_answer"
             | "secret_cancel"
+            | "ade_sent"
             | "perm"
             | "ultra"
             | "translate"
@@ -1452,6 +1454,10 @@ fn mutate(
     if action == "secret_answer" {
         crate::secret::answer(req["job"].as_str().unwrap_or(""), req["text"].as_str().unwrap_or("").to_string())?;
         return Ok(json!({"id": id}));
+    }
+    if action == "ade_sent" {
+        crate::uiblocks::sent(handle, id, req["key"].as_str().unwrap_or(""), req["text"].as_str().unwrap_or(""))?;
+        return Ok(json!({}));
     }
     if action == "secret_cancel" {
         crate::secret::cancel(req["job"].as_str().unwrap_or(""))?;

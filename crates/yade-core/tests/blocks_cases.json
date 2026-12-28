@@ -1,0 +1,950 @@
+[
+  {
+    "ade": [
+      {
+        "key": "1-0-f4e51e2f",
+        "parts": [
+          {
+            "fields": [
+              {
+                "kind": "range",
+                "max": 10.0,
+                "min": 1.0,
+                "name": "次数",
+                "step": 1.0,
+                "val": "3"
+              },
+              {
+                "kind": "range",
+                "max": 5000.0,
+                "min": 100.0,
+                "name": "间隔",
+                "step": 100.0,
+                "unit": "毫秒",
+                "val": "500"
+              },
+              {
+                "kind": "choice",
+                "name": "策略",
+                "opts": [
+                  "固定",
+                  "指数"
+                ],
+                "val": "指数"
+              },
+              {
+                "kind": "toggle",
+                "name": "日志",
+                "val": "on"
+              },
+              {
+                "kind": "text",
+                "name": "备注",
+                "val": ""
+              }
+            ],
+            "id": "retry",
+            "t": "form",
+            "title": "重试设置"
+          },
+          {
+            "items": [
+              {
+                "label": "最长等待",
+                "val": {
+                  "expr": [
+                    {
+                      "r": "次数"
+                    },
+                    {
+                      "r": "间隔"
+                    },
+                    "*",
+                    1000.0,
+                    "/"
+                  ],
+                  "unit": "秒"
+                }
+              }
+            ],
+            "t": "stats"
+          },
+          {
+            "id": "fix",
+            "items": [
+              {
+                "label": "登录超时",
+                "note": "高 auth.ts:42",
+                "on": true
+              },
+              {
+                "label": "按钮没对齐",
+                "note": "低"
+              }
+            ],
+            "t": "pick",
+            "title": "这次修哪些？"
+          }
+        ],
+        "send": [
+          "次数 ",
+          {
+            "r": "次数"
+          },
+          "，间隔 ",
+          {
+            "r": "间隔"
+          },
+          "，修复：",
+          {
+            "r": "fix"
+          }
+        ]
+      }
+    ],
+    "name": "组合：表单、算式、勾选、模板",
+    "say": "次数 3，间隔 500 毫秒，修复：登录超时",
+    "text": "先说结论。\n\n```ade\n@form(retry) 重试设置\n- 次数: 3 | 1..10\n- 间隔: 500 毫秒 | 100..5000 step 100\n- 策略: 指数 | 固定 / 指数\n- 日志: on\n- 备注: | 文字\n@stats\n- 最长等待: = {次数} * {间隔} / 1000 秒\n@pick(fix) 这次修哪些？\n- [x] 登录超时 | 高 auth.ts:42\n- [ ] 按钮没对齐 | 低\n@send 次数 {次数}，间隔 {间隔}，修复：{fix}\n\n```\n后面的话。",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-fdf552f2",
+        "parts": [
+          {
+            "fields": [
+              {
+                "kind": "range",
+                "max": 10.0,
+                "min": 1.0,
+                "name": "次数",
+                "step": 1.0,
+                "val": "3"
+              },
+              {
+                "kind": "toggle",
+                "name": "日志",
+                "val": "off"
+              }
+            ],
+            "t": "form",
+            "title": "重试"
+          },
+          {
+            "id": "#2",
+            "items": [
+              {
+                "label": "甲",
+                "on": true
+              },
+              {
+                "label": "乙",
+                "on": true
+              }
+            ],
+            "t": "pick",
+            "title": "修哪些？"
+          }
+        ],
+        "send": [
+          "重试：次数 ",
+          {
+            "r": "次数"
+          },
+          "，日志 ",
+          {
+            "r": "日志"
+          },
+          "\n修哪些：",
+          {
+            "r": "#2"
+          }
+        ]
+      }
+    ],
+    "name": "默认发送",
+    "say": "重试：次数 3，日志 关\n修哪些：甲、乙",
+    "text": "```ade\n@form 重试\n- 次数: 3 | 1..10\n- 日志: off\n@pick 修哪些？\n- [x] 甲\n- [x] 乙\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-174e1d4e",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "label": "甲"
+              },
+              {
+                "label": "乙"
+              }
+            ],
+            "t": "pick",
+            "title": "修哪些"
+          }
+        ],
+        "send": [
+          "修哪些：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "都不选",
+    "say": "修哪些：都不选",
+    "text": "```ade\n@pick 修哪些\n- 甲\n- 乙\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-20e06366",
+        "parts": [
+          {
+            "id": "store",
+            "items": [
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "小"
+                  ],
+                  [
+                    "重启后",
+                    "丢失"
+                  ]
+                ],
+                "label": "内存",
+                "on": true
+              },
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "中"
+                  ],
+                  [
+                    "重启后",
+                    "保留"
+                  ]
+                ],
+                "label": "Redis"
+              }
+            ],
+            "t": "compare",
+            "title": "缓存放哪里？"
+          }
+        ],
+        "send": [
+          "缓存放哪里：",
+          {
+            "r": "store"
+          }
+        ]
+      }
+    ],
+    "name": "方案对比",
+    "say": "缓存放哪里：内存",
+    "text": "```ade\n@compare(store) 缓存放哪里？\n- 内存（推荐） | 改动: 小 | 重启后: 丢失\n- Redis | 改动: 中 | 重启后: 保留\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-957d227c",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "label": "甲"
+              },
+              {
+                "label": "乙"
+              }
+            ],
+            "t": "compare",
+            "title": "选哪个"
+          }
+        ],
+        "send": [
+          "选哪个：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "方案对比：没有推荐不能直接发",
+    "say": null,
+    "text": "```ade\n@compare 选哪个\n- 甲\n- 乙\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-31ae45ae",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "小"
+                  ]
+                ],
+                "label": "内存",
+                "on": true
+              },
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "中"
+                  ]
+                ],
+                "label": "Redis"
+              }
+            ],
+            "t": "compare",
+            "title": "缓存"
+          }
+        ],
+        "send": [
+          "缓存：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "方案对比：表格，方案在列",
+    "say": "缓存：内存",
+    "text": "```ade\n@compare 缓存\n| | 内存（推荐） | Redis |\n|---|---|---|\n| 改动 | 小 | 中 |\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-35d669c1",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "小"
+                  ]
+                ],
+                "label": "内存"
+              },
+              {
+                "cells": [
+                  [
+                    "改动",
+                    "中"
+                  ]
+                ],
+                "label": "Redis"
+              }
+            ],
+            "t": "compare",
+            "title": "缓存"
+          }
+        ],
+        "send": [
+          "缓存：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "方案对比：表格，方案在行",
+    "say": null,
+    "text": "```ade\n@compare 缓存\n| 方案 | 改动 |\n|---|---|\n| 内存 | 小 |\n| Redis | 中 |\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-181d9986",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "label": "删旧接口",
+                "note": "没人用"
+              },
+              {
+                "label": "加一列"
+              }
+            ],
+            "t": "review",
+            "title": "逐条看"
+          }
+        ],
+        "send": [
+          "逐条看：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "审阅",
+    "say": null,
+    "text": "```ade\n@review 逐条看\n- 删旧接口 | 没人用\n- 加一列\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-7b10941e",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "label": "登录"
+              },
+              {
+                "label": "订单"
+              }
+            ],
+            "t": "rank",
+            "title": "先做哪个"
+          }
+        ],
+        "send": [
+          "先做哪个：",
+          {
+            "r": "#1"
+          }
+        ]
+      }
+    ],
+    "name": "排序",
+    "say": "先做哪个：1. 登录，2. 订单",
+    "text": "```ade\n@rank 先做哪个\n- 登录\n- 订单\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-1491ebec",
+        "parts": [
+          {
+            "fields": [
+              {
+                "kind": "range",
+                "max": 5.0,
+                "min": 1.0,
+                "name": "次数",
+                "step": 1.0,
+                "val": "3"
+              }
+            ],
+            "t": "form"
+          },
+          {
+            "items": [
+              {
+                "label": "继续",
+                "say": [
+                  "按 ",
+                  {
+                    "r": "次数"
+                  },
+                  " 次继续"
+                ]
+              },
+              {
+                "label": "停",
+                "say": [
+                  "停"
+                ]
+              }
+            ],
+            "t": "buttons"
+          }
+        ],
+        "send": [
+          "次数 ",
+          {
+            "r": "次数"
+          }
+        ]
+      }
+    ],
+    "name": "快捷按钮带引用",
+    "say": "次数 3",
+    "text": "```ade\n@form\n- 次数: 3 | 1..5\n@buttons\n- 继续 | 按 {次数} 次继续\n- 停\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-b616f796",
+        "parts": [
+          {
+            "kind": "line",
+            "series": [
+              {
+                "name": "主干",
+                "v": [
+                  52.0,
+                  31.0
+                ]
+              },
+              {
+                "name": "开发",
+                "v": [
+                  60.0,
+                  null
+                ]
+              }
+            ],
+            "t": "chart",
+            "title": "构建耗时",
+            "unit": "秒",
+            "x": [
+              "周一",
+              "周二"
+            ]
+          },
+          {
+            "kind": "share",
+            "series": [
+              {
+                "name": "",
+                "v": [
+                  30.0,
+                  70.0
+                ]
+              }
+            ],
+            "t": "chart",
+            "title": "占比",
+            "x": [
+              "甲",
+              "乙"
+            ]
+          },
+          {
+            "kind": "stack",
+            "series": [
+              {
+                "name": "A",
+                "v": [
+                  1200.0
+                ]
+              },
+              {
+                "name": "B",
+                "v": [
+                  3000.0
+                ]
+              }
+            ],
+            "t": "chart",
+            "x": [
+              "一"
+            ]
+          }
+        ]
+      }
+    ],
+    "name": "图表",
+    "say": null,
+    "text": "```ade\n@chart(line) 构建耗时（秒）\n- 日期 | 主干 | 开发\n- 周一 | 52 | 60\n- 周二 | 31 | -\n@chart share 占比\n- 甲: 30\n- 乙: 70\n@chart(stack) 堆叠\n| 日 | A | B |\n|---|---|---|\n| 一 | 1,200 | 3k |\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-c259226e",
+        "parts": [
+          {
+            "items": [
+              {
+                "label": "合并",
+                "note": "12:03",
+                "s": "done"
+              },
+              {
+                "label": "部署",
+                "s": "now"
+              },
+              {
+                "label": "验证",
+                "note": "没权限",
+                "s": "bad"
+              },
+              {
+                "label": "通知",
+                "s": "todo"
+              },
+              {
+                "label": "12:30",
+                "note": "有人反馈",
+                "s": "dot"
+              }
+            ],
+            "t": "steps",
+            "title": "上线"
+          },
+          {
+            "edges": [
+              {
+                "a": 0,
+                "b": 1,
+                "label": "加密"
+              },
+              {
+                "a": 1,
+                "b": 2
+              },
+              {
+                "a": 2,
+                "b": 0
+              }
+            ],
+            "nodes": [
+              {
+                "col": 0,
+                "label": "手机",
+                "row": 0
+              },
+              {
+                "col": 1,
+                "label": "中转",
+                "row": 0
+              },
+              {
+                "col": 2,
+                "label": "Mac",
+                "row": 0
+              }
+            ],
+            "t": "flow"
+          },
+          {
+            "kind": "warn",
+            "t": "note",
+            "text": "别关电脑",
+            "title": "注意"
+          },
+          {
+            "items": [
+              {
+                "label": "磁盘",
+                "pct": 70.0,
+                "val": "70%"
+              },
+              {
+                "label": "进度",
+                "pct": 60.0,
+                "val": "3 / 5"
+              },
+              {
+                "label": "地址",
+                "val": "https://a.com:80"
+              }
+            ],
+            "t": "kv",
+            "title": "服务器"
+          }
+        ]
+      }
+    ],
+    "name": "步骤、流程、提示、键值",
+    "say": null,
+    "text": "```ade\n@steps 上线\n- [x] 合并 | 12:03\n- [>] 部署\n- [!] 验证 | 没权限\n- [ ] 通知\n- 12:30 | 有人反馈\n@flow\n- 手机 -> 中转: 加密\n- 中转 -> Mac\n- Mac -> 手机\n@note warn 注意\n别关电脑\n@kv 服务器\n- 磁盘: 70%\n- 进度: 3 / 5\n- 地址: https://a.com:80\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-a499aca9",
+        "parts": [
+          {
+            "kind": "tabs",
+            "panes": [
+              {
+                "parts": [
+                  {
+                    "items": [
+                      {
+                        "label": "提交",
+                        "val": "12"
+                      }
+                    ],
+                    "t": "stats"
+                  }
+                ],
+                "title": "本周"
+              },
+              {
+                "parts": [
+                  {
+                    "items": [
+                      {
+                        "label": "提交",
+                        "val": "9"
+                      }
+                    ],
+                    "t": "stats"
+                  }
+                ],
+                "title": "上周"
+              }
+            ],
+            "t": "group"
+          },
+          {
+            "kind": "fold",
+            "panes": [
+              {
+                "parts": [
+                  {
+                    "kind": "info",
+                    "t": "note",
+                    "title": "说明"
+                  }
+                ],
+                "title": "细节"
+              }
+            ],
+            "t": "group"
+          },
+          {
+            "kind": "cols",
+            "panes": [
+              {
+                "parts": [
+                  {
+                    "items": [
+                      {
+                        "label": "a",
+                        "val": "1"
+                      }
+                    ],
+                    "t": "kv"
+                  }
+                ],
+                "title": ""
+              },
+              {
+                "parts": [
+                  {
+                    "items": [
+                      {
+                        "label": "b",
+                        "val": "2"
+                      }
+                    ],
+                    "t": "kv"
+                  }
+                ],
+                "title": ""
+              }
+            ],
+            "t": "group"
+          }
+        ]
+      }
+    ],
+    "name": "排版",
+    "say": null,
+    "text": "```ade\n@tab 本周\n@stats\n- 提交: 12\n@tab 上周\n@stats\n- 提交: 9\n@end\n@fold 细节\n@note 说明\n@col\n@kv\n- a: 1\n@col\n@kv\n- b: 2\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-96164c2c",
+        "parts": [
+          {
+            "items": [
+              {
+                "label": "du -sh a | sort",
+                "note": "看看"
+              },
+              {
+                "label": "sudo rm -rf /tmp/x",
+                "risky": true
+              }
+            ],
+            "t": "run"
+          },
+          {
+            "items": [
+              {
+                "label": "/tmp/a.png",
+                "note": "改之前"
+              },
+              {
+                "label": "/tmp/b.png",
+                "note": "改之后"
+              }
+            ],
+            "t": "images"
+          },
+          {
+            "height": 300,
+            "t": "html",
+            "text": "<b>@pick 不算</b>",
+            "title": "演示"
+          }
+        ]
+      }
+    ],
+    "name": "命令、图片、网页",
+    "say": null,
+    "text": "```ade\n@run\n# 看看\ndu -sh a | sort\nsudo rm -rf /tmp/x\n@images\n- /tmp/a.png | 改之前\n- /tmp/b.png | 改之后\n@html(300) 演示\n<b>@pick 不算</b>\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-eea278a2",
+        "parts": [
+          {
+            "id": "fix",
+            "items": [
+              {
+                "label": "甲",
+                "note": "说明",
+                "on": true
+              },
+              {
+                "label": "乙"
+              }
+            ],
+            "one": true,
+            "t": "pick",
+            "title": "修哪个"
+          },
+          {
+            "fields": [
+              {
+                "kind": "range",
+                "max": 10.0,
+                "min": 1.0,
+                "name": "次数",
+                "step": 1.0,
+                "val": "3"
+              }
+            ],
+            "t": "form",
+            "text": "多出来的一句",
+            "title": "参数"
+          }
+        ],
+        "send": [
+          "修哪个：",
+          {
+            "r": "fix"
+          },
+          "\n参数：次数 ",
+          {
+            "r": "次数"
+          }
+        ]
+      }
+    ],
+    "name": "全角和写法不标准",
+    "say": "修哪个：甲\n参数：次数 3",
+    "text": "```ade\n@pick（fix，one） 修哪个\n* [X] 甲 ｜ 说明\n1. 乙（推荐）\n@form：参数\n- 次数：3 (1-10)\n多出来的一句\n```",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-e7fc67c0",
+        "parts": []
+      }
+    ],
+    "name": "认不出",
+    "say": null,
+    "text": "前面\n```ade\n随便写的\n@unknown 甲\n```\n后面",
+    "want": null
+  },
+  {
+    "ade": [
+      {
+        "key": "1-0-ddd97fec",
+        "parts": [
+          {
+            "id": "#1",
+            "items": [
+              {
+                "label": "Login",
+                "on": true
+              },
+              {
+                "label": "Orders"
+              }
+            ],
+            "t": "pick",
+            "title": "Which to fix?"
+          },
+          {
+            "fields": [
+              {
+                "kind": "range",
+                "max": 9.0,
+                "min": 1.0,
+                "name": "Times",
+                "step": 1.0,
+                "val": "3"
+              },
+              {
+                "kind": "toggle",
+                "name": "Log",
+                "val": "on"
+              }
+            ],
+            "t": "form"
+          }
+        ],
+        "send": [
+          "Which to fix: ",
+          {
+            "r": "#1"
+          },
+          "\nTimes ",
+          {
+            "r": "Times"
+          },
+          ", Log ",
+          {
+            "r": "Log"
+          }
+        ]
+      }
+    ],
+    "name": "英文",
+    "say": "Which to fix: Login\nTimes 3, Log on",
+    "text": "```ade\n@pick Which to fix?\n- [x] Login\n- Orders\n@form\n- Times: 3 | 1..9\n- Log: on\n```",
+    "want": null
+  },
+  {
+    "ade": [],
+    "name": "夹在别的代码里不算",
+    "say": null,
+    "text": "````md\n```ade\n@pick a\n- b\n```\n````",
+    "want": null
+  }
+]

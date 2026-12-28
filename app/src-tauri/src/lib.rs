@@ -18,6 +18,7 @@ mod shot;
 mod voiced;
 mod rcsay;
 mod translate;
+mod uiblocks;
 mod suggest;
 mod rules_review;
 mod skill_review;
@@ -478,7 +479,7 @@ fn decisions_pending(app: &App, id: &str, last_at: i64) -> Option<usize> {
     }
     let v = app.scanner.detail(&app.store, id).and_then(|d| {
         let m = d.messages.iter().rev().find(|m| matches!(m.role.as_str(), "user" | "assistant"))?;
-        (m.role == "assistant").then(|| decision_count(&m.text)).flatten()
+        (m.role == "assistant").then(|| decision_count(&yade_core::blocks::without(&m.text)).or_else(|| uiblocks::waiting(id, m).map(|_| 1))).flatten()
     });
     CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (last_at, v));
     v
@@ -1741,6 +1742,7 @@ async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Stri
         // 只是取最后几条看一眼的，不总结
         if limit.is_none_or(|n| n >= 60) {
             stepsum::attach(&app, &handle, &mut d);
+            uiblocks::attach(&id, &mut d.messages);
             translate::attach(&app, &handle, &mut d);
         }
         voiced::attach(&id, &mut d.messages);
@@ -2009,7 +2011,7 @@ pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
     // 只看这一轮（最后一条派给它的话之后）它说的，别拿上一轮的话当理由
     let last = app.scanner.detail(&app.store, &t.id).and_then(|d| {
         let from = d.messages.iter().rposition(|m| m.role == "user").map_or(0, |i| i + 1);
-        d.messages[from..].iter().rev().find(|m| m.role == "assistant").map(|m| m.text.clone())
+        d.messages[from..].iter().rev().find(|m| m.role == "assistant").map(|m| yade_core::blocks::plain(&m.text))
     });
     match last {
         Some(s) => format!("这一轮说完「{}」就停了，没用 ade done 交回", yade_core::transcript::shorten(&s.replace('\n', " "), 60)),
@@ -2722,7 +2724,7 @@ The user sees the command and types it in ADE on the computer or the phone, only
 Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished. If the card is no longer needed (they ran it themselves and pasted the output, or the plan changed), remove it with `ade secret --drop <id>`.";
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 9;
+const BRIEF_VERSION: u32 = 10;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -2784,9 +2786,42 @@ fn reply_style(en: bool) -> String {
          When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons the user clicks). \
          Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
          A quoted reply is sent as is on click, so it must be complete by itself; when the user has to add something (command output, an ID, a screenshot), mark the spot with braces, e.g. {hole}, and ADE opens a box for it. \
-         If work remains, keep working instead of replying that you'll continue: a reply ends the turn."
+         If work remains, keep working instead of replying that you'll continue: a reply ends the turn.\n\n{}",
+        BLOCKS.replace("{head}", head)
     )
 }
+
+/// 回复里能用的组件：常用的七种直接教，其余的要用时再查（`ade ui`）
+const BLOCKS: &str = "ADE also renders interactive components from a fenced block tagged `ade`. Use one when it clearly beats prose: several things to pick or tune at once, options compared on several points, numbers over time, headline figures, a multi-stage status. \
+Short answers, ordinary lists, tables and single questions stay as they are. Before the block write a normal sentence that makes sense without it. @name opens a section, one row per line, no closing tags; sections in one block belong together and are sent by one button. \
+Ask something in at most one block per reply, and don't repeat that question under \"{head}\". Example of the usual sections (take only what you need):\n\
+```ade\n\
+@form Retry settings\n\
+- Times: 3 | 1..10\n\
+- Strategy: exponential | fixed / exponential\n\
+- Logging: on\n\
+@stats\n\
+- Longest wait: = {Times} * 500 / 1000 s\n\
+- Tests: 84 | 2 more than yesterday\n\
+@pick Which ones to fix?\n\
+- [x] Login timeout | high, auth.ts:42\n\
+- [ ] Misaligned button | low\n\
+@compare Where to keep the cache?\n\
+- Memory (recommended) | Work: small | After restart: lost\n\
+- Redis | Work: medium | After restart: kept\n\
+@chart(line) Build time (s)\n\
+- Day | main | dev\n\
+- Mon | 52 | 60\n\
+- Tue | 31 | 44\n\
+@steps Release\n\
+- [x] Merge | 12:03\n\
+- [>] Deploy\n\
+- [ ] Verify\n\
+@buttons\n\
+- Go on | Go on with step 2\n\
+```\n\
+[x] = preselected / done; @pick(one) = single choice; charts: line, bar, stack, share. \
+Other sections (review with comments, rank by dragging, runnable commands, flow, note, key-value with bars, image comparison, columns, tabs, fold, embedded HTML): run `ade ui` for the syntax before using them.";
 
 /// 说明是英文写的：对外说的话用界面的语言
 fn localize(app: &App, brief: String) -> String {
@@ -3822,6 +3857,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             if id.len() < 6 { return None }
             tasks.iter().find(|t| t.id.starts_with(&id) && t.parent.is_none() && !t.archived && t.id != me.id && t.host.is_none())
         };
+        if path == "ui" {
+            return Ok(yade_core::blocks::GUIDE.trim_end().to_string());
+        }
         match path {
             "dispatch" => {
                 // 只派一层：角色自己做完交回，不再开帮手（一层层转述、验收太慢）
@@ -5732,7 +5770,7 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            overview, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, translate_get, translate_set, translate_in, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
+            overview, uiblocks::ade_sent, uiblocks::ade_page, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, translate_get, translate_set, translate_in, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
             set_review_off,
             slash_commands,
             switch_vendor,

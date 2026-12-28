@@ -1179,3 +1179,15 @@ EN["在说，说「停」就停"] ??= "Speaking. Say 停 to stop";
 EN["在，说吧"] ??= "I'm here, go ahead";
 EN["确定吗？"] ??= "Are you sure?";
 EN["做完了"] ??= " is done";
+Object.assign(EN, {
+  '详情': 'Details', '其他': 'Other', '已发送': 'Sent', '复制': 'Copy',
+  '恢复默认值': 'Reset to defaults', '全选': 'Select all', '全不选': 'Clear all', '全部同意': 'Agree to all', '同意': 'Agree', '不同意': 'Disagree',
+  '写一句意见（可不写）': 'Add a comment (optional)', '意见': 'Comment', '上移': 'Move up', '下移': 'Move down',
+  '在这个任务的终端里运行（会再确认一次）': 'Run in this task’s terminal (asks once more)', '在这个任务的终端里运行': 'Run in this task’s terminal',
+  '确认运行': 'Run it', '这条命令会删除或改动系统里的东西': 'This command deletes or changes things on your system',
+  '打开这个小页面': 'Open this page', '小页面': 'Page', '不能联网，也不能替你发送内容': 'No network access, and it can’t send anything for you',
+  '看数据表': 'Show as table', '占比': 'Share', '数值': 'Value', '图表': 'Chart', '项': 'items',
+  '还没选完': 'Not everything is answered yet', '放进输入框': 'Put in the message box', '改一下再发': 'Change and send again',
+  '先回答下面卡片里的问题，再发这个': 'Answer the question in the card below first', '点一下排序': 'Click to sort', '筛选': 'Filter',
+  '复制表格': 'Copy table', '能直接粘贴到电子表格': 'Pastes straight into a spreadsheet',
+});

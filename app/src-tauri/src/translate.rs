@@ -327,6 +327,33 @@ pub fn put(app: &Shared, d: &mut ConversationDetail) -> Vec<(String, String)> {
     todo
 }
 
+/// 组件里给人看的字：一行一个一起翻，行数对不上就不用。发回去的还是原文
+fn parts(app: &Shared, c: &Conf, d: &mut ConversationDetail, todo: &mut Vec<(String, String)>) {
+    if !c.output {
+        return;
+    }
+    let en = crate::english(app);
+    let last = d.messages.iter().rposition(|m| m.role == "assistant");
+    let mut done = DONE.lock().unwrap();
+    let done = done.get_or_insert_with(|| load("translations.json"));
+    for (i, m) in d.messages.iter_mut().enumerate().filter(|(i, m)| m.at >= c.since || Some(*i) == last) {
+        let _ = i;
+        for b in &mut m.ade {
+            let list = yade_core::blocks::strings(b);
+            let text = list.join("\n");
+            if !needs(&mask(&text).0, en) {
+                continue;
+            }
+            let key = key_of(&text, en);
+            match done.get(&key) {
+                Some((_, t)) if t.lines().count() == list.len() => b.tr = list.into_iter().zip(t.lines().map(|l| l.trim().to_string())).filter(|(a, b)| a != b && !b.is_empty()).collect(),
+                Some(_) => {}
+                None => todo.push((key, text)),
+            }
+        }
+    }
+}
+
 /// 送给页面 / 手机之前：换成翻好的；还没翻的在后台翻，翻好了页面会再来取
 pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetail) {
     let c = conf(app, &d.conversation.id);
@@ -334,6 +361,7 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
         warm(app, &c);
     }
     let mut todo = put(app, d);
+    parts(app, &c, d, &mut todo);
     let now = yade_core::now_ms();
     {
         let mut skip = SKIP.lock().unwrap();

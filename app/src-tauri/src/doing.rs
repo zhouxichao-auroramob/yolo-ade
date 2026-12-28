@@ -103,7 +103,7 @@ fn facts(title: &str, ms: &[Message]) -> String {
     let talk: Vec<&Message> = ms.iter().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant").collect();
     for m in &talk[talk.len().saturating_sub(5)..] {
         if !m.text.trim().is_empty() {
-            l.push(if m.role == "user" { format!("用户说：{}", short(&m.text, 300)) } else { format!("agent：{}", short(&m.text, 700)) });
+            l.push(if m.role == "user" { format!("用户说：{}", short(&m.text, 300)) } else { format!("agent：{}", short(&yade_core::blocks::plain(&m.text), 700)) });
         }
     }
     let steps: Vec<_> = ms.iter().rev().take(4).rev().flat_map(|m| m.ran.iter()).collect();

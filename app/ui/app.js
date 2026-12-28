@@ -467,7 +467,7 @@ function foldTodoSection() {
   const bodies = document.querySelectorAll('#msgs .msg.assistant .bubble'), b = bodies[bodies.length - 1]; if (!b) return;
   const at = [...b.children].findLastIndex(e => TODO_HEAD.test(e.textContent)); if (at < 0) return;
   b.closest('.msg').dataset.fold = '1';
-  st.textContent = `#msgs .msg[data-fold] .bubble > :nth-child(n+${at + 1}){display:none}`;
+  st.textContent = `#msgs .msg[data-fold] .bubble > :nth-child(n+${at + 1}):not(.ade-b){display:none}`;
 }
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
@@ -908,7 +908,10 @@ function md(text) {
   const out = [];
   const langs = [...String(text).matchAll(/```([^\n]*)\n?/g)].map(x => x[1]);
   String(text).split(/```[^\n]*\n?/).forEach((part, i) => {
-    if (i % 2) { out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button><code>${esc(part.replace(/\n$/, ''))}</code>${bangBtn(blockCmd(part.trim(), langs[i - 1] ?? ''))}</pre>`); return; }
+    if (i % 2) {
+      const src = part.replace(/\n$/, ''), lang = langs[i - 1] ?? '', blk = lang.trim().toLowerCase() === 'ade' ? ADE.place(src) : null;
+      if (blk) { out.push(blk); return; }
+      out.push(`<pre class="code"><button class="cpy" data-code-copy aria-label="${_t('复制')}" data-tip="${_t('复制')}">${icon('copy')}</button>${ADE.code(src, lang) ?? `<code>${esc(src)}</code>`}${bangBtn(blockCmd(part.trim(), langs[i - 1] ?? ''))}</pre>`); return; }
     let para = [], list = null, table = null, quote = [], m;
     const flushP = () => { if (para.length) out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; };
     // 列表按缩进分层：list 是最外层，下级挂在上一项的 kids 里，open 是现在开着的各层
@@ -919,7 +922,7 @@ function md(text) {
       if (table) {
         const cells = r => r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => inline(c.trim()));
         const [head, ...rows] = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
-        out.push(`<div class="tbl"><table><thead><tr>${cells(head).map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+        out.push(ADE.table(cells(head), rows.map(cells)));
       }
       table = null;
     };
@@ -3916,9 +3919,10 @@ function noteWho(t) {
 }
 function renderMsgs(d, c, fresh) {
   const box = $('#msgs'); if (!box) return;
+  const refocus = ADE.keep();
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
-  const keyOf = m => (m.trwait ? 'w' : m.raw ? 't' : '') + m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
+  const keyOf = m => (m.trwait ? 'w' : m.raw ? 't' : '') + m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ade ? '|a' + m.ade.map(b => (b.sent?.at ?? '') + (b.done ? 'd' : '') + Object.keys(b.tr ?? {}).length).join('.') : '') + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
   picShown = new Set(d.messages.flatMap(m => m.role === 'image' || m.role === 'user-image' ? [m.text] : m.role === 'user' ? [...String(m.text).matchAll(ATT_RE)].map(x => x[3].trim()).filter(isImgPath) : []).map(absOf));
   const groups = [];
   for (const m of d.messages) {
@@ -4046,15 +4050,16 @@ function renderMsgs(d, c, fresh) {
     const youSaid = g.role === 'user' && c.parent && (S.threads[c.parent]?.[c.id] ?? []).some(x => x.who === 'user' && pendNorm(x.text).length >= 2 && pendNorm(text).includes(pendNorm(x.text).slice(0, 40)));
     if (g.role === 'user' && c.parent && !youSaid) return `<div class="msg brief"><div class="who">${icon('users')}${_t(`主任务派的活　<time data-at="`)}${g.at}">${when(g.at)}</time></div><div class="bubble">${briefHtml(text)}</div></div>`;
     return `<div class="msg ${g.role}"><div class="who">${g.parts.some(p => p.voice) ? VMARK() : ''}${g.role === 'user' ? _t('你') : c.cli === 'claude' || !c.cli ? 'Claude' : esc(modelName(c.cli))}　<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(text)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>${trMark(g)}</div>
-      <div class="bubble">${g.role === 'user' ? userBubble(text) + sentEn(g) : saidHtml(g.parts)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
+      <div class="bubble">${g.role === 'user' ? userBubble(text) + sentEn(g) : saidHtml(g.parts, c.id)}</div>${g.role === 'user' ? userImgs(text, groups[i + 1]) : ''}</div>`;
   }
   if (inPlace) {
     const t = document.createElement('template'); t.innerHTML = parts.join('');
     const next = t.content.firstElementChild, cur = box.lastElementChild;
-    if (next && cur && cur.className === next.className) { if (cur.innerHTML !== next.innerHTML) cur.innerHTML = next.innerHTML; }
+    if (next && cur && cur.className === next.className) ADE.morph(cur, next);
     else if (next && cur) cur.replaceWith(next);
   } else box.insertAdjacentHTML('beforeend', parts.join(''));
   box._keys = keys;
+  ADE.mount(box); refocus(); ADE.tables(box);
   foldTodoSection();
   if (S.peeks?.size) drawPeeks();
   if (pic && pic.conv !== c.id) closePic();
@@ -5121,12 +5126,16 @@ function twoLang(raw, text) {
     end(); return out;
   };
   const a = cut(raw), b = cut(text), pair = (x, y) => x === y ? md(y) : `<div class="tr-src">${md(x)}</div>${md(y)}`;
-  return a.length === b.length ? a.map((x, i) => pair(x, b[i])).join('') : pair(raw, text);
+  return a.length === b.length ? a.map((x, i) => pair(x, b[i])).join('') : pair(raw.replace(/^```ade\s*\n[\s\S]*?(^```\s*$|$(?![\s\S]))/gm, ''), text);
 }
-function saidHtml(parts) {
+// id：主对话才给，里面的组件才能操作（看子任务、看别的对话时按原文显示）
+function saidHtml(parts, id) {
   let out = '', buf = [];
   const flush = () => { if (buf.length) { const h = md(buf.join('\n\n')); out += h + picsIn(h); } buf = []; };
-  for (const p of parts) { if (p.raw) { flush(); out += twoLang(p.raw, p.text) + picsIn(md(p.text)); } else buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; } }
+  for (const p of parts) {
+    if (p.ade && id) { flush(); ADE.begin(id, p); const h = p.raw ? twoLang(p.raw, p.text) : md(p.text); ADE.end(); out += h + picsIn(h); }
+    else if (p.raw) { flush(); out += twoLang(p.raw, p.text) + picsIn(md(p.text)); } else buf.push(p.text); const ed = editsHtml(p.ran); if (ed) { flush(); out += ed; }
+  }
   flush();
   // 命令收在整段回复最后一行，不夹在每句话中间；改了文件的留在原位置，点了看改动
   return out + ranHtml(parts.flatMap(p => p.ran ?? []));
