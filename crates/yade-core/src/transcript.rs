@@ -216,7 +216,8 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 } else if std::mem::take(&mut fired) {
                     messages.push(Message { role: "command".into(), text: format!("定时到点：{}", raw.trim().chars().take(6000).collect::<String>()), at, ..Default::default() });
                 } else if user_text(&v).is_none() {
-                    if let Some(p) = last_img.take() {
+                    // 你自己贴的图，你那句话下面已经有了：它读的时候不再摆一张大的
+                    if let Some(p) = last_img.take().filter(|p| !messages.iter().any(|m| (m.role == "user-image" && m.text == *p) || (m.role == "user" && m.text.contains(p.as_str())))) {
                         messages.push(Message { role: "image".into(), text: p, at, ..Default::default() });
                     }
                 }
@@ -983,6 +984,23 @@ mod tests {
         let (msgs, _, _) = read_window(&p, 1 << 20, 50);
         let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
         assert_eq!(roles, vec![("user", "看一下这张图"), ("image", "/tmp/a/shot.png")]);
+    }
+
+    /// 你贴的图它去读了一遍：不再单独摆；它自己找来看的图照样摆
+    #[test]
+    fn a_picture_you_sent_is_not_shown_again() {
+        let p = std::env::temp_dir().join(format!("yade-img-mine-{}.jsonl", std::process::id()));
+        let read = |f: &str| format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"assistant","timestamp":"2026-12-16T10:00:01Z","message":{"model":"x","content":[{"type":"tool_use","name":"Read","input":{"file_path":f}}]}}),
+            serde_json::json!({"type":"user","isMeta":true,"timestamp":"2026-12-16T10:00:02Z","message":{"role":"user","content":"[Image: original 10x10, displayed at 10x10.]"}}),
+        );
+        let said = serde_json::json!({"type":"user","timestamp":"2026-12-16T10:00:00Z","message":{"role":"user","content":"[图1：/tmp/a/粘贴的图片-1.png] 这个加说明"}});
+        std::fs::write(&p, format!("{said}\n{}{}", read("/tmp/a/粘贴的图片-1.png"), read("/tmp/a/result.png"))).unwrap();
+        let (msgs, _, _) = read_window(&p, 1 << 20, 50);
+        let _ = std::fs::remove_file(&p);
+        let pics: Vec<&str> = msgs.iter().filter(|m| m.role == "image").map(|m| m.text.as_str()).collect();
+        assert_eq!(pics, ["/tmp/a/result.png"]);
     }
 
     #[test]

@@ -3879,7 +3879,7 @@ function renderMsgs(d, c, fresh) {
   d = {...d, messages: (d.messages ?? []).map(m => m.role === 'user' ? {...m, text: ownWords(m.text)} : m).filter(m => m.role !== 'user' || m.text)};
   // 认一条消息：开头、结尾都算上（同一时刻改了后半段结论、长度又刚好一样的也认得出变了）
   const keyOf = m => (m.trwait ? 'w' : m.raw ? 't' : '') + m.role + m.at + ':' + m.text.length + m.text.slice(0, 40) + m.text.slice(-40) + (m.ran ? `|r${m.ran.length}.${m.ran.filter(s => s.done).length}.${m.ran.map(s => s.sum ?? '').join('')}` : '');
-  picShown = new Set(d.messages.filter(m => m.role === 'image' || m.role === 'user-image').map(m => absOf(m.text)));
+  picShown = new Set(d.messages.flatMap(m => m.role === 'image' || m.role === 'user-image' ? [m.text] : m.role === 'user' ? [...String(m.text).matchAll(ATT_RE)].map(x => x[3].trim()).filter(isImgPath) : []).map(absOf));
   const groups = [];
   for (const m of d.messages) {
     const g = groups.at(-1);
