@@ -2826,3 +2826,25 @@ body:has(#pilot) .toast{top:130px}
 .msg.assistant .bubble :is(th,td){padding:5px 12px}
 .msg .who{margin-bottom:4px}
 .msgs{gap:24px}
+/* 要你选的卡片（它的提问、要你做的）：单选圆点、多选方框打勾；问题在上、选项紧跟着 */
+#menucard .askhead small{font-size:12px;font-weight:400;color:var(--muted)}
+#menucard .askhead .kidgo{margin-left:auto}
+#menucard .aq small{margin-left:8px;font-size:12px;font-weight:400;color:var(--muted)}
+#menucard .ask:last-child{margin-bottom:2px}
+#menucard .aopt.multi > em{border-radius:4px;position:relative}
+#menucard .aopt.multi.on > em{border:0;background:var(--blue)}
+#menucard .aopt.multi.on > em::after{content:"";position:absolute;left:4.5px;top:1.5px;width:4px;height:8px;border:solid var(--on-blue);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#menucard .aopt b em,#menucard .aopt.on b em{all:unset;font-size:11px;font-weight:500;color:var(--green);background:var(--green-wash);border-radius:4px;padding:0 5px;margin-left:6px}
+:is(#menucard,#todocard) .aopt:focus-visible,#todocard .tbtns button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#todocard .trow{row-gap:0;padding:8px 0}
+#todocard .trow .tt{line-height:22px}
+#todocard .trow > .tbtns{margin-top:6px}
+#todocard .tbtns button,#todocard .tbtns.wide button{padding:3px 12px;border-radius:7px;line-height:20px;color:var(--ink)}
+#todocard .solo .trow{padding-top:2px}
+#todocard .solo .trow:not(.sub) > .tbtns{padding-left:0}
+#todocard .solo .trow:not(.sub) > :is(.tnote,.nimgs){margin-left:0;max-width:100%}
+#todocard .solo .trow.sub{padding-left:0}
+#todocard .bubble.q{font-size:14px;line-height:22px;font-weight:500;color:var(--ink);margin:2px 0 8px}
+#todocard .todopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px;margin:0 0 4px}
+/* 上面接着「在想…」那一条时，连成一块 */
+#feedbox:not(:empty) + #menucard:not([hidden]),#feedbox:not(:empty) + #menucard[hidden] + #todocard:not([hidden]){border-top-left-radius:0;border-top-right-radius:0}

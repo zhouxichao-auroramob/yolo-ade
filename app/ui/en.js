@@ -792,6 +792,7 @@ Object.assign(EN, {
   "消息里也有这张卡片，在哪边选都行。": " The same card is in your messages; choose in either place.",
   "点了会转告主任务。": "Your choice is passed to the main task.",
   "推荐": "Recommended",
+  "可多选": "Pick any",
   "自己写": "Write my own",
   "不用管": "Ignore",
   "你的决定": "Your decision",

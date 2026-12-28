@@ -375,6 +375,19 @@ function carryTodo(old, items, answered) {
   }
   return {items: all, picks, notes, exp, map};
 }
+// 句尾那句「回「A」或「B」」：下面已经有一样的按钮，就不再念一遍（只管显示，发出去的不变）。
+// 引号里的每一句都有对应的按钮才去掉，后面还跟着别的说明的也不动
+const REPLY_TAIL = /\s*[，,；;]?\s*(?:请?回复?|答|reply(?: with)?)\s*[：:]?\s*((?:[「“"][^「」“”"]+[」”"]\s*(?:或者?|还是|or|[\/、，,])?\s*(?:回复?)?\s*)+)[。.]?\s*$/i;
+function dropReplyTail(text, opts) {
+  const m = text.match(REPLY_TAIL); if (!m || !m.index || !opts?.length) return text;
+  const has = new Set(opts.flatMap(o => typeof o === 'string' ? [o] : [o.v, o.l]));
+  return [...m[1].matchAll(/[「“"]([^「」“”"]+)[」”"]/g)].every(x => has.has(x[1].trim())) ? text.slice(0, m.index) : text;
+}
+// 选项名字里写的「（推荐）」：显示成小标签
+function optName(label) {
+  const m = label.match(/^(.+?)\s*[（(]\s*(推荐|recommended)\s*[)）]\s*$/i);
+  return m ? `${esc(m[1])}${_t('<em>推荐</em>')}` : esc(label);
+}
 const noteRows = t => Math.min(8, Math.max(1, (t ?? '').split('\n').length));
 function todoForm(key, items) {
   const picks = S.todoPicks[key] ?? {}, notes = S.todoNotes[key] ?? {};
@@ -396,6 +409,7 @@ function todoForm(key, items) {
     return `<span class="tbtns${wide ? ' wide' : ''}">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? o.v)}">${esc(o.l)}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
+  const solo = items.length === 1 && !items[0].old;   // 只有一条：不用标「1」
   const rows = items.map((it, i) => {
     const tag = tagOf(it.text), choice = tag === '单选' || tag === 'choice';
     // 小问题自己写了回法的，各给各的按钮；[单选] 下面那几行是选项，不当小问题
@@ -403,16 +417,16 @@ function todoForm(key, items) {
     const prev = !it.old && !qs.length && earlierQs(it.text), open = prev && S.todoExp[key]?.has(i);
     const o = optsOf(it);
     const act = prev ? (open ? '' : `<span class="tbtns"><button data-texpand="${i}">${_t('展开这')} ${prev.items.length} ${_t('个问题')}</button></span>`) : qs.length || (!o && !it.old && isNotice(it.text)) ? '' : btns(`${i}`, o, it.text);
-    const head = `<div class="trow${it.old ? ' was' : ''}"><i>${it.old ? '·' : it.n}</i><span class="tt">${it.old ? `<em>${_t('上一版问的，你答了还没发')}</em>` : ''}${md(untag(it.text)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
+    const head = `<div class="trow${it.old ? ' was' : ''}">${solo ? '' : `<i>${it.old ? '·' : it.n}</i>`}<span class="tt">${it.old ? `<em>${_t('上一版问的，你答了还没发')}</em>` : ''}${md(dropReplyTail(untag(it.text), prev || qs.length ? null : o)).replace(/^<p>|<\/p>$/g, '')}</span>${act}</div>`;
     // 展开的那几个问题放在这一条下面，各自的选项照样点
-    if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(p.text).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p), p.text)}</div>`).join('');
-    const subs = choice || it.old ? '' : it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(q)}</span>${replyOpts(q) ? btns(`${i}-${j}`, optsOf(q), q) : ''}</div>`).join('');
+    if (open) return head + prev.items.map((p, j) => `<div class="trow sub"><i>${p.n}</i><span class="tt">${md(dropReplyTail(p.text, optsOf(p))).replace(/^<p>|<\/p>$/g, '')}</span>${btns(`${i}:${j}`, optsOf(p), p.text)}</div>`).join('');
+    const subs = choice || it.old ? '' : it.subs.map((q, j) => `<div class="trow sub"><span class="tt">${esc(dropReplyTail(q, optsOf(q)))}</span>${replyOpts(q) ? btns(`${i}-${j}`, optsOf(q), q) : ''}</div>`).join('');
     return head + subs;
   }).join('');
   // 只有一组按钮：点了就发，不用「发送」那一栏
   const one = (rows.match(/class="tbtns/g) ?? []).length === 1 && !rows.includes('class="tnote"');
   const n = todoDone(picks, notes).size;
-  return `<div class="tform">${rows}<div class="tfoot ${one && !n ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
+  return `<div class="tform${solo ? ' solo' : ''}">${rows}<div class="tfoot ${one && !n ? 'one' : ''}"><span>${n ? `${_t(`选了`)} ${n} ${_t(`项`)}` : _t('点选后发送，也可以直接在下面写')}</span><button class="primary sm" data-tsend="${esc(key)}" ${n ? '' : 'disabled'}${_t(`>发送`)}</button></div></div>`;
 }
 // 把点选的拼成一句回复
 function todoReply(key, items) {
@@ -484,7 +498,7 @@ function setTodo(d, c) {
   if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) return stay();
   if (items.length) return drawTodo(box, c, key, m.at, items, replied);
   box.hidden = false; box._sig = null; box._todo = {key, items, id: c.id, at: m.at};
-  const main = opts ? `${pick}${body ? `<div class="bubble q">${md(body)}</div>` : ''}` : `<div class="bubble">${md(body)}</div>`;
+  const main = opts ? `${body ? `<div class="bubble q">${md(body)}</div>` : ''}${pick}` : `<div class="bubble">${md(body)}</div>`;
   queueMicrotask(foldTodoSection);
   setHtml(box, todoHead(key, opts) + main);
 }
@@ -4617,11 +4631,12 @@ function renderAsking() {
   // 写明是谁在问：「研发」/ Codex / Claude，不写「它」
   const asker = who || esc(modelName(convOf(a.id)?.cli ?? 'claude'));
   const async = a.tool.startsWith('codex:');
-  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${asker}${who ? _t('在问你') : _t(' 问你')}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
-      <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}</span></div>
+  const hint = `${async ? _t('它没停下，接着在做；') : ''}${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}`;
+  $('#menucard').innerHTML = `<div class="askhead">${icon('help')}<span>${asker}${who ? _t('在问你') : _t(' 问你')}${multi ? ` ${a.questions.length} ${_t(`个问题`)}` : ''}</span>${multi ? '' : `<small>${hint}</small>`}${goKid}</div>` + a.questions.map((q, qi) => `<div class="ask">
+      <div class="aq">${multi ? `<i>${qi + 1}</i>` : ''}<span>${esc(q.question)}${q.multi ? `<small>${_t('可多选')}</small>` : ''}</span></div>
       ${q.options.length ? '' : `<div class="afree"><input class="ainput" data-ask-text="${qi}" value="${esc(a.picks[qi]?.text ?? '')}" placeholder="${_t('在这里写')}"><button class="ghost sm${a.picks[qi]?.text === _t('不用') ? ' on' : ''}" data-ask-skip="${qi}">${_t('不用')}</button></div><span class="nimgs" data-nimgs="${qi}">${noteImgs(askAttKey(a), a.picks[qi]?.text)}</span>`}
-      <div class="aopts">${q.options.map((o, oi) => `<button class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
-    + `<div class="askfoot"><span>${async ? _t('它没停下，接着在做；') : ''}${multi ? `${_t(`已选`)} ${done} / ${a.questions.length}，` : _t('点一个就发出去，')}${a.from ? _t('回给它；下面输入框是跟主 agent 说的') : _t(`也可以直接在下面写`)}</span>${multi ? `<button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button>` : ''}</div>`;
+      <div class="aopts" role="${q.multi ? 'group' : 'radiogroup'}" aria-label="${esc(q.question)}">${q.options.map((o, oi) => `<button role="${q.multi ? 'checkbox' : 'radio'}" aria-checked="${picked(a, qi, oi)}" class="aopt ${picked(a, qi, oi) ? 'on' : ''}${q.multi ? ' multi' : ''}" data-ask="${qi}" data-opt="${oi}"><em></em><div><b>${optName(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</div></button>`).join('')}</div></div>`).join('')
+    + (multi ? `<div class="askfoot"><span>${hint}</span><button class="primary sm" data-ask-submit ${done === a.questions.length ? '' : 'disabled'}${_t(`>提交`)}</button></div>` : '');
 }
 function lockCard() { document.querySelectorAll('#menucard button').forEach(b => b.disabled = true); }
 // 点了确认卡 / 提问卡：卡片马上收起，你选的马上作为一句「你」上屏；没答上再把卡片放回来
