@@ -1176,10 +1176,10 @@ function settingsList() {
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
     ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
-    ['guide', 'help', _t('使用说明'), S.upd?.now ? 'v' + S.upd.now : ''],
+    ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')} ${esc(up.next)}</i>` : up?.now ? 'v' + up.now : ''],
   ];
   return rows.map(([k, ic, label, sum]) =>
-    `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
+    `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
 }
 // ---------- ADE 自己的新版：左栏最上面多一行，点开看改了什么、点一下就更新 ----------
 async function loadUpdate() {

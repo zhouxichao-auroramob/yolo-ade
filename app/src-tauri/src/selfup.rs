@@ -248,7 +248,8 @@ pub fn start(h: tauri::AppHandle) {
             if option_env!("YADE_TEST_UPDATE").is_some() {
                 eprintln!("更新自测：{got} {:?}", install(&h));
             }
-            std::thread::sleep(Duration::from_secs(if got { 6 * 3600 } else { 1800 }));
+            // 说明只有几 KB：查得勤一点，发了新版很快就能看到
+            std::thread::sleep(Duration::from_secs(600));
         }
     });
 }

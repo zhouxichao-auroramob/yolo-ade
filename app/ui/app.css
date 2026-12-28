@@ -2378,6 +2378,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .nimg button svg{width:12px;height:12px}
 /* ADE 自己的新版 */
 .row.set[data-pop="update"]{color:var(--blue)}
+.row.set .newver{font-style:normal;color:var(--blue)}
 .row.set[data-pop="update"] .ic,.row.set[data-pop="update"] .sum{color:var(--blue)}
 .pop-title .hint{font-size:12px;font-weight:400;color:var(--weak);margin-left:8px}
 .pop-title [data-upd-check]{font-size:12px;font-weight:400;margin-left:10px}
