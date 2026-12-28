@@ -1226,7 +1226,7 @@ function updBtn() {
 function updateHtml() {
   const u = S.upd ?? {};
   if (!u.next) return `<div class="pop-title">${_t('更新')}</div><div class="pop-body"><div class="empty">${_t('已经是最新的')} v${esc(u.now ?? '')}</div></div>`;
-  return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('当前版本')} ${esc(u.now)}</span></div><div class="pop-body updbox">${updBody(u)}</div>`;
+  return `<div class="pop-title">${_t('新版')} ${esc(u.next)}<span class="hint">${_t('当前版本')} ${esc(u.now)}</span></div><div class="pop-body updbox">${updBody(u)}${(u.history ?? []).map(r => `<h5>${esc(r.v)}</h5>${relNotes(relOf(r))}`).join('')}</div>`;
 }
 // 新版改了什么 + 更新按钮：左栏「有新版」的抽屉和「使用说明」最上面用同一份
 function updBody(u) {
@@ -1238,13 +1238,16 @@ function updBody(u) {
       <div class="acts"><button class="primary" data-upd-go>${u.phase === 'failed' ? _t('再试一次') : _t('更新并重启')}</button><button class="ghost" data-url="https://github.com/zhouxichao-auroramob/yolo-ade/releases">${_t('手动下载')}</button></div>`}`;
 }
 // 每个版本改了什么（notes.json，发版时自动加一条）：左边版本和日期，右边内容；最近几版展开，再早的收着
+const relOf = r => (LANG === 'en' && r.notes_en?.length ? r.notes_en : r.notes) ?? [];
 function relHistory() {
-  const u = S.upd ?? {}, cur = u.now ?? '', list = S.relNotes ?? [];
+  const u = S.upd ?? {}, cur = u.now ?? '', own = S.relNotes ?? [];
+  // 隔了几版没更新：中间那几版本机的记录里没有，用官网版本说明里带的补上
+  const skipped = (u.history ?? []).filter(r => !own.some(x => x.v === r.v)), list = [...skipped, ...own], open = skipped.length + 3;
   const day = d => { const [, m, dd] = d.split('-'); return LANG === 'en' ? `${m}/${dd}` : `${+m} 月 ${+dd} 日`; };
   const one = (r, body) => `<section class="rel${r.v === u.next ? ' next' : ''}"><header><b>${esc(r.v)}</b><span>${r.date ? day(r.date) : ''}</span>${r.v === u.next ? `<em>${_t('新版')}</em>` : r.v === cur ? `<em>${_t('当前版本')}</em>` : ''}</header><div class="updbox">${body}</div></section>`;
-  const notes = r => relNotes((LANG === 'en' && r.notes_en?.length ? r.notes_en : r.notes) ?? []);
+  const notes = r => relNotes(relOf(r));
   const old = list.filter(r => r.v !== u.next);
-  return `${u.next ? one({v: u.next}, updBody(u)) : ''}${old.slice(0, 3).map(r => one(r, notes(r))).join('')}${old.length > 3 ? `<details class="relold" ${S.relOld ? 'open' : ''}><summary>${_t('历史版本')}</summary>${old.slice(3).map(r => one(r, notes(r))).join('')}</details>` : ''}`;
+  return `${u.next ? one({v: u.next}, updBody(u)) : ''}${old.slice(0, open).map(r => one(r, notes(r))).join('')}${old.length > open ? `<details class="relold" ${S.relOld ? 'open' : ''}><summary>${_t('历史版本')}</summary>${old.slice(open).map(r => one(r, notes(r))).join('')}</details>` : ''}`;
 }
 document.addEventListener('click', async e => {
   if (e.target.closest?.('[data-upd-go]')) { e.stopPropagation(); return invoke('ade_update_install').catch(err => toast(String(err), true)); }

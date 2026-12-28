@@ -2848,3 +2848,4 @@ body:has(#pilot) .toast{top:130px}
 #todocard .todopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px;margin:0 0 4px}
 /* 上面接着「在想…」那一条时，连成一块 */
 #feedbox:not(:empty) + #menucard:not([hidden]),#feedbox:not(:empty) + #menucard[hidden] + #todocard:not([hidden]){border-top-left-radius:0;border-top-right-radius:0}
+.updbox h5{margin:16px 0 4px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;font-weight:600}

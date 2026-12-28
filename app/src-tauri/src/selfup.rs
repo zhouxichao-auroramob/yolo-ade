@@ -296,12 +296,18 @@ pub fn start(h: tauri::AppHandle) {
     });
 }
 
+/// 现在用的和最新版之间跳过的那几版，各改了什么（本机自带的说明里没有）
+fn between(feed: &Value, now: &str) -> Vec<Value> {
+    feed["history"].as_array().into_iter().flatten().filter(|x| x["v"].as_str().is_some_and(|v| newer(v, now))).cloned().collect()
+}
+
 #[tauri::command]
 pub fn ade_update(app: tauri::AppHandle) -> Value {
     let s = STATE.lock().unwrap();
     let now = app.package_info().version.to_string();
     let next = s.feed.as_ref().and_then(|f| f["version"].as_str()).filter(|v| offered() && newer(v, &now));
-    json!({"now": now, "next": next, "notes": s.feed.as_ref().filter(|_| next.is_some()).map(|f| json!({"zh": f["notes"], "en": f["notes_en"]})), "phase": s.phase, "pct": s.pct, "error": s.error})
+    json!({"now": now, "next": next, "notes": s.feed.as_ref().filter(|_| next.is_some()).map(|f| json!({"zh": f["notes"], "en": f["notes_en"]})), "phase": s.phase, "pct": s.pct, "error": s.error,
+        "history": s.feed.as_ref().filter(|_| next.is_some()).map(|f| between(f, &now)).unwrap_or_default()})
 }
 
 #[tauri::command]
@@ -380,6 +386,13 @@ pub fn phone_part(offset: u64) -> Result<Value, String> {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn skipped_versions_are_listed_too() {
+        let f = json!({"version": "0.2.67", "history": [{"v": "0.2.66"}, {"v": "0.2.65"}, {"v": "0.2.9"}]});
+        assert_eq!(between(&f, "0.2.65"), vec![json!({"v": "0.2.66"})]);
+        assert!(between(&json!({}), "0.2.65").is_empty());
+    }
 
     #[test]
     fn only_a_signed_feed_with_a_higher_version_counts() {

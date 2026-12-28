@@ -8,6 +8,11 @@ for (const k of ['mac', 'android']) {
   const {file, ...rest} = v[k], b = readFileSync(file);
   v[k] = {...rest, size: b.length, sha256: createHash('sha256').update(b).digest('hex')};
 }
+// 前面几版的说明也带上：隔了几版才更新的人，能看到中间每一版改了什么
+const read = p => { try { return JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')); } catch { return null; } };
+v.history = (read('../app/ui/notes.json') ?? []).filter(x => x.v !== v.version).slice(0, 12);
+const was = JSON.parse(read('../site/latest.json')?.payload ?? '{}').android;
+v.android.history = was ? (was.version === v.android.version ? was.history ?? [] : [{v: was.version, code: was.code, notes: was.notes}, ...was.history ?? []]).slice(0, 12) : [];
 const key = createPrivateKey(readFileSync(pem)), payload = JSON.stringify(v), sig = sign(null, Buffer.from(payload), key), pub = createPublicKey(key);
 // 签名用的钥匙要跟 App 里写的是同一把，不然发出去谁都收不到
 const want = readFileSync(new URL('../app/src-tauri/src/selfup.rs', import.meta.url), 'utf8').match(/PUBKEY: &str = "([^"]+)"/)[1];
