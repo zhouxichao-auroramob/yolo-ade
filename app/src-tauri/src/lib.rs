@@ -1684,13 +1684,14 @@ async fn suggest_next(app: State<'_, Shared>, id: String) -> Result<Option<Strin
 
 /// CLI 自己开的子代理的来往（只读）：路径只认三家各自存会话的目录
 #[tauri::command]
-async fn subagent_messages(path: String) -> Result<Vec<yade_core::model::Message>, String> {
+async fn subagent_messages(handle: tauri::AppHandle, app: State<'_, Shared>, path: String, id: Option<String>) -> Result<Vec<yade_core::model::Message>, String> {
+    let app = app.inner().clone();
     blocking(move || {
         let home = yade_core::home();
         let p = std::path::PathBuf::from(&path);
         let canon = std::fs::canonicalize(&p).map_err(|_| "找不到这个子代理的记录".to_string())?;
         let under = |d: &str| canon.starts_with(home.join(d));
-        let (msgs, _, _) = if under(".claude/projects") && path.ends_with(".jsonl") {
+        let (mut msgs, _, _) = if under(".claude/projects") && path.ends_with(".jsonl") {
             yade_core::transcript::read_tail(&canon, 200)
         } else if under(".codex/sessions") && path.ends_with(".jsonl") {
             yade_core::codex_log::read(&canon, 200)
@@ -1699,6 +1700,9 @@ async fn subagent_messages(path: String) -> Result<Vec<yade_core::model::Message
         } else {
             return Err("不是子代理的记录".into());
         };
+        if let Some(id) = &id {
+            translate::attach_to(&app, &handle, id, &mut msgs);
+        }
         Ok(msgs)
     })
     .await?
@@ -3751,6 +3755,11 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             return twomac::apply_file(&handle, &app, &get("file").ok_or("要给文件")?);
         }
         let parent = get("task").ok_or("ade 只能在 ADE 开的任务里用")?;
+        // 接待把收到的消息交给处理进程之前问一声：进来一组文字，出去同样多的一组（没开翻译就是原文）
+        if path == "translate-in" {
+            let l: Vec<String> = serde_json::from_str(&get("text").ok_or("要给文字")?).map_err(err)?;
+            return serde_json::to_string(&translate::incoming(&app, &parent, l)).map_err(err);
+        }
         let tasks = app.store.tasks();
         let me = tasks.iter().find(|t| t.id == parent).ok_or("找不到你这个任务")?;
         // 子任务交回 / 提问：记下来，推给派它的主 agent
@@ -5542,9 +5551,14 @@ async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<String, 
     blocking(move || reception::open(&app, &sub)).await?
 }
 #[tauri::command]
-async fn reception_feed(app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {
+async fn reception_feed(handle: tauri::AppHandle, app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
-    blocking(move || reception::feed_all(&app, &sub)).await
+    blocking(move || {
+        let mut l = reception::feed_all(&app, &sub);
+        translate::feed(&app, &handle, &sub, &mut l);
+        l
+    })
+    .await
 }
 
 /// 处理某条消息的那个会话都做了什么（说的话、跑的步骤）：from 到 to 之间的
@@ -5565,8 +5579,16 @@ fn steps_between(handler: &str, from: i64, to: Option<i64>) -> Vec<yade_core::mo
     l
 }
 #[tauri::command]
-async fn reception_steps(handler: String, from: i64, to: Option<i64>) -> Result<Vec<yade_core::model::Message>, String> {
-    blocking(move || steps_between(&handler, from, to)).await
+async fn reception_steps(handle: tauri::AppHandle, app: State<'_, Shared>, sub: Option<String>, handler: String, from: i64, to: Option<i64>) -> Result<Vec<yade_core::model::Message>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut l = steps_between(&handler, from, to);
+        if let Some(sub) = &sub {
+            translate::attach_to(&app, &handle, sub, &mut l);
+        }
+        l
+    })
+    .await
 }
 
 /// 处理消息的那个进程还在不在：一步跑很久时，好分清是慢还是死了

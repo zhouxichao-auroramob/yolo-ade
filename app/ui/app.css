@@ -3056,3 +3056,5 @@ body:has(#pilot) .toast{top:130px}
 #todocard .trow > .tbtns.wide button.on{background:var(--wash);color:var(--ink)}
 #todocard .trow > .tbtns.wide button.on::before{border:4.5px solid var(--blue)}
 #todocard .tbtns em{font-style:normal;font-size:11px;font-weight:500;color:var(--green);background:var(--green-wash);border-radius:4px;padding:0 5px;margin-left:6px}
+/* 接待消息下面的译文 */
+.rc-tr{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}

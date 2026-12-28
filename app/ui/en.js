@@ -1191,3 +1191,4 @@ Object.assign(EN, {
   '先回答下面卡片里的问题，再发这个': 'Answer the question in the card below first', '点一下排序': 'Click to sort', '筛选': 'Filter',
   '复制表格': 'Copy table', '能直接粘贴到电子表格': 'Pastes straight into a spreadsheet',
 });
+Object.assign(EN, { '原文：': 'Original: ' });

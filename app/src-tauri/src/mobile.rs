@@ -1037,8 +1037,20 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "reception" {
         let c = crate::reception::get(app, id).ok_or("找不到这个接待")?;
         let mut feed = crate::reception::feed_all(app, id);
+        crate::translate::feed(app, handle, id, &mut feed);
         if let Some(l) = feed.as_array_mut() {
             l.drain(..l.len().saturating_sub(60));
+            // 译文接在原文下面
+            for m in l.iter_mut() {
+                if let (Some(t), Some(x)) = (m["tr"].as_str().map(|t| format!("译：{t}")), m["texts"].as_array_mut()) {
+                    x.push(t.into());
+                }
+                for r in m["replies"].as_array_mut().into_iter().flatten() {
+                    if let Some(t) = r["tr"].as_str() {
+                        r["text"] = format!("{}\n译：{t}", r["text"].as_str().unwrap_or("")).into();
+                    }
+                }
+            }
             // 还在处理的：它做到哪一步了，手机上也看得到
             for m in l.iter_mut().filter(|m| m["state"] != "done" && m["handler"].is_string()) {
                 let steps: Vec<_> = crate::steps_between(m["handler"].as_str().unwrap_or(""), m["at"].as_i64().unwrap_or(0), None).into_iter().flat_map(|x| x.ran).collect();

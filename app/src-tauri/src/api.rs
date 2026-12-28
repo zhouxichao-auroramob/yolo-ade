@@ -65,6 +65,7 @@ case "$1" in
       DONE*) c=${r%%$'\n'*}; printf '%s\n' "${r#*$'\n'}"; c=${c#DONE }; [[ "$c" =~ ^[0-9]+$ ]] || c=1; echo "（退出码 ${c}）"; exit "$c" ;;
       *) echo "$r"; exit 1 ;;
     esac ;;
+  translate-in) YADE_TASK="${YADE_RECEPTION:-${YADE_TASK:-}}" call translate-in --data-urlencode "text@-" ;;
   progress) [ -n "$2" ] || { echo '用法：ade progress "<这一阶段做成了什么>"'; exit 1; }
     call progress --data-urlencode "text=$2" ;;
   call) shift; by=; model=; effort=; tmo=300; pf=; stdin=; pos=()

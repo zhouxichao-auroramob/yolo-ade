@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
-use yade_core::model::{ConversationDetail, ModelSpec};
+use yade_core::model::{ConversationDetail, Message, ModelSpec};
 
 use crate::asr::{Fixer, Job};
 use crate::Shared;
@@ -29,9 +29,16 @@ pub struct Conf {
     pub since: i64,
 }
 
-/// 设置跟着主任务走：派出去的人用同一份
+/// 设置跟着主任务走：派出去的人、它们再派的帮手、接待都用同一份
 fn root(app: &Shared, id: &str) -> String {
-    app.store.tasks().into_iter().find(|t| t.id == id).and_then(|t| t.parent).unwrap_or_else(|| id.to_string())
+    let (tasks, mut id) = (app.store.tasks(), id.to_string());
+    for _ in 0..6 {
+        match tasks.iter().find(|t| t.id == id).and_then(|t| t.parent.clone()) {
+            Some(p) => id = p,
+            None => break,
+        }
+    }
+    id
 }
 
 pub fn conf(app: &Shared, id: &str) -> Conf {
@@ -257,6 +264,16 @@ pub fn outgoing(app: &Shared, id: &str, text: &str, wait: Duration) -> Result<St
     Ok(en + tail)
 }
 
+/// 接待收到的消息：开着「我说的转英文」就翻成英文再交给处理它的进程。没翻成的给原文，不耽误回别人
+pub fn incoming(app: &Shared, id: &str, texts: Vec<String>) -> Vec<String> {
+    let c = conf(app, id);
+    if !c.input {
+        return texts;
+    }
+    let one = |t: String| if needs(&mask(&t).0, true) { ask(app, &IN, c.spec.as_ref(), &t, "English", Duration::from_secs(20)).unwrap_or(t) } else { t };
+    texts.into_iter().map(one).collect()
+}
+
 fn squeeze(t: &str) -> String {
     t.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -298,18 +315,24 @@ fn key_of(text: &str, en: bool) -> String {
 /// 只用已经翻好的，不起新的（猜下一句这些用）
 pub fn put(app: &Shared, d: &mut ConversationDetail) -> Vec<(String, String)> {
     let c = conf(app, &d.conversation.id);
+    put_in(app, &c, &d.conversation.id, &mut d.messages, d.conversation.parent.is_some())
+}
+
+/// kid：子任务、子代理，交给它的话是主 agent 写的，不是你打的，也翻给你看
+fn put_in(app: &Shared, c: &Conf, id: &str, messages: &mut [Message], kid: bool) -> Vec<(String, String)> {
     let en = crate::english(app);
-    let last = d.messages.iter().rposition(|m| m.role == "assistant");
+    let last = messages.iter().rposition(|m| m.role == "assistant");
     let mut todo = vec![];
     let mut sent = SENT.lock().unwrap();
     let sent = sent.get_or_insert_with(|| load("translated-sent.json"));
     let mut done = DONE.lock().unwrap();
     let done = done.get_or_insert_with(|| load("translations.json"));
-    for (i, m) in d.messages.iter_mut().enumerate() {
+    for (i, m) in messages.iter_mut().enumerate() {
+        let said = if m.role == "user" { said_of(sent, id, &m.text, m.at) } else { None };
         let shown = match m.role.as_str() {
-            "user" => said_of(sent, &d.conversation.id, &m.text, m.at),
+            _ if said.is_some() => said,
             // 刚打开时，最后那条回复也翻：多半就是想看它
-            "assistant" if c.output && (m.at >= c.since || Some(i) == last) => {
+            r if (r == "assistant" || kid && r == "user") && c.output && (m.at >= c.since || Some(i) == last) => {
                 let key = key_of(&m.text, en);
                 let hit = done.get(&key).map(|x| x.1.clone());
                 if hit.is_none() && !m.text.starts_with("API Error") && needs(&mask(&m.text).0, en) {
@@ -362,6 +385,57 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
     }
     let mut todo = put(app, d);
     parts(app, &c, d, &mut todo);
+    queue(app, handle, &d.conversation.id, &c, &mut d.messages, todo);
+}
+
+/// 子代理、接待处理进程的来往：跟它所属的任务用同一份设置
+pub fn attach_to(app: &Shared, handle: &tauri::AppHandle, id: &str, messages: &mut [Message]) {
+    let c = conf(app, id);
+    if c.output {
+        let todo = put_in(app, &c, id, messages, true);
+        queue(app, handle, id, &c, messages, todo);
+    }
+}
+
+/// 接待页的消息：外语的在 `tr` 里带上译文（原文照旧显示）
+pub fn feed(app: &Shared, handle: &tauri::AppHandle, id: &str, list: &mut serde_json::Value) {
+    let c = conf(app, id);
+    if !c.output {
+        return;
+    }
+    let mut todo = vec![];
+    {
+        let en = crate::english(app);
+        let mut done = DONE.lock().unwrap();
+        let done = done.get_or_insert_with(|| load("translations.json"));
+        let mut one = |text: &str, at: i64| {
+            if at < c.since || !needs(&mask(text).0, en) {
+                return None;
+            }
+            let key = key_of(text, en);
+            let hit = done.get(&key).map(|x| x.1.clone());
+            if hit.is_none() {
+                todo.push((key, text.to_string()));
+            }
+            hit
+        };
+        for m in list.as_array_mut().into_iter().flatten() {
+            let at = m["at"].as_i64().unwrap_or(0);
+            let text = m["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect::<Vec<_>>().join("\n");
+            if let Some(t) = one(&text, at) {
+                m["tr"] = t.into();
+            }
+            for r in m["replies"].as_array_mut().into_iter().flatten() {
+                if let Some(t) = one(r["text"].as_str().unwrap_or(""), at) {
+                    r["tr"] = t.into();
+                }
+            }
+        }
+    }
+    queue(app, handle, id, &c, &mut [], todo);
+}
+
+fn queue(app: &Shared, handle: &tauri::AppHandle, id: &str, c: &Conf, messages: &mut [Message], mut todo: Vec<(String, String)>) {
     let now = yade_core::now_ms();
     {
         let mut skip = SKIP.lock().unwrap();
@@ -369,7 +443,7 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
         skip.retain(|_, t| *t > now);
         let failed: HashSet<String> = skip.keys().cloned().collect();
         let en = crate::english(app);
-        for m in d.messages.iter_mut().filter(|m| m.trwait) {
+        for m in messages.iter_mut().filter(|m| m.trwait) {
             m.trwait = !failed.contains(&key_of(&m.text, en));
         }
         let mut busy = BUSY.lock().unwrap();
@@ -380,7 +454,7 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
         return;
     }
     let to = if crate::english(app) { "English" } else { "Simplified Chinese (mainland usage, plain and direct)" };
-    let (app, handle, id) = (app.clone(), handle.clone(), d.conversation.id.clone());
+    let (app, handle, id, c) = (app.clone(), handle.clone(), id.to_string(), c.clone());
     std::thread::spawn(move || {
         // 新的先翻
         for (key, text) in todo.into_iter().rev() {
