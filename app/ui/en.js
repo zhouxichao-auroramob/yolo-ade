@@ -627,6 +627,8 @@ Object.assign(EN, {
 
 // 后端写好的中文句子（状态、步骤、出错说明）：按样子换成英文。_tb(s) 用
 const EN_RE = [
+  [/^没起来：终端一开就关了$/, `Didn't start: the terminal closed right away`],
+  [/^没起来：/, `Didn't start: `],
   [/^出错了：/, 'Error: '], [/^出错：/, 'Error: '],
   [/（登录或额度的问题，ADE 不会自动重试，要你处理）/, ' (login or quota problem — ADE won\'t retry, needs you)'],
   [/（停下来了，ADE 过一会儿会自动让它接着做）/, ' (stopped — ADE will make it continue shortly)'],

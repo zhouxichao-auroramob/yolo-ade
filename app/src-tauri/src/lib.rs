@@ -420,6 +420,15 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
         c.note = Some(note);
         c.brief = reception::brief_of(&c.id);
     }
+    // 派出去却起不来的：直接写为什么，别只显示「没在跑」
+    for (id, why) in app.store.settings_with_prefix("cant-start:") {
+        if why.is_empty() || app.terminals.activity(&id).is_some_and(|(a, _)| a) {
+            continue;
+        }
+        if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == id && c.note.is_none()) {
+            c.note = Some(format!("没起来：{why}"));
+        }
+    }
     // 终端已经关了、命令还在跑的（ADE 重启前开的）
     for (id, j) in jobs {
         if let Some(c) = ov.conversations.iter_mut().find(|c| c.id == id) {
@@ -2123,6 +2132,7 @@ struct Relaunch {
 static RELAUNCH: std::sync::Mutex<Option<std::collections::HashMap<String, Relaunch>>> = std::sync::Mutex::new(None);
 
 fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, prompt: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    let _ = app.store.set_setting(&format!("cant-start:{id}"), "");
     let out = resume_task(handle, app, id, cwd.clone(), prompt.clone(), fresh)?;
     // 带着你的话接上的：记到库里，ADE 中途重启了也接着送，不会悄悄丢掉
     if let Some(p) = prompt.as_ref().filter(|p| !p.starts_with("（ADE")) {
@@ -2141,6 +2151,28 @@ fn resume_tracked(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, p
     Ok(out)
 }
 
+/// 终端关之前最后说的：先找报错；没有报错字样的，就是最后那句（比如「代理没开，请先打开…」，启动脚本自己退的）
+fn last_words(tail: &str) -> Option<String> {
+    let lines: Vec<&str> = tail.lines().map(str::trim).filter(|l| l.chars().filter(|c| c.is_alphanumeric()).count() >= 4).collect();
+    lines
+        .iter()
+        .rev()
+        .find(|l| l.to_lowercase().contains("error") || l.contains("失败") || l.contains("错误"))
+        .or(lines.last())
+        .map(|l| l.chars().take(200).collect())
+}
+
+/// 派出去的人起不来：告诉主 agent 实情和怎么办
+fn cant_start_note(name: &str, cli: &str, why: Option<&str>, reviewer: bool) -> String {
+    let why = why.map(|w| format!(" It said: {w}.")).unwrap_or_default();
+    let next = if reviewer {
+        "The review has NOT started. Run it now with a different tool (ade review \"…\" --by claude, codex or gemini, not the one that failed) and tell the user in one sentence why you switched."
+    } else {
+        "The job has NOT started. ADE keeps retrying; if it can't wait, do it yourself or give it to someone on a different tool. Tell the user in one sentence what's blocking it."
+    };
+    format!("{name} can't start: its terminal ({cli}) closed twice right after opening.{why} {next}")
+}
+
 fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
     let now = yade_core::now_ms();
     let due: Vec<(String, String, Option<String>, u32)> = {
@@ -2156,6 +2188,7 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
                 || act.is_none()
                 || (!alive && r.prompt.as_deref().is_some_and(|p| prompt_landed(app, id, p, r.first)));
             if ok {
+                let _ = app.store.set_setting(&format!("cant-start:{id}"), "");
                 let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
             }
             !ok
@@ -2171,15 +2204,29 @@ fn relaunch_dead(handle: &tauri::AppHandle, app: &App) {
             r.started = now;
         }
         // 它关之前屏幕上最后说的（多半是报错，比如「Error: …」）：记下来，页面上告诉你为什么没发出去
-        let why = app.terminals.tail(&id, 8).and_then(|t| {
-            t.lines().rev().map(str::trim).find(|l| l.to_lowercase().contains("error") || l.contains("失败") || l.contains("错误")).map(|l| l.chars().take(200).collect::<String>())
-        });
+        let why = app.terminals.tail(&id, 8).and_then(|t| last_words(&t));
         if let Some(r) = RELAUNCH.lock().unwrap().as_mut().and_then(|m| m.get_mut(&id)) {
             r.why = why.clone();
             r.hung = false;
         }
         let res = resume_task(handle, app, &id, cwd, prompt.clone(), false);
         let _ = handle.emit("send-stuck", serde_json::json!({"id": id, "tries": tries + 1, "why": why, "text": prompt.as_deref().map(|p| translate::said(&id, p))}));
+        // 第二次还是起不来：告诉主 agent，别让它一直等一个没在跑的人（只说一次）
+        if tries == 1 {
+            let tasks = app.store.tasks();
+            if let Some((t, up)) = tasks.iter().find(|t| t.id == id).and_then(|t| Some((t, t.parent.clone()?))) {
+                let reviewer = is_reviewer(app, t);
+                progress::tell_now(&up, cant_start_note(&child_name(t), &t.cli, why.as_deref(), reviewer));
+                let _ = app.store.set_setting(&format!("cant-start:{id}"), why.as_deref().unwrap_or("终端一开就关了"));
+                let _ = handle.emit("tasks-changed", ());
+                // 评审让主 agent 换个工具重开：这个就不再试了，免得代理一好又多审一遍
+                if reviewer {
+                    take_relaunch(app, &id);
+                    log_retry(&id, tries, "评审起不来，已让主 agent 换工具");
+                    continue;
+                }
+            }
+        }
         log_retry(&id, tries + 1, &format!("终端起来又关了，重新打开{}{}", why.map(|w| format!("（它报：{w}）")).unwrap_or_default(), res.err().map(|e| format!("（没成：{e}）")).unwrap_or_default()));
     }
 }
@@ -5717,6 +5764,21 @@ pub fn run() {
                 reception::shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    #[test]
+    fn says_why_a_terminal_closed_even_without_the_word_error() {
+        assert_eq!(last_words("\n代理没开：127.0.0.1:9 (请先打开代理)\n\n").as_deref(), Some("代理没开：127.0.0.1:9 (请先打开代理)"));
+        assert_eq!(last_words("Error: no such model\nbye bye\n").as_deref(), Some("Error: no such model"));
+        assert_eq!(last_words("──────\n >\n"), None);
+        let n = cant_start_note("ab12「交叉评审」", "agy", Some("代理没开"), true);
+        assert!(n.contains("NOT started") && n.contains("--by") && n.contains("代理没开"));
+        assert!(!cant_start_note("ab12「研发」", "agy", None, false).contains("--by"));
+    }
 }
 
 #[cfg(test)]

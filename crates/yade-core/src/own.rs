@@ -74,9 +74,15 @@ fn expand(word: &str, vars: &BTreeMap<String, String>) -> Option<String> {
 
 /// 命令里直接写出来的文件：cat > 文件 <<EOF … EOF
 fn heredocs(cmd: &str, cwd: &str) -> Vec<(String, usize)> {
+    scan(cmd, cwd).0
+}
+
+/// 命令里写出来的文件，和它进去过的目录（cd 目录、git -C 目录）
+fn scan(cmd: &str, cwd: &str) -> (Vec<(String, usize)>, Vec<String>) {
     let mut vars = BTreeMap::from([("HOME".to_string(), crate::home().display().to_string())]);
     let mut dir = cwd.to_string();
     let mut out = vec![];
+    let mut seen = vec![];
     let mut lines = cmd.lines();
     while let Some(l) = lines.next() {
         for part in l.split([';', '&', '|']) {
@@ -91,6 +97,12 @@ fn heredocs(cmd: &str, cwd: &str) -> Vec<(String, usize)> {
             if let ["cd", d, ..] = words[..] {
                 if let Some(d) = expand(d, &vars) {
                     dir = if d.starts_with('/') { d } else { format!("{dir}/{d}") };
+                    seen.push(dir.clone());
+                }
+            }
+            if let ["git", "-C", d, ..] = words[..] {
+                if let Some(d) = expand(d, &vars) {
+                    seen.push(if d.starts_with('/') { d } else { format!("{dir}/{d}") });
                 }
             }
         }
@@ -110,6 +122,21 @@ fn heredocs(cmd: &str, cwd: &str) -> Vec<(String, usize)> {
         };
         let Some(p) = target.and_then(|t| t.split_whitespace().next()).and_then(|t| expand(t.split("<<").next().unwrap_or(t), &vars)) else { continue };
         out.push((if p.starts_with('/') { p } else { format!("{dir}/{p}") }, n));
+    }
+    (out, seen)
+}
+
+/// 这些目录各在哪个 git 仓库里（去重）。不在仓库里的、临时目录里的不要
+fn repos(dirs: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for d in dirs {
+        if out.iter().any(|t| d == *t) {
+            continue;
+        }
+        let top = std::process::Command::new("git").arg("-C").arg(&d).args(["rev-parse", "--show-toplevel"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        if !top.is_empty() && !out.contains(&top) {
+            out.push(top);
+        }
     }
     out
 }
@@ -154,6 +181,8 @@ fn touched(p: &str, since: i64) -> bool {
 pub fn work(records: &[std::path::PathBuf], dirs: &[String], since: i64, known: bool) -> Work {
     let mut out = Work::new();
     let mut cmds: Vec<String> = vec![];
+    // 它真进去干活的目录：项目配的可能只是装着好几个仓库的文件夹，或者活在另外的 worktree 里
+    let mut been = std::collections::BTreeSet::new();
     for r in records {
         for v in tail_since(r, since) {
             let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("");
@@ -162,16 +191,20 @@ pub fn work(records: &[std::path::PathBuf], dirs: &[String], since: i64, known: 
                 *out.entry(if e.path.starts_with('/') { e.path } else { format!("{}/{}", dirs.first().map_or("", String::as_str), e.path) }).or_default() += e.add + e.del;
             }
             for c in commands(&v) {
-                for (p, n) in heredocs(&c, cwd) {
+                let (files, dirs) = scan(&c, cwd);
+                for (p, n) in files {
                     out.entry(p).and_modify(|x| *x = (*x).max(n)).or_insert(n);
                 }
+                been.insert(cwd.to_string());
+                been.extend(dirs);
                 cmds.push(c);
             }
         }
     }
     if !known || !cmds.is_empty() {
-        for d in dirs {
-            for (p, n) in git_changed(Path::new(d), since) {
+        been.retain(|d| d.starts_with('/') && !scratch(&format!("{d}/")));
+        for d in repos(dirs.iter().cloned().chain(been)) {
+            for (p, n) in git_changed(Path::new(&d), since) {
                 let name = p.rsplit('/').next().unwrap_or(&p);
                 // 命令里提到过它才算自己改的；行数不会比提到它的那些命令还长（文件里早有的改动不算进来）
                 let said: usize = cmds.iter().filter(|c| c.contains(name)).map(|c| c.lines().count()).sum();
@@ -243,6 +276,21 @@ mod tests {
         let got = heredocs("K=~/.claude/skills/x; T=/tmp/t\ncat > $K/a.py <<'EOF'\n1\n2\nEOF\ncat <<E > $T/b\n1\nE\npython3 - <<'P'\nopen('q')\nP\ncd /w && cat > c.md << 'Z'\n1\nZ", "/r");
         assert_eq!(got, [(format!("{h}/.claude/skills/x/a.py"), 2), ("/tmp/t/b".into(), 1), ("/w/c.md".into(), 1)]);
         assert!(scratch("/tmp/t/b") && !scratch("/w/c.md"));
+    }
+
+    #[test]
+    fn work_in_a_worktree_outside_the_project_counts() {
+        let (_, dirs) = scan("W=/w/.wt/a\ncd $W/src && sed -i '' s/a/b/ x.rs\ngit -C /w/b status; cd ../c", "/r");
+        assert_eq!(dirs, ["/w/.wt/a/src", "/w/b", "/w/.wt/a/src/../c"]);
+        // 装着两个仓库的文件夹：自己不是仓库，里面的才是；同一个仓库的子目录只算一次
+        let d = std::env::temp_dir().join(format!("yade-repos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a/src")).unwrap();
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        sh(&d, "git init -q a && git init -q b");
+        let at = |p: &str| d.join(p).display().to_string();
+        assert_eq!(repos([at(""), at("a/src"), at("a"), at("b"), at("none")]).len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// 拿真实会话重放：YADE_REPLAY=记录文件:项目目录
