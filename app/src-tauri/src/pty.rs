@@ -113,6 +113,8 @@ fn command(l: &Launch) -> CommandBuilder {
     cmd.cwd(&l.project);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    // oh-my-zsh 到了检查更新的日子会先问一句 Y/n，没人答就一直停着，任务起不来：这里不让它问，用户自己的终端照旧
+    cmd.env("DISABLE_AUTO_UPDATE", "true");
     for (k, v) in &l.env {
         cmd.env(k, v);
     }
