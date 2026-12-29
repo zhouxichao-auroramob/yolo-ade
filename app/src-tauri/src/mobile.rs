@@ -858,7 +858,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 "model":c.model,"effort":c.effort,"terminal":c.terminal,"jobs":c.jobs.len(),"jobCmds":c.jobs,
                 "report":c.report,"pinned":pin_of("tasks", &c.id),
                 // CLI 自己开的子代理：在跑的、做完 5 分钟内的
-                "subs":c.subs.iter().filter(|x| x.running || yade_core::now_ms() - x.last < 300_000).map(|x| json!({"name":x.name,"running":x.running})).collect::<Vec<_>>()})).collect();
+                "subs":c.subs.iter().filter(|x| x.running || yade_core::now_ms() - x.last < 300_000).map(|x| json!({"id":x.id,"name":x.name,"running":x.running})).collect::<Vec<_>>()})).collect();
         // 跟电脑左栏一样的顺序（你排的；没排过的新项目在最上面）：手机上不再按最近动静跳来跳去
         let rail = rail_order(app, &ov.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
         let raw: Vec<Value> = app.store.setting("rail").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
@@ -1087,6 +1087,16 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     if action == "trash" {
         return Ok(json!({"list": crate::trash_of(app)}));
+    }
+    // 子代理的来往：手机上点开看
+    if action == "subagent" {
+        let mut msgs = crate::subagent_read(req["path"].as_str().unwrap_or(""))?;
+        crate::translate::attach_to(app, handle, id, &mut msgs);
+        let list: Vec<_> = msgs.iter().filter(|m| m.role == "user" || m.role == "assistant").map(|m| json!({"role": m.role, "text": m.text, "at": m.at})).collect();
+        // 只要最近的：手机屏小，网也可能慢；头一条是交给它的任务，留着
+        let skip = list.len().saturating_sub(60);
+        let list: Vec<_> = list.into_iter().enumerate().filter(|(i, _)| *i == 0 || *i > skip).map(|x| x.1).collect();
+        return Ok(json!({"messages": list}));
     }
     if action == "habits_page" {
         let page = std::fs::read_to_string(crate::suggest::habits_html_path()).map_err(|_| "还没总结过。你在 ADE 里多说几天话就有了，也可以在电脑的「我的习惯」里点「重新总结」".to_string())?;

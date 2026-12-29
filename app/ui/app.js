@@ -4177,38 +4177,92 @@ function subLines(c) {
   if (!subs.length) return asks;
   const run = subs.filter(x => x.running), done = subs.filter(x => !x.running);
   const show = [...run.slice(0, 3), ...done.slice(-2)], more = run.length - Math.min(run.length, 3);
-  const line = x => `<div class="rline subag quiet${S.subOpen?.id === x.id ? ' on' : ''}" data-subag="${esc(x.id)}" data-subag-name="${esc(x.name)}" data-subag-kind="${esc(x.kind)}" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('它自己开的子代理，只能看')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
+  const line = x => `<div class="rline subag quiet${S.subOpen?.id === x.id ? ' on' : ''}" data-subag="${esc(x.id)}" data-subag-name="${esc(x.name)}" data-subag-kind="${esc(x.kind)}" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('点开可以看、可以给它补充要求')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
   return asks + show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
 }
-// 点子代理：右边只读看它的来往（在跑的每 4 秒刷一次）
-S.subOpen = null;   // {id, name, kind}
+// 点子代理：右边看它的来往（在跑的每 4 秒刷一次），底下能给它补充要求、标题栏能停。
+// 它跑在主任务的 CLI 进程里，没有自己的输入口：话和「停」都由主代理原样转过去
+S.subOpen = null;   // {id, of, name, kind}
+const subNow = x => (S.overview?.conversations ?? []).flatMap(c => c.subs ?? []).find(y => y.id === x.id);
+const subRef = x => `「${x.name}」（ID：${x.id.split('/').pop().replace(/\.(jsonl|db)$/, '').replace(/^agent-/, '')}）`;
+const subSaid = {};    // 写给它、主代理还没转到的话
+const subDraft = {};
+const subBrief = {};   // 交给它的任务展开着没有
 async function showSub(x) {
   S.subOpen = x; renderItems();
   const sub = s => `${x.kind ? x.kind + ' · ' : ''}${s?.running ? _t('在干活') : _t('做完了')}`;
-  let first = true;
-  const draw = (msgs, s) => {
-    if (S.subOpen?.id !== x.id) return;
-    const end = first || sideAtEnd(); first = false;
-    const body = msgs?.length ? msgs.filter(m => m.role === 'user' || m.role === 'assistant').map(m => `<div class="sa-msg ${m.role}"><div class="who">${m.role === 'user' ? _t('交给它的') : _t('它说')}　<time>${when(m.at)}</time></div><div class="sa-b">${m.raw ? twoLang(m.raw, m.text) : m.role === 'user' ? esc(m.text) : md(m.text)}</div></div>`).join('') : `<div class="sub">${msgs ? _t('还没有内容') : _t('读取中…')}</div>`;
-    const v = $('#fileview'), keep = v && !v.hidden && v.classList.contains('subag') ? v.querySelector('.fvbody')?.scrollTop : null;
-    openSide(x.name, sub(s), body);
-    $('#fileview').classList.add('subag');
-    if (end) sideToEnd(); else if (keep != null) $('#fileview .fvbody').scrollTop = keep;
+  const words = m => `<div class="sa-b">${m.raw ? twoLang(m.raw, m.text) : md(m.text)}</div>`;
+  const said = (m, who) => `<div class="sa-msg ${m.role}"><div class="who">${who}　<time>${when(m.at)}</time></div>${words(m)}</div>`;
+  const html = msgs => {
+    const list = (msgs ?? []).filter(m => m.role === 'user' || m.role === 'assistant');
+    const wait = subSaid[x.id] = (subSaid[x.id] ?? []).filter(w => !list.some(m => m.role === 'user' && m.at >= w.at));
+    const out = list.map((m, i) => m.role === 'assistant' ? said(m, _t('它说'))
+      : i ? said(m, _t('后来给它的')) : `<details class="sa-brief"${subBrief[x.id] ? ' open' : ''}><summary>${icon('right')}<b>${_t('交给它的任务')}</b><span>${esc(m.text.replace(/[#*`>\s]+/g, ' ').trim().slice(0, 90))}</span></summary>${words(m)}</details>`);
+    if (!list.length) out.push(`<div class="sub">${msgs ? _t('还没有内容') : _t('读取中…')}</div>`);
+    return out.join('') + wait.map(w => said(w, _t('你写给它的 · 等主代理转过去'))).join('');
   };
-  draw(null);
+  openSide(x.name, '', '', `<button class="icon-btn" data-sub-stop data-tip="${_t('停掉这个子代理')}" data-tip-sub="${_t('只停它，主任务照常；由主代理去停')}">${icon('stop')}</button>`);
+  const v = $('#fileview'), body = v.querySelector('.bubble'), stop = v.querySelector('[data-sub-stop]');
+  v.classList.add('subag');
+  v.insertAdjacentHTML('beforeend', `<div class="sa-in"><textarea rows="1" placeholder="${_t('给它补充要求…（回车发送，Shift+回车换行）')}"></textarea><button class="icon-btn" data-sub-send data-tip="${_t('发送')}" data-tip-sub="${_t('由主代理原样转给它')}">${icon('up')}</button></div>`);
+  const ta = v.querySelector('.sa-in textarea'), send = v.querySelector('[data-sub-send]');
+  const mine = () => S.subOpen === x && !v.hidden && ta.isConnected;
+  let fails = 0, first = true, last = null, msgs = null, timer, until = 0;
+  // 只换中间的内容：输入框不动，正在打的字、输入法都不受影响
+  const draw = (list = msgs) => {
+    if (!mine()) return;
+    const s = subNow(x), h = html(list);
+    v.querySelector('.fvbar .sub').textContent = sub(s); stop.hidden = !s?.running;
+    if (h === last) return;
+    const end = first || sideAtEnd(); last = h; body.innerHTML = h; if (list) first = false;
+    if (end) sideToEnd();
+  };
   const tick = async () => {
-    if (S.subOpen?.id !== x.id) return;
-    if ($('#fileview')?.hidden) { S.subOpen = null; renderItems(); return; }
-    const s = (S.overview?.conversations ?? []).flatMap(c => c.subs ?? []).find(y => y.id === x.id);
-    try { draw(await invoke('subagent_messages', {path: x.id, id: x.of ?? null}), s); } catch (e) { draw([], s); toast(String(e), true); return; }
-    if (s?.running) setTimeout(tick, 4000);
+    clearTimeout(timer);
+    if (S.subOpen !== x) return;
+    if (!mine()) { S.subOpen = null; renderItems(); return; }
+    try { msgs = await invoke('subagent_messages', {path: x.id, id: x.of ?? null}); draw(); fails = 0; }
+    // 一时没读到（正在写）：留着现有的内容，几秒后再读；一直读不到说一声，隔久一点接着读
+    catch (e) { if (++fails === 3) { if (!msgs) draw([]); toast(String(e), true); } }
+    clearTimeout(timer);
+    if (fails || subNow(x)?.running || Date.now() < until) timer = setTimeout(tick, fails > 2 ? 20_000 : 4000);
   };
+  // 交给主代理：它停着就接上，正忙就排在这一步后面
+  const relay = async text => {
+    if (!x.of || !convOf(x.of)) { toast(_t('找不到它的主任务了')); return false; }
+    if (asking?.id === x.of) { toast(_t('主任务正在等你回答，先回答它，再给子代理发')); return false; }
+    until = Date.now() + 10 * 60_000;
+    return !!await sendReply(x.of, text);
+  };
+  const go = async () => {
+    const text = ta.value.trim(); if (!text || send.disabled) return;
+    const w = {role: 'user', text, at: Date.now()};
+    send.disabled = true; ta.value = ''; subDraft[x.id] = ''; autoGrow(ta);
+    subSaid[x.id].push(w); draw(); if (mine()) sideToEnd();
+    const ok = await relay(`把下面这段话原样转给子代理${subRef(x)}，它做完了就接着叫它做；你手上的事照常，转不过去就直接告诉我：\n\n${text}`);
+    if (!ok) { subSaid[x.id] = subSaid[x.id].filter(y => y !== w); if (!ta.value) { ta.value = subDraft[x.id] = text; autoGrow(ta); } draw(); }
+    send.disabled = !ta.value.trim(); tick();
+  };
+  ta.value = subDraft[x.id] ?? ''; autoGrow(ta); send.disabled = !ta.value.trim();
+  ta.oninput = () => { subDraft[x.id] = ta.value; send.disabled = !ta.value.trim(); autoGrow(ta); };
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !composing(e)) { e.preventDefault(); go(); } };
+  send.onclick = go;
+  stop.onclick = async () => {
+    stop.disabled = true;
+    if (await relay(`停掉子代理${subRef(x)}，只停它，别的照常；停好后用一句话告诉我它做到哪了。`)) toast(_t('已经让主代理去停了'));
+    // 主代理可能没停成：过一会儿还在跑就能再点
+    setTimeout(() => stop.disabled = false, 20_000);
+    tick();
+  };
+  body.addEventListener('toggle', e => { if (e.target.matches('.sa-brief')) subBrief[x.id] = e.target.open; }, true);
+  draw();
   tick();
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-subag]'); if (!r) return;
   e.stopPropagation();
-  showSub({id: r.dataset.subag, of: (S.overview?.conversations ?? []).find(c => (c.subs ?? []).some(y => y.id === r.dataset.subag))?.id ?? S.sel, name: r.dataset.subagName, kind: r.dataset.subagKind});
+  const x = {id: r.dataset.subag, of: (S.overview?.conversations ?? []).find(c => (c.subs ?? []).some(y => y.id === r.dataset.subag))?.id ?? S.sel, name: r.dataset.subagName, kind: r.dataset.subagKind};
+  setTimeout(() => showSub(x));   // 同一下点击会把开着的抽屉关掉，等它关完再开
 });
 function roleLine(role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];

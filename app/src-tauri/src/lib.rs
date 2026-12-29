@@ -1760,23 +1760,30 @@ async fn suggest_next(app: State<'_, Shared>, id: String) -> Result<Option<Strin
 }
 
 /// CLI 自己开的子代理的来往（只读）：路径只认三家各自存会话的目录
+pub(crate) fn subagent_read(path: &str) -> Result<Vec<yade_core::model::Message>, String> {
+    let home = yade_core::home();
+    let canon = std::fs::canonicalize(path).map_err(|_| "找不到这个子代理的记录".to_string())?;
+    let under = |d: &str| canon.starts_with(home.join(d));
+    let (mut msgs, _, _) = if under(".claude/projects") && path.ends_with(".jsonl") {
+        yade_core::transcript::read_tail(&canon, 5000)
+    } else if under(".codex/sessions") && path.ends_with(".jsonl") {
+        yade_core::codex_log::read(&canon, 5000)
+    } else if under(".gemini/antigravity-cli/conversations") && path.ends_with(".db") {
+        yade_core::agy_log::read(&canon, 5000)
+    } else {
+        return Err("不是子代理的记录".into());
+    };
+    // 聊得再长，头一条（交给它的任务）也留着
+    let cut = msgs.len().saturating_sub(200);
+    msgs.drain(1.min(cut)..cut);
+    Ok(msgs)
+}
+
 #[tauri::command]
 async fn subagent_messages(handle: tauri::AppHandle, app: State<'_, Shared>, path: String, id: Option<String>) -> Result<Vec<yade_core::model::Message>, String> {
     let app = app.inner().clone();
     blocking(move || {
-        let home = yade_core::home();
-        let p = std::path::PathBuf::from(&path);
-        let canon = std::fs::canonicalize(&p).map_err(|_| "找不到这个子代理的记录".to_string())?;
-        let under = |d: &str| canon.starts_with(home.join(d));
-        let (mut msgs, _, _) = if under(".claude/projects") && path.ends_with(".jsonl") {
-            yade_core::transcript::read_tail(&canon, 200)
-        } else if under(".codex/sessions") && path.ends_with(".jsonl") {
-            yade_core::codex_log::read(&canon, 200)
-        } else if under(".gemini/antigravity-cli/conversations") && path.ends_with(".db") {
-            yade_core::agy_log::read(&canon, 200)
-        } else {
-            return Err("不是子代理的记录".into());
-        };
+        let mut msgs = subagent_read(&path)?;
         if let Some(id) = &id {
             translate::attach_to(&app, &handle, id, &mut msgs);
         }

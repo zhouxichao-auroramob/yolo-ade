@@ -2092,8 +2092,21 @@ body.rail-min #app{--rail:52px}
 .rline.subag.on{background:var(--wash);color:var(--ink)}
 #fileview.subag .sa-msg{margin:0 0 18px}
 #fileview.subag .sa-msg .who{font-size:12px;color:var(--weak);margin-bottom:4px}
-#fileview.subag .sa-msg.user .sa-b{white-space:pre-wrap;background:var(--surface);border-radius:8px;padding:10px 12px;font-size:13px;line-height:20px;color:var(--muted)}
+#fileview.subag .sa-msg.user .sa-b{background:var(--surface);border-radius:8px;padding:10px 12px;font-size:13px;line-height:20px;color:var(--muted)}
 #fileview.subag .sa-msg.assistant .sa-b{font-size:14px;line-height:22px}
+#fileview.subag .sa-brief{margin:0 0 18px;background:var(--surface);border-radius:8px}
+#fileview.subag .sa-brief summary{display:flex;align-items:center;gap:6px;padding:9px 12px;font-size:13px;cursor:pointer;list-style:none;min-width:0}
+#fileview.subag .sa-brief summary::-webkit-details-marker{display:none}
+#fileview.subag .sa-brief summary svg{flex:none;width:14px;height:14px;transition:transform .15s}
+#fileview.subag .sa-brief[open] summary svg{transform:rotate(90deg)}
+#fileview.subag .sa-brief summary b{flex:none;font-weight:500}
+#fileview.subag .sa-brief summary span{color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fileview.subag .sa-brief[open] summary span{display:none}
+#fileview.subag .sa-brief .sa-b{padding:0 14px 12px;font-size:13px;line-height:21px;color:var(--muted)}
+#fileview .sa-in{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--line)}
+#fileview .sa-in textarea{flex:1;min-width:0;resize:none;max-height:180px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;line-height:20px;outline:none}
+#fileview .sa-in textarea:focus{border-color:var(--blue)}
+#fileview .sa-in .icon-btn:not(:disabled){color:var(--blue)}
 /* @ 任务：项目名在前（浅色小标），再是任务标题 */
 #atpop .ap-row .ap-proj{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--muted);background:var(--hover);border-radius:var(--r-tag);padding:0 6px;line-height:18px}
 #atpop .ap-row b{flex:1 1 auto}
