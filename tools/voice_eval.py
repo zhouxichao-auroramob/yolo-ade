@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """语音读法的回放测试：把 voice_cases.json 里的每条交给跟 ADE 一样的提示和快模型，对照期望。改提示前后都跑一遍。
-用法：python3 -I tools/voice_eval.py [claude|agy|codex] [型号]"""
+用法：python3 -I tools/voice_eval.py [claude|agy|codex] [型号]；PART=1/4 只跑四份里的第一份，几份可以同时跑"""
 import json, os, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
 system = open(os.path.join(root, "app/src-tauri/src/voice_prompt.txt")).read()
 cases = json.load(open(os.path.join(here, "voice_cases.json")))
+k, n = map(int, os.environ.get("PART", "1/1").split("/")); cases = cases[k - 1::n]
 off = os.path.join(os.environ.get("TMPDIR", "/tmp"), "yade-hooks-off.json")
 open(off, "w").write('{"disableAllHooks":true}')
 sysf = os.path.join(os.environ.get("TMPDIR", "/tmp"), "yade-voice-sys.txt")
 open(sysf, "w").write(system)
-cmd = ["zsh", "-l", "-i", "-c", f'claude -p --model haiku --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings {off} --system-prompt "$(cat {sysf})"']
+cmd = ["zsh", "-l", "-i", "-c", f'claude -p --model {(sys.argv + ["", ""])[2] or "haiku"} --effort low --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --disable-slash-commands --settings {off} --system-prompt "$(cat {sysf})"']
 cli, model = (sys.argv + ["claude"])[1], (sys.argv + ["", ""])[2]
 if cli == "agy": cmd[-1] = f"agy -p='' --model {model or 'gemini-helium-low'} --effort low --input-format stream-json --output-format stream-json --disable-slash-commands"
 if cli == "codex": cmd[-1] = "codex app-server"
@@ -47,7 +48,7 @@ for c in cases:
     caps = {"interrupt": True, "terminal": True, "buttons": c.get("buttons", []), "tasks": [], "people": c.get("people", True), "actions": [{"id": a} for a in c.get("actions", [])]}
     msg = (f"<conversation>\n{c['conversation']}\n</conversation>\n\n" if c.get("conversation") else "") + (f"<other_tasks>\n{c['other']}\n</other_tasks>\n\n" if c.get("other") else "") + (f"<context>\ntask_title: 测试\nterms: {c.get('terms','')}\nrecent_messages:\n{c.get('recent','')}\n</context>\n\n"
            f"<capabilities>\n{json.dumps(caps, ensure_ascii=False)}\n</capabilities>\n\n<box>\nbefore: {json.dumps(c.get('before',''), ensure_ascii=False)}\nafter: \"\"\n</box>\n\n"
-           f"<prev_clean>\n{c['prev']}\n</prev_clean>\n\n<trigger>pause</trigger>\n\n<sounds_like>\n{c.get('near','')}\n</sounds_like>\n\n<timeline>\n{c['timeline']}\n</timeline>")
+           f"<prev_clean>\n{c['prev']}\n</prev_clean>\n\n<trigger>pause</trigger>\n\n<sounds_like>\n{c.get('near','')}\n</sounds_like>\n\n<also_heard>\n{c.get('also','')}\n</also_heard>\n\n<timeline>\n{c['timeline']}\n</timeline>")
     t = time.time(); out = ask(msg); dt = time.time() - t
     try: v = json.loads(out[out.index("{"):out.rindex("}") + 1])
     except Exception: v = {}

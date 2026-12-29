@@ -10,7 +10,7 @@ use std::time::Duration;
 const SYS: &str = include_str!("pilot_prompt.txt");
 const HELLO: &str = "<screen>\n页面：没打开任务\n</screen>\n<said via=\"voice\">打开用量</said>";
 
-static BRAIN: Quick = Quick::new(Job { sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具（有截图时只看那张图）", ok: |r| r.contains("\"acts\""), model: None, effort: None });
+static BRAIN: Quick = Quick::voice(Job { what: "voice", sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具（有截图时只看那张图）", ok: |r| r.contains("\"acts\""), model: None, effort: None });
 
 pub fn warm(app: &Shared) {
     BRAIN.warm(app);

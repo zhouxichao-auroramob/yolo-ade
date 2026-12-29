@@ -80,7 +80,7 @@ pub(crate) fn run_err(cmd: &str, prompt: &str, timeout: std::time::Duration) -> 
 
 /// 要动脑子的一次性活（体检这类）：这一家的命令行。型号写明：agy 不写型号时长一点的问题会直接报错
 fn smart_cmd(app: &Shared, cli: &str) -> Option<String> {
-    let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
+    let vars = variants_of(app, cli);
     Some(match cli {
         "claude" => {
             let m = if vars.iter().any(|v| v.contains("opus")) { " --model opus" } else { "" };
@@ -122,10 +122,14 @@ pub(crate) fn each<T: Sync>(list: &[T], n: usize, f: impl Fn(&T) + Sync) {
     });
 }
 
+/// 本机这一家能用的型号
+pub(crate) fn variants_of(app: &Shared, cli: &str) -> Vec<String> {
+    app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect()
+}
+
 /// 这一家最便宜的型号（名字会换代：新的找不到就用老名字，都没有就用它默认的）
 pub(crate) fn cheap_model(app: &Shared, cli: &str) -> Option<String> {
-    let vars: Vec<String> = app.store.models().into_iter().filter(|m| m.host.is_none() && m.cli() == cli).flat_map(|m| m.variants.into_iter().filter(|v| v.works != Some(false)).map(|v| v.id)).collect();
-    cheapest(cli, &vars)
+    cheapest(cli, &variants_of(app, cli))
 }
 
 fn cheapest(cli: &str, vars: &[String]) -> Option<String> {

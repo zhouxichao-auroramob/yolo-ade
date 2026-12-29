@@ -27,6 +27,7 @@ flate2 = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 qrcode = { version = "0.14", default-features = false }
 ring = "0.17"
+tract-onnx = "0.21"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "crypto"] }
 security-framework = "3"
 

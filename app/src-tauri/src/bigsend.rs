@@ -23,7 +23,7 @@ pub fn until() -> Instant {
     UNTIL.lock().unwrap().unwrap_or_else(|| Instant::now() + ROUND)
 }
 
-fn sha(b: &[u8]) -> String {
+pub(crate) fn sha(b: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, b).as_ref().iter().map(|x| format!("{x:02x}")).collect()
 }
 

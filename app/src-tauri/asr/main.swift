@@ -1,5 +1,8 @@
 // yade-asr：ADE 输入框的语音输入。录麦克风，用本机的语音识别转成字（能离线就离线），一行一个 JSON 写到标准输出：
 //   {"ready":true} 开始录了  {"level":0.4} 现在的音量  {"partial":"…"} 说到现在的  {"final":"…"} 最后的结果  {"error":"…"} 出错了
+//   partial / final / also 都带着 runs：[["字", 从第几秒, 到第几秒], …]，还有 {"pcm":"…"} 同一条时间线上的声音（16k 单声道 16 位，base64）：
+//   主程序认出哪几秒不是你在说，把那几秒的字去掉
+//   {"also":"…"} 另一个引擎听到的全文：它收得到提示词，人名、产品名、术语更准，别的字不如主的。给改错字的模型对照用
 //   一直听的还有：{"saying":true} 在念  {"paused":"call"|"lock"|""} 别的 App 在用麦克风 / 锁屏了 / 接着听
 // 标准输入读到 "stop" 或者关掉：停止录音，等最后结果出来再退出；读到 "cancel"：直接退出
 import AVFoundation
@@ -98,61 +101,116 @@ if audioFile != nil && mayAsk {
 if !speechOK { fail("没有语音识别权限：系统设置 → 隐私与安全性 → 语音识别 里打开 YOLO ADE") }
 
 // ---------- 新的识别引擎（macOS 26 起，系统里装好了这门语言才用）：比老的准，也快几倍 ----------
+/// 主的用 SpeechTranscriber（整句准，但不收提示词）；对照的用 DictationTranscriber（收提示词）
 @available(macOS 26, *)
-func newLocale() -> Locale? {
+func newLocale(also: Bool = false) -> Locale? {
     var found: Locale?
-    let s = DispatchSemaphore(value: 0)
+    let s = DispatchSemaphore(value: 0), want = Locale(identifier: locale)
     Task.detached {
-        if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: locale)), await SpeechTranscriber.installedLocales.contains(where: { $0.identifier == l.identifier }) { found = l }
+        let l = also ? await DictationTranscriber.supportedLocale(equivalentTo: want) : await SpeechTranscriber.supportedLocale(equivalentTo: want)
+        let have = also ? await DictationTranscriber.installedLocales : await SpeechTranscriber.installedLocales
+        let ready = l.map { l in have.contains { $0.identifier == l.identifier } } ?? false
+        if ready { found = l }
         s.signal()
         // 系统支持但还没装这门语言：后台装上，下次就用新的
-        if found == nil, let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: locale)) {
-            try? await AssetInventory.assetInstallationRequest(supporting: [SpeechTranscriber(locale: l, preset: .transcription)])?.downloadAndInstall()
-        }
+        if !ready, let l { try? await AssetInventory.assetInstallationRequest(supporting: [recognizer(l, also: also, live: false).module])?.downloadAndInstall() }
     }
     return s.wait(timeout: .now() + 3) == .success ? found : nil
 }
-/// 它在标点前后、中英文之间多留了空格：标点旁边的去掉
+/// 一条条结果：字、定下来没有、从第几秒开始
+@available(macOS 26, *)
+typealias Listen = (@escaping ([Run], Bool, Double) -> Void) async throws -> Void
+/// 主的（also 是 false）或对照的识别器，和读它结果的办法。
+/// live：边说边出字，听错的多一些；不开的准，要等停顿或说了一长段才出（真录音比过）
+@available(macOS 26, *)
+func recognizer(_ l: Locale, also: Bool, live: Bool) -> (module: any SpeechModule, listen: Listen) {
+    if also {
+        let t = DictationTranscriber(locale: l, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: live ? [.volatileResults, .frequentFinalization] : [], attributeOptions: [.audioTimeRange])
+        return (t, { got in for try await r in t.results { got(timed(r.text, r.range.start.seconds), r.isFinal, r.range.start.seconds) } })
+    }
+    let t = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [], attributeOptions: [.audioTimeRange])
+    return (t, { got in for try await r in t.results { got(timed(r.text, r.range.start.seconds), r.isFinal, r.range.start.seconds) } })
+}
+/// 提示词交给识别器（只有 DictationTranscriber 理它）
+@available(macOS 26, *)
+func giveHints(_ a: SpeechAnalyzer) async throws {
+    let c = AnalysisContext(); c.contextualStrings[.general] = hints
+    try await a.setContext(c)
+}
+/// 一条结果拆成带时间的小段；没带时间的跟着前一段
+@available(macOS 26, *)
+func timed(_ t: AttributedString, _ from: Double) -> [Run] {
+    var at = from
+    return t.runs.map { r in
+        let range = r.audioTimeRange, a = range?.start.seconds ?? at, b = range?.end.seconds ?? a
+        at = b
+        return Run(text: String(t[r.range].characters), from: a, to: b)
+    }
+}
+struct Run { let text: String, from: Double, to: Double }
+func emit(_ k: String, _ runs: [Run]) {
+    let line: [String: Any] = [k: tidy(runs.map(\.text).joined()), "runs": runs.map { [$0.text, $0.from, $0.to] as [Any] }]
+    if let d = try? JSONSerialization.data(withJSONObject: line), let s = String(data: d, encoding: .utf8) { print(s) }
+}
+/// 它在标点前后多留了空格，两份接起来时标点会重：去掉
 func tidy(_ t: String) -> String {
-    t.replacingOccurrences(of: " *([，。？！、；：]) *", with: "$1", options: .regularExpression)
+    t.replacingOccurrences(of: " *([，。？！、；：])[，。？！、；： ]*", with: "$1", options: .regularExpression)
 }
 @available(macOS 26, *)
 final class NewEngine {
-    let tr: SpeechTranscriber, analyzer: SpeechAnalyzer
+    let analyzer: SpeechAnalyzer
+    private let listen: Listen
+    /// 同时听的另一个：慢、准。你一停顿它就把这一段写出来，换掉这边先出的字。
+    /// 要各开各的 SpeechAnalyzer：放进同一个里会互相带着，要么都快、要么都慢
+    var better: NewEngine?
+    /// 结果全收完了没有
+    private let ended = DispatchGroup()
+    private let hinted: Bool
     private let input: AsyncStream<AnalyzerInput>, more: AsyncStream<AnalyzerInput>.Continuation
     private let format: AVAudioFormat
     private var conv: AVAudioConverter?, from: AVAudioFormat?
     private var frames: Int64 = 0
+    /// 转好格式的声音，跟结果里的时间是同一条线
+    var heardPcm: ((AVAudioPCMBuffer) -> Void)?
     private var cut = 0.0
-    var said = "", cur = ""
-    var all: String { tidy(said + cur) }
-    init?(_ l: Locale) {
-        tr = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        analyzer = SpeechAnalyzer(modules: [tr])
+    private var said: [Run] = [], cur: [Run] = []
+    var all: [Run] {
+        guard let good = better?.said, let to = good.last?.to else { return said + cur }
+        return good + (said + cur).filter { ($0.from + $0.to) / 2 > to }
+    }
+    init?(_ l: Locale, also: Bool = false, live: Bool = true) {
+        let module: any SpeechModule
+        (module, listen) = recognizer(l, also: also, live: live)
+        hinted = also && !hints.isEmpty
+        analyzer = SpeechAnalyzer(modules: [module])
         (input, more) = AsyncStream.makeStream()
         var f: AVAudioFormat?
-        let t = tr, s = DispatchSemaphore(value: 0)
-        Task.detached { f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]); s.signal() }
+        let s = DispatchSemaphore(value: 0)
+        Task.detached { f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]); s.signal() }
         guard s.wait(timeout: .now() + 3) == .success, let f else { return nil }
         format = f
     }
     func start(_ heard: @escaping () -> Void, _ broke: @escaping (String) -> Void) {
+        better?.start(heard) { _ in }   // 它坏了不影响说话
+        ended.enter()
         Task.detached { [self] in
             do {
+                if hinted { try? await giveHints(analyzer) }
                 try await analyzer.start(inputSequence: input)
-                for try await r in tr.results {
-                    let t = String(r.text.characters), fin = r.isFinal, a = r.range.start.seconds
+                try await listen { [self] t, fin, a in
                     DispatchQueue.main.async { [self] in
                         if a < cut - 0.05 { return }          // 换段之前的话，不算这一段
-                        if fin { said += t; cur = "" } else { cur = t }
+                        if fin { said += t; cur = [] } else { cur = t }
                         heard()
                     }
                 }
             } catch { DispatchQueue.main.async { broke(error.localizedDescription) } }
+            ended.leave()
         }
     }
     /// 录音线程调
     func feed(_ b: AVAudioPCMBuffer) {
+        better?.feed(b)
         if from != b.format { conv = AVAudioConverter(from: b.format, to: format); conv?.primeMethod = .none; from = b.format }
         guard let conv, let o = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Double(b.frameLength) * format.sampleRate / b.format.sampleRate) + 32) else { return }
         var given = false
@@ -162,36 +220,75 @@ final class NewEngine {
         }
         guard o.frameLength > 0 else { return }
         reqLock.lock(); frames += Int64(o.frameLength); reqLock.unlock()
+        heardPcm?(o)
         more.yield(AnalyzerInput(buffer: o))
     }
     /// 另起一段：刚过去的 0.4 秒算新的，开口的头一个字不丢
     func next() {
+        better?.next()
         reqLock.lock(); let now = Double(frames) / format.sampleRate; reqLock.unlock()
-        cut = max(cut, now - 0.4); said = ""; cur = ""
+        cut = max(cut, now - 0.4); said = []; cur = []
         let at = CMTime(seconds: cut, preferredTimescale: 16000), a = analyzer
         Task.detached { try? await a.finalize(through: at) }
     }
     /// 停下来了：让它把听到的马上写全，不等后面的声音
     func flush() {
+        better?.flush()
         let at = CMTime(value: frames, timescale: CMTimeScale(format.sampleRate)), a = analyzer
         Task.detached { try? await a.finalize(through: at) }
     }
+    /// 录完了：两边都写全了再叫 done
     func finish(_ done: @escaping () -> Void) {
+        let a = analyzer, mine = ended
         more.finish()
-        let a = analyzer
-        Task.detached { try? await a.finalizeAndFinishThroughEndOfInput(); try? await Task.sleep(nanoseconds: 50_000_000); DispatchQueue.main.async(execute: done) }
+        Task.detached { try? await a.finalizeAndFinishThroughEndOfInput() }
+        if let better { better.finish { mine.notify(queue: .main, execute: done) } } else { mine.notify(queue: .main, execute: done) }
     }
 }
 let reqLock = NSLock()
+/// 一整个音频文件从头认到尾
+@available(macOS 26, *)
+func whole(_ path: String, _ l: Locale, also: Bool) async throws -> [Run] {
+    let (m, listen) = recognizer(l, also: also, live: false)
+    let an = SpeechAnalyzer(modules: [m]), file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    if also, !hints.isEmpty { try? await giveHints(an) }
+    let all = Task { () -> [Run] in var o: [Run] = []; try await listen { t, _, _ in o += t }; return o }
+    if let end = try await an.analyzeSequence(from: file) { try await an.finalizeAndFinish(through: end) } else { await an.cancelAndFinishNow() }
+    return try await all.value
+}
+/// 文件里的声音，也交给主程序认是不是你在说
+func pcmOf(_ path: String) {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)), let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+          let all = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: all)) != nil,
+          let conv = AVAudioConverter(from: file.processingFormat, to: to), let o = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(Double(all.frameLength) * 16000 / file.processingFormat.sampleRate) + 64) else { return }
+    var given = false
+    conv.convert(to: o, error: nil) { _, st in
+        if given { st.pointee = .endOfStream; return nil }
+        given = true; st.pointee = .haveData; return all
+    }
+    sendPcm(o)
+}
+/// 16k 单声道 16 位才送；攒够 0.2 秒送一次
+var pcmHeld = Data()
+func sendPcm(_ b: AVAudioPCMBuffer, _ least: Int = 0) {
+    guard b.format.sampleRate == 16000, b.format.channelCount == 1, b.format.commonFormat == .pcmFormatInt16, let p = b.int16ChannelData?[0] else { return }
+    pcmHeld.append(Data(bytes: p, count: Int(b.frameLength) * 2))
+    if pcmHeld.count > least { emit("pcm", pcmHeld.base64EncodedString()); pcmHeld.removeAll(keepingCapacity: true) }
+}
 if let f = audioFile {
     if #available(macOS 26, *), let l = newLocale() {
+        // 对照的那个同时听；主的好了先交出去，不等它，它好了再补一行 also
+        let other = Task.detached { () -> [Run] in
+            guard let l = newLocale(also: true) else { return [] }
+            return (try? await whole(f, l, also: true)) ?? []
+        }
         Task.detached {
             do {
-                let tr = SpeechTranscriber(locale: l, preset: .transcription), an = SpeechAnalyzer(modules: [tr])
-                let file = try AVAudioFile(forReading: URL(fileURLWithPath: f))
-                let text = Task { () -> String in var o = ""; for try await r in tr.results { o += String(r.text.characters) }; return o }
-                if let end = try await an.analyzeSequence(from: file) { try await an.finalizeAndFinish(through: end) } else { await an.cancelAndFinishNow() }
-                emit("final", tidy(try await text.value)); exit(0)
+                pcmOf(f)
+                emit("final", try await whole(f, l, also: false))
+                Task.detached { emit("also", await other.value); exit(0) }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                exit(0)
             } catch { fail("没认出来：\(error.localizedDescription)") }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + 90) { fail("识别太久了，分几次说") }
@@ -247,9 +344,16 @@ var lastLevel = Date.distantPast
 var gate = VoiceGate()
 // 新引擎的那个；老系统是空的。YADE_ASR_OLD=1 强制用老的（测试对比用）
 var newer: AnyObject?
-if #available(macOS 26, *), ProcessInfo.processInfo.environment["YADE_ASR_OLD"] == nil, let l = newLocale() { newer = NewEngine(l) }
+// 对照的那个引擎；一直听的语音模式不用
+var second: AnyObject?
+if #available(macOS 26, *), ProcessInfo.processInfo.environment["YADE_ASR_OLD"] == nil, let l = newLocale() {
+    newer = NewEngine(l)
+    (newer as? NewEngine)?.better = NewEngine(l, live: false)
+    if !long, let l2 = newLocale(also: true) { second = NewEngine(l2, also: true) }
+    (newer as? NewEngine)?.heardPcm = { sendPcm($0, 6400) }
+}
 func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
-    if #available(macOS 26, *), let n = newer as? NewEngine { n.feed(buf) } else {
+    if #available(macOS 26, *), let n = newer as? NewEngine { n.feed(buf); (second as? NewEngine)?.feed(buf) } else {
         reqLock.lock()
         req.append(buf)
         if long, let c = copyOf(buf) {
@@ -262,7 +366,7 @@ func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
     let db = decibels(buf)
     if let v = gate.feed(db: db, dt: Double(buf.frameLength) / rate) {
         emit("voice", v)
-        if !v, #available(macOS 26, *), let n = newer as? NewEngine { n.flush() }
+        if !v, #available(macOS 26, *), let n = newer as? NewEngine { n.flush(); (second as? NewEngine)?.flush() }
     }
     guard Date().timeIntervalSince(lastLevel) > 0.06 else { return }
     lastLevel = Date()
@@ -360,7 +464,7 @@ if let f = replayFile {
 }
 
 var heard = Stitcher()
-var last: String { if #available(macOS 26, *), let n = newer as? NewEngine { return n.all }; return heard.all }
+func emitLast(_ k: String) { if #available(macOS 26, *), let n = newer as? NewEngine { emit(k, n.all) } else { emit(k, heard.all) } }
 var done = false
 // 第几段：换段后，上一段迟到的结果不算
 var part = 0
@@ -373,12 +477,12 @@ func listen() {
         guard mine == part, !done else { return }
         if let r = result {
             heard.add(r.bestTranscription.formattedString)
-            if r.isFinal && !long { emit("final", last); done = true; quit() }
-            emit("partial", last)
+            if r.isFinal && !long { emitLast("final"); done = true; quit() }
+            emitLast("partial")
         }
         guard error != nil || (long && result?.isFinal == true) else { return }
         // 没说话就停了也会报错：有字就当结果，没字就算空
-        if !long { emit("final", last); quit() }
+        if !long { emitLast("final"); quit() }
         // 一直听的：这一段到头了就接着起一段，前面的字留着。连着起不来才算坏了
         quickFails = Date().timeIntervalSince(startedAt) < 1 ? quickFails + 1 : 0
         if quickFails > 8 { fail("语音识别一直断，关掉再开一次") }
@@ -395,6 +499,8 @@ func swap() {
 }
 if #available(macOS 26, *), let n = newer as? NewEngine {
     n.start({ if !done { emit("partial", n.all) } }, { fail("语音识别断了：\($0)") })
+    // 对照的坏了不影响说话
+    if let o = second as? NewEngine { o.start({ if !done { emit("also", o.all) } }, { _ in }) }
 } else { listen() }
 if long && replayFile == nil {
     let c = DistributedNotificationCenter.default()
@@ -421,9 +527,9 @@ DispatchQueue.global().async {
         if t == "stop" { break }
     }
     stopInput(); req.endAudio()
-    if #available(macOS 26, *), let n = newer as? NewEngine { n.finish { if !done { done = true; emit("final", last); quit() } } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emit("final", last); quit() }
+    if #available(macOS 26, *), let n = newer as? NewEngine { n.finish { if !done { done = true; emitLast("final"); quit() } } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { emitLast("final"); quit() }
 }
 // 一次最多录 3 分钟
-if !long { DispatchQueue.main.asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio(); if #available(macOS 26, *), let n = newer as? NewEngine { n.finish { if !done { done = true; emit("final", last); quit() } } } } }
+if !long { DispatchQueue.main.asyncAfter(deadline: .now() + 180) { stopInput(); req.endAudio(); if #available(macOS 26, *), let n = newer as? NewEngine { n.finish { if !done { done = true; emitLast("final"); quit() } } } } }
 RunLoop.main.run()

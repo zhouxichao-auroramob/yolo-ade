@@ -1,5 +1,6 @@
 // 语音输入的「什么时候读、什么时候发」（不碰页面，tools/voice_replay.mjs 拿录音直接测它）。
-// 进来的：识别出的全文 text()、在说 / 停了 voice()、每 0.1 秒 tick()；出去的：框里该显示的字、让模型读一次、转圈、发、做事。
+// 进来的：识别出的全文 text()、另一个识别器听到的 also()、在说 / 停了 voice()、每 0.1 秒 tick()；出去的：框里该显示的字、让模型读一次、转圈、发、做事。
+// 两个模型各干各的：live 只改错字，一两秒一次，说着话就一直在改；read 停下来才问，整理全文、听指令、判断发不发，它的结果最终算数。
 // 比对一律只看字、不看标点：识别器停顿后会补个问号、改个逗号，那不是你又说话了。
 (function (root) {
   const isWord = c => /[\p{L}\p{N}]/u.test(c);
@@ -21,6 +22,9 @@
   const OPEN = /(然后|还有|另外|而且|如果|因为|但是|不过|所以|或者|以及|比如|比如说|就是|就是说|的话|之后|那个|这个|[嗯呃和跟把给在与及])$/;
   // 模型最近这么慢（毫秒）时，说着话就先不整理：它一次只答一句，占着的话停下来的那次判断得排队
   const SLOW = 2500;
+  // 边说边改。more：多了这么多字就改一次；still：字停下来这么久（毫秒）也改一次
+  // whole：不超过这么多字就整段给它；更长的只给最后 tail 个字，前面改好的不再动
+  const LIVE = {more: 4, still: 200, whole: 200, tail: 80};
   // 停下这么久还没答上来：不等了
   const GIVE_UP = 15000;
   // 停顿之后单独说的一句「发了」：不用问模型，马上发
@@ -35,10 +39,14 @@
     return Math.max(a.length, b.length) - i - j <= 3;
   }
 
+  // 整理到原文第几个字的一份；tail 用来在识别器改过前面的字后对上位置
+  const piece = (key, text) => ({n: key.length, tail: key.slice(-4), text});
+
   class VoiceCore {
     constructor(h, now = () => performance.now()) {
       this.h = h; this.now = now; const t = now();
       Object.assign(this, {raw: '', key: '', skip: 0, clean: null, seen: 0, lines: [], t0: t, on: false, real: false, onAt: t, offAt: t, textAt: t,
+        live: [], fixing: false, fixKey: '', fixAt: 0, fixFails: 0, grown: [], alsoAll: '', alsoCut: 0,
         busy: false, took: 0, held: false, readKey: null, fails: 0, decision: null, ringAt: 0, done: false, over: false, status: ''});
     }
     // ---- 进 ----
@@ -49,10 +57,13 @@
       if (k !== this.key && this.key && small(this.key, k) && !k.startsWith(this.key)) {   // 后面多出一个字是你还在说，不是改字
         // 没多说字，只是识别器回头改了一两个字：判断照用、倒计时不停，后台再整理一次把字改对
         this.readKey = null; this.fails = 0;
+      } else if (this.key && this.dropped(k)) {
+        // 去掉了一截：那几个字不是你说的（旁边的人、杂音）。不算你又说了话
       } else if (k !== this.key) {
         // 停过再出的字另起一行，模型看得到停顿
         if (this.gap && this.key) { this.lines.push({at: this.key.length, t: this.onAt - this.t0, pause: this.gap}); }
         this.gap = 0; this.textAt = t; this.fails = 0;
+        this.grown = [...this.grown, {n: k.length, t}].slice(-60);
         // 音量没听出来（声音小）但字在长：你还在说。识别器常常一个字一个字地吐，多一个字也算
         if (!this.on && k.length > this.key.length && t - this.offAt > 800) this.offAt = t - 300;
         if (this.on) this.real = true;
@@ -60,6 +71,26 @@
       }
       this.raw = s; this.key = k; this.h.show(this.shown());
     }
+    // 后来的字是现在的去掉中间或末尾一截：照原来的状态接着，跟没出现过那截一样
+    dropped(k) {
+      if (k.length >= this.key.length) return false;
+      let i = 0, j = 0;
+      while (i < k.length && this.key[i] === k[i]) i++;
+      while (j < k.length - i && this.key[this.key.length - 1 - j] === k[k.length - 1 - j]) j++;
+      if (i + j < k.length || this.key.length - k.length < 2) return false;
+      const gone = this.key.length - k.length;
+      const ok = c => c && c.n <= i;
+      if (!ok(this.clean)) this.clean = null;
+      this.live = this.live.filter(ok);
+      this.lines = this.lines.filter(l => l.at <= i || l.at >= i + gone).map(l => l.at <= i ? l : {...l, at: l.at - gone});
+      this.seen = Math.min(this.seen, i); this.real = false; this.fixKey = ''; this.readKey = null; this.fails = 0;
+      // 末尾那截没了：最后一次真出字是在它之前
+      if (!j) this.textAt = this.grown.findLast(g => g.n <= i)?.t ?? this.textAt;
+      return true;
+    }
+    // 另一个识别器听到的全文：不显示，只给模型对照
+    also(full) { this.alsoAll = full; }
+    get heardAlso() { return this.alsoAll.slice(this.alsoCut); }
     voice(on) {
       if (this.over || on === this.on) return;
       const t = this.now(); this.on = on;
@@ -85,9 +116,10 @@
       if (this.ringAt) { if (t >= this.ringEnd && !this.maybe() && this.decision) { this.ringAt = 0; this.send(); return; } if (t >= this.ringEnd && !this.decision) this.say('judging'); }
       if (!this.key) return;
       if (!this.done && !this.ringAt && quiet >= 350 && this.go()) return;
+      if (this.canLive()) this.fix();
       if (!this.busy && this.key !== this.readKey && this.fails < 2) {
         if (this.done || (quiet >= 350 && t - this.textAt >= 200)) this.read(this.done ? 'release' : 'pause');
-        else if (this.key.length - (this.readKey ?? '').length >= 18 && this.took < SLOW) this.read('speaking');   // 一口气说着没停：边说边整理、边纠错
+        else if (!this.liveOk() && this.key.length - (this.readKey ?? '').length >= 18 && this.took < SLOW) this.read('speaking');   // 没有边说边改的模型：一口气说着没停时，由它顺带改
       }
       let d = this.decision;
       // 模型没答上来：没改过错字的话不自动发，留在框里告诉你一声（说「发了」、按回车照样能发）。晚到的答案照用
@@ -114,24 +146,53 @@
     hold() { this.unring(); this.held = true; this.decision = {send: 'hold'}; }
     go() {
       const at = this.lines.at(-1)?.at; if (!at || at < this.seen || !GO.test(this.key.slice(at))) return false;
-      const text = this.clean?.n === at ? this.clean.text : this.raw.slice(0, cut(this.raw, at)[0]);
+      const text = [this.clean, ...this.live].findLast(c => c?.n === at)?.text ?? this.raw.slice(0, cut(this.raw, at)[0]);
       this.setText(text.replace(/[，,、\s]+$/, '')); this.send(); return true;
     }
     send() { if (this.over) return; this.h.send(); this.end(); }
+
+    // ---- 边说边改 ----
+    liveOk() { return !!this.h.live && this.fixFails < 3; }
+    canLive() {
+      if (this.fixing || this.done || !this.liveOk() || this.key === this.fixKey || this.key.length < 2 || this.clean?.n >= this.key.length || this.now() < this.fixAt) return false;
+      return Math.abs(this.key.length - this.fixKey.length) >= LIVE.more || this.now() - this.textAt >= LIVE.still;
+    }
+    async fix() {
+      const key = this.key, skip = this.skip;
+      // 整段一起改：后面的话常能说明前面那个词听错了
+      const base = key.length > LIVE.whole ? [this.clean, ...this.live].filter(c => c && c.n <= key.length - LIVE.tail).sort((a, b) => a.n - b.n).at(-1) : null;
+      const n = base ? this.covered(base) : 0, done = base?.text ?? '';
+      const text = cut(this.raw, n)[1].replace(n ? PUNCT : /^\s+/, ''), shown = this.shown();
+      this.fixing = true; this.fixKey = key;
+      let res = null;
+      try { res = await this.h.live({done, text, shown: shown.startsWith(done) ? shown.slice(done.length) : '', also: this.heardAlso}); } catch { }
+      this.fixing = false;
+      if (this.over || skip !== this.skip) return;
+      // 还没起好、正忙：过一会儿再来，不算没答上来
+      if (res === 'wait') { this.fixKey = ''; this.fixAt = this.now() + 500; return; }
+      this.fixFails = res?.text || res === 'clear' ? 0 : this.fixFails + 1;
+      // 「都擦掉」：等它的时候又多出字，先不擦（可能是「都擦掉的那种按钮」），会再问一次
+      if (res === 'clear') { if (this.key.length <= key.length && small(key, this.key)) { this.unring(); this.h.act({do: 'clear'}); } return; }
+      // 等它的时候 read 已经整理到这儿、或者前面的字变了：不要
+      if (res?.text && !(this.clean?.n >= key.length) && (this.key.startsWith(key) || small(key, this.key))) {
+        this.live = [...this.live, piece(key, done + this.glue(done, this.raw, n) + res.text)].slice(-20);
+        this.h.show(this.shown());
+      }
+    }
 
     // ---- 读 ----
     async read(trigger) {
       const key = this.key, raw = this.raw, seen = this.seen;
       const at = this.now(); this.busy = true; this.readKey = key;
       let res = null;
-      try { res = await this.h.read({text: cut(raw, seen)[1], dictated: raw, timeline: this.timeline(), prev_clean: this.clean?.text ?? '', trigger}); } catch { }
+      try { res = await this.h.read({text: cut(raw, seen)[1], dictated: raw, timeline: this.timeline(), prev_clean: this.best()?.text ?? '', also: this.heardAlso, trigger}); } catch { }
       this.busy = false; this.took = this.took ? (this.took + this.now() - at) / 2 : this.now() - at;
       if (this.over) return;
       if (!res) { this.fails++; if (this.key === key) this.readKey = null; return this.tick(); }
       this.fails = 0;
-      const fresh = this.key === key || small(key, this.key);
+      const fresh = small(key, this.key);
       const was = norm(this.shown());
-      if (fresh || this.key.startsWith(key)) { this.clean = {n: key.length, tail: key.slice(-4), text: res.clean}; this.h.show(this.shown()); }
+      if (fresh || this.key.startsWith(key)) { this.clean = piece(key, res.clean); this.h.show(this.shown()); }
       // 说着话时问的，答回来你正好停在这儿：直接用，不再问一遍
       if (!fresh || (trigger === 'speaking' && !this.done && (this.key !== key || this.silence() < 350))) { if (fresh) this.readKey = null; return this.tick(); }
       if (this.held) return;                       // 等它答的时候你点了「先别发」
@@ -166,16 +227,22 @@
     }
     // ---- 框里显示的：整理好的 + 之后新说的。识别器回头改了前面一两个字也不退回原文，免得跳 ----
     shown() {
-      const c = this.clean; if (!c) return this.raw;
-      let n = c.n;
-      if (this.key.slice(Math.max(0, n - 4), n) !== c.tail) { const i = this.key.indexOf(c.tail, Math.max(0, n - 10)); if (i >= 0 && i <= n + 6) n = i + c.tail.length; }
-      const tail = cut(this.raw, n)[1];
-      if (!norm(tail)) return c.text;
-      const rest = tail.replace(PUNCT, ''), glue = /[。？！，、；：,.!?;:]$/.test(c.text) || !c.text ? '' : (tail.match(PUNCT)?.[0].trim() ?? '');
-      return c.text + glue + rest;
+      const c = this.best(); if (!c) return this.raw;
+      const n = this.covered(c), tail = cut(this.raw, n)[1];
+      return norm(tail) ? c.text + this.glue(c.text, this.raw, n) + tail.replace(PUNCT, '') : c.text;
     }
-    setText(text) { this.clean = {n: this.key.length, tail: this.key.slice(-4), text}; this.h.show(this.shown()); }
-    clear() { this.skip += this.key.length; Object.assign(this, {raw: '', key: '', clean: null, seen: 0, lines: [], readKey: null, decision: null}); this.h.show(''); }
+    // 整理好的和边说边改的，用管到最后面的那份；一样远的用整理好的
+    best() { const l = this.live.at(-1); return l && l.n > (this.clean?.n ?? 0) ? l : this.clean; }
+    // 这份整理到原文的第几个字：识别器回头改过前面的字，就按结尾那几个字对
+    covered({n, tail}) {
+      if (this.key.slice(Math.max(0, n - 4), n) === tail) return n;
+      const i = this.key.indexOf(tail, Math.max(0, n - 10));
+      return i >= 0 && i <= n + 6 ? i + tail.length : n;
+    }
+    // 整理好的和后面新说的之间：前面没标点就用原文那里的
+    glue(text, raw, n) { return !text || /[。？！，、；：,.!?;:]$/.test(text) ? '' : (cut(raw, n)[1].match(PUNCT)?.[0].trim() ?? ''); }
+    setText(text) { this.live = []; this.clean = piece(this.key, text); this.h.show(this.shown()); }
+    clear() { this.skip += this.key.length; this.alsoCut = this.alsoAll.length; Object.assign(this, {raw: '', key: '', clean: null, live: [], fixKey: '', seen: 0, lines: [], readKey: null, decision: null}); this.h.show(''); }
   }
   // ADE 不在最前面时要先叫名字：「小优小优」「你好小优」（识别器写成同音字也算）。返回名字后面的话；没叫是 null
   const NAME = '[小晓肖笑校][优悠幽尤由游油有右又友佑诱忧]';

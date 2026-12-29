@@ -4,27 +4,49 @@ use crate::Shared;
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// 用哪家、哪一档
+enum Pick {
+    /// 剩得最多的那家，最便宜的一档
+    Roomiest,
+    /// 你给语音选的那个（见 helper::for_voice）
+    Voice,
+    Cheapest(&'static str),
+    Middle(&'static str),
+}
+
 pub struct Quick {
     pub job: Job<'static>,
-    /// 定死用哪一家；空的就挑剩得最多的
-    cli: &'static str,
+    pick: Pick,
     held: Mutex<Option<(i64, Fixer)>>,
 }
 
 impl Quick {
+    const fn with(pick: Pick, job: Job<'static>) -> Self {
+        Quick { job, pick, held: Mutex::new(None) }
+    }
     pub const fn new(job: Job<'static>) -> Self {
-        Quick { job, cli: "", held: Mutex::new(None) }
+        Self::with(Pick::Roomiest, job)
+    }
+    pub const fn voice(job: Job<'static>) -> Self {
+        Self::with(Pick::Voice, job)
     }
     pub const fn of(cli: &'static str, job: Job<'static>) -> Self {
-        Quick { job, cli, held: Mutex::new(None) }
+        Self::with(Pick::Cheapest(cli), job)
+    }
+    pub const fn middle(cli: &'static str, job: Job<'static>) -> Self {
+        Self::with(Pick::Middle(cli), job)
     }
 
-    /// 指定的那家、没指定就剩得最多的那家，都用最便宜的一档
     fn start(&self, app: &Shared) -> Option<Fixer> {
-        if !self.cli.is_empty() {
-            return Fixer::start(app, self.cli, &self.job);
+        match self.pick {
+            Pick::Roomiest => crate::suggest::by_room(app).iter().find_map(|c| Fixer::start(app, c, &self.job)),
+            Pick::Voice => crate::asr::start_one(app, "", &self.job, None),
+            Pick::Cheapest(cli) => Fixer::start(app, cli, &self.job),
+            Pick::Middle(cli) => {
+                let s = crate::helper::middle(app, cli);
+                Fixer::start(app, cli, &Job { model: s.model.as_deref(), effort: s.effort.as_deref(), ..self.job })
+            }
         }
-        crate::suggest::by_room(app).iter().find_map(|c| Fixer::start(app, c, &self.job))
     }
 
     /// 问一句。答坏了、没答上来换个新的再问一次；ok 看这次答得能不能用

@@ -28,7 +28,7 @@ with=小高，said=「问下小王接口好了没」→ {"why":"点名别人","t
 with=小高，said=「看一下日志」→ {"why":"对方和 AI 都可能","to":"unsure","text":"看一下日志"}"#;
 const HELLO: &str = "<chat>\nwith: 小高\n小高：在吗\n</chat>\n<asks>[]</asks>\n<said>在的</said>";
 
-static WHO: Quick = Quick::new(Job { sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具", ok: |r| r.contains("\"to\""), model: None, effort: None });
+static WHO: Quick = Quick::new(Job { what: "reception", sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具", ok: |r| r.contains("\"to\""), model: None, effort: None });
 
 pub fn warm(app: &Shared) {
     WHO.warm(app);

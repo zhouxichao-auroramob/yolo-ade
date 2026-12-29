@@ -32,7 +32,7 @@ const SYS: &str = r#"用户同时开着好几个 AI 编程任务，任务列表�
 - 每个编号都要写，各写各的：同一件事 working 写接下来在办的，stopped 写结果。
 - 只写资料里有的；没做完的不能写成做完了。"#;
 
-const JOB: Job<'static> = Job { sys: SYS, hello: "<task n=\"100\" state=\"stopped\">\n标题：（空）\n</task>\n这条是试通不通的，回 100|准备好了", note: "按上面的格式每个任务只输出一行「编号|那句话」，不用任何工具", ok: |r| r.contains("100|"), model: None, effort: None };
+const JOB: Job<'static> = Job { what: "doing", sys: SYS, hello: "<task n=\"100\" state=\"stopped\">\n标题：（空）\n</task>\n这条是试通不通的，回 100|准备好了", note: "按上面的格式每个任务只输出一行「编号|那句话」，不用任何工具", ok: |r| r.contains("100|"), model: None, effort: None };
 /// 任务用哪家的模型，就用那家最便宜的一档写
 static MODELS: [Quick; 3] = [Quick::of("claude", JOB), Quick::of("codex", JOB), Quick::of("agy", JOB)];
 /// 其余的 CLI（没有能常驻的小模型）用剩得最多的那家
