@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YOLO ADE 演示</title>
+<!-- 首页里嵌的就是 ADE 自己的界面（ui/ 是发布时放进来的 app/ui），后台换成 demo-data.js -->
+<link rel="stylesheet" href="ui/app.css">
+<style>html,body{overflow:hidden}
+/* 演示里对话短，用不着把你上一句钉在顶上；语音小条和用量面板错开 */
+#stickq{display:none!important}body:has(#pilot) #pop{margin-top:96px}.composer .bar .lp *{white-space:nowrap}
+/* 嵌在窄框里：只留对话，工具栏也只留要紧的 */
+body.focus #app{grid-template-columns:minmax(0,1fr)}body.focus #rail,body.focus #items{display:none}body.focus #voicecap .vhint{display:none}
+@media (max-width:520px){.composer .bar .lp>*:not(:first-child){display:none!important}}
+.toast,#tip{display:none!important}
+#hand{position:fixed;z-index:999;left:0;top:0;width:26px;height:26px;pointer-events:none;opacity:0;transition:transform .8s cubic-bezier(.4,0,.2,1),opacity .3s;filter:drop-shadow(0 3px 5px #000a)}
+#hand.on{opacity:1}#hand.tap svg{transform:scale(.78)}#hand svg{transition:transform .12s}</style>
+</head>
+<body>
+<div id="app">
+  <nav id="rail"></nav>
+  <section id="items"><header class="colhead" id="colhead"></header><div class="chips" id="chips"></div><div id="list"></div></section>
+  <main id="work"><div class="tabs" id="tabs"></div><div id="body"></div><div id="live" hidden></div><div id="resume" hidden></div>
+    <div id="drawer" hidden><div class="dgrip"></div><div class="dsplit"><div class="dpane" id="dpa"><div class="dbar"><span id="dta"></span><span id="dsa"></span></div><div class="term" id="terma"></div></div><div class="dvgrip" id="dvg"></div><div class="dpane" id="dps"><div class="dbar"><span id="dtabs"></span><span id="dsub"></span><button id="dcli" hidden></button></div><div class="term" id="terms"></div></div></div></div></main>
+</div>
+<div id="modal" hidden></div><div id="pop" hidden></div><div id="tip" hidden></div><div id="pick" class="pk" hidden></div>
+<div id="hand"><svg viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z" fill="#fff" stroke="#0a1022" stroke-width="1.4"/></svg></div>
+<script src="demo-data.js"></script>
+<script src="ui/vendor/icons.js"></script><script src="ui/vendor/brands.js"></script><script src="ui/i18n.js"></script><script src="ui/en.js"></script><script src="ui/voice-core.js"></script><script src="ui/expert.js"></script><script src="ui/sched.js"></script><script src="ui/prefs.js"></script><script src="ui/secret.js"></script><script src="ui/blocks.js"></script><script src="ui/skillup.js"></script><script src="ui/app.js"></script><script src="ui/hands.js"></script><script src="ui/pilot.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

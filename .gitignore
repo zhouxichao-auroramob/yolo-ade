@@ -10,3 +10,4 @@ app/src-tauri/binaries/
 app/src-tauri/tauri.macos.conf.json
 .DS_Store
 *.dmg
+site/ui

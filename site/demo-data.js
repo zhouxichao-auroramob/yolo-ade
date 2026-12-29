@@ -1,4 +1,4 @@
-// 官网配图用的演示数据：代替 Rust 后台回答界面的 invoke。全是编的项目，不读本机任何任务。
+// 官网演示用的数据：代替 Rust 后台回答界面的 invoke（首页里跑的真界面、tools/shots 截图都用它）。全是编的项目，不读本机任何任务。
 (() => {
   const now = Date.now(), min = 60e3, hour = 60 * min;
   const project = (id, name) => ({id, host: null, dirs: ['~/' + name], name, path: '/Users/me/' + name, path_display: '~/' + name, status: 'run', live: 1, conversations: 3, feishu: 0, added_at: 0});
@@ -58,11 +58,12 @@
     conversation: ({id}) => ({conversation: {...D.tasks.find(t => t.id === id)}, messages: D.messages[id] ?? [], activity: {doing: null, said: null, recent: []}, model: D.tasks.find(t => t.id === id)?.model ?? null, background: [], context: D.context[id] ?? null, more: false}),
     local_catalog: () => ({clis: [cli('claude', 'Claude Code'), cli('codex', 'Codex'), cli('gemini', 'Antigravity')], skills: ['release', 'code-review', 'api-design', 'figma-to-code'].map(name => ({name, description: '', source: 'claude', dir: ''})), roles: []}),
     local_models: () => [['claude', 'Claude Code'], ['codex', 'Codex'], ['gemini', 'Antigravity']].map(([id, name]) => ({id, name, cli: id, host: null, kind: 'cli', works: true, variants: [], launch: id, version: ''})), hosts: () => [], trash_list: () => [], moved_tasks: () => ({}), team_threads: () => [], slash_commands: () => [], cli_updates: () => [], top_prompts: () => [],
-    pins: () => ({tasks: {}, projects: {}}), get_rail: () => [], get_theme: () => new URLSearchParams(location.search).get('theme') || 'light', get_coordinator: () => specs.claude, usage: () => D.usage,
+    pins: () => ({tasks: {}, projects: {}}), get_rail: () => [], get_theme: () => new URLSearchParams(location.search).get('theme') || 'night', get_coordinator: () => specs.claude, usage: () => D.usage,
     earlier_parts: () => [], system_lang: () => 'zh', git_info: () => ({repo: true, remote: true, handoff: false}), home_dir: () => '/Users/me', workspace_root: () => '~/.yolo/ade', get_compact_at: () => null,
     pty_snapshot: ({id}) => D.screens[id] ? [D.screens[id], 1] : ['', 1], open_shell: () => 'shell:demo', get_review_off: () => false, bridge_info: () => null, asr_start: () => null,
     codex_resets: () => ({credits: []}), ade_stats: () => null, sync_status: () => null, asr_read: () => new Promise(() => {}),
   };
+  window.DEMO_ANSWERS = answers;
   const handlers = window.DEMO_ON = {};
   window.DEMO_EMIT = (name, payload) => (handlers[name] ?? []).forEach(f => f({payload}));
   window.DEMO_MISS = new Set();

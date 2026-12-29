@@ -1,4 +1,4 @@
-// 给官网截图：用 ADE 自己的界面（app/ui）加演示数据（demo.js），在无头 Chrome 里截。
+// 给官网截图：用 ADE 自己的界面（app/ui）加演示数据（site/demo-data.js），在无头 Chrome 里截。
 // 用法：node tools/shots/shoot.mjs <输出目录> [场景名…]
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -12,7 +12,7 @@ const types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const srv = createServer(async (q, r) => {
   const p = normalize(new URL(q.url, 'http://x').pathname);
   try {
-    let b = p === '/demo.js' ? await readFile(join(here, 'demo.js')) : await readFile(join(ui, p === '/' ? 'index.html' : p));
+    let b = p === '/demo.js' ? await readFile(join(here, '../../site/demo-data.js')) : await readFile(join(ui, p === '/' ? 'index.html' : p));
     if (p === '/') b = b.toString().replace('<script src="vendor/xterm.js">', '<script src="demo.js"></script>$&');
     r.writeHead(200, {'content-type': (types[extname(p)] ?? (p === '/' ? 'text/html' : 'application/octet-stream')) + ';charset=utf-8'}).end(b);
   } catch { r.writeHead(404).end(); }
@@ -27,14 +27,14 @@ ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { wait.get(m.id)?.
 const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const id = ++n; wait.set(id, m => m.error ? no(new Error(method + ' ' + m.error.message)) : ok(m.result)); ws.send(JSON.stringify({id, method, params, sessionId})); });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 await mkdir(out, {recursive: true});
-const jobs = Object.entries(scenes).flatMap(([k, s]) => [[k, s], [k + '-dark', {...s, theme: 'dark'}]]);   // 每个场景浅色、深色各一张
+const jobs = Object.entries(scenes);   // 都用夜蓝外观，和官网的主色一致
 for (const [name, s] of jobs) {
   if (only.length && !only.includes(name)) continue;
   const {targetId} = await send('Target.createTarget', {url: 'about:blank'}), {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
   const cdp = (m, p) => send(m, p, sessionId);
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', {width: s.size[0], height: s.size[1], deviceScaleFactor: 2, mobile: false});
-  await cdp('Page.navigate', {url: base + '?theme=' + (s.theme ?? 'light')}); await sleep(900);
+  await cdp('Page.navigate', {url: base + '?theme=' + (s.theme ?? 'night')}); await sleep(900);
   await cdp('Runtime.evaluate', {expression: `document.head.insertAdjacentHTML('beforeend', '<style>.toast,#tip{display:none!important}*{caret-color:transparent!important}</style>')`});
   const run = async code => { const r = await cdp('Runtime.evaluate', {expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) console.log('  ', name, r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
   await run(s.run ?? ''); await sleep(s.settle ?? 700);
