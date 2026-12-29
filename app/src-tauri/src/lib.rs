@@ -121,13 +121,15 @@ pub(crate) fn current_error(app: &App, id: &str) -> Option<String> {
     (wrote <= first + 3000).then_some(e)
 }
 
+type JobMap = std::collections::HashMap<String, Vec<yade_core::model::Job>>;
+static JOBS: std::sync::Mutex<Option<(i64, JobMap)>> = std::sync::Mutex::new(None);
+
 /// 各个终端里还在跑的命令：CLI 开的 shell（模型让跑的命令都经过 shell）和它下面的进程，跑了 5 秒以上的。
 /// 一次 ps 拿全部进程，缓存 3 秒
 pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<yade_core::model::Job>> {
     use std::collections::HashMap;
-    static CACHE: std::sync::Mutex<Option<(i64, HashMap<String, Vec<yade_core::model::Job>>)>> = std::sync::Mutex::new(None);
     let now = yade_core::now_ms();
-    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() {
+    if let Some((at, v)) = JOBS.lock().unwrap().as_ref() {
         if now - at < 3000 {
             return v.clone();
         }
@@ -196,7 +198,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
             j.service = serves(j.pid, &procs, &ears);
         }
     }
-    *CACHE.lock().unwrap() = Some((now, res.clone()));
+    *JOBS.lock().unwrap() = Some((now, res.clone()));
     res
 }
 
@@ -307,17 +309,33 @@ fn out_tail(buf: &[u8], cut: bool) -> Option<String> {
 /// 停掉一条后台命令：只认这个任务名下、此刻还在跑的那条；从它往下整串一起结束，先好好说，2 秒还在就强停
 pub(crate) fn stop_job(app: &App, id: &str, pid: u32) -> Result<(), String> {
     if !terminal_jobs(app).get(id).is_some_and(|l| l.iter().any(|j| j.pid == pid)) {
-        return Err("这条命令已经不在跑了".into());
+        // 点的时候它刚好自己跑完了：就是停了
+        return if process_alive(&pid.to_string()) { Err("这条命令已经不归这个任务管了，刷新后再看".into()) } else { Ok(()) };
     }
-    let ids = process_tree(pid);
-    let kill = |sig: &str, ids: &[String]| std::process::Command::new("/bin/kill").arg(sig).args(ids).stderr(std::process::Stdio::null()).status();
-    let _ = kill("-TERM", &ids);
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    let left: Vec<String> = ids.into_iter().filter(|p| process_alive(p)).collect();
-    if !left.is_empty() {
-        let _ = kill("-KILL", &left);
+    let stopped = end_processes(process_tree(pid));
+    // 列表缓存着几秒前的样子：清掉，不然停掉的又冒出来
+    *JOBS.lock().unwrap() = None;
+    if stopped { Ok(()) } else { Err("没停掉，可以到终端里看看".into()) }
+}
+
+/// 结束这几个进程：先好好说，2 秒还在就强停。停了马上返回，不等满
+fn end_processes(mut left: Vec<String>) -> bool {
+    // 已经退出、只等父进程来收的（Z）算停了
+    let running = |ids: &[String]| -> Vec<String> {
+        let Ok(out) = std::process::Command::new("/bin/ps").args(["-o", "pid=,stat=", "-p", &ids.join(",")]).output() else { return ids.to_vec() };
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().split_once(' ')).filter(|(_, st)| !st.trim().starts_with('Z')).map(|(p, _)| p.to_string()).collect()
+    };
+    for (sig, times) in [("-TERM", 20), ("-KILL", 10)] {
+        let _ = std::process::Command::new("/bin/kill").arg(sig).args(&left).stderr(std::process::Stdio::null()).status();
+        for _ in 0..times {
+            left = running(&left);
+            if left.is_empty() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
-    Ok(())
+    false
 }
 
 pub(crate) fn process_alive(pid: &String) -> bool {
@@ -394,7 +412,7 @@ fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String,
             continue;
         }
         // CLI 自己、插件和常驻服务（adb server 之类）不是它在等的命令
-        if matches!(exe(cmd).as_str(), "claude" | "codex" | "agy" | "node" | "bun" | "ps" | "caffeinate") || cmd.contains("/.claude/plugins/") || cmd.contains("fork-server") || cmd.contains("daemon") {
+        if matches!(exe(cmd).as_str(), "claude" | "codex" | "agy" | "node" | "bun" | "ps" | "caffeinate") || cmd.contains("/.claude/plugins/") || cmd.contains("fork-server") || cmd.contains("daemon") || exe(cmd).contains("crashpad") {
             continue;
         }
         if out.iter().filter(|x: &&(String, u32, i64, String)| &x.0 == task).count() >= 2 {
@@ -1276,6 +1294,12 @@ fn get_review_off(app: State<'_, Shared>, id: String) -> bool {
 /// 交叉评审默认关：用户在这个任务上点开过（存的是 0）才自动审
 fn review_off(app: &App, id: &str) -> bool {
     app.store.setting(&format!("review-off:{id}")).as_deref() != Some("0")
+}
+
+/// 开着交叉评审的主任务：左栏里它们的评审那一行一直留着
+#[tauri::command(async)]
+fn reviews_on(app: State<'_, Shared>) -> Vec<String> {
+    app.store.settings_with_prefix("review-off:").into_iter().filter(|(_, v)| v == "0").map(|(id, _)| id).collect()
 }
 
 /// 关掉 / 打开这个主任务的交叉评审：关了，方案、代码交回后 ADE 不再自动交给评审
@@ -5905,7 +5929,7 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             overview, uiblocks::ade_sent, uiblocks::ade_page, selfup::ade_update, selfup::ade_update_check, selfup::ade_update_install, conversation, translate_get, translate_set, translate_in, step_diff, step_text, denied_cmd, get_rail, set_rail, save_paste, open_report, file_mtime, codex_account::codex_resets, codex_account::codex_reset_use, codex_account::codex_login, review_preview, cancel_relaunch, moved_tasks, earlier_parts, cross_review, set_review_spec, get_review_off,
-            set_review_off,
+            set_review_off, reviews_on,
             slash_commands,
             switch_vendor,
             get_compact_at,
@@ -5940,6 +5964,21 @@ pub fn run() {
 
 #[cfg(test)]
 mod start_tests {
+    #[test]
+    fn stopping_a_command_ends_everything_under_it() {
+        let run = |cmd: &str| std::process::Command::new("/bin/sh").args(["-c", cmd]).spawn().unwrap();
+        // 听话的：很快就停；不理 TERM 的：强停。底下的 sleep 也一起停
+        for (cmd, most) in [("sleep 61 & wait", 1500), ("trap '' TERM; while :; do sleep 0.2; done", 4000)] {
+            let mut c = run(cmd);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let (ids, t) = (super::process_tree(c.id()), std::time::Instant::now());
+            assert!(ids.len() > 1);
+            assert!(super::end_processes(ids));
+            assert!(t.elapsed().as_millis() < most, "{cmd} {:?}", t.elapsed());
+            let _ = c.wait();
+        }
+    }
+
     use super::*;
 
     #[test]

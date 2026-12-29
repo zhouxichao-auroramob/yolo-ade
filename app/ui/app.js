@@ -1149,6 +1149,11 @@ function railItems() {
 }
 const pinnedTask = id => !!S.pins?.tasks?.[id];
 const pinnedProject = id => !!S.pins?.projects?.[id];
+// 开着交叉评审的任务：评审那一行不收进「早做完的」，随时能点开看上次审的
+S.revOn = new Set();
+const loadRevOn = () => invoke('reviews_on').then(l => { S.revOn = new Set(l ?? []); renderItems(); }).catch(() => {});
+loadRevOn(); addEventListener('focus', loadRevOn);
+const keepsReview = (id, role) => ['交叉评审', _t('交叉评审')].includes(role) && (id in (S.revOff ?? {}) ? !S.revOff[id] : S.revOn.has(id));
 async function loadPins() { try { S.pins = await invoke('pins'); } catch { S.pins = {tasks: {}, projects: {}}; } }
 async function togglePin(kind, id) {
   const on = !(kind === 'task' ? pinnedTask(id) : pinnedProject(id));
@@ -1591,7 +1596,7 @@ const schedName = s => s.what.replace(/^(com|org|io|net|cn|dev|me)\.[\w-]+\.(?=\
 function schedRow(s) {
   const next = schedNext(s), busy = S.schedCancel.has(s.id), open = S.schedOpen.has(s.id), t = next && nextText(next).match(/^(.*) (\S+)$/);
   const bad = s.on && s.last_exit ? `<span class="sc-bad">${_t('上次没跑成（退出码 {0}）', s.last_exit)}</span>` : '';
-  const act = inClaude(s) ? `<button class="icon-btn ${busy ? 'spin' : ''}" data-sched-cancel="${esc(s.id)}" ${busy ? 'disabled' : ''} data-tip="${busy ? _t('正在取消…') : _t('取消这个定时')}">${icon('trash')}</button>`
+  const act = inClaude(s) ? `<button class="icon-btn ibtn ${busy ? 'busy' : ''}" data-sched-cancel="${esc(s.id)}" ${busy ? 'disabled' : ''} data-tip="${busy ? _t('正在取消…') : _t('取消这个定时')}">${icon('trash')}</button>`
     : `${s.kind === 'file' ? '' : `<button class="sc-sw ${s.on ? 'on' : ''}" role="switch" aria-checked="${s.on}" aria-label="${_t('开关')}" data-sched-set="${esc(s.id)}" data-tip="${s.on ? _t('点了先停着，随时能再开') : _t('点了接着按时跑')}"><i></i></button>`}<button class="icon-btn" data-sched-del="${esc(s.id)}" data-tip="${_t('删掉')}">${icon('trash')}</button>`;
   return `<div class="sc-row ${s.on ? '' : 'off'} ${open ? 'open' : ''}"><button class="sc-hit" data-sched-open="${esc(s.id)}" aria-expanded="${open}">
     <span class="sc-at">${t ? `<b>${t[2]}</b><small>${t[1]}</small>` : `<b>${s.on ? '—' : _t('停着')}</b>`}</span>
@@ -2144,8 +2149,8 @@ function renderItems() {
   // 6 小时前就做完的角色收起来，只留一行「还有 N 个早做完的」，点了再显示
   const kids = id => {
     const groups = roleGroups(id), showAll = S.showOld.has(id);
-    const old = groups.filter(([, g]) => g.every(staleKid));
-    const shown = showAll ? groups : groups.filter(([, g]) => !g.every(staleKid));
+    const gone = ([r, g]) => g.every(staleKid) && !keepsReview(id, r);
+    const old = groups.filter(gone), shown = showAll ? groups : groups.filter(x => !gone(x));
     return shown.map(([r, g]) => roleLine(r, g) + helperLines(g)).join('')
       + (old.length ? `<button class="rmore" data-kold="${id}">${showAll ? _t('收起早做完的') : `${_t(`还有`)} ${old.length} ${_t(`个早做完的`)}`}</button>` : '');
   };
@@ -3756,7 +3761,7 @@ async function start(prompt) {
   if (!S.project || starting) return;
   starting = true;
   // 没开成：附件放回去（不然输入框里的「[图1]」对不上图）
-  const ak = attKey(), attSnap = (S.atts[ak] ?? []).slice();
+  const ak = mainKey(), attSnap = (S.atts[ak] ?? []).slice();
   const putBack = () => { if (attSnap.length && !(S.atts[ak]?.length)) { S.atts[ak] = attSnap; renderAtts(); } };
   prompt = await withMentions(withAtts(prompt), null);
   try {
@@ -4180,7 +4185,7 @@ function subLines(c) {
   const line = x => `<div class="rline subag quiet${S.subOpen?.id === x.id ? ' on' : ''}" data-subag="${esc(x.id)}" data-subag-name="${esc(x.name)}" data-subag-kind="${esc(x.kind)}" data-tip="${esc(x.name)}" data-tip-sub="${esc([x.kind, x.running ? _t('在干活') : _t('做完了'), _t('点开可以看、可以给它补充要求')].filter(Boolean).join(' · '))}">${x.running ? '<span class="st busy"><i class="pulse"></i></span>' : stIcon('handed')}<b class="sa-tag">${_t('子代理')}</b><span class="rw">${esc(x.name)}</span><time>${x.running ? `<span data-tick="${x.started}">${dur(now - x.started)}</span>` : when(x.last)}</time></div>`;
   return asks + show.map(line).join('') + (more ? `<div class="rmore">${_t('还有')} ${more} ${_t('个子代理在跑')}</div>` : '');
 }
-// 点子代理：右边看它的来往（在跑的每 4 秒刷一次），底下能给它补充要求、标题栏能停。
+// 点子代理：右边看它的来往（在跑的每 4 秒刷一次），底下能给它补充要求、能停。
 // 它跑在主任务的 CLI 进程里，没有自己的输入口：话和「停」都由主代理原样转过去
 S.subOpen = null;   // {id, of, name, kind}
 const subNow = x => (S.overview?.conversations ?? []).flatMap(c => c.subs ?? []).find(y => y.id === x.id);
@@ -4191,7 +4196,11 @@ const subBrief = {};   // 交给它的任务展开着没有
 async function showSub(x) {
   S.subOpen = x; renderItems();
   const sub = s => `${x.kind ? x.kind + ' · ' : ''}${s?.running ? _t('在干活') : _t('做完了')}`;
-  const words = m => `<div class="sa-b">${m.raw ? twoLang(m.raw, m.text) : md(m.text)}</div>`;
+  // 给它的话跟主对话里你的话一样处理：去掉 CLI、ADE 加的那层，图片摆缩略图
+  const words = m => {
+    const t = m.role === 'user' ? ownWords(m.text) : m.text;
+    return `<div class="sa-b">${m.raw ? twoLang(m.raw, t) : md(t.replace(ATT_RE, '[$1$2]'))}</div>${m.role === 'user' ? userImgs(t) : ''}`;
+  };
   const said = (m, who) => `<div class="sa-msg ${m.role}"><div class="who">${who}　<time>${when(m.at)}</time></div>${words(m)}</div>`;
   const html = msgs => {
     const list = (msgs ?? []).filter(m => m.role === 'user' || m.role === 'assistant');
@@ -4201,11 +4210,13 @@ async function showSub(x) {
     if (!list.length) out.push(`<div class="sub">${msgs ? _t('还没有内容') : _t('读取中…')}</div>`);
     return out.join('') + wait.map(w => said(w, _t('你写给它的 · 等主代理转过去'))).join('');
   };
-  openSide(x.name, '', '', `<button class="icon-btn" data-sub-stop data-tip="${_t('停掉这个子代理')}" data-tip-sub="${_t('只停它，主任务照常；由主代理去停')}">${icon('stop')}</button>`);
-  const v = $('#fileview'), body = v.querySelector('.bubble'), stop = v.querySelector('[data-sub-stop]');
+  openSide(x.name, '', '');
+  const v = $('#fileview'), body = v.querySelector('.bubble');
   v.classList.add('subag');
-  v.insertAdjacentHTML('beforeend', `<div class="sa-in"><textarea rows="1" placeholder="${_t('给它补充要求…（回车发送，Shift+回车换行）')}"></textarea><button class="icon-btn" data-sub-send data-tip="${_t('发送')}" data-tip-sub="${_t('由主代理原样转给它')}">${icon('up')}</button></div>`);
-  const ta = v.querySelector('.sa-in textarea'), send = v.querySelector('[data-sub-send]');
+  const key = 'sub:' + x.id;
+  v.insertAdjacentHTML('beforeend', `<div class="sa-in"><div class="composer"><div class="atts" data-for="${esc(key)}" hidden></div><textarea id="sub-say" data-key="${esc(key)}" rows="2" placeholder="${_t('给它补充要求…（回车发送，Shift+回车换行）')}"></textarea>
+    <div class="bar"><span class="lp"></span><span class="rp">${expertBtn('sub-say')}<button class="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" data-sub-stop data-tip="${_t('停掉这个子代理')}" data-tip-sub="${_t('只停它，主任务照常；由主代理去停')}" hidden>${icon('stop')}</button><button class="sendbtn" data-sub-send data-tip="${_t('发送')}" data-tip-sub="${_t('由主代理原样转给它')}">${icon('up')}</button></span></div></div></div>`);
+  const ta = $('#sub-say'), send = v.querySelector('[data-sub-send]'), stop = v.querySelector('[data-sub-stop]');
   const mine = () => S.subOpen === x && !v.hidden && ta.isConnected;
   let fails = 0, first = true, last = null, msgs = null, timer, until = 0;
   // 只换中间的内容：输入框不动，正在打的字、输入法都不受影响
@@ -4235,17 +4246,18 @@ async function showSub(x) {
     return !!await sendReply(x.of, text);
   };
   const go = async () => {
-    const text = ta.value.trim(); if (!text || send.disabled) return;
-    const w = {role: 'user', text, at: Date.now()};
+    const raw = ta.value.trim(), atts = (S.atts[key] ?? []).slice(); if (!raw && !atts.length || send.disabled) return;
+    const w = {role: 'user', text: withAtts(raw, key), at: Date.now()};
     send.disabled = true; ta.value = ''; subDraft[x.id] = ''; autoGrow(ta);
     subSaid[x.id].push(w); draw(); if (mine()) sideToEnd();
-    const ok = await relay(`把下面这段话原样转给子代理${subRef(x)}，它做完了就接着叫它做；你手上的事照常，转不过去就直接告诉我：\n\n${text}`);
-    if (!ok) { subSaid[x.id] = subSaid[x.id].filter(y => y !== w); if (!ta.value) { ta.value = subDraft[x.id] = text; autoGrow(ta); } draw(); }
-    send.disabled = !ta.value.trim(); tick();
+    const ok = await relay(`把下面这段话原样转给子代理${subRef(x)}，它做完了就接着叫它做；你手上的事照常，转不过去就直接告诉我：\n\n${await withMentions(w.text, key)}`);
+    if (!ok) { subSaid[x.id] = subSaid[x.id].filter(y => y !== w); if (!ta.value) { ta.value = subDraft[x.id] = raw; autoGrow(ta); if (atts.length) { S.atts[key] = atts; renderAtts(); } } draw(); }
+    ready(); tick();
   };
-  ta.value = subDraft[x.id] ?? ''; autoGrow(ta); send.disabled = !ta.value.trim();
-  ta.oninput = () => { subDraft[x.id] = ta.value; send.disabled = !ta.value.trim(); autoGrow(ta); };
-  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !composing(e)) { e.preventDefault(); go(); } };
+  const ready = () => { send.disabled = !ta.value.trim() && !S.atts[key]?.length; };
+  ta.value = subDraft[x.id] ?? ''; autoGrow(ta); renderAtts(); ready();
+  ta.oninput = () => { subDraft[x.id] = ta.value; ready(); autoGrow(ta); };
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.defaultPrevented && !composing(e)) { e.preventDefault(); go(); } };
   send.onclick = go;
   stop.onclick = async () => {
     stop.disabled = true;
@@ -4452,11 +4464,12 @@ async function loadThreads(id, force) {
 }
 
 // 一条后台命令：平时一行，点开看完整命令和最近的输出（开着时每 2 秒更新）
+S.jobStop = new Map();   // pid → 'busy' 正在停 / 'gone' 停掉了：面板随时会重画，状态记在这里，不记在按钮上
 S.jobOpen = new Map();   // pid → {id, cmd, out}
 function jobHtml(j, id, now) {
   const o = S.jobOpen.get(j.pid), what = j.service ? _t(`本地服务`) : j.who ? `${esc(j.who)} ${_t('在看')}` : _t(`后台在跑`);
   const tip = o ? _t('收起') : _t('展开看完整命令和输出');
-  return `<div class="dstep job${o ? ' open' : ''}"><button class="jopen" data-job-open="${j.pid}" data-of="${id}" aria-expanded="${!!o}" data-tip="${tip}"${j.service ? ` data-tip-sub="${_t('它开的本地服务，一直开着是正常的')}"` : ''}>${icon('terminal')}<span>${what}：<code>${esc(j.cmd)}</code></span>${icon(o ? 'up' : 'down', 'jar')}</button><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`
+  return `<div class="dstep job${o ? ' open' : ''}"><button class="jopen" data-job-open="${j.pid}" data-of="${id}" aria-expanded="${!!o}" data-tip="${tip}"${j.service ? ` data-tip-sub="${_t('它开的本地服务，一直开着是正常的')}"` : ''}>${icon('terminal')}<span>${what}：<code>${esc(j.cmd)}</code></span>${icon(o ? 'up' : 'down', 'jar')}</button><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop ibtn${S.jobStop.get(j.pid) === 'busy' ? ' busy' : ''}" data-stop-job="${j.pid}" data-of="${id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`
     + (o ? `<div class="jobbox"><pre class="jcmd">${esc(o.cmd ?? j.cmd)}</pre><button class="icon-btn jcpy" data-job-copy="${j.pid}" aria-label="${_t('复制命令')}" data-tip="${_t('复制命令')}">${icon('copy')}</button><div class="jlab">${_t('最近的输出')}</div>${o.out ? `<pre class="jout">${esc(o.out)}</pre>` : `<div class="jnone">${o.wait ? _t('正在读取…') : o.out === '' ? _t('还没有输出') : _t('这条命令的输出看不到，可以到终端里查看')}</div>`}</div>` : '');
 }
 const drawFeed = id => { const c = S.detail?.conversation; if (c?.id === id) setHtml($('#feedbox'), feedHtml(c)); };
@@ -4481,7 +4494,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-job-open],[data-job-copy],[data-job-all]'); if (!b) return;
   const d = b.dataset;
   if (d.jobCopy) return navigator.clipboard.writeText(b.closest('.jobbox').querySelector('.jcmd').textContent).then(() => toast(_t('已复制')), err => toast(String(err)));
-  if (d.jobAll) { const s = S.jobAll ??= new Set(); s.has(d.jobAll) ? s.delete(d.jobAll) : s.add(d.jobAll); return drawFeed(d.jobAll); }
+  if (d.jobAll) { const s = S.jobAll ??= new Set(); s.has(d.jobAll) ? s.delete(d.jobAll) : s.add(d.jobAll); return drawFeed(S.detail?.conversation?.id); }
   const pid = +d.jobOpen;
   S.jobOpen.has(pid) ? S.jobOpen.delete(pid) : S.jobOpen.set(pid, {id: d.of, wait: true});
   drawFeed(d.of); peekJob(pid);
@@ -4501,9 +4514,14 @@ function feedHtml(c) {
   // 正在做的那步本身就在跑的命令：上面已经写了，不再当「后台」列一遍
   const flat = t => (t ?? '').replace(/^运行 /, '').replace(/\s+/g, '').slice(0, 50);
   const doing = new Set((S.live?.[c.id] ?? S.detail?.live)?.steps?.filter(s => !s.done).map(s => flat(s.cmd ?? s.text)) ?? []);
-  const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)));
+  const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)) && S.jobStop.get(j.pid) !== 'gone');
   const jobAll = S.jobAll?.has(c.id);
-  const jobRow = (jobAll ? jobs : jobs.slice(0, 3)).map(j => jobHtml(j, c.id, now)).join('') + (jobs.length > 3 ? `<button class="dstep past early jmore" data-job-all="${c.id}">${jobAll ? _t('收起') : `${_t('后台还有')} ${jobs.length - 3} ${_t('条')}`}${icon(jobAll ? 'up' : 'down')}</button>` : '');
+  const cmds = jobs.filter(j => !j.service), svcs = jobs.filter(j => j.service);
+  const cmdRow = (jobAll ? cmds : cmds.slice(0, 3)).map(j => jobHtml(j, c.id, now)).join('') + (cmds.length > 3 ? `<button class="dstep past early jmore" data-job-all="${c.id}">${jobAll ? _t('收起') : `${_t('后台还有')} ${cmds.length - 3} ${_t('条')}`}${icon(jobAll ? 'up' : 'down')}</button>` : '');
+  // 本地服务一直开着是正常的：收成一行，点开才列出来看、停掉
+  const svcOn = S.jobAll?.has(c.id + '#svc');
+  const svcRow = svcs.length ? `<button class="dstep past early jmore" data-job-all="${c.id}#svc" aria-expanded="${!!svcOn}" data-tip="${_t('它开的本地服务，不用了可以点开停掉')}">${_t('本地服务')} ${svcs.length} ${_t('个')}${icon(svcOn ? 'up' : 'down')}</button>${svcOn ? svcs.map(j => jobHtml(j, c.id, now)).join('') : ''}` : '';
+  const jobRow = cmdRow + svcRow;
   // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
   const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
   // 没等到结果的才是「正在做」：同时发了两条、后一条先跑完时，正在做的是前一条
@@ -4545,8 +4563,13 @@ document.addEventListener('click', e => {
 document.addEventListener('click', e => {
   const sj = e.target.closest?.('[data-stop-job]');
   if (sj) {
-    e.stopPropagation(); sj.disabled = true; sj.classList.add('spin');
-    invoke('stop_job_cmd', {id: sj.dataset.of, pid: +sj.dataset.stopJob}).then(() => { S.jobOpen.delete(+sj.dataset.stopJob); const row = sj.closest('.dstep'); row?.nextElementSibling?.matches('.jobbox') && row.nextElementSibling.remove(); row?.remove(); toast(_t('停掉了')); }, err => { sj.disabled = false; sj.classList.remove('spin'); toast(String(err)); });
+    e.stopPropagation();
+    const pid = +sj.dataset.stopJob, id = sj.dataset.of; if (S.jobStop.has(pid)) return;
+    S.jobStop.set(pid, 'busy'); drawFeed(id);
+    invoke('stop_job_cmd', {id, pid}).then(() => {
+      S.jobOpen.delete(pid); S.jobStop.set(pid, 'gone'); toast(_t('停掉了'));
+      setTimeout(() => S.jobStop.delete(pid), 60_000);
+    }, err => { S.jobStop.delete(pid); toast(String(err), true); }).finally(() => drawFeed(id));
     return;
   }
   const b = e.target.closest?.('[data-feed-more]'); if (!b) return;
@@ -4704,10 +4727,10 @@ async function sendReply(id, fixed, viaTarget, voice) {
   if (own && !ta?.value.trim() && !(S.atts[id]?.length)) return ta?.focus();
   // 写了 @@「某人」：这句话是给那个人的，ADE 直接替你发过去，不经过 agent，也不等他回复
   if (own && S.bridge && /@@「[^」\n]{1,60}」/.test(ta.value)) return sendToPeople(id, ta);
-  const attSnap = own ? (S.atts[attKey()] ?? []).slice() : [];
+  const attSnap = own ? (S.atts[mainKey()] ?? []).slice() : [];
   const raw = own ? ta.value : '', text = await withMentions(own ? withAtts(ta.value.trim()) : String(fixed).trim(), id);
   // 没发出去：附件也放回去（不然输入框里的「[图1]」对不上图）
-  const restore = () => { if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); if (attSnap.length) { S.atts[attKey()] = attSnap; renderAtts(); } } };
+  const restore = () => { if (own && !ta.value) { ta.value = raw; saveDraft(id, raw); autoGrow(ta); syncQuick(); if (attSnap.length) { S.atts[mainKey()] = attSnap; renderAtts(); } } };
   if (!text) return;
   const clear = () => { if (own) { ta.value = ''; saveDraft(id, ''); autoGrow(ta); syncSendBtn(); syncQuick(); } };
   const c = convOf(id) ?? S.detail?.conversation;
@@ -4852,13 +4875,19 @@ async function chooseMenu(id, key, label) {
 }
 // ---------- 附件：输入框里粘贴图片 / 文件，或者从 Finder 拖进来；发出去时把路径带上，模型自己打开 ----------
 S.atts = {};   // 'new' 或任务 id → [{path, name}]
-const attKey = () => S.sel && S.sel !== 'new' ? S.sel : 'new';
+const mainKey = () => S.sel && S.sel !== 'new' ? S.sel : 'new';
+// 子代理抽屉开着时，附件、@、语音都进它的输入框，用法跟主对话一样；附件和 @ 按 key 各记各的
+const subTa = () => $('#fileview:not([hidden]) #sub-say');
+const attKey = () => subTa()?.dataset.key ?? mainKey();
+const sayBox = () => subTa() ?? $('#reply') ?? $('#prompt');
+const tokBoxes = () => [$('#reply'), $('#prompt'), subTa()].filter(Boolean);
 function attsHtml(key) {
   const list = S.atts[key] ?? [];
   return list.map((a, i) => `<span class="att" data-tip="${esc(a.path)}">${icon(/\.(png|jpe?g|gif|webp|heic)$/i.test(a.name) ? 'image' : 'file')}${a.tag ? `<b class="atag">${esc(a.tag.slice(1, -1))}</b>` : ''}<span>${esc(a.name)}</span><button data-att-del="${i}${_t(`" data-tip="去掉">`)}${icon('x')}</button></span>`).join('');
 }
 function renderAtts() {
-  setTimeout(() => window.syncTokens?.($('#reply')), 0); document.querySelectorAll('.atts').forEach(el => { el.innerHTML = attsHtml(attKey()); el.hidden = !(S.atts[attKey()]?.length); }); }
+  setTimeout(() => { for (const t of tokBoxes()) window.syncTokens?.(t); }, 0);
+  document.querySelectorAll('.atts').forEach(el => { const k = el.dataset.for ?? mainKey(); el.innerHTML = attsHtml(k); el.hidden = !(S.atts[k]?.length); }); }
 // 你发的话里带的附件（ADE 发出去时写成「[图1：/路径]」）：气泡里只留「[图1]」，图在气泡下面摆缩略图（点开看大图）；
 // Claude 的记录里另有这张图（user-image）时不重复摆
 const ATT_RE = /\[(图|视频|文件|Image|Video|File)\s*(\d+)[：:]\s*([^\]\n]+?)\]/g;
@@ -4878,7 +4907,7 @@ function userImgs(text, next) {
 // 加附件：在光标那儿插一个「[图1]」，发出去时换成路径，图就在你贴的那两个字中间
 function addAtt(path, name) {
   const tag = pushAtt(S.atts[attKey()] ??= [], path, name);
-  const ta = $('#reply') || $('#prompt');
+  const ta = sayBox();
   if (ta) putTag(ta, tag);
   renderAtts();
 }
@@ -5004,10 +5033,10 @@ async function withMentions(text, cur) {
     hide(); ta.focus(); ta.dispatchEvent(new Event('input', {bubbles: true}));
   };
   document.addEventListener('input', e => {
-    const ta = e.target; if (!['reply', 'prompt', 'rc-say'].includes(ta?.id)) return;
+    const ta = e.target; if (!['reply', 'prompt', 'rc-say', 'sub-say'].includes(ta?.id)) return;
     // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
     const before = ta.value.slice(0, ta.selectionStart);
-    const pm = S.bridge && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
+    const pm = S.bridge && ta.id !== 'sub-say' && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
     if (pm) {
       const q = pm[2], keep = st?.person && st.q === q ? st.list : q ? [] : S.people ?? [];
       st = {ta, from: before.length - pm[2].length - 2, q, i: 0, list: keep, person: true, searching: !!q};
@@ -5037,10 +5066,10 @@ async function withMentions(text, cur) {
   document.addEventListener('mousedown', e => { const r = e.target.closest?.('[data-ap]'); if (r) { e.preventDefault(); pick(+r.dataset.ap); } else if (!e.target.closest?.('#atpop')) hide(); });
 }
 // 发出去：「[图1]」换成「[图1：路径]」；记号被删掉了的附件放在最后
-function withAtts(text) {
-  const list = S.atts[attKey()] ?? [];
+function withAtts(text, key = mainKey()) {
+  const list = S.atts[key] ?? [];
   if (!list.length) return text;
-  delete S.atts[attKey()]; renderAtts();
+  delete S.atts[key]; renderAtts();
   const rest = [];
   for (const a of list) {
     if (a.tag && text.includes(a.tag)) text = text.split(a.tag).join(`[${a.tag.slice(1, -1)}：${a.path}]`);
@@ -5050,7 +5079,7 @@ function withAtts(text) {
 }
 document.addEventListener('paste', async e => {
   const el = e.target, inCard = el.matches?.(CARD_IN);
-  if (!inCard && !el.matches?.('#prompt,#reply')) return;
+  if (!inCard && !el.matches?.('#prompt,#reply,#sub-say')) return;
   const files = [...(e.clipboardData?.files ?? [])];
   if (!files.length) return;
   e.preventDefault();
@@ -5062,13 +5091,13 @@ document.addEventListener('paste', async e => {
 });
 // 从 Finder 拖文件进来：直接用原来的路径
 T.event.listen('tauri://drag-drop', ({payload}) => {
-  if (!$('#prompt,#reply') || !(payload?.paths?.length)) return;
+  if (!sayBox() || !(payload?.paths?.length)) return;
   // 拖到卡片的回答框上（或者正在那个框里写）：放进那一条
   const q = payload.position, at = q && document.elementFromPoint(q.x / devicePixelRatio, q.y / devicePixelRatio);
   const near = at?.closest?.('#todocard .trow, #menucard .ask')?.querySelector(CARD_IN) ?? (at?.closest?.('.composer') ? null : document.activeElement?.matches?.(CARD_IN) ? document.activeElement : null);
   if (near) return payload.paths.forEach(p => addCardAtt(near, p));
   payload.paths.forEach(p => addAtt(p));
-  ($('#reply') || $('#prompt'))?.focus();
+  sayBox()?.focus();
 });
 
 // ~/ 换成真实的家目录：adefile://、file:// 地址里不能带 ~
@@ -5648,7 +5677,7 @@ function removeDialog(path) {
 document.addEventListener('click', async e => {
   if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
   const fv = $('#fileview');
-  if (fv && !fv.hidden && !e.target.closest('#fileview,[data-edit],[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast')) closeFile();
+  if (fv && !fv.hidden && !e.target.closest('#fileview,[data-edit],[data-mate],[data-role-group],[data-report],[data-skill],[data-file],[data-skill-msg],#pick,#pop,.menu,#modal,.toast,#voicecap,#atpop')) closeFile();
   if (S.pop && e.target.isConnected && !e.target.closest('#pop') && !e.target.closest('[data-pop]') && !e.target.closest('.toast') && !e.target.closest('#modal') && !(S.pop.kind === 'skills' && e.target.closest('#fileview'))) closePop();
   const oh = e.target.closest('[data-open-report]');
   if (oh) { e.stopPropagation(); e.preventDefault(); return invoke('open_report', {path: oh.dataset.openReport}).catch(err => toast(String(err))); }
@@ -5736,7 +5765,7 @@ document.addEventListener('click', async e => {
   const ro = e.target.closest('[data-rev-off],[data-rev-on]');
   if (ro) {
     const id = ro.dataset.revOff ?? ro.dataset.revOn, off = 'revOff' in ro.dataset;
-    (S.revOff ??= {})[id] = off; closePick();
+    (S.revOff ??= {})[id] = off; closePick(); renderItems();
     invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
     const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
     toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：方案、代码交回后自动审'));
@@ -5768,8 +5797,8 @@ document.addEventListener('click', async e => {
   if (sr) { try { localStorage.setItem('statsRange', sr.dataset.statsRange); } catch {} return renderPop(); }
   const ad = e.target.closest('[data-att-del]');
   if (ad) {
-    const [gone] = S.atts[attKey()]?.splice(+ad.dataset.attDel, 1) ?? [];
-    const ta = $('#reply') || $('#prompt');
+    const sub = ad.closest('.atts')?.dataset.for, [gone] = S.atts[sub ?? mainKey()]?.splice(+ad.dataset.attDel, 1) ?? [];
+    const ta = sub ? subTa() : $('#reply') || $('#prompt');
     if (gone?.tag && ta?.value.includes(gone.tag)) { ta.value = ta.value.split(gone.tag).join(''); ta.dispatchEvent(new Event('input', {bubbles: true})); }
     return renderAtts();
   }
@@ -6349,12 +6378,12 @@ document.addEventListener('change', e => {
     l.scrollTop = ta.scrollTop;
     ta.classList.add('tok-on');
   };
-  const ids = t => t?.id === 'reply' || t?.id === 'prompt';
+  const ids = t => ['reply', 'prompt', 'sub-say'].includes(t?.id);
   document.addEventListener('input', e => { if (ids(e.target)) syncTokens(e.target); });
   document.addEventListener('scroll', e => { if (ids(e.target) && e.target._tokhl) e.target._tokhl.scrollTop = e.target.scrollTop; }, true);
-  addEventListener('resize', () => { syncTokens($('#reply')); syncTokens($('#prompt')); });
+  addEventListener('resize', () => { for (const t of tokBoxes()) syncTokens(t); });
   // 发出去、换任务时代码直接改了输入框（不触发 input）：对不上就重画
-  setInterval(() => { for (const ta of [$('#reply'), $('#prompt')]) { if (!ta) continue; const l = ta._tokhl?.isConnected ? ta._tokhl : null; const shown = l ? l.textContent.slice(0, -1) : ''; const moved = !!l && (l.nextElementSibling !== ta || l.style.top !== ta.offsetTop + 'px' || l.style.left !== ta.offsetLeft + 'px' || l.style.width !== ta.offsetWidth + 'px' || l.style.height !== ta.offsetHeight + 'px'); if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && (shown !== ta.value || moved)) syncTokens(ta); } }, 150);
+  setInterval(() => { for (const ta of tokBoxes()) { const l = ta._tokhl?.isConnected ? ta._tokhl : null; const shown = l ? l.textContent.slice(0, -1) : ''; const moved = !!l && (l.nextElementSibling !== ta || l.style.top !== ta.offsetTop + 'px' || l.style.left !== ta.offsetLeft + 'px' || l.style.width !== ta.offsetWidth + 'px' || l.style.height !== ta.offsetHeight + 'px'); if ((shown || ta.classList.contains('tok-on') || hasToken(ta.value)) && (shown !== ta.value || moved)) syncTokens(ta); } }, 150);
   // 退格紧挨着一块、或 Delete 紧挨着一块：整块删掉，对应的附件也拿掉
   document.addEventListener('keydown', e => {
     const ta = e.target;
@@ -6406,8 +6435,12 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   let writing = false;
   const BARS = 18;
   // 在接待页就写进接待的输入框，别的地方写进任务的
-  const ta = () => $('#rc-say') ?? $('#reply');
-  const keepDraft = (id, v) => { if (ta()?.id === 'rc-say') rcSay[rcKey(id)] = v; else saveDraft(id, v); };
+  const ta = () => subTa() ?? $('#rc-say') ?? $('#reply');
+  // 这次说话写进的是开始时那个框：中途开关抽屉，不会写到另一个框里去
+  const boxOf = r => r.key ? (subTa()?.dataset.key === r.key ? subTa() : null) : $('#rc-say') ?? $('#reply');
+  // 代码改了框里的字：高度、发送按钮、草稿跟着变
+  const grew = t => { if (t.id === 'sub-say') t.dispatchEvent(new Event('input')); else { autoGrow(t); syncSendBtn(); syncQuick(); } };
+  const keepDraft = (t, id) => { if (t.id === 'rc-say') rcSay[rcKey(id)] = t.value; else if (t.id !== 'sub-say') saveDraft(id, t.value); };   // 子代理的框：oninput 里已经记了草稿
   const cap = () => {
     let c = $('#voicecap');
     if (!c) {
@@ -6415,7 +6448,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       c.innerHTML = `<span class="vdot"></span><span class="vwave">${'<i></i>'.repeat(BARS)}</span><span class="vtext"></span><span class="vhint"></span>`;
       document.body.append(c);
     }
-    const rb = ta()?.closest('.composer')?.getBoundingClientRect();
+    const rb = (rec ? boxOf(rec) : ta())?.closest('.composer')?.getBoundingClientRect();
     if (rb) { c.style.left = (rb.left + rb.width / 2) + 'px'; c.style.bottom = (innerHeight - rb.top + 10) + 'px'; }
     return c;
   };
@@ -6443,12 +6476,12 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     failed: () => _t('没整理成，字留着，你自己看一下再发'),
   };
   function render(r, mid) {
-    const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
+    const t = boxOf(r); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     writing = true;
     if (t.id === 'reply') { if (mid) S.voiced[r.id] = true; else if (!r.had) delete S.voiced[r.id]; }
     t.value = r.before + mid + r.after;
     const at = (r.before + mid).length; t.setSelectionRange(at, at);
-    autoGrow(t); syncSendBtn(); syncQuick();
+    grew(t);
     writing = false;
   }
   // 屏幕上带说明的按钮都能说：开面板、换模型、看用量…；会删东西、停东西的要自己点
@@ -6475,12 +6508,12 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (on) $('#voicecap')?.insertAdjacentHTML('afterbegin', `<svg class="vring" style="--ring:${ms}ms" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="bg"/><circle cx="12" cy="12" r="10" class="fg"/></svg>`);
   }
   function sendNow(r) {
-    const t = ta(); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
+    const t = boxOf(r); if (!t || r.edited || S.detail?.conversation?.id !== r.id) return;
     if (!t.value.trim()) return toast(_t('输入框是空的，没东西可发'));
     stopAsr(r); r.sending = true; pickBox(null);
-    keepDraft(r.id, t.value);
+    keepDraft(t, r.id);
     if (t.id === 'rc-say') return rcSend(r.id);
-    $('#sendbtn')?.click(); toast(_t('发了'));
+    (t.id === 'sub-say' ? t.closest('.composer').querySelector('[data-sub-send]') : $('#sendbtn'))?.click(); toast(_t('发了'));
   }
 
   // ---- 指令 ----
@@ -6513,11 +6546,11 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     const t = ta(), id = S.detail?.conversation?.id; if (!t || !id || rec) return;
     const s0 = t.selectionStart ?? t.value.length, e0 = t.selectionEnd ?? s0;
     const pad = s0 > 0 && !/\s$/.test(t.value.slice(0, s0)) ? ' ' : '';
-    const r = rec = {id, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value, had: !!S.voiced[id]};
+    const r = rec = {id, key: t.dataset.key, hold, before: t.value.slice(0, s0) + pad, after: t.value.slice(e0), orig: t.value, had: !!S.voiced[id]};
     r.core = new VoiceCore({
       show: mid => render(r, mid),
       read: async x => { const v = await invoke('asr_read', {id, text: x.text, ctx: {...screen(r), ...x}}); if (v?.to) people(r, v.to); else if (v) pickBox(null); return v; },
-      canSend: () => !!ta()?.value.trim(),
+      canSend: () => !!boxOf(r)?.value.trim(),
       ring, status: st => { if (rec === r) hint(TIP[st]()); if (st === 'failed') toast(TIP.failed()); },
       act: a => act(r, a), send: () => sendNow(r), end: () => end(r),
     });
@@ -6533,14 +6566,14 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   function end(r) {
     if (r.ended) return; r.ended = true;
     r.core.end(); stopAsr(r);
-    const t = ta(); if (t && !r.sending && !r.dropped && S.detail?.conversation?.id === r.id) keepDraft(r.id, t.value);
+    const t = boxOf(r); if (t && !r.sending && !r.dropped && S.detail?.conversation?.id === r.id) keepDraft(t, r.id);
     if (rec === r) { rec = null; paint(); }
     invoke('asr_session_end').catch(() => {});
     dispatchEvent(new CustomEvent('dictate', {detail: false}));
   }
   // 你点了麦克风 / 松开右 ⌘：说完了，最后读一次；它判断说完了就转圈，说了发就发
   function stop() { if (rec && !rec.core.done) { stopAsr(rec); paint('fixing'); } }
-  function restore(r) { if (!r.had) delete S.voiced[r.id]; const t = ta(); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; autoGrow(t); syncSendBtn(); syncQuick(); writing = false; keepDraft(r.id, t.value); } }
+  function restore(r) { if (!r.had) delete S.voiced[r.id]; const t = boxOf(r); if (t && S.detail?.conversation?.id === r.id) { writing = true; t.value = r.orig; grew(t); keepDraft(t, r.id); writing = false; } }
   // 说给谁发：确定是谁就直接换成真名；好几个、或者只是读音像的，列出来点一个
   function people(r, to) {
     const bad = to.find(x => !x.name);
@@ -6557,10 +6590,10 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
       const t = ta(); if (!t || S.detail?.conversation?.id !== p.id) return pickBox(null);
       const v = t.value.replace(`@@「${p.said}」`, `@@「${b.dataset.who}」`);
       if (rec) takeOver();
-      t.value = v; keepDraft(p.id, v); autoGrow(t); syncSendBtn(); syncQuick(); t.focus(); pickBox(null);
+      t.value = v; keepDraft(t, p.id); grew(t); t.focus(); pickBox(null);
     });
   }
-  document.addEventListener('input', e => { if (!writing && (e.target.id === 'reply' || e.target.id === 'rc-say')) pickBox(null); });
+  document.addEventListener('input', e => { if (!writing && ['reply', 'rc-say', 'sub-say'].includes(e.target.id)) pickBox(null); });
   // Esc / 「算了」：不要这次说的，输入框回到开始前
   function cancel() {
     const r = rec; if (!r) return;
@@ -6581,19 +6614,19 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (p.final != null) r.core.finish(p.final);
     if (p.end) r.core.finish(null);
   });
-  setInterval(() => { const r = rec; if (!r) return; if (S.detail?.conversation?.id !== r.id) return cancel(); r.core.tick(); }, 100);
+  setInterval(() => { const r = rec; if (!r) return; if (S.detail?.conversation?.id !== r.id || !boxOf(r)) return cancel(); r.core.tick(); }, 100);
 
   // 你接手：在输入框里点、打字（输入法开始拼字也算）；转圈时点哪儿、按什么键都不发
-  document.addEventListener('mousedown', e => { if (!rec) return; if (rec.core.ringAt) rec.core.hold(); if (e.target.closest?.('#voicecap')) return; if (e.target.closest?.('#reply, #rc-say')) takeOver(); }, true);
-  document.addEventListener('input', e => { if (!writing && rec && ['reply', 'rc-say'].includes(e.target.id)) takeOver(); }, true);
-  document.addEventListener('compositionstart', e => { if (rec && ['reply', 'rc-say'].includes(e.target.id)) takeOver(); }, true);
+  document.addEventListener('mousedown', e => { if (!rec) return; if (rec.core.ringAt) rec.core.hold(); if (e.target.closest?.('#voicecap')) return; if (e.target.closest?.('#reply, #rc-say, #sub-say')) takeOver(); }, true);
+  document.addEventListener('input', e => { if (!writing && rec && ['reply', 'rc-say', 'sub-say'].includes(e.target.id)) takeOver(); }, true);
+  document.addEventListener('compositionstart', e => { if (rec && ['reply', 'rc-say', 'sub-say'].includes(e.target.id)) takeOver(); }, true);
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-mic]')) return;
     e.preventDefault();
     if (rec && !rec.core.done) stop(); else if (!rec) start(false);
   });
   // 你自己点了发送：这次说话结束（之后整理好的不会再发一次）
-  document.addEventListener('click', e => { if (rec && e.target.closest?.('#sendbtn, [data-rc-send]') && !writing) { if (!rec.sending) { rec.edited = true; end(rec); } } }, true);
+  document.addEventListener('click', e => { if (rec && e.target.closest?.('#sendbtn, [data-rc-send], [data-sub-send]') && !writing) { if (!rec.sending) { rec.edited = true; end(rec); } } }, true);
   // 按住右 ⌘ 超过 0.3 秒才开始；中间按了别的键（⌘C 这种组合键）就不算
   let holdTimer = null;
   document.addEventListener('keydown', e => {
@@ -6762,12 +6795,24 @@ function rcWorkHtml(x) {
 // 头像：有照片用照片，没有就用名字最后一个字
 const rcAv = (name, img) => img ? `<img class="rc-av" src="${esc(img)}" alt="">` : `<span class="rc-av" style="--h:${[...(name || '?')].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7)}">${esc([...(name || '?')].slice(-1)[0])}</span>`;
 const rcPic = name => (S.people ?? []).find(p => p.name === name)?.avatar ?? '';
-// 长内容先露几行，点一下展开
+// 长内容先露几行，点一下展开；到底长不长画完再量（rcFit）
 const rcTr = x => x.tr ? `<div class="rc-tr">${esc(x.tr)}</div>` : '';
 const rcText = (key, t, cls = '') => {
-  const long = t.length > 260 || t.split('\n').length > 7, open = rcOpen.has(key);
-  return `<div class="rc-tx ${cls} ${long && !open ? 'cut' : ''}">${esc(t)}</div>${long ? `<button class="rc-more" data-rc-more="${esc(key)}">${open ? _t('收起') : _t('展开全文')}</button>` : ''}`;
+  const open = rcOpen.has(key);
+  return `<div class="rc-tx ${cls} ${open ? 'full' : 'cut'}">${esc(t)}</div><button class="rc-more" data-rc-more="${esc(key)}"${open ? '' : ' hidden'}>${open ? _t('收起') : _t('展开全文')}</button>`;
 };
+// 真被截断的才给「展开全文」；只多出一两行的直接全露出来，不用多点一下
+function rcFit() {
+  const els = [...document.querySelectorAll('#rc-feed .rc-tx:not(.full)')].filter(el => el.offsetParent);
+  for (const el of els) el.classList.add('cut');
+  const all = els.map(el => [el, el.scrollHeight - el.clientHeight, parseFloat(getComputedStyle(el).lineHeight) || 22]);
+  for (const [el, over, line] of all) {
+    const fold = over > line * 2.5;
+    el.classList.toggle('cut', fold);
+    if (el.nextElementSibling?.matches('.rc-more')) el.nextElementSibling.hidden = !fold;
+  }
+}
+addEventListener('resize', rcFit);
 // 一个人一个会话、一个群一个会话，跟消息软件里一样。会话 key：p:名字 / g:群 / me（你跟接待说的、主任务发起的）
 const rcChat = new Map(), rcChatList = new Map();   // 接待 → 正看着哪个会话 / 有哪些会话
 const rcKey = sub => sub + '|' + (rcChat.get(sub) ?? '');
@@ -6904,7 +6949,7 @@ function rcPaint(c) {
   if (jump) { upAt = 0; stick = true; }
   const at = $('#rc-feed'), end = stick && !climbing(), top = b.getBoundingClientRect().top;
   const eye = end ? null : [...at.querySelectorAll('[data-k]')].find(e => e.getBoundingClientRect().bottom > top), off = eye?.getBoundingClientRect().top;
-  setHtml(at, rcTimeline(now.feed, now.asks, c.id, f.bot, on));
+  setHtml(at, rcTimeline(now.feed, now.asks, c.id, f.bot, on)); rcFit();
   if (end) { b.scrollTop = b.scrollHeight; return; }
   const same = eye && at.querySelector(`[data-k="${CSS.escape(eye.dataset.k)}"]`);
   if (same) b.scrollTop += same.getBoundingClientRect().top - off;
@@ -7133,7 +7178,7 @@ async function sendToPeople(id, ta) {
   const raw = ta.value, people = [...new Set([...raw.matchAll(/@@「([^」\n]{1,60})」/g)].map(m => m[1]))];
   const body = raw.replace(/@@「[^」\n]{1,60}」/g, '').replace(/[ \t]+\n/g, '\n').trim();
   if (!body) return toast(_t('写上要跟他说的话'));
-  if (S.atts[attKey()]?.length) return toast(_t('发给人的话暂时带不了图片和文件，先去掉附件'));
+  if (S.atts[mainKey()]?.length) return toast(_t('发给人的话暂时带不了图片和文件，先去掉附件'));
   const done = [], bad = [];
   for (const to of people) {
     try { await invoke('bridge_send', {task: id, to, text: body}); done.push(to); } catch (e) { bad.push(`${to}：${e}`); }
