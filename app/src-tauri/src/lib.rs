@@ -5313,10 +5313,16 @@ pub(crate) fn switch_vendor_of(handle: &tauri::AppHandle, app: &Shared, id: Stri
     }
 }
 
-fn set_task_model_of(app: Shared, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+fn set_task_model_of(handle: &tauri::AppHandle, app: Shared, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
     let (model, effort) = (model.filter(|m| models::safe_arg(m)), effort.filter(|e| models::safe_arg(e)));
     let task = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("没有这个任务")?;
     app.store.set_task_spec(&id, model.as_deref(), effort.as_deref()).map_err(err)?;
+    // CLI 自己换过型号，用户又选回原来那个：设置没变，得单独说一声要换
+    if (&task.model, &task.effort) == (&model, &effort) {
+        if let Ok(note) = prefs::swap_back(handle, &app, &id) {
+            return Ok(note);
+        }
+    }
     // 正开着的由 prefs 等它空下来换
     Ok(prefs::note(&app, &id, &task.cli))
 }
@@ -5324,8 +5330,8 @@ fn set_task_model_of(app: Shared, id: String, model: Option<String>, effort: Opt
 /// 任务中途换型号、档位：先存下来（下次接回用）；Claude 正在跑就等它空闲时打 /model、/effort，当场生效
 /// （照 Relay：Claude 这两个命令带参数直接生效；Codex、agy 没有这种命令：等它停下来，ADE 关掉终端用新型号接上同一段对话）
 #[tauri::command(async)]
-fn set_task_model(app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
-    set_task_model_of(app.inner().clone(), id, model, effort)
+fn set_task_model(handle: tauri::AppHandle, app: State<'_, Shared>, id: String, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+    set_task_model_of(&handle, app.inner().clone(), id, model, effort)
 }
 
 /// 多设备：允许 / 移除一部手机。只有界面上的按钮走得到这里
@@ -5906,7 +5912,7 @@ pub fn run() {
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
-            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, secret::secret_cards, secret::secret_answer, secret::secret_cancel, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, prefs::model_swap_back, secret::secret_cards, secret::secret_answer, secret::secret_cancel, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

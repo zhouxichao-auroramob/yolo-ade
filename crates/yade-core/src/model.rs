@@ -282,6 +282,16 @@ pub struct ConversationDetail {
     pub context: Option<ContextUse>,
     /// 只读了末尾一段（条数到了上限）：更早还有，页面上给个「往前看」
     pub more: bool,
+    /// CLI 自己换了型号，现在还没换回来（设置里记的还是原来那个）
+    pub swap: Option<ModelSwap>,
+}
+
+/// CLI 自己换的型号：安全检查拦下来以后，改由另一个型号接着答
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ModelSwap {
+    pub from: String,
+    pub to: String,
+    pub at: i64,
 }
 
 /// 上下文用量：最后一次调模型送进去的 token 数 / 模型上限

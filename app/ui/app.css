@@ -3024,9 +3024,23 @@ body:has(#pilot) .toast{top:130px}
 .ab-ok svg{width:15px;height:15px}
 .ab-f .primary,.ab-f .ghost{flex:none}
 /* 发过了、或者你已经接着往下聊了：选项锁上，图表、标签页、复制这些照常能用 */
-.ade-b .ab-p[inert] :is(.icon-btn,.link){opacity:.4}
-.ade-b.over .ab-p[inert]{opacity:.5}
-.ade-b.over .ab-p[inert] :is(button:disabled,.icon-btn,.link){opacity:1}
+/* 从「能点的表单」变成「答过的记录」：只留选了什么，不用蓝色，输入框、滑杆、开关这些操作样子都收掉 */
+.ade-b.still .ab-p[inert] :is(.icon-btn:not([aria-checked=true]),.link,input[type=range],.ab-grip,.ab-seg button[aria-checked=false],.ab-rv input:placeholder-shown){display:none}
+.ade-b.still .ab-seg{padding:0;background:none}
+.ade-b.still .ab-seg button[aria-checked=true]{padding:0;background:none;color:var(--ink)}
+.ade-b.still .ab-p[inert] :is(input,textarea,select){width:auto;padding-left:0;padding-right:0;border-color:transparent;background:none;-webkit-appearance:none;appearance:none;field-sizing:content;color:var(--ink);opacity:1}
+.ade-b.still .ab-opt{border-color:var(--line)}
+.ade-b.still .ab-opt[aria-checked=true]{border-color:var(--weak);background:var(--surface)}
+.ade-b.still .ab-p[inert] :is(.ab-opt,.ab-row)[aria-checked=false]{opacity:.5}
+.ade-b.still :is(.ab-opt,.ab-row)[aria-checked=false] em{visibility:hidden}
+.ade-b.still :is(.ab-opt,.ab-row)[aria-checked=true] em{border:0;background:none}
+.ade-b.still :is(.ab-opt,.ab-row)[aria-checked=true] em::after{content:"";position:absolute;left:5.5px;top:1px;width:5px;height:10px;box-sizing:border-box;border:solid var(--green);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ade-b.still .ab-sw,.ade-b.still .ab-sw[aria-checked=true]{width:auto;background:none;color:var(--ink)}
+.ade-b.still .ab-sw i{display:none}
+.ade-b.still .ab-sw::before{content:attr(data-say)}
+.ade-b.still .ab-rank li{cursor:default}
+.ade-b.over .ab-p[inert]{opacity:.6}
+.ade-b.over .ab-p[inert] button:disabled{opacity:1}
 /* 普通表格、代码块 */
 .tblw{position:relative}
 .tblbar{position:absolute;z-index:1;top:4px;right:4px;display:flex;gap:2px;border-radius:var(--r-btn);background:var(--surface);opacity:0;transition:opacity .12s}
@@ -3115,3 +3129,10 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .skup-f{display:flex;align-items:baseline;gap:10px;margin:16px 0 6px}
 .skup-f b{font-size:13px;font-weight:600}
 .skup-skip{padding:6px 0}
+
+/* CLI 自己换了型号 */
+#swapbar:empty{display:none}
+.swapbar{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 8px 6px 12px;border:1px solid var(--line);border-radius:var(--r-btn);background:var(--surface);font-size:13px;line-height:20px}
+.swapbar>svg{flex:none;width:15px;height:15px;color:var(--amber)}
+.swapbar>span{flex:1;min-width:0}
+.mpill.swapped::before{content:"";flex:none;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--amber)}

@@ -244,7 +244,7 @@ const ADE = (() => {
     const text = fill(b, st, b.send), sent = b.sent && !el._again, busy = el._busy, over = past(el);
     const sig = [text, sent, busy, b.done, over].join('\u0001'); if (f._sig === sig) return; f._sig = sig;
     const acted = f.contains(document.activeElement) ? document.activeElement.dataset.a : null;
-    f.innerHTML = sent ? `<span class="ab-ok">${icon('check')}${_t('已发送')}</span><span class="ab-pv" title="${esc(b.sent.text)}">${esc(b.sent.text)}</span>${sendable(b) ? ib('again', 'pencil', _t('改一下再发')) : ''}`
+    f.innerHTML = sent ? `<span class="ab-ok">${icon('check')}${_t('已发送')}</span><span class="ab-pv"></span>${sendable(b) ? ib('again', 'pencil', _t('改一下再发')) : ''}`
       : over ? `<span class="ab-pv">${_t('已经接着往下聊了，这里不用再选')}</span>${ib('again', 'pencil', _t('重新选择'))}`
       : selfSent(all) || !sendable(b) ? '' : `<span class="ab-pv" title="${esc(text ?? '')}">${text == null ? _t('还没选完') : esc(text)}</span>${ib('put', 'pencil', _t('放进输入框'), text == null ? 'disabled' : '')}<button class="${b.done ? 'ghost' : 'primary'} sm" data-a="send" ${text == null || busy ? 'disabled' : ''}>${busy ? `<i class="spin"></i>` : ''}${_t('发送')}</button>`;
     f.hidden = !f.innerHTML;
@@ -256,8 +256,9 @@ const ADE = (() => {
     el.querySelectorAll('[data-x]').forEach(x => { const [k, i] = x.dataset.x.split(':'), v = all.get(k).items[i].val, t = unitOf(show(calc(b, st, v.expr)), T(b, v.unit)); if (x.textContent !== t) x.textContent = t; });
     el.querySelectorAll('[data-a="say"]').forEach(x => { const s = fill(b, st, all.get(x.dataset.p).items[x.dataset.i].say); x.disabled = s == null || !!el._busy || past(el); x.title = s ?? ''; x.classList.toggle('on', !!b.sent && b.sent.text === s && !el._again); });
     const over = past(el), sent = !!b.sent && !el._again;
-    el.classList.toggle('sent', sent); el.classList.toggle('over', over);
+    el.classList.toggle('sent', sent); el.classList.toggle('over', over); el.classList.toggle('still', sent || over);
     el.querySelectorAll('.ab-p').forEach(x => { if (LOCKS.test(x.className)) x.inert = over || sent && !x.classList.contains('pt-buttons'); });
+    el.querySelectorAll('.ab-sw').forEach(x => { x.dataset.say = x.getAttribute('aria-checked') === 'true' ? _t('开') : _t('关'); });
     foot(el);
   }
   function draw(el) {

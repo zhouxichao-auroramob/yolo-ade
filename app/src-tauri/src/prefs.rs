@@ -110,7 +110,7 @@ pub fn watch(handle: tauri::AppHandle) {
             for (id, before) in diff {
                 let _ = handle.emit("prefs-changed", &id);
                 if let Some(b) = before {
-                    apply(&handle, &app, &id, b);
+                    apply(&handle, &app, &id, b, false);
                 }
             }
             crate::mobile::changed();
@@ -124,14 +124,18 @@ fn alive(app: &App, id: &str) -> bool {
 }
 
 /// 开着的任务换成新设置。拖一下滑杆会连着变好几次：一个任务只排一个，等它空下来时按最后的样子换一次
-fn apply(handle: &tauri::AppHandle, app: &Shared, id: &str, before: Run) {
+fn apply(handle: &tauri::AppHandle, app: &Shared, id: &str, before: Run, swapped: bool) {
     static WAITING: Mutex<Option<HashMap<String, Run>>> = Mutex::new(None);
     if !alive(app, id) {
         return; // 没开着：下次接回时自然用新的
     }
     let mut g = WAITING.lock().unwrap();
     let w = g.get_or_insert_with(HashMap::new);
-    if w.contains_key(id) {
+    if let Some(w) = w.get_mut(id) {
+        // 已经排着：它现在真用的是哪个，以这次说的为准
+        if swapped {
+            w.model = before.model;
+        }
         return;
     }
     w.insert(id.to_string(), before);
@@ -158,7 +162,8 @@ fn apply(handle: &tauri::AppHandle, app: &Shared, id: &str, before: Run) {
         let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id).filter(|_| alive(&app, &id) && Instant::now() < until) else { return };
         let now = Run { model: t.model.clone(), effort: t.effort.clone(), ultra: crate::ultra_of(&app, &id) };
         if t.cli == "claude" {
-            for c in commands(&before, &now) {
+            let swap = app.scanner.record_of(&app.store, &id).and_then(|p| yade_core::transcript::swap_of(&p));
+            for c in commands(&really(before, &now, swap.map(|s| s.to)), &now) {
                 let _ = app.terminals.write(&id, &c);
                 std::thread::sleep(Duration::from_millis(300));
                 let _ = app.terminals.write(&id, "\r");
@@ -168,6 +173,25 @@ fn apply(handle: &tauri::AppHandle, app: &Shared, id: &str, before: Run) {
             restart(&handle, &app, &t);
         }
     });
+}
+
+/// CLI 自己换了型号：换回设置里的那个。设置没变过，光看设置不知道要换，所以直接排一次
+pub fn swap_back(handle: &tauri::AppHandle, app: &Shared, id: &str) -> Result<String, String> {
+    let t = app.store.tasks().into_iter().find(|t| t.id == id).ok_or("没有这个任务")?;
+    let swap = app.scanner.record_of(&app.store, id).and_then(|p| yade_core::transcript::swap_of(&p)).ok_or("现在用的就是你选的型号")?;
+    if t.cli != "claude" || !alive(app, id) {
+        return Err("这个任务没开着，先接着聊一句再换".into());
+    }
+    apply(handle, app, id, Run { model: Some(swap.to), effort: t.effort, ultra: crate::ultra_of(app, id) }, true);
+    Ok(note(app, id, &t.cli))
+}
+
+/// 要换型号时，拿它真在用的那个去比：CLI 自己换过的话，设置里记的不是真的。没动型号（只调了档位）就不碰
+fn really(before: Run, now: &Run, swapped_to: Option<String>) -> Run {
+    match swapped_to {
+        Some(to) if before.model != now.model => Run { model: Some(to), ..before },
+        _ => before,
+    }
 }
 
 /// Claude 当场生效的命令：只打真的变了的
@@ -206,6 +230,11 @@ pub fn note(app: &App, id: &str, cli: &str) -> String {
 }
 
 #[tauri::command(async)]
+pub fn model_swap_back(handle: tauri::AppHandle, app: tauri::State<'_, Shared>, id: String) -> Result<String, String> {
+    swap_back(&handle, app.inner(), &id)
+}
+
+#[tauri::command(async)]
 pub fn task_prefs(app: tauri::State<'_, Shared>, id: String) -> Value {
     of(&app, &id)
 }
@@ -217,6 +246,19 @@ mod tests {
 
     fn run(m: Option<&str>, e: Option<&str>, ultra: bool) -> Run {
         Run { model: m.map(str::to_string), effort: e.map(str::to_string), ultra }
+    }
+
+    #[test]
+    fn picking_a_model_compares_with_the_one_really_in_use() {
+        let set = run(Some("big"), Some("high"), false);
+        let old = || Some("old".to_string());
+        // 被换成 old 以后，重选 big：排队时记的就是 old，要真的发出去
+        assert_eq!(commands(&really(run(Some("old"), Some("high"), false), &set, old()), &set), ["/model big"]);
+        // 就选 old：已经在用，不用再发
+        let to_old = run(Some("old"), Some("high"), false);
+        assert!(commands(&really(set.clone(), &to_old, old()), &to_old).is_empty());
+        // 只调档位：不顺手把型号换回去
+        assert_eq!(commands(&really(run(Some("big"), Some("low"), false), &set, old()), &set), ["/effort high"]);
     }
 
     #[test]

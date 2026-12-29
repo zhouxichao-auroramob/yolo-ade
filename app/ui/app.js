@@ -2320,7 +2320,7 @@ function renderBody() {
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="secretcard"></div><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
+      resume.innerHTML = `<div class="rbox"><div id="secretcard"></div><div id="attnnear"></div><div id="swapbar"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
         <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="trpill">${trPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span>${expertBtn('reply')}<button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
@@ -2335,7 +2335,7 @@ function renderBody() {
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
     setHtml($('#feedbox'), feedHtml(c));
     renderAttn(c);
-    setHtml($('#ctxhud'), ctxHtml(d.context));
+    setHtml($('#ctxhud'), ctxHtml(d.context)); setHtml($('#swapbar'), swapHtml(d));
     setTodo(d, c);
     if (c.terminal) pollMenu(c.id); else $('#menucard').hidden = true;
     syncSendBtn();
@@ -2488,10 +2488,23 @@ function shortSpec(s) {
   const {eff, name} = specInfo(s);
   return eff ? `${name} ${effortCN(eff)}` : name;
 }
+// CLI 自己换了型号（安全检查拦下来那种）：胶囊写现在真用的那个，输入框上面说清楚从哪换到哪、怎么换回
+const swapOf = id => { const d = S.detail; return d?.swap && d.conversation?.id === id && S.swapBack?.[id] !== d.swap.at ? d.swap : null; };
+function swapHtml(d) {
+  const id = d.conversation.id, w = swapOf(id); if (!w || S.swapHide?.[id] === w.at) return '';
+  const [a, b] = [prettyModel(w.from), prettyModel(w.to)];
+  return `<div class="swapbar">${icon('shield')}<span>${_t('{0} 的安全检查拦了一下，已自动换成 {1} 接着回答', esc(a), esc(b))}</span>${d.conversation.terminal ? `<button class="icon-btn" data-swap-back="${esc(id)}" aria-label="${_t('换回 {0}', esc(a))}" data-tip="${_t('换回 {0}', esc(a))}" data-tip-sub="${_t('等它停下来就换；再次被拦会再换过来')}">${icon('reset')}</button>` : ''}<button class="icon-btn" data-swap-hide="${esc(id)}" aria-label="${_t('知道了')}" data-tip="${_t('知道了')}">${icon('x')}</button></div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-swap-back],[data-swap-hide]'), w = S.detail?.swap; if (!b || !w) return;
+  const id = b.dataset.swapBack ?? b.dataset.swapHide, paint = () => { if (S.detail?.conversation?.id !== id) return; setHtml($('#swapbar'), swapHtml(S.detail)); setHtml($('#tpick'), pill(taskSpec(S.detail.conversation), 'task:' + id)); };
+  if (b.dataset.swapHide) { (S.swapHide ??= {})[id] = w.at; return paint(); }
+  try { const note = await invoke('model_swap_back', {id}); (S.swapBack ??= {})[id] = w.at; toast(_t(note)); paint(); } catch (err) { toast(_t(String(err)), true); }
+});
 function pill(s, key) {
-  const {eff, name} = specInfo(s);
+  const {eff, name: set} = specInfo(s), swap = key.startsWith('task:') ? swapOf(key.slice(5)) : null, name = swap ? prettyModel(swap.to) : set;
   const host = s.host && (hostOf(s.host)?.name ?? s.host);
-  return `<button class="mpill" data-pick="${key}">${host ? `<span class="mh">${esc(host)}</span>` : ''}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}${S.ultra?.[ultraId(key)] && canUltra(s) ? '<em>Ultracode</em>' : ''}</button>`;
+  return `<button class="mpill${swap ? ' swapped' : ''}" data-pick="${key}"${swap ? ` data-tip="${_t('你选的是 {0}，现在由 {1} 回答', esc(set), esc(name))}"` : ''}>${host ? `<span class="mh">${esc(host)}</span>` : ''}${esc(name)}${eff ? `<em>${esc(effortCN(eff))}</em>` : ''}${S.ultra?.[ultraId(key)] && canUltra(s) ? '<em>Ultracode</em>' : ''}</button>`;
 }
 // ---------- 权限模式（只有 Claude Code 和 Codex 有）、子任务一律用的模型 ----------
 const PERMS = [
@@ -2826,8 +2839,10 @@ function pickChanged() {
     return renderPick();
   }
   if (pk.key.startsWith('task:')) {
-    const s = specTarget(pk.key);
-    invoke('set_task_model', {id: pk.key.slice(5), model: s.model, effort: s.effort}).then(toast).catch(e => toast(String(e)));
+    const s = specTarget(pk.key), id = pk.key.slice(5), c = convOf(id);
+    // 选了型号（不是只调档位）：不再写 CLI 自己换成的那个
+    if (swapOf(id) && ((c?.model ?? null) !== (s.model ?? null) || (c?.effort ?? null) === (s.effort ?? null))) { (S.swapBack ??= {})[id] = S.detail.swap.at; setHtml($('#swapbar'), swapHtml(S.detail)); }
+    invoke('set_task_model', {id, model: s.model, effort: s.effort}).then(toast).catch(e => toast(String(e)));
   }
   document.querySelectorAll(`[data-pick="${pk.key}"]`).forEach(b => { b.outerHTML = pill(specTarget(pk.key), pk.key); });
   renderPick();

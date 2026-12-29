@@ -127,6 +127,60 @@ pub(crate) fn compact_note(at: i64, before: Option<u64>, auto: Option<bool>) -> 
     Message { role: "compact".into(), text: format!("{why}{n}：之前的细节它只记得摘要"), at, ..Default::default() }
 }
 
+/// CLI 自己换了型号、还没换回来：记在对话记录里，之后可能隔很远。读过的不再读，只看新写进来的
+pub fn swap_of(path: &Path) -> Option<crate::model::ModelSwap> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Seen = HashMap<std::path::PathBuf, (u64, Option<crate::model::ModelSwap>)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    const FIRST: u64 = 32_000_000;
+    let len = std::fs::metadata(path).ok()?.len();
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, mut now) = g.get_or_insert_with(HashMap::new).get(path).cloned().filter(|(at, _)| *at <= len).unwrap_or((len.saturating_sub(FIRST), None));
+    if at < len {
+        let mut buf = Vec::new();
+        let mut f = File::open(path).ok()?;
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.take(len - at).read_to_end(&mut buf).ok()?;
+        // 最后半行还没写完：下次再看
+        let end = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        for line in String::from_utf8_lossy(&buf[..end]).lines() {
+            swap_step(&mut now, line);
+        }
+        g.get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (at + end as u64, now.clone()));
+    }
+    now
+}
+
+/// 看一行：换走了、换回来了（用户自己 /model，或者又是别的型号在答）
+fn swap_step(now: &mut Option<crate::model::ModelSwap>, line: &str) {
+    if line.contains("\"model_refusal_fallback\"") {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        // 只重试这一句的不算：整段对话都换了才算
+        if v.get("subtype").and_then(Value::as_str) == Some("model_refusal_fallback") && s("scope").as_deref() == Some("session") {
+            if let (Some(from), Some(to)) = (s("originalModel"), s("fallbackModel")) {
+                *now = Some(crate::model::ModelSwap { from, to, at: timestamp(&v) });
+            }
+        }
+        return;
+    }
+    let Some(to) = now.as_ref().map(|s| s.to.clone()) else { return };
+    let command = line.contains("<command-name>/model</command-name>");
+    if !command && !line.contains("\"model\":\"claude") {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return; // 子 agent 用什么型号跟这段对话没关系
+    }
+    let typed = command && matches!(v.get("type").and_then(Value::as_str), Some("user" | "system"));
+    let by = v.get("message").filter(|_| v.get("type").and_then(Value::as_str) == Some("assistant")).and_then(|m| m.get("model")).and_then(Value::as_str);
+    if typed || by.is_some_and(|m| m.starts_with("claude") && m != to) {
+        *now = None;
+    }
+}
+
 /// 当前会话占了多少上下文：最后一次调模型时送进去的 token 数、模型的上下文上限
 pub fn context_of(path: &Path, settings_model: Option<&str>, task_model: Option<&str>) -> Option<crate::model::ContextUse> {
     for bytes in [400_000u64, 4_000_000] {
@@ -843,6 +897,38 @@ fn last_sentences(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_the_cli_swapped_by_itself_shows_until_it_is_swapped_back() {
+        let p = std::env::temp_dir().join(format!("yade-swap-{}.jsonl", std::process::id()));
+        let add = |l: &str| {
+            use std::io::Write;
+            std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap().write_all(l.as_bytes()).unwrap();
+        };
+        let say = |m: &str, side: bool| format!("{{\"type\":\"assistant\",\"isSidechain\":{side},\"message\":{{\"model\":\"{m}\",\"content\":[]}}}}\n");
+        let swap = |scope: &str| format!("{{\"type\":\"system\",\"subtype\":\"model_refusal_fallback\",\"scope\":\"{scope}\",\"originalModel\":\"claude-big\",\"fallbackModel\":\"claude-old\",\"timestamp\":\"2026-12-22T01:00:00Z\"}}\n");
+        let to = || swap_of(&p).map(|s| (s.from, s.to));
+        let on = Some(("claude-big".to_string(), "claude-old".to_string()));
+        let _ = std::fs::remove_file(&p);
+        add(&say("claude-big", false));
+        add(&swap("turn"));
+        assert_eq!(to(), None, "只重试一句的不算");
+        let s = swap("session");
+        add(&s[..40]);
+        assert_eq!(to(), None, "半行先不看");
+        add(&s[40..]);
+        assert_eq!(to(), on);
+        add(&say("claude-old", false));
+        add(&say("claude-big", true));
+        add(&say("<synthetic>", false));
+        assert_eq!(to(), on, "子 agent、占位的不算换回");
+        add(&say("claude-big", false));
+        assert_eq!(to(), None);
+        add(&s);
+        add("{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/model</command-name>\"}}\n");
+        assert_eq!(to(), None, "自己选了型号");
+        std::fs::remove_file(&p).unwrap();
+    }
 
     #[test]
     fn knows_when_claude_stopped_on_an_api_error() {

@@ -992,6 +992,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "menu": menu,
             "secrets": crate::secret::cards(app, id),
             "context": d.context,
+            "swap": d.swap,
             "activity": d.activity,
             "perm": perm_of(app, id),
             // 只有 Claude 有；空的就不显示这个开关
@@ -1166,6 +1167,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "term_key"
             | "answer_question"
             | "set_task_model"
+            | "model_swap_back"
             | "set_kid_spec"
             | "set_review_spec"
             | "set_review_off"
@@ -1514,8 +1516,11 @@ fn mutate(
     if action == "set_task_model" {
         let model = req["model"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let effort = req["effort"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-        let note = set_task_model_of(app.clone(), id.to_owned(), model, effort)?;
+        let note = set_task_model_of(handle, app.clone(), id.to_owned(), model, effort)?;
         return Ok(json!({"id": id, "note": note}));
+    }
+    if action == "model_swap_back" {
+        return Ok(json!({"id": id, "note": crate::prefs::swap_back(handle, app, id)?}));
     }
     if action == "set_kid_spec" {
         let spec: Option<ModelSpec> = if req["spec"].is_null() {
