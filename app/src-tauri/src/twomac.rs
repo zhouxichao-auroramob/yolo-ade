@@ -227,15 +227,28 @@ fn sig(f: &FileInfo) -> u64 {
     f.size ^ (f.mtime as u64).rotate_left(20)
 }
 
-/// 会话文件放在另一台的哪儿：Claude 按那边的 cwd 算目录名；Codex、Gemini 用同样的相对路径
-fn target_path(f: &FileInfo, task: &serde_json::Value, id: &str, to_home: &str) -> String {
-    if f.cli == "claude" {
-        let cwd = task.get("cwd").and_then(|v| v.as_str()).unwrap_or("~");
-        let full = cwd.strip_prefix("~").map(|r| format!("{to_home}{r}")).unwrap_or_else(|| cwd.to_string());
-        format!("~/.claude/projects/{}/{id}.jsonl", sync::claude_dir_name(&full))
-    } else {
-        f.path.clone()
+/// 会话文件放在另一台的哪儿：Claude 按那边的 cwd 算目录名；Codex、Gemini 用同样的相对路径。
+/// 任务没单独记 cwd（多数任务，用的是项目的目录）：照它在这边的目录名放，只把开头的家目录换成那边的
+fn target_path(f: &FileInfo, task: &serde_json::Value, id: &str, from_home: &str, to_home: &str) -> String {
+    if f.cli != "claude" {
+        return f.path.clone();
     }
+    let dir = match task.get("cwd").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
+        Some(cwd) => sync::claude_dir_name(&cwd.strip_prefix('~').map_or_else(|| cwd.to_string(), |r| format!("{to_home}{r}"))),
+        None => {
+            let had = Path::new(&f.path).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (from, to) = (sync::claude_dir_name(from_home), sync::claude_dir_name(to_home));
+            had.strip_prefix(&from).filter(|r| r.is_empty() || r.starts_with('-')).map_or(had.clone(), |r| format!("{to}{r}"))
+        }
+    };
+    format!("~/.claude/projects/{dir}/{id}.jsonl")
+}
+
+/// 以前没记 cwd 的都传到了 projects 根目录，那边找不到：挪过来当没传完的半份，核对过开头再接着传，不用重传几百 MB
+fn rescue(h: &Host, id: &str, to: &str) {
+    let old = remote_path_var(&format!("~/.claude/projects/{id}.jsonl"));
+    // 传到一半的那份更新，先挪它；10 分钟内还有人在写的不动
+    let _ = remote(h, &format!("{old}; O=\"$P\"; {}; mkdir -p \"$(dirname \"$P\")\"; for F in \"$O.ade-part\" \"$O\"; do [ -n \"$(find \"$F\" -mmin +10 2>/dev/null)\" ] && [ ! -e \"$P\" ] && [ ! -e \"$P.ade-part\" ] && mv \"$F\" \"$P.ade-part\"; done; true", remote_path_var(to)), None);
 }
 
 #[derive(Default)]
@@ -437,7 +450,10 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
             Ok(match (a, b) {
                 // 只有这边有：整份传过去
                 (Some(a), None) if !live_b => {
-                    let to = target_path(a, task, id, hb);
+                    let to = target_path(a, task, id, ha, hb);
+                    if a.cli == "claude" && a.size as usize > crate::bigsend::SMALL {
+                        rescue(h, id, &to);
+                    }
                     let n = push_whole(h, a, &to, ha, hb, None, None)?;
                     if a.cli != "claude" {
                         r.remote_maps.insert(id.into(), (a.cli.clone(), to.clone()));
@@ -446,7 +462,7 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
                     Some(if a.cli == "agy" { (sig(a), remote_sig(h, &to).ok_or("看不到那边写完的文件")?) } else { n })
                 }
                 (None, Some(b)) if !live_a => {
-                    let to = target_path(b, task, id, ha);
+                    let to = target_path(b, task, id, hb, ha);
                     let n = pull_whole(h, b, &to, hb, ha, &|| Ok(()))?;
                     if b.cli != "claude" {
                         r.local_maps.insert(id.into(), (b.cli.clone(), to.clone()));
@@ -832,6 +848,23 @@ mod tests {
         let f = file_info("agy", &p, &home).unwrap();
         assert_eq!(parse_sig(&String::from_utf8_lossy(&out.stdout)), Some(sig(&f)));
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn talks_without_their_own_folder_go_to_the_same_project() {
+        let f = |cli: &str, path: &str| FileInfo { cli: cli.into(), path: path.into(), size: 1, mtime: 0 };
+        let a = f("claude", "~/.claude/projects/-Users-me-code-shop/x.jsonl");
+        let to = |task: serde_json::Value| target_path(&a, &task, "x", "/Users/me", "/Users/you.b");
+        let want = "~/.claude/projects/-Users-you-b-code-shop/x.jsonl";
+        assert_eq!(to(serde_json::json!({"cwd": ""})), want);
+        assert_eq!(to(serde_json::json!({})), want);
+        assert_eq!(to(serde_json::json!({"cwd": "~/code/shop"})), want);
+        assert_eq!(to(serde_json::json!({"cwd": "/tmp/a"})), "~/.claude/projects/-tmp-a/x.jsonl");
+        // 名字只是开头一样的别的用户、不在家目录下的，原样
+        let b = f("claude", "~/.claude/projects/-Users-meme-app/x.jsonl");
+        assert_eq!(target_path(&b, &serde_json::json!({}), "x", "/Users/me", "/Users/you"), b.path);
+        let c = f("codex", "~/.codex/sessions/2026/x.jsonl");
+        assert_eq!(target_path(&c, &serde_json::json!({}), "x", "/Users/me", "/Users/you"), c.path);
     }
 
     #[test]
