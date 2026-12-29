@@ -193,7 +193,8 @@ fn variants_command(cli: &str) -> Option<&'static str> {
         "claude" => "cat ~/.claude/settings.json 2>/dev/null; print -r -- @@MODELS; B=$(command -v claude); grep -aoE \"claude-(opus|sonnet|haiku|fable)-[0-9]+(-[0-9]+)?\" \"$(readlink -f \"$B\" 2>/dev/null || echo \"$B\")\" 2>/dev/null | sort -u; print -r -- @@CATALOG; C=~/.claude/cache/model-catalog; F=$(ls -t $C 2>/dev/null | grep -e \"-cc[.]json$\" | head -1); [ -n \"$F\" ] && cat \"$C/$F\"",
         "codex" => "cat ~/.codex/models_cache.json 2>/dev/null; print -r -- @@CONFIG; grep -E '^(model|model_reasoning_effort) *=' ~/.codex/config.toml 2>/dev/null",
         "agy" => "agy models 2>&1 | head -60",
-        "kimi" => "cat ~/.kimi-code/config.toml 2>/dev/null",
+        // 配置里登记的 + 官方现在给这个账号的（用配置里自己的密钥去问；密钥走标准输入，不出现在进程列表里）
+        "kimi" => r#"C=~/.kimi-code/config.toml; cat $C 2>/dev/null; P=$(awk -F'"' '/^\[/{k=u="";p=/^\[providers\./} p&&/^api_key *=/{k=$2} p&&/^base_url *=/{u=$2} p&&k!=""&&u~/^https:\/\/api\.kimi\.com\//{print u" "k;exit}' $C 2>/dev/null); [ -n "$P" ] && { print -r -- @@LIVE; print -r -- "header = \"Authorization: Bearer ${P#* }\"" | curl -sf -m 8 -K - "${P%% *}/models"; }"#,
         "cursor-agent" => "cursor-agent models 2>&1 | head -80",
         _ => return None,
     })
@@ -287,6 +288,7 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
             (variants, val("model"), val("model_reasoning_effort"))
         }
         "kimi" => {
+            let out = out.split("@@LIVE").next().unwrap_or(out);
             let variants = out
                 .lines()
                 .filter_map(|l| l.trim().strip_prefix("[models.").and_then(|r| r.strip_suffix(']')))
@@ -356,6 +358,55 @@ pub fn parse_variants(cli: &str, out: &str) -> (Vec<Variant>, Option<String>, Op
     }
 }
 
+/// Kimi 用密钥登录的，它自己不会更新型号表：官方有、配置里没有的，补成几段加在配置后面（只加不改）。返回 (别名, 那一段)
+fn kimi_missing(out: &str) -> Vec<(String, String)> {
+    let Some((conf, live)) = out.split_once("@@LIVE") else { return vec![] };
+    let Ok(live) = serde_json::from_str::<serde_json::Value>(live.trim()) else { return vec![] };
+    // 哪个服务商的：[providers.X] 里地址是官方的那个
+    let mut now = None;
+    let Some(name) = conf.lines().map(str::trim).find_map(|l| {
+        if l.starts_with('[') {
+            now = l.strip_prefix("[providers.").and_then(|r| r.strip_suffix(']')).map(|n| n.trim_matches('"').to_string());
+        }
+        (l.starts_with("base_url") && l.contains("https://api.kimi.com/")).then(|| now.clone()).flatten()
+    }) else { return vec![] };
+    let plain = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if !plain(&name) {
+        return vec![];
+    }
+    live["data"].as_array().into_iter().flatten().filter_map(|m| {
+        let id = m["id"].as_str().filter(|i| plain(i))?;
+        let (alias, size) = (format!("{name}/{id}"), m["context_length"].as_u64()?);
+        let head = format!("[models.\"{alias}\"]");
+        if conf.lines().any(|l| l.trim() == head) {
+            return None;
+        }
+        let show: String = m["display_name"].as_str().unwrap_or(id).chars().filter(|c| c.is_ascii_alphanumeric() || " ._-(),".contains(*c)).collect();
+        let mut caps = vec![];
+        for (on, cap) in [(m["supports_reasoning"] == true, "thinking"), (m["supports_thinking_type"] == "only", "always_thinking"), (m["supports_image_in"] == true, "image_in"), (m["supports_video_in"] == true, "video_in"), (true, "tool_use"), (m["supports_dynamic_tools"] == true, "dynamically_loaded_tools")] {
+            if on {
+                caps.push(format!("\"{cap}\""));
+            }
+        }
+        let mut t = format!("\n{head}\nprovider = \"{name}\"\nmodel = \"{id}\"\nmax_context_size = {size}\ncapabilities = [ {} ]\ndisplay_name = \"{show}\"\n", caps.join(", "));
+        let eff = &m["think_efforts"];
+        let list: Vec<String> = eff["valid_efforts"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).filter(|e| plain(e)).map(|e| format!("\"{e}\"")).collect();
+        if !list.is_empty() {
+            t += &format!("support_efforts = [ {} ]\n", list.join(", "));
+            if let Some(d) = eff["default_effort"].as_str().filter(|d| plain(d)) {
+                t += &format!("default_effort = \"{d}\"\n");
+            }
+        }
+        Some((alias, t))
+    }).collect()
+}
+
+/// 补进配置：写之前再看一眼有没有，两边同时刷新也不会加两遍
+fn kimi_add_command(add: &[(String, String)]) -> String {
+    let one = |(alias, t): &(String, String)| format!("grep -qF '[models.\"{alias}\"]' $C || printf '%s' '{t}' >> $C");
+    format!("C=~/.kimi-code/config.toml; [ -f $C ] && {{ {}; }}; cat $C", add.iter().map(one).collect::<Vec<_>>().join("; "))
+}
+
 /// 给装了的模型读型号列表（同时进行）
 fn fill_variants(models: &mut [LocalModel], host: Option<&Host>) {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -364,13 +415,22 @@ fn fill_variants(models: &mut [LocalModel], host: Option<&Host>) {
             let shell = &shell;
             s.spawn(move || {
                 let Some(cmd) = variants_command(m.cli()) else { return };
-                let mut c = Command::new(shell);
-                match host {
-                    Some(h) => c.args(["-l", "-i", "-c", &format!("ssh {} '{}'", ssh_args(h, false).join(" "), remote_command(cmd))]),
-                    None => c.args(["-l", "-i", "-c", cmd]),
+                let ask = |cmd: &str| {
+                    let mut c = Command::new(shell);
+                    match host {
+                        Some(h) => c.args(["-l", "-i", "-c", &format!("ssh {} '{}'", ssh_args(h, false).join(" "), remote_command(cmd))]),
+                        None => c.args(["-l", "-i", "-c", cmd]),
+                    };
+                    c.current_dir(home());
+                    run_with_timeout(c, 40)
                 };
-                c.current_dir(home());
-                let out = run_with_timeout(c, 40).unwrap_or_default();
+                let mut out = ask(cmd).unwrap_or_default();
+                if m.cli() == "kimi" {
+                    let add = kimi_missing(&out);
+                    if !add.is_empty() {
+                        out = ask(&kimi_add_command(&add)).filter(|o| o.contains("[models.")).unwrap_or(out);
+                    }
+                }
                 let (v, d, e) = parse_variants(m.cli(), &out);
                 (m.variants, m.default_variant, m.default_effort) = (v, d, e);
             });
@@ -886,6 +946,32 @@ model_reasoning_effort = "high""#);
         let (ok, _, fail) = judge("kimi", Some("Error: not logged in, token sk-abcdefghijklmnop\n@@EXIT|1"));
         assert!(!ok && fail.as_deref() == Some("Error: not logged in, token ***"));
         assert_eq!(judge("agy", None).2.as_deref(), Some("等了 100 秒没回"));
+    }
+
+    #[test]
+    fn new_kimi_models_are_added_to_its_config() {
+        let conf = "default_model = \"code/k3\"\n[providers.code]\ntype = \"kimi\"\napi_key = \"x\"\nbase_url = \"https://api.kimi.com/coding/v1\"\n\n[models.\"code/k3\"]\nmodel = \"k3\"\n";
+        let live = r#"{"data":[{"id":"k3","context_length":1},{"id":"k9-flash","display_name":"K9 \"Flash'","context_length":1048576,"supports_reasoning":true,"supports_thinking_type":"only","supports_image_in":true,"supports_video_in":false,"think_efforts":{"valid_efforts":["low","high"],"default_effort":"high"}},{"id":"bad'; rm","context_length":1}]}"#;
+        let out = format!("{conf}@@LIVE\n{live}");
+        let add = kimi_missing(&out);
+        assert_eq!(add.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["code/k9-flash"]);
+        assert!(add[0].1.contains("display_name = \"K9 Flash\"") && add[0].1.contains("capabilities = [ \"thinking\", \"always_thinking\", \"image_in\", \"tool_use\" ]"), "{}", add[0].1);
+        // 只读配置那一段；密钥登录以外的（没有官方地址）、没问到的，都不动
+        assert_eq!(parse_variants("kimi", &out).0.len(), 1);
+        assert!(kimi_missing(conf).is_empty() && kimi_missing(&format!("{conf}@@LIVE\n")).is_empty());
+        assert!(kimi_missing(&out.replace("api.kimi.com", "example.com")).is_empty());
+        // 真的写一次：加两遍也只有一段
+        let dir = std::env::temp_dir().join(format!("yade-kimi-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".kimi-code")).unwrap();
+        let f = dir.join(".kimi-code/config.toml");
+        std::fs::write(&f, conf).unwrap();
+        for _ in 0..2 {
+            assert!(Command::new("/bin/zsh").args(["-f", "-c", &kimi_add_command(&add)]).env("HOME", &dir).output().unwrap().status.success());
+        }
+        let now = std::fs::read_to_string(&f).unwrap();
+        assert!(now.starts_with(conf) && now.matches("[models.\"code/k9-flash\"]").count() == 1);
+        assert_eq!(parse_variants("kimi", &now).0.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
