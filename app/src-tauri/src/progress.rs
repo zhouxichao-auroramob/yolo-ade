@@ -48,6 +48,11 @@ fn takes_while_busy(cli: &str, screen: &str) -> bool {
     matches!(cli, "claude" | "codex") && crate::live::working_on_screen(screen) && !crate::menu_on_screen(screen)
 }
 
+/// 攒多久再送：交回的等一等，前后脚的合成一条；用户刚定的事不等
+fn wait_ms(report: bool, urgent: bool) -> i64 {
+    if urgent && !report { 0 } else { BATCH_MS }
+}
+
 /// 打进终端只能是一行：换行会提前提交
 fn one_line(s: &str) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -181,7 +186,7 @@ fn deliver(app: &Shared) {
         let mut q = QUEUE.lock().unwrap();
         // 要紧的不过期：以前主 agent 连着干半小时，交回就从这里丢了，重启 ADE 才会再送
         q.retain(|(_, at, _, _, urgent)| *urgent || now - at < KEEP_MS);
-        let mut parents: Vec<String> = q.iter().filter(|(_, at, _, _, _)| now - at >= BATCH_MS).map(|(p, ..)| p.clone()).collect();
+        let mut parents: Vec<String> = q.iter().filter(|(_, at, _, of, urgent)| now - at >= wait_ms(of.is_some(), *urgent)).map(|(p, ..)| p.clone()).collect();
         parents.dedup();
         for p in parents {
             if SENDING.lock().unwrap().contains(&p) {
@@ -267,6 +272,11 @@ mod tests {
         assert!(!takes_while_busy("agy", busy));
         assert!(!takes_while_busy("claude", "✻ Running… (3s · esc to interrupt)\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend\n"));
         assert!(!takes_while_busy("claude", "zsh $ \n"));
+    }
+
+    #[test]
+    fn what_the_user_decided_goes_out_at_once() {
+        assert_eq!((wait_ms(false, true), wait_ms(true, true), wait_ms(false, false)), (0, BATCH_MS, BATCH_MS));
     }
 
     #[test]

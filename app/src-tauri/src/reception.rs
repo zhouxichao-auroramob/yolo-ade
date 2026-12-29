@@ -683,20 +683,22 @@ fn due(seen: Option<(u8, i64)>, now: i64) -> bool {
     seen.is_none_or(|(n, at)| n < 4 && now - at > 3_600_000)
 }
 
-fn given(id: &str, now: i64) {
+/// 该说就记下这一次，返回以前说过几次。看和记一起做：几处同时来问，只有一处会去说
+fn claim(id: &str, now: i64) -> Option<u8> {
     let mut g = GIVEN.lock().unwrap();
-    let n = g.get_or_insert_with(HashMap::new).entry(id.to_string()).or_insert((0, 0));
-    *n = (n.0 + 1, now);
+    let m = g.get_or_insert_with(HashMap::new);
+    let seen = m.get(id).copied();
+    let n = due(seen, now).then(|| seen.map_or(0, |s| s.0))?;
+    m.insert(id.to_string(), (n + 1, now));
+    Some(n)
 }
 
 /// 定了要办的事交给主 agent
 fn hand_jobs(app: &crate::App, c: &Conf) {
     let now = yade_core::now_ms();
     for a in asks(app, &c.sub).iter().filter(|a| a.todo && a.state != "done") {
-        let seen = GIVEN.lock().unwrap().as_ref().and_then(|g| g.get(&a.id).copied());
-        if due(seen, now) {
-            given(&a.id, now);
-            let again = if seen.is_some() { "这件还没交结果，办完了就交，还在等的不用管：" } else { "" };
+        if let Some(n) = claim(&a.id, now) {
+            let again = if n > 0 { "这件还没交结果，办完了就交，还在等的不用管：" } else { "" };
             crate::progress::tell_now(&c.main, format!("{again}{}", job_note(a)));
         }
     }
@@ -947,7 +949,7 @@ fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
         format!("{who}「{}」选项：{}，用 `ade decided {id} \"<选项原文>\"`", a.text, a.options.iter().map(|o| format!("「{o}」")).collect::<Vec<_>>().join(""))
     }).collect();
     Some(format!(
-        "{ROLE}已经在问用户这件事，用户那边有按钮能直接答：{}。不要再拿同一件事问用户。用户在你这里定了（包括已经定过的），马上运行上面那条命令：\
+        "{ROLE}已经在问用户这件事，用户那边有按钮能直接答：{}。不要再拿同一件事问用户，也不要列进「要你做的」。用户在你这里定了（包括已经定过的），马上运行上面那条命令：\
          ADE 会把决定回给对方、把两边的卡片收掉，你不用再通知对方，也不要让用户再去点一次。用户以前在这里定过这件事的，不用再等用户点，加上 `--said \"<用户当时的原话>\"` 直接交。没定过的不要替用户选",
         list.join("；")
     ))
@@ -1002,13 +1004,16 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
         }
         left = list.iter().filter(|x| x.from == a.from && matches!(x.state.as_str(), "open" | "sent")).count();
     }
+    // 主 agent 自己交回来的决定，下面直接把活告诉它：先记上，看着的那个循环就不会再说一遍
+    if let Some((id, _)) = job.as_ref().filter(|_| !tell) {
+        claim(id, yade_core::now_ms());
+    }
     save_asks(app, sub, &list)?;
-    if let Some((id, note)) = job {
+    if let Some((_, note)) = job {
         if tell {
             hand_jobs(app, &c);
             return Ok("定了，它去办，办完自动回给对方".into());
         }
-        given(&id, yade_core::now_ms());
         return Ok(format!("定了。{note}"));
     }
     if tell && a.todo {
@@ -1109,6 +1114,7 @@ fn choice_for(feed: &serde_json::Value, a: &Ask) -> Option<String> {
 }
 
 /// 接待处理完一批消息：告诉主 agent 一声（谁问了什么、回了什么），主 agent 知道外面发生了什么、要不要跟进。
+/// 还在等用户批的不说：页面上有「要你处理」，批完几秒就没了；说了主 agent 会自己再列一张卡让用户去批，批完也收不掉。
 /// 第一次看（刚开这个功能、ADE 重启后头一回）只记下已有的，不补发旧的
 fn tell_main(app: &Shared, c: &Conf) {
     let key = format!("reception-told:{}", c.sub);
@@ -1120,8 +1126,7 @@ fn tell_main(app: &Shared, c: &Conf) {
     for b in list {
         let id = b["id"].as_str().unwrap_or_default().to_string();
         let replies: Vec<&str> = b["replies"].as_array().map(|r| r.iter().filter(|x| !x["pending"].as_bool().unwrap_or(false)).filter_map(|x| x["text"].as_str()).collect()).unwrap_or_default();
-        let waiting = b["approvals"].as_array().is_some_and(|a| !a.is_empty());
-        if id.is_empty() || told.contains(&id) || b["from_owner"].as_bool().unwrap_or(false) || (b["state"] != "done" && !waiting) {
+        if id.is_empty() || told.contains(&id) || b["from_owner"].as_bool().unwrap_or(false) || b["state"] != "done" {
             continue;
         }
         told.push(id);
@@ -1134,7 +1139,7 @@ fn tell_main(app: &Shared, c: &Conf) {
         let place = if b["chat_type"] == "group" { "在群里" } else { "私聊" };
         let did = match replies.last() {
             Some(r) => format!("已回复「{}」", cut(r, 220)),
-            None => "在等用户批一步操作，批了才继续".into(),
+            None => "没有另外回对方".into(),
         };
         notes.push(format!("{}「{ROLE}」处理了消息：{who}{place}问「{}」；{did}", c.sub.chars().take(8).collect::<String>(), cut(&q, 160)));
     }
@@ -1231,7 +1236,6 @@ pub fn supervise(app: Shared) {
                     };
                     let Some(code) = exit else {
                         tell_main(&app, &c);
-                        hand_jobs(&app, &c);
                         keep_told(&app, &c);
                         keep_context(&app, &c);
                         let sub = c.sub.clone();
@@ -1471,6 +1475,7 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
             let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| {
                 let (f, now) = (feed(&app, &c.sub), yade_core::now_ms());
                 settle_asks(&app, &c, &f, now);
+                hand_jobs(&app, &c); // 在消息渠道那边定的：看到了马上交给主 agent 去办
                 let f = joined(f, main_feed(&app, &c));
                 let at = last_in(&f);
                 moved |= LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), at) != Some(at);
@@ -1684,6 +1689,7 @@ mod tests {
         assert_eq!(super::done_already(&e("要办：上线。回对方：已经上线了")), None);
         assert_eq!(super::done_already(&e("已经查过。回对方：先不开，下周再说")), None);
         assert!(super::due(None, 9) && !super::due(Some((1, 0)), 9) && super::due(Some((1, 0)), 3_600_001) && !super::due(Some((4, 0)), i64::MAX));
+        assert_eq!((super::claim("job-x", 9), super::claim("job-x", 9), super::claim("job-x", 3_600_010)), (Some(0), None, Some(1)), "同时来问只说一次");
     }
 
     #[test]
