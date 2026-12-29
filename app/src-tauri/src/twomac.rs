@@ -186,21 +186,27 @@ pub fn apply_file(handle: &tauri::AppHandle, app: &Shared, file: &str) -> Result
 
 /// 在那台上跑一段 bash（脚本 base64 过去，路径里有中文、空格都不怕）；stdin 可以带数据
 fn remote(h: &Host, script: &str, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    remote_until(h, script, input, None).map(|r| r.0)
+}
+
+/// 同上；给了 `until` 就只喂到那时候，返回（输出, 喂了多少）。对话都是文字，压缩着传
+fn remote_until(h: &Host, script: &str, input: Option<&[u8]>, until: Option<std::time::Instant>) -> Result<(Vec<u8>, usize), String> {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(script);
     let mut c = Command::new("ssh");
-    c.args(yade_core::models::ssh_args(h, false)).arg(format!("eval \"$(echo {b64} | base64 -d)\""));
+    c.arg("-C").args(yade_core::models::ssh_args(h, false)).arg(format!("eval \"$(echo {b64} | base64 -d)\""));
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| e.to_string())?;
-    if let (Some(data), Some(mut si)) = (input, child.stdin.take()) {
-        si.write_all(data).map_err(|e| e.to_string())?;
-    }
+    let fed = match (input, child.stdin.take()) {
+        (Some(data), Some(mut si)) => crate::bigsend::feed(&mut si, data, until),
+        _ => Ok(0),
+    };
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let e = String::from_utf8_lossy(&out.stderr);
         return Err(e.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("ssh 失败").trim().to_string());
     }
-    Ok(out.stdout)
+    Ok((out.stdout, fed.map_err(|e| e.to_string())?))
 }
 
 fn b64(s: &str) -> String {
@@ -304,25 +310,31 @@ impl Pair<'_> {
     }
 
     fn a_to_b(&self, keep_old: bool) -> Result<(u64, u64), String> {
-        if keep_old {
-            backup_b(self.h, self.id, self.b)?;
-        }
-        let r = push_whole(self.h, self.a, &self.b.path, self.ha, self.hb, Some(self.b.size))?;
+        let keep = keep_old.then(|| backup_script(self.id, &self.b.cli));
+        let r = push_whole(self.h, self.a, &self.b.path, self.ha, self.hb, Some(self.b.size), keep.as_deref())?;
         Ok(if self.a.cli == "agy" { (sig(self.a), remote_sig(self.h, &self.b.path).ok_or("看不到那边写完的文件")?) } else { r })
     }
 
     fn b_to_a(&self, keep_old: bool) -> Result<(u64, u64), String> {
         self.same_a()?;
-        if keep_old {
-            backup_a(self.id, self.a)?;
-        }
-        let r = pull_whole(self.h, self.b, &self.a.path, self.hb, self.ha)?;
+        let r = pull_whole(self.h, self.b, &self.a.path, self.hb, self.ha, &|| {
+            self.same_a()?;
+            if keep_old { backup_a(self.id, self.a) } else { Ok(()) }
+        })?;
         Ok(if self.a.cli == "agy" { (file_info("agy", &local_path(&self.a.path), self.ha).map(|f| sig(&f)).ok_or("写完看不到文件")?, sig(self.b)) } else { r })
     }
 
     /// 那边的整份取到这边的一个临时文件
     fn fetch_b(&self) -> Result<PathBuf, String> {
         let tmp = dir().join(format!("other-{}", if self.b.cli == "agy" { "agy.db" } else { "talk.jsonl" }));
+        if self.b.cli != "agy" && self.b.size as usize > crate::bigsend::SMALL {
+            let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(self.h, s, d, u);
+            let mine = std::fs::read(local_path(&self.a.path)).map_err(|e| e.to_string())?;
+            let seed = shared_start(&sync::rewrite_chunk(&mine, self.ha, self.hb).0, self.b.size);
+            let data = crate::bigsend::fetch(&run, &remote_path_var(&self.b.path), self.b.size as usize, &seed, &dir().join(format!("part-{}", self.id)), crate::bigsend::until())?;
+            std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+            return Ok(tmp);
+        }
         let get = if self.b.cli == "agy" { "T=$(mktemp); sqlite3 \"$P\" \".backup '$T'\" && cat \"$T\"; rm -f \"$T\"" } else { "cat \"$P\"" };
         let data = remote(self.h, &format!("{}; {get}", remote_path_var(&self.b.path)), None)?;
         std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
@@ -375,17 +387,16 @@ impl Pair<'_> {
         self.same_a()?;
         let mine = local_path(&self.a.path);
         let other = self.fetch_b()?;
-        backup_a(self.id, self.a)?;
         if self.a.cli != "agy" {
             let ours = std::fs::read(&mine).map_err(|e| e.to_string())?;
             let (theirs, _) = sync::rewrite_chunk(&std::fs::read(&other).map_err(|e| e.to_string())?, self.hb, self.ha);
             let (main, rest) = if primary_here { (&ours, &theirs) } else { (&theirs, &ours) };
             if let Some(out) = sync_talk::join(&self.a.cli, main, rest, &[self.ha, self.hb]) {
                 // 先写那边再写这边：那边没写成就两边都没动，下一轮重来
-                backup_b(self.h, self.id, self.b)?;
                 let (sent, _) = sync::rewrite_chunk(&out, self.ha, self.hb);
-                write_b(self.h, &self.b.path, &sent, Some(self.b.size))?;
+                write_b(self.h, &self.b.path, &sent, Some(self.b.size), Some(&backup_script(self.id, &self.b.cli)))?;
                 self.same_a()?;
+                backup_a(self.id, self.a)?;
                 write_atomic(&mine, &out)?;
                 let _ = std::fs::remove_file(&other);
                 return Ok((out.len() as u64, sent.len() as u64));
@@ -395,7 +406,7 @@ impl Pair<'_> {
         let (ma, mb) = (messages(&self.a.cli, &mine), messages(&self.a.cli, &other));
         let _ = std::fs::remove_file(&other);
         let (kept, lost) = if primary_here { (ma, mb) } else { (mb, ma) };
-        let r = if primary_here { self.a_to_b(true)? } else { self.b_to_a(false)? };
+        let r = if primary_here { self.a_to_b(true)? } else { self.b_to_a(true)? };
         if let Some(t) = sync_talk::carry_text(&kept, &lost) {
             let key = format!("carry:{}", self.id);
             let had = self.app.store.setting(&key).filter(|s| !s.is_empty()).map(|s| s + "\n\n").unwrap_or_default();
@@ -416,8 +427,11 @@ fn messages(cli: &str, p: &Path) -> Vec<yade_core::model::Message> {
 fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, me: &Export, them: &Export, base: &mut Base, primary_here: bool) -> FileSync {
     let mut r = FileSync::default();
     let (ha, hb) = (me.home.as_str(), them.home.as_str());
-    for (key, task) in &merged.items {
-        let Some(id) = key.strip_prefix("task:") else { continue };
+    // 小的先来：几百 MB 的那个一轮传不完，不能挡着后面的
+    let mut items: Vec<_> = merged.items.iter().filter_map(|(k, t)| Some((k.strip_prefix("task:")?, t))).collect();
+    items.sort_by_key(|(id, _)| me.files.get(*id).map_or(0, |f| f.size).max(them.files.get(*id).map_or(0, |f| f.size)));
+    crate::bigsend::start_round();
+    for (id, task) in items {
         let (a, b) = (me.files.get(id), them.files.get(id));
         let (live_a, live_b) = (me.live.iter().any(|x| x == id), them.live.iter().any(|x| x == id));
         let was = base.files.get(id).copied();
@@ -426,7 +440,7 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
                 // 只有这边有：整份传过去
                 (Some(a), None) if !live_b => {
                     let to = target_path(a, task, id, hb);
-                    let n = push_whole(h, a, &to, ha, hb, None)?;
+                    let n = push_whole(h, a, &to, ha, hb, None, None)?;
                     if a.cli != "claude" {
                         r.remote_maps.insert(id.into(), (a.cli.clone(), to.clone()));
                     }
@@ -435,7 +449,7 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
                 }
                 (None, Some(b)) if !live_a => {
                     let to = target_path(b, task, id, ha);
-                    let n = pull_whole(h, b, &to, hb, ha)?;
+                    let n = pull_whole(h, b, &to, hb, ha, &|| Ok(()))?;
                     if b.cli != "claude" {
                         r.local_maps.insert(id.into(), (b.cli.clone(), to.clone()));
                     }
@@ -462,7 +476,7 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
                         new
                     } else if ga {
                         r.up += 1;
-                        Some(if a.cli == "agy" { p.a_to_b(false)? } else {
+                        Some(if a.cli == "agy" || a.size.saturating_sub(was.unwrap_or_default().0) > crate::bigsend::SMALL as u64 { p.a_to_b(false)? } else {
                             let (ba, bb) = was.unwrap_or_default();
                             let (out, used) = sync::rewrite_chunk(&read_from(&local_path(&a.path), ba)?, ha, hb);
                             if used > 0 {
@@ -472,7 +486,7 @@ fn sync_files(handle: &tauri::AppHandle, app: &Shared, h: &Host, merged: &Snap, 
                         })
                     } else {
                         r.down += 1;
-                        Some(if a.cli == "agy" { p.b_to_a(false)? } else {
+                        Some(if a.cli == "agy" || b.size.saturating_sub(was.unwrap_or_default().1) > crate::bigsend::SMALL as u64 { p.b_to_a(false)? } else {
                             let (ba, bb) = was.unwrap_or_default();
                             let bytes = remote(h, &format!("{}; tail -c +{} \"$P\"", remote_path_var(&b.path), bb + 1), None)?;
                             let (out, used) = sync::rewrite_chunk(&bytes, hb, ha);
@@ -516,18 +530,25 @@ fn guard(size: Option<u64>) -> String {
     size.map_or("true".into(), |n| format!("[ \"$(stat -f %z \"$P\")\" = {n} ] || {{ echo '那边刚又变了，下一轮再写' >&2; exit 5; }}"))
 }
 
-fn write_b(h: &Host, to: &str, data: &[u8], size: Option<u64>) -> Result<(), String> {
-    remote(h, &format!("{}; mkdir -p \"$(dirname \"$P\")\"; cat > \"$P.ade-tmp\" && {{ {}; }} && mv \"$P.ade-tmp\" \"$P\"", remote_path_var(to), guard(size)), Some(data)).map(|_| ())
+fn write_b(h: &Host, to: &str, data: &[u8], size: Option<u64>, keep: Option<&str>) -> Result<(), String> {
+    let (p, g, keep) = (remote_path_var(to), guard(size), keep.unwrap_or("true"));
+    if data.len() > crate::bigsend::SMALL {
+        let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(h, s, d, u);
+        return crate::bigsend::send(&run, &p, data, &g, keep, crate::bigsend::until());
+    }
+    remote(h, &format!("{p}; mkdir -p \"$(dirname \"$P\")\"; cat > \"$P.ade-tmp\" && {{ {g}; }} && {{ {keep}; }} && mv \"$P.ade-tmp\" \"$P\""), Some(data)).map(|_| ())
+}
+
+/// 这边已有的，拿来当那边那份的开头去比：比那边长就只取到那么长（最后不满一行的不要）
+fn shared_start(mine: &[u8], size: u64) -> Vec<u8> {
+    let m = &mine[..mine.len().min(size as usize)];
+    m[..m.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)].to_vec()
 }
 
 /// 覆盖、合并前留一份（压缩过的），每个任务留最近 3 份：在 run/sync/backup
 fn backup_script(id: &str, cli: &str) -> String {
     let src = if cli == "agy" { "T=$(mktemp); sqlite3 \"$P\" \".backup '$T'\" && gzip -c \"$T\" > \"$F\" && rm -f \"$T\"" } else { "gzip -c \"$P\" > \"$F\"" };
     format!("D=\"$HOME/.yolo/ade/run/sync/backup\"; mkdir -p \"$D\"; F=\"$D/{id}-$(date +%Y%m%d-%H%M%S).{}.gz\"; {{ {src}; }} || {{ rm -f \"$F\"; echo '备份没成' >&2; exit 6; }}; ls -t \"$D/{id}-\"* | tail -n +4 | while read -r O; do rm -f \"$O\"; done", if cli == "agy" { "db" } else { "jsonl" })
-}
-
-fn backup_b(h: &Host, id: &str, f: &FileInfo) -> Result<(), String> {
-    remote(h, &format!("{}; {}", remote_path_var(&f.path), backup_script(id, &f.cli)), None).map(|_| ())
 }
 
 fn backup_a(id: &str, f: &FileInfo) -> Result<(), String> {
@@ -609,7 +630,7 @@ fn parse_sig(t: &str) -> Option<u64> {
 }
 
 /// 整份传过去，返回（这边读到哪, 那边写了多少）：读的时候可能又长了，按真读到的算。`old`：那边现在该有多大
-fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, old: Option<u64>) -> Result<(u64, u64), String> {
+fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, old: Option<u64>, keep: Option<&str>) -> Result<(u64, u64), String> {
     let src = local_path(&f.path);
     if f.cli == "agy" {
         // Gemini 的库：先做一份一致的快照，那边校验过、删掉旧的 -wal -shm 再换上；那边 agy 正开着就不换
@@ -620,22 +641,23 @@ fn push_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, 
         let _ = std::fs::remove_file(&tmp);
         let script = format!(
             "{}; mkdir -p \"$(dirname \"$P\")\"; lsof -t \"$P\" >/dev/null 2>&1 && {{ echo busy >&2; exit 3; }}; cat > \"$P.incoming\" && \
-             [ \"$(sqlite3 \"$P.incoming\" 'PRAGMA quick_check' 2>/dev/null)\" = ok ] || {{ rm -f \"$P.incoming\"; echo bad >&2; exit 4; }}; {{ {}; }}; \
+             [ \"$(sqlite3 \"$P.incoming\" 'PRAGMA quick_check' 2>/dev/null)\" = ok ] || {{ rm -f \"$P.incoming\"; echo bad >&2; exit 4; }}; {{ {}; }}; {{ {}; }}; \
              rm -f \"$P-wal\" \"$P-shm\"; mv \"$P.incoming\" \"$P\"; stat -f %z \"$P\"",
             remote_path_var(to),
-            guard(old)
+            guard(old),
+            keep.unwrap_or("true")
         );
         remote(h, &script, Some(&data))?;
         return Ok((f.size, data.len() as u64));
     }
     let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
     let (out, used) = sync::rewrite_chunk(&bytes, from_home, to_home);
-    write_b(h, to, &out, old)?;
+    write_b(h, to, &out, old, keep)?;
     Ok((used as u64, out.len() as u64))
 }
 
 /// 整份拉回来，返回（这边写了多少, 那边读到哪）
-fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) -> Result<(u64, u64), String> {
+fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, before: &dyn Fn() -> Result<(), String>) -> Result<(u64, u64), String> {
     let dst = local_path(to);
     if let Some(d) = dst.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -652,14 +674,25 @@ fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str) 
             let _ = std::fs::remove_file(&inc);
             return Err("拉回来的库校验没过".into());
         }
+        before()?;
         for ext in ["db-wal", "db-shm"] {
             let _ = std::fs::remove_file(dst.with_extension(ext));
         }
         std::fs::rename(&inc, &dst).map_err(|e| e.to_string())?;
         return Ok((data.len() as u64, f.size));
     }
-    let bytes = remote(h, &format!("{}; cat \"$P\"", remote_path_var(&f.path)), None)?;
+    let p = remote_path_var(&f.path);
+    let bytes = if f.size as usize > crate::bigsend::SMALL {
+        let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(h, s, d, u);
+        let mine = std::fs::read(&dst).unwrap_or_default();
+        let seed = shared_start(&sync::rewrite_chunk(&mine, to_home, from_home).0, f.size);
+        let part = PathBuf::from(format!("{}.ade-part", dst.display()));
+        crate::bigsend::fetch(&run, &p, f.size as usize, &seed, &part, crate::bigsend::until())?
+    } else {
+        remote(h, &format!("{p}; cat \"$P\""), None)?
+    };
     let (out, used) = sync::rewrite_chunk(&bytes, from_home, to_home);
+    before()?;
     write_atomic(&dst, &out)?;
     Ok((out.len() as u64, used as u64))
 }

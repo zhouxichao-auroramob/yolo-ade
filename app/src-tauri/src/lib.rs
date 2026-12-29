@@ -23,6 +23,7 @@ mod suggest;
 mod rules_review;
 mod skill_review;
 mod skill_update;
+mod bigsend;
 mod sounds;
 mod codex_account;
 mod profile;

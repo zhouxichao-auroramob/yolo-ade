@@ -756,10 +756,10 @@ pub fn verify(models: &mut [LocalModel], host: Option<&Host>, done: &(dyn Fn(&Lo
                         (false, Some(false)) => Some(format!("连不上 {}", m.endpoint.as_deref().unwrap_or("服务地址"))),
                         _ => fail,
                     };
-                    // 远程的 Claude 登录信息存在那台机器的钥匙串里，SSH 进去读不到（锁着），就会说没登录
+                    // 没登录过，或者登录存在那台机器的钥匙串里、SSH 进去读不到（锁着），都会说没登录；写进 .zshrc 的 token 两种都管用
                     let fail = match (host, &fail) {
                         (Some(_), Some(f)) if m.cli() == "claude" && f.contains("Not logged in") => {
-                            Some("SSH 进去读不到那台机器钥匙串里的登录：在那台机器上运行 claude setup-token，把得到的 token 写进 ~/.zshrc（export CLAUDE_CODE_OAUTH_TOKEN=…）".to_string())
+                            Some("那台机器上没有能用的 Claude 登录。在那台机器上运行 claude setup-token 登录，再把得到的 token 写进它的 ~/.zshrc（export CLAUDE_CODE_OAUTH_TOKEN=…），然后点「重新检测」".to_string())
                         }
                         _ => fail,
                     };
@@ -977,7 +977,7 @@ pub fn remote_launch(h: &Host, dir: &str, id: &str, prompt: &str, command: &str)
 }
 
 pub fn ssh_args(h: &Host, tty: bool) -> Vec<String> {
-    let mut a = vec!["-o".into(), "BatchMode=yes".into(), "-o".into(), "ConnectTimeout=6".into(), "-o".into(), "ServerAliveInterval=30".into()];
+    let mut a = vec!["-o".into(), "BatchMode=yes".into(), "-o".into(), "ConnectTimeout=20".into(), "-o".into(), "ServerAliveInterval=30".into()];
     if tty {
         a.push("-t".into());
     }
