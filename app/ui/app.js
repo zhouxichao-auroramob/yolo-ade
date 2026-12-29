@@ -6828,10 +6828,12 @@ const rcPushed = new Map();
 function rcJob(a, sub) {
   const m = convOf(a.main) ?? convOf(convOf(sub)?.parent), say = (st, tag, text) => ({st, tag, text, main: m?.id ?? ''});
   if (!m) return say('stop', _t('停了'), _t('办这件事的主任务找不到了'));
-  const st = shownStatus(m, S.overview?.conversations ?? []);
+  // 一直开着的本地服务不是在办这件事；接待自己等你定的，也不算主任务停下来等你
+  const real = k => ({...k, status: k.run ?? k.status, jobs: k.jobs?.filter(j => !j.service)});
+  const st = shownStatus(real(m), (S.overview?.conversations ?? []).filter(k => k.role !== RECEPT_ROLE).map(real));
   if (working(m)) return say('busy', _t('在办'), m.doing ? `${_t('主任务正在做：')}${m.doing}` : _t('主任务正在干活'));
   if (st === 'attn') return say('attn', _t('等你'), _t('主任务停下来等你处理，处理完它接着办'));
-  if (m.jobs?.some(j => !j.service)) return say('busy', _t('在办'), _t('主任务在等后台命令跑完'));
+  if (st === 'bgrun') return say('busy', _t('在办'), _t('主任务在等后台命令跑完'));
   if (st === 'wait') return say('busy', _t('在办'), _t('主任务在等子任务做完'));
   // 刚交过去：它还没来得及动
   if (Date.now() - Math.max(a.at, rcPushed.get(a.id) ?? 0) < 60e3) return say('busy', _t('在办'), _t('刚交给主任务，等它开始'));

@@ -11,6 +11,7 @@
 //! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <bot> <to> <text> | people <关键字>（[{name}]）
 //! | owner <sid> <bot> <text> <选项，| 分隔，可空> <原消息，可空>（在渠道里请用户定，输出 {id}）| can-sync <sid>（{sync}：渠道里的卡片能不能跟着这边变成已答）| close-card <sid> <id> <决定>（{answer, changed}）| answer <sid> <原消息> <决定>（把用户的决定回给提问的人）
 
+use tauri::Emitter;
 use crate::Shared;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -689,9 +690,9 @@ fn due(seen: Option<(u8, i64)>, now: i64, stopped: bool) -> bool {
 
 const STOPPED: i64 = 10 * 60_000;
 
-/// 主 agent 这么久没动静了（后台也没有命令在跑）
+/// 主 agent 这么久没动静了（后台也没有命令在跑；一直开着的本地服务不算）
 fn stopped(app: &crate::App, main: &str, now: i64) -> bool {
-    app.terminals.activity(main).is_some_and(|(alive, last)| alive && now - last > STOPPED) && crate::terminal_jobs(app).get(main).is_none_or(|j| j.is_empty())
+    app.terminals.activity(main).is_some_and(|(alive, last)| alive && now - last > STOPPED) && crate::terminal_jobs(app).get(main).is_none_or(|j| j.iter().all(|x| x.service))
 }
 
 /// 该说就记下这一次，返回以前说过几次。看和记一起做：几处同时来问，只有一处会去说
@@ -731,6 +732,7 @@ pub fn push(handle: &tauri::AppHandle, app: &Shared, sub: &str, id: &str) -> Res
         let t = app.store.tasks().into_iter().find(|t| t.id == c.main).ok_or("主任务已经删了")?;
         let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).ok_or("找不到它的目录")?;
         crate::resume_task(handle, app, &t.id, cwd, Some(note), false)?;
+        let _ = handle.emit("tasks-changed", ());
     }
     GIVEN.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_insert((1, 0)).1 = yade_core::now_ms();
     Ok("已经让主任务接着办".into())

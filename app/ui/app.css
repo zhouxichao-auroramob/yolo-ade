@@ -2727,7 +2727,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-now{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
 .rc-now>span:not(.spin){min-width:0;overflow-wrap:anywhere}.rc-now time{flex:none;color:var(--weak);font-size:12px;font-variant-numeric:tabular-nums}
 .rc-now .spin,.rc-now svg{flex:none;width:13px;height:13px}
-.rc-now:not(.busy){color:var(--amber,#d4a72c)}.rc-job.warn{color:var(--amber,#d4a72c)}
+.rc-now:not(.busy),.rc-job.warn{color:var(--amber,#d4a72c)}
 .rc-chat{display:flex;gap:10px;align-items:center;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;box-sizing:border-box}
 .rc-chat:hover{background:var(--hover)}
 .rc-chat.on{background:color-mix(in srgb,var(--blue) 14%,transparent)}

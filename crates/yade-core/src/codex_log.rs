@@ -514,7 +514,7 @@ pub const HANDED: &str = "已交回，";
 pub const ASKED: &str = "已经问了，";
 
 /// 活交回了（或问了上面），却没结束这一轮，挂着「等别的 agent」的工具干等（一等一小时）：当它做完了，
-/// 不然页面一直转圈、过一会儿还说它卡住了。返回从什么时候开始等的；来了新话、又接着干，就不算
+/// 不然页面一直转圈、过一会儿还说它卡住了。返回从什么时候开始等的；来了新话、手上在做别的，就不算
 fn resting(path: &Path) -> Option<i64> {
     let (mut handed, mut since) = (false, None);
     for line in tail_lines(path, 200_000) {
@@ -525,15 +525,12 @@ fn resting(path: &Path) -> Option<i64> {
         let Some(p) = v.get("payload") else { continue };
         match p.get("type").and_then(Value::as_str).unwrap_or_default() {
             "function_call_output" | "custom_tool_call_output" => {
-                // 输出是一段字，或者几段；等完了返回的不算又干起活来，它可能接着等
-                let out = p.get("output");
-                let said = out.and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")).or_else(|| out.and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-                handed = since.take().is_some() || said.lines().any(|l| l.starts_with(HANDED) || l.starts_with(ASKED));
+                since = None;
+                handed |= output(p).lines().any(|l| l.starts_with(HANDED) || l.starts_with(ASKED));
             }
             "function_call" | "custom_tool_call" => {
                 let wait = p.get("name").and_then(Value::as_str) == Some("wait_agent");
                 since = (handed && wait).then(|| v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0));
-                handed = false;
             }
             "message" if p.get("role").and_then(Value::as_str) == Some("user") => (handed, since) = (false, None),
             _ => {}
@@ -607,7 +604,9 @@ mod tests {
         assert_eq!(done(&[start, user, &handed]), (false, false), "刚交回，还在收尾");
         assert_eq!(done(&[start, user, &out("ok"), wait]), (false, false), "没交回，是真在等它派出去的人");
         assert_eq!(done(&[start, user, &handed, wait, over, run]), (false, false), "又接着干了");
+        assert_eq!(done(&[start, user, &handed, run, &out("ok"), wait]), (true, true), "交回后收拾了一下再等");
         assert_eq!(done(&[start, user, &handed, wait, user]), (false, false), "来了新话");
+        assert_eq!(done(&[start, user, &handed, wait, user, wait]), (false, false), "新活还没交回");
         std::fs::remove_file(&f).ok();
     }
 
