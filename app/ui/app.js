@@ -412,7 +412,7 @@ function todoForm(key, items) {
     // 都不想选：每组选项后面都有个「其他」，点了在下面写自己的
     const os0 = opts.map(o => typeof o === 'string' ? {l: o, v: o} : o);
     const os = os0.some(o => o.v === OTHER) ? os0 : [...os0, {l: _t('其他'), v: OTHER, tip: _t('都不选，自己写')}], wide = os0.some(o => o.l.length > 6);
-    return `<span class="tbtns${wide ? ' wide' : ''}" role="radiogroup">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" role="radio" aria-checked="${picks[k] === o.v}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? o.v)}">${optName(o.l)}${o.rec && !/<em>/.test(optName(o.l)) ? _t('<em>推荐</em>') : ''}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</button>`).join('')}</span>${note(k, text, os)}`;
+    return `<span class="tbtns${wide ? ' wide' : ''}" role="radiogroup">${os.map(o => `<button class="${picks[k] === o.v ? 'on' : ''}" role="radio" aria-checked="${picks[k] === o.v}" data-tpick="${esc(key)}" data-tk="${k}" data-tv="${esc(o.v)}" title="${esc(isFill(o.v) ? _t('点了在下面贴') : o.tip ?? (o.v === o.l ? '' : o.v))}"><span>${optName(o.l)}${o.rec && !/<em>/.test(optName(o.l)) ? _t('<em>推荐</em>') : ''}${isFill(o.v) && !/…$/.test(o.l) ? '…' : ''}</span></button>`).join('')}</span>${note(k, text, os)}`;
   };
   const short = t => t.length > 26 ? t.slice(0, 26) + '…' : t;
   const solo = items.length === 1 && !items[0].old;   // 只有一条：不用标「1」
