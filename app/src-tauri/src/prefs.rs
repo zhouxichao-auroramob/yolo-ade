@@ -186,6 +186,59 @@ pub fn swap_back(handle: &tauri::AppHandle, app: &Shared, id: &str) -> Result<St
     Ok(note(app, id, &t.cli))
 }
 
+/// CLI 自己换型号的次数：六小时内第几次（最后那次的时间一起记着）
+fn swap_count(old: Option<(i64, u32)>, at: i64) -> (i64, u32) {
+    match old {
+        Some((last, n)) if last == at => (at, n),
+        Some((last, n)) if at - last < 6 * 3600_000 => (at, n + 1),
+        _ => (at, 1),
+    }
+}
+
+/// 六小时内头两次自动换回；再被拦，换回去多半还是一样，来回换白费额度，留给用户决定
+const AUTO_TIMES: u32 = 2;
+
+fn swap_seen(app: &App, id: &str) -> Option<(i64, u32)> {
+    serde_json::from_str(&app.store.setting(&format!("swap:{id}"))?).ok()
+}
+
+/// 给页面看的：换走的这次会不会自动换回
+pub fn fill_swap(app: &App, d: &mut yade_core::model::ConversationDetail) {
+    let id = d.conversation.id.clone();
+    if let Some(s) = d.swap.as_mut() {
+        s.auto = alive(app, &id) && swap_count(swap_seen(app, &id), s.at).1 <= AUTO_TIMES;
+    }
+}
+
+/// 盯着开着的 Claude 任务：CLI 自己换了型号就告诉用户，等这一轮停下来换回他选的那个
+pub fn watch_swaps(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let app = handle.state::<Shared>().inner().clone();
+        let mut done: HashMap<String, i64> = HashMap::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            for t in app.store.tasks().into_iter().filter(|t| t.cli == "claude" && t.host.is_none() && alive(&app, &t.id)) {
+                let Some(s) = app.scanner.record_of(&app.store, &t.id).and_then(|p| yade_core::transcript::swap_of(&p)) else { continue };
+                // 用户后来选的就是它换成的那个，不用换；同一次只办一回
+                if t.model.as_deref() == Some(s.to.as_str()) || done.insert(t.id.clone(), s.at) == Some(s.at) {
+                    continue;
+                }
+                let old = swap_seen(&app, &t.id);
+                let now = swap_count(old, s.at);
+                let auto = now.1 <= AUTO_TIMES;
+                if old != Some(now) {
+                    let _ = app.store.set_setting(&format!("swap:{}", t.id), &json!(now).to_string());
+                    let _ = handle.emit("model-swapped", json!({"id": t.id, "from": s.from, "to": s.to, "auto": auto}));
+                    crate::mobile::changed();
+                }
+                if auto {
+                    let _ = swap_back(&handle, &app, &t.id);
+                }
+            }
+        }
+    });
+}
+
 /// 要换型号时，拿它真在用的那个去比：CLI 自己换过的话，设置里记的不是真的。没动型号（只调了档位）就不碰
 fn really(before: Run, now: &Run, swapped_to: Option<String>) -> Run {
     match swapped_to {
@@ -246,6 +299,17 @@ mod tests {
 
     fn run(m: Option<&str>, e: Option<&str>, ultra: bool) -> Run {
         Run { model: m.map(str::to_string), effort: e.map(str::to_string), ultra }
+    }
+
+    #[test]
+    fn swaps_are_counted_so_going_back_stops_after_a_few_times() {
+        let h = 3600_000;
+        let a = swap_count(None, 10 * h);
+        assert_eq!(a.1, 1);
+        assert_eq!(swap_count(Some(a), 10 * h), a, "同一次不重复算");
+        let c = swap_count(Some(swap_count(Some(a), 11 * h)), 12 * h);
+        assert!(c.1 > AUTO_TIMES);
+        assert_eq!(swap_count(Some(c), 19 * h).1, 1, "隔久了重新算");
     }
 
     #[test]

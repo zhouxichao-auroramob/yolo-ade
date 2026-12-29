@@ -160,7 +160,7 @@ fn swap_step(now: &mut Option<crate::model::ModelSwap>, line: &str) {
         // 只重试这一句的不算：整段对话都换了才算
         if v.get("subtype").and_then(Value::as_str) == Some("model_refusal_fallback") && s("scope").as_deref() == Some("session") {
             if let (Some(from), Some(to)) = (s("originalModel"), s("fallbackModel")) {
-                *now = Some(crate::model::ModelSwap { from, to, at: timestamp(&v) });
+                *now = Some(crate::model::ModelSwap { from, to, at: timestamp(&v), auto: false });
             }
         }
         return;

@@ -2495,8 +2495,14 @@ const swapOf = id => { const d = S.detail; return d?.swap && d.conversation?.id 
 function swapHtml(d) {
   const id = d.conversation.id, w = swapOf(id); if (!w || S.swapHide?.[id] === w.at) return '';
   const [a, b] = [prettyModel(w.from), prettyModel(w.to)];
-  return `<div class="swapbar">${icon('shield')}<span>${_t('{0} 的安全检查拦了一下，已自动换成 {1} 接着回答', esc(a), esc(b))}</span>${d.conversation.terminal ? `<button class="icon-btn" data-swap-back="${esc(id)}" aria-label="${_t('换回 {0}', esc(a))}" data-tip="${_t('换回 {0}', esc(a))}" data-tip-sub="${_t('等它停下来就换；再次被拦会再换过来')}">${icon('reset')}</button>` : ''}<button class="icon-btn" data-swap-hide="${esc(id)}" aria-label="${_t('知道了')}" data-tip="${_t('知道了')}">${icon('x')}</button></div>`;
+  return `<div class="swapbar">${icon('shield')}<span>${_t('{0} 的安全检查拦了一下，已自动换成 {1} 接着回答', esc(a), esc(b))}${w.auto ? _t('，这轮结束后自动换回') : ''}</span>${d.conversation.terminal ? `<button class="icon-btn" data-swap-back="${esc(id)}" aria-label="${_t('换回 {0}', esc(a))}" data-tip="${_t('换回 {0}', esc(a))}" data-tip-sub="${_t('等它停下来就换；再次被拦会再换过来')}">${icon('reset')}</button>` : ''}<button class="icon-btn" data-swap-hide="${esc(id)}" aria-label="${_t('知道了')}" data-tip="${_t('知道了')}">${icon('x')}</button></div>`;
 }
+// 哪个任务被换了型号都提醒一声；反复被拦、不再自动换回的，点进去自己定
+T.event.listen('model-swapped', ({payload: p}) => {
+  const c = convOf(p.id); lastDetail = ''; if (S.sel === p.id) refreshDetail();
+  const what = _t('「{0}」被安全检查换成了 {1}', niceTitle(c?.title ?? '').slice(0, 24), prettyModel(p.to));
+  toastAct(what + (p.auto ? _t('，这轮结束后自动换回') : _t('，已连续几次，不再自动换回')), _t('去看看'), () => goTask(p.id), 'attn');
+});
 document.addEventListener('click', async e => {
   const b = e.target.closest?.('[data-swap-back],[data-swap-hide]'), w = S.detail?.swap; if (!b || !w) return;
   const id = b.dataset.swapBack ?? b.dataset.swapHide, paint = () => { if (S.detail?.conversation?.id !== id) return; setHtml($('#swapbar'), swapHtml(S.detail)); setHtml($('#tpick'), pill(taskSpec(S.detail.conversation), 'task:' + id)); };

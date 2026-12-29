@@ -292,6 +292,8 @@ pub struct ModelSwap {
     pub from: String,
     pub to: String,
     pub at: i64,
+    /// 这一轮停下来 ADE 会自动换回去（反复被拦就不再自动换，等用户决定）
+    pub auto: bool,
 }
 
 /// 上下文用量：最后一次调模型送进去的 token 数 / 模型上限

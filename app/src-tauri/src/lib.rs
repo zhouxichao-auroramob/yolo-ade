@@ -1815,6 +1815,7 @@ async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Stri
     let app = app.inner().clone();
     blocking(move || {
         let mut d = app.scanner.detail_n(&app.store, &id, limit.unwrap_or(60))?;
+        prefs::fill_swap(&app, &mut d);
         if let Some(t) = app.terminals.list().into_iter().find(|t| t.id == id) {
             let quiet = app.terminals.activity(&t.id).map_or(i64::MAX, |(_, last)| yade_core::now_ms() - last);
             let idle_screen = quiet > 5000 && app.terminals.tail(&t.id, 14).is_some_and(|x| status_idle_prompt(&x));
@@ -5818,6 +5819,7 @@ pub fn run() {
             boot_ms();
             tauri::Listener::listen(app, "tasks-changed", |_| { mobile::changed(); twomac::kick(); });
             prefs::watch(app.handle().clone());
+            prefs::watch_swaps(app.handle().clone());
             secret::boot(app.handle().clone());
             // 两台 Mac 同步：设置里选了同步哪台才跑；任务有改动就叫醒它
             // 个人习惯：开机 5 分钟后看一次，之后每小时看一次（一天才真算一次）
