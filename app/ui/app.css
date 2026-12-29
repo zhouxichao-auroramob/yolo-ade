@@ -3079,4 +3079,4 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .sklist:has(.skrow){border:1px solid var(--line);border-radius:var(--r-card);padding:4px;margin-top:12px}
 /* 系统里开了「减弱动态效果」：全站都停 */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.spin,button.busy::after,.st.busy svg{animation-duration:2s!important;animation-iteration-count:infinite!important}}
-.aopt i{color:var(--blue-ink)}
+#todocard .aopt > i{color:var(--blue-ink)}
