@@ -4,7 +4,7 @@
 //! 写法见 [`GUIDE`]（`ade ui` 打印的就是它）。
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ROWS: usize = 200;
 const MAX_PARTS: usize = 40;
@@ -26,6 +26,9 @@ pub struct Block {
     /// 用户后来已经回过话了：不用再提醒处理
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+    /// 后面又问了一遍同样的事：以那边为准，这块收起来（不然两块都能点，发出去两个打架的答案）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -240,6 +243,25 @@ pub fn asks(b: &Block) -> bool {
         p.iter().any(|p| p.t == "buttons" || p.panes.iter().any(|x| buttons(&x.parts)))
     }
     !b.send.is_empty() || buttons(&b.parts)
+}
+
+/// 问的是哪几件事：表单按每一栏的名字，勾选、对比这些按每一项，快捷按钮要整组一样（不管先后）才算同一件
+pub fn questions(parts: &[Part]) -> BTreeSet<String> {
+    let mut r = BTreeSet::new();
+    for p in parts {
+        match p.t {
+            "form" => r.extend(p.fields.iter().map(|f| f.name.clone())),
+            "pick" | "compare" | "review" | "rank" => r.extend(p.items.iter().map(|x| x.label.clone())),
+            "buttons" => {
+                let mut all: Vec<&str> = p.items.iter().map(|x| x.label.as_str()).collect();
+                all.sort_unstable();
+                r.insert(all.join("\n"));
+            }
+            _ => {}
+        }
+        p.panes.iter().for_each(|x| r.extend(questions(&x.parts)));
+    }
+    r
 }
 
 // ---------- 解析 ----------

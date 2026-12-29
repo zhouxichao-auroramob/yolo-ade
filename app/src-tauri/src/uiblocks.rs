@@ -39,6 +39,14 @@ pub fn attach(id: &str, msgs: &mut [Message]) {
             b.done = last.is_some_and(|l| l > i);
         }
     }
+    drop(g);
+    // 从后往前：后面问过的事，前面那块还没发就收起来
+    let mut asked = std::collections::BTreeSet::new();
+    for b in msgs.iter_mut().rev().flat_map(|m| m.ade.iter_mut().rev()).filter(|b| blocks::asks(b)) {
+        let q = blocks::questions(&b.parts);
+        b.newer = b.sent.is_none() && !b.done && !q.is_disjoint(&asked);
+        asked.extend(q);
+    }
 }
 
 /// 这条回复里有没有还没发的选择：给它的标题（没标题就给空的）
@@ -119,6 +127,21 @@ mod tests {
         attach("no-such-task", &mut l);
         assert!(l[0].ade[0].done);
         assert_eq!(waiting("no-such-task", &m("assistant", "```ade\n@stats\n- 数: 3\n```", 1)), None);
+    }
+
+    #[test]
+    fn asking_the_same_again_folds_the_earlier_one() {
+        let m = |role: &str, text: &str, at| Message { role: role.into(), text: text.into(), at, ..Default::default() };
+        let form = |rows: &str| format!("看看：\n```ade\n@form 请你定\n{rows}\n```");
+        let (one, two, other) = (form("- 发布: 发 | 发 / 不发"), form("- 发布: 发 | 发 / 不发\n- 提示: 改 | 改 / 不改"), form("- 颜色: 蓝 | 蓝 / 绿"));
+        let newer = |l: &mut Vec<Message>| { attach("no-such-task", l); l.iter().filter(|m| m.role == "assistant").map(|m| m.ade[0].newer).collect::<Vec<_>>() };
+        // 中间只隔着 ADE 自动发的进展
+        assert_eq!(newer(&mut vec![m("assistant", &one, 1), m("user", "[ADE · 通知] x", 2), m("assistant", &two, 3)]), [true, false]);
+        assert_eq!(newer(&mut vec![m("assistant", &one, 1), m("assistant", &other, 3)]), [false, false], "问的不是一件事：两块都要能答");
+        assert_eq!(newer(&mut vec![m("assistant", &one, 1), m("user", "发", 2), m("assistant", &two, 3)]), [false, false], "答过了再问：旧的已经是过去的");
+        let keys = |l: &str| format!("```ade\n@buttons\n{l}\n```");
+        assert_eq!(newer(&mut vec![m("assistant", &keys("- 发\n- 不发"), 1), m("assistant", &keys("- 不发\n- 发"), 3)]), [true, false], "按钮换了顺序");
+        assert_eq!(newer(&mut vec![m("assistant", &keys("- 发\n- 不发"), 1), m("assistant", &keys("- 改\n- 不改"), 3)]), [false, false]);
     }
 
     #[test]

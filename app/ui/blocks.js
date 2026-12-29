@@ -237,15 +237,16 @@ const ADE = (() => {
   // 快捷按钮里已经带上了表单的值：不用再另给一个「发送」
   const selfSent = all => [...all.values()].some(p => p.t === 'buttons' && p.items.some(x => x.say?.some(s => typeof s === 'object')));
   // 它问完以后你已经说了别的：这一块过去了，不能再点（要改主意点「重新选择」）
-  const past = el => { const {b, all} = el._ade; return !!b.done && !b.sent && !el._again && (sendable(b) || [...all.values()].some(p => p.t === 'buttons')); };
+  // 或者后面又问了一遍同样的事：以那边为准
+  const past = el => { const {b, all} = el._ade; return !!(b.done || b.newer) && !b.sent && !el._again && (sendable(b) || [...all.values()].some(p => p.t === 'buttons')); };
   const LOCKS = /\bpt-(form|pick|compare|review|rank|buttons)\b/;
   function foot(el) {
     const {b, st, all} = el._ade, f = el.querySelector('.ab-f'); if (!f) return;
     const text = fill(b, st, b.send), sent = b.sent && !el._again, busy = el._busy, over = past(el);
-    const sig = [text, sent, busy, b.done, over].join('\u0001'); if (f._sig === sig) return; f._sig = sig;
+    const sig = [text, sent, busy, b.done, b.newer, over].join('\u0001'); if (f._sig === sig) return; f._sig = sig;
     const acted = f.contains(document.activeElement) ? document.activeElement.dataset.a : null;
     f.innerHTML = sent ? `<span class="ab-ok">${icon('check')}${_t('已发送')}</span><span class="ab-pv"></span>${sendable(b) ? ib('again', 'pencil', _t('改一下再发')) : ''}`
-      : over ? `<span class="ab-pv">${_t('已经接着往下聊了，这里不用再选')}</span>${ib('again', 'pencil', _t('重新选择'))}`
+      : over ? `<span class="ab-pv">${b.newer ? _t('下面有更新的一份，在那边选') : _t('已经接着往下聊了，这里不用再选')}</span>${ib('again', 'pencil', _t('重新选择'))}`
       : selfSent(all) || !sendable(b) ? '' : `<span class="ab-pv" title="${esc(text ?? '')}">${text == null ? _t('还没选完') : esc(text)}</span>${ib('put', 'pencil', _t('放进输入框'), text == null ? 'disabled' : '')}<button class="${b.done ? 'ghost' : 'primary'} sm" data-a="send" ${text == null || busy ? 'disabled' : ''}>${busy ? `<i class="spin"></i>` : ''}${_t('发送')}</button>`;
     f.hidden = !f.innerHTML;
     if (acted) f.querySelector(`[data-a="${acted}"]`)?.focus();
@@ -295,7 +296,7 @@ const ADE = (() => {
     const b = now?.by.get(hash(src)); if (!b?.parts.length) return null;
     const k = `${now.id}|${b.key}`, old = known.get(k);
     if (old?.sent && !b.sent && Date.now() - old.sent.at < 15_000) b.sent = old.sent;   // 刚发出去，后端那份还没跟上
-    if (!old || JSON.stringify([old.sent, old.done, old.tr]) !== JSON.stringify([b.sent, b.done, b.tr])) known.set(k, b);
+    if (!old || JSON.stringify([old.sent, old.done, old.newer, old.tr]) !== JSON.stringify([b.sent, b.done, b.newer, b.tr])) known.set(k, b);
     return `<div class="ade-b" data-b="${esc(k)}"></div>`;
   };
   // 占位换成活的节点；原来就在的不动

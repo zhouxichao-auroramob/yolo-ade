@@ -1211,3 +1211,4 @@ EN["主任务停下来了，这件事还没有结果"] ??= "The main task stoppe
 EN["办完把结果回给对方"] ??= "They get the result when it is done";
 EN["让它接着办"] ??= "Tell it to go on";
 EN["已经让主任务接着办"] ??= "Told the main task to go on";
+EN["下面有更新的一份，在那边选"] ??= "There is a newer one below, answer there";
