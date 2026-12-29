@@ -294,8 +294,9 @@ function earlierQs(text) {
   const ref = text.match(/(上面|前面|之前|刚才|上一条|那)\s*(的)?\s*(\d+)\s*个(问题|事|选择|决定|待定)/);
   const n = r ? +r[2] - +r[1] + 1 : +(ref?.[3] ?? 0);
   if (n < 2) return null;
-  const ms = S.detail?.messages ?? [];
-  for (let i = ms.length - 2; i >= 0; i--) {
+  // 从正在问的那条往前找（它后面可能还有别的话）
+  const ms = S.detail?.messages ?? [], now = openAsk(ms)?.m;
+  for (let i = (now ? ms.indexOf(now) : ms.length - 1) - 1; i >= 0; i--) {
     const m = ms[i]; if (m.role !== 'assistant') continue;
     const b = todoOf(m.text), its = b ? todoItems(b) : [];
     if (its.length === n) return {key: m.at + ':' + m.text.length, items: its};
@@ -467,45 +468,59 @@ function foldTodoSection() {
   let st = $('#foldcss'); if (!st) { st = Object.assign(document.createElement('style'), {id: 'foldcss'}); document.head.append(st); }
   document.querySelectorAll('#msgs .msg[data-fold]').forEach(e => delete e.dataset.fold);
   st.textContent = '';
-  const box = $('#todocard'); if (!box || box.hidden) return;
+  const box = $('#todocard'); if (!box || box.hidden || box._tail) return;
   const bodies = document.querySelectorAll('#msgs .msg.assistant .bubble'), b = bodies[bodies.length - 1]; if (!b) return;
   const at = [...b.children].findLastIndex(e => TODO_HEAD.test(e.textContent)); if (at < 0) return;
   b.closest('.msg').dataset.fold = '1';
   st.textContent = `#msgs .msg[data-fold] .bubble > :nth-child(n+${at + 1}):not(.ade-b){display:none}`;
 }
+// ADE 自己塞的（子任务 / 交叉评审交回来、重启提示），不是你说的话
+const adeNote = x => x.role !== 'user' && x.role !== 'assistant' || x.role === 'user' && /^\s*(\[ADE · |（ADE )/.test(x.text);
+// 这条回复在问你什么：「要你做的」那一节，或者最后一句问的是选哪个。没在问就是 null；quiet = 写了那一节，但说的是不用你做
+function askIn(text) {
+  const body = todoOf(text), items = body ? todoItems(body) : [];
+  // 没有「要你做的」时，只有最后那句问的是「选哪个」才把 A/B 做成按钮（「测试结果 A 通过 B 失败，要日志吗？」不算）
+  const lastQ = text.trim().split('\n').filter(l => l.trim()).at(-1) ?? '';
+  const asksPick = /[?？]\s*$/.test(lastQ) && /选|哪(个|种|一|套|版|条)|还是|which|choose|prefer|pick/i.test(lastQ);
+  // 「要你做的」列了好几条：A/B/C 是其中一条的选项，放在那一条里，不把整张卡变成选 A/B/C
+  const opts = items.length < 2 && (body || asksPick) ? choicesOf(text) : null;
+  if (!body && !opts) return null;
+  const quiet = !opts && (items.length ? items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q))) : isNotice(body) && !/[?？]/.test(body));
+  return {body, opts, items: opts ? [] : items, quiet};
+}
+// 你还没回的那次提问：从你最后说的话往后，最新一条在问你的回复。它后来又说了别的（后台命令跑完、别人交回来了、接着干活）
+// 不算你回了，卡片照样留着；后来换成了能点的组件，就在组件里答。后端 open_ask、手机 openAsk 同一套
+function openAsk(msgs) {
+  for (const m of [...msgs].reverse()) {
+    if (adeNote(m)) continue;
+    if (m.role === 'user') return null;
+    const a = askIn(m.text);
+    if (a) return {...a, m};
+    if (m.ade?.some(b => ADE.asks(b) && !b.sent)) return null;
+  }
+  return null;
+}
 function setTodo(d, c) {
   const box = $('#todocard'); if (!box) return;
-  // 它最后一条话；后面只跟着 ADE 自己塞的（子任务 / 交叉评审交回来、重启提示）不算你回了：卡片照样留着。
-  // 它因为这些又干起活来也不收——你还没选（以前一「在干活」就收，交叉评审一回来卡就没了）
-  const msgs = d.messages ?? [], adeNote = x => x.role !== 'user' && x.role !== 'assistant' || x.role === 'user' && /^\s*(\[ADE · |（ADE )/.test(x.text);
-  let mi = msgs.length - 1; while (mi >= 0 && adeNote(msgs[mi])) mi--;
-  const m = msgs[mi]; let key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
-  const ok = !c.parent && m?.role === 'assistant' && !pending[c.id] && !todoHidden.has(key);
-  const body = ok ? todoOf(m.text) : null;
-  // 有选项、又在问你（有「要你做的」或者最后一句是问句）：做成能点的选项
-  // 「要你做的」列了好几条：A/B/C 是其中一条的选项，放在那一条里，不把整张卡变成选 A/B/C
-  const many = body && todoItems(body).length >= 2;
-  // 没有「要你做的」时，只有最后那句问的是「选哪个」才把 A/B 做成按钮（「测试结果 A 通过 B 失败，要日志吗？」不算）
-  const lastQ = m?.text.trim().split('\n').filter(l => l.trim()).at(-1) ?? '';
-  const asksPick = /[?？]\s*$/.test(lastQ) && /选|哪(个|种|一|套|版|条)|还是|which|choose|prefer|pick/i.test(lastQ);
-  const opts = ok && !many && (body || asksPick) ? choicesOf(m.text) : null;
+  const msgs = d.messages ?? [], last = msgs.findLast(x => !adeNote(x));
+  const ok = !c.parent && last?.role === 'assistant' && !pending[c.id];
+  const ask = ok ? openAsk(msgs) : null, {m, body, opts, items = []} = ask ?? {};
+  let key = m ? c.id.slice(0, 8) + ':' + m.at + ':' + m.text.length : '';
+  // 那一节后面又接了别的话：原文不收，免得把后面的话一起藏掉
+  box._tail = !!m && m !== last;
   // 正在卡片里打拼音：这会儿重画会把没上屏的字打断，等上屏了再画
   if (tnoteIme && box.contains(document.activeElement)) { tnoteWait = true; return; }
   const none = () => { box._sig = null; box.hidden = true; foldTodoSection(); return setHtml(box, ''); };
+  if (todoHidden.has(key)) return none();
   const kept = todoKept[c.id], replied = kept && msgs.some(x => x.role === 'user' && !adeNote(x) && x.at > kept.at);
-  // 新回复里没再提那几件事，你答了一半还没发：那张卡片接着留着
-  const stay = () => { if (!ok || !kept || replied || kept.key === key || todoHidden.has(kept.key)) return none(); key = kept.key; return drawTodo(box, c, key, kept.at, kept.items); };
-  if (!body && !opts) return stay();
+  // 它没再问，你答了一半还没发：那张卡片接着留着
+  const stay = () => { if (!ok || !kept || replied || kept.key === key || todoHidden.has(kept.key)) return none(); key = kept.key; box._tail = true; return drawTodo(box, c, key, kept.at, kept.items); };
+  if (!ask || ask.quiet) return stay();
   const pick = opts ? `<div class="todopts">${opts.map(o => `<button class="aopt" data-todo-pick="${esc(`${_t(`选`)} ${o.letter}：${o.title}`)}" data-id="${c.id}"><i>${o.letter}</i><div><b>${esc(o.title)}${o.rec ? _t('<em>推荐</em>') : ''}</b>${o.desc ? `<span>${esc(o.desc)}</span>` : ''}</div></button>`).join('')}</div>` : '';
-  const items = !opts && body ? todoItems(body) : [];
-  // 列的几条全是「告诉你一声、不用你做」的：不出卡片，话里本来就写着
-  if (!opts && items.length && items.every(it => !optsOf(it) && isNotice(it.text) && !it.subs.some(q => replyOpts(q)))) return stay();
-  // 没编号、整段就是「目前无需操作，等结果即可」：也不出卡片
-  if (!opts && !items.length && body && isNotice(body) && !/[?？]/.test(body)) return stay();
   if (items.length) return drawTodo(box, c, key, m.at, items, replied);
   box.hidden = false; box._sig = null; box._todo = {key, items, id: c.id, at: m.at};
-  const ask = opts && body ? noChoiceLines(body) : '';
-  const main = opts ? `${ask ? `<div class="bubble q">${md(ask)}</div>` : ''}${pick}` : `<div class="bubble">${md(body)}</div>`;
+  const q = opts && body ? noChoiceLines(body) : '';
+  const main = opts ? `${q ? `<div class="bubble q">${md(q)}</div>` : ''}${pick}` : `<div class="bubble">${md(body)}</div>`;
   queueMicrotask(foldTodoSection);
   setHtml(box, todoHead(key, opts) + main);
 }

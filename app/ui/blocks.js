@@ -234,11 +234,14 @@ const ADE = (() => {
 
   // ---------- 一整块 ----------
   const sendable = b => b.send?.length > 0;
+  // 这一块里有没有要用户操作的（和后端 blocks::asks 一样）
+  const hasButtons = ps => ps.some(p => p.t === 'buttons' || p.panes?.some(x => hasButtons(x.parts)));
+  const asks = b => sendable(b) || hasButtons(b.parts);
   // 快捷按钮里已经带上了表单的值：不用再另给一个「发送」
   const selfSent = all => [...all.values()].some(p => p.t === 'buttons' && p.items.some(x => x.say?.some(s => typeof s === 'object')));
   // 它问完以后你已经说了别的：这一块过去了，不能再点（要改主意点「重新选择」）
   // 或者后面又问了一遍同样的事：以那边为准
-  const past = el => { const {b, all} = el._ade; return !!(b.done || b.newer) && !b.sent && !el._again && (sendable(b) || [...all.values()].some(p => p.t === 'buttons')); };
+  const past = el => { const {b} = el._ade; return !!(b.done || b.newer) && !b.sent && !el._again && asks(b); };
   const LOCKS = /\bpt-(form|pick|compare|review|rank|buttons)\b/;
   function foot(el) {
     const {b, st, all} = el._ade, f = el.querySelector('.ab-f'); if (!f) return;
@@ -488,5 +491,5 @@ const ADE = (() => {
     return !many ? t : `<div class="tblw"><div class="tblbar">${rows.length >= 8 ? `<input class="tblq" type="text" placeholder="${_t('筛选')}" aria-label="${_t('筛选')}" hidden><button class="icon-btn" data-tbl="find" aria-label="${_t('筛选')}" data-tip="${_t('筛选')}">${icon('scan-search')}</button>` : ''}<button class="icon-btn" data-tbl="copy" aria-label="${_t('复制表格')}" data-tip="${_t('复制表格')}" data-tip-sub="${_t('能直接粘贴到电子表格')}">${icon('copy')}</button></div>${t}</div>`;
   }
 
-  return {begin, end, place, mount, morph, keep, code, table, tables, fresh, fill, value, calc, hash, amount, sortBy, nodes};
+  return {asks, begin, end, place, mount, morph, keep, code, table, tables, fresh, fill, value, calc, hash, amount, sortBy, nodes};
 })();

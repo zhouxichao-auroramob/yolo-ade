@@ -662,21 +662,7 @@ fn watch(
 }
 fn decision_preview(text: &str) -> Option<String> {
     let lines: Vec<_> = text.lines().collect();
-    let header = lines.iter().rposition(|line| {
-        let line = line.trim_start_matches([' ', '*', '#']).to_lowercase();
-        [
-            "要你做的",
-            "需要你的",
-            "需要你做的",
-            "需要你定的",
-            "要你定的",
-            "for you",
-            "your turn",
-            "what i need from you",
-        ]
-        .iter()
-        .any(|heading| line.starts_with(heading))
-    })?;
+    let header = crate::ask_head(text)?;
     let inline = lines[header]
         .split_once(['：', ':'])
         .map(|(_, v)| v)
@@ -838,9 +824,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
                 .is_some_and(|a| a.starts_with("要你定 ") || a.contains("decision(s) for you"))
             {
                 if let Some(line) = app.scanner.detail(&app.store, &c.id).and_then(|d| {
-                    d.messages
-                        .last()
-                        .filter(|m| m.role == "assistant")
+                    crate::open_ask(&c.id, &d.messages)
                         .and_then(|m| decision_preview(&yade_core::blocks::without(&m.text)).or_else(|| crate::uiblocks::waiting(&c.id, m).filter(|t| !t.is_empty())))
                 }) {
                     c.attention = Some(line);

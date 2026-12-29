@@ -570,7 +570,7 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     }
 }
 
-/// 最后一条是它的回复、而且带「要你做的 / For you」这一节：有几条。按 (任务, 最后动静) 缓存，不每次都读记录
+/// 它在等你回的事（「要你做的 / For you」这一节，或者没发的选择）有几件。按 (任务, 最后动静) 缓存，不每次都读记录
 fn decisions_pending(app: &App, id: &str, last_at: i64) -> Option<usize> {
     use std::collections::HashMap;
     static CACHE: std::sync::Mutex<Option<HashMap<String, (i64, Option<usize>)>>> = std::sync::Mutex::new(None);
@@ -580,22 +580,25 @@ fn decisions_pending(app: &App, id: &str, last_at: i64) -> Option<usize> {
         }
     }
     let v = app.scanner.detail(&app.store, id).and_then(|d| {
-        let m = d.messages.iter().rev().find(|m| matches!(m.role.as_str(), "user" | "assistant"))?;
-        (m.role == "assistant").then(|| decision_count(&yade_core::blocks::without(&m.text)).or_else(|| uiblocks::waiting(id, m).map(|_| 1))).flatten()
+        let m = open_ask(id, &d.messages)?;
+        decision_count(&yade_core::blocks::without(&m.text)).or_else(|| uiblocks::waiting(id, m).map(|_| 1))
     });
     CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (last_at, v));
     v
 }
 
-/// 「**要你做的**」这类标题后面的编号条数（只有标题没编号算 1）
-fn decision_count(text: &str) -> Option<usize> {
-    // 和页面上「要你做的」卡片同一套规则（app.js todoOf / isNotice）：代码块里的不算；标题后面到下一个标题为止；
-    // 「不用你操作」这类只是告诉你一声的不算，但同一条里还在请你做事（请 / 确认 / 给我…）的照样算
+/// 你还没回的那次提问：从你最后说的话往后，最新一条在问你的回复。它后来又说了别的（后台命令跑完、别人交回来了）
+/// 不算你回了；后来又写了一节「要你做的」，就以新的为准（写的是「不用你操作」，等于收回）。页面和手机同一套规则（openAsk）
+fn open_ask<'a>(id: &str, msgs: &'a [yade_core::model::Message]) -> Option<&'a yade_core::model::Message> {
+    msgs.iter().rev().take_while(|m| !uiblocks::mine(m)).filter(|m| m.role == "assistant").find(|m| ask_head(&yade_core::blocks::without(&m.text)).is_some() || uiblocks::waiting(id, m).is_some())
+}
+
+/// 「**要你做的**」这类标题在第几行（代码块里的不算；写了几处取最后一处）
+fn ask_head(text: &str) -> Option<usize> {
     let heads = ["要你做的", "需要你的", "需要你做的", "需要你定的", "要你定的", "for you", "your turn", "what i need from you"];
-    let lines: Vec<&str> = text.lines().collect();
     let mut code = false;
     let mut at = None;
-    for (i, l) in lines.iter().enumerate() {
+    for (i, l) in text.lines().enumerate() {
         if l.trim_start().starts_with("```") {
             code = !code;
             continue;
@@ -605,7 +608,15 @@ fn decision_count(text: &str) -> Option<usize> {
             at = Some(i);
         }
     }
-    let at = at?;
+    at
+}
+
+/// 这一节里的编号条数（只有标题没编号算 1）
+fn decision_count(text: &str) -> Option<usize> {
+    // 和页面上「要你做的」卡片同一套规则（app.js todoOf / isNotice）：标题后面到下一个标题为止；
+    // 「不用你操作」这类只是告诉你一声的不算，但同一条里还在请你做事（请 / 确认 / 给我…）的照样算
+    let at = ask_head(text)?;
+    let lines: Vec<&str> = text.lines().collect();
     // 标题同一行冒号后面的话也算这一节的内容（「要你做的：看一下报告」）
     let inline = lines[at].split_once(['：', ':']).map(|(_, r)| r.trim_matches(['*', ' ']).to_string()).filter(|r| !r.is_empty());
     let is_head = |l: &str| { let t = l.trim(); t.starts_with('#') || (t.starts_with("**") && t.trim_end_matches([':', '：', ' ']).ends_with("**") && t.len() > 4) };
@@ -2870,7 +2881,7 @@ If you need a picture you have no path for, say which one and ask the user to pa
 const CODE_GUIDE: &str = include_str!("code_guide.txt").trim_ascii_end();
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 11;
+const BRIEF_VERSION: u32 = 12;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -2932,6 +2943,7 @@ fn reply_style(en: bool) -> String {
          When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons the user clicks). \
          Two or more decisions at once, or options that differ on several points: ask with one `ade` block (below) instead of this section. Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
          A quoted reply is sent as is on click, so it must be complete by itself; when the user has to add something (command output, an ID, a screenshot), mark the spot with braces, e.g. {hole}, and ADE opens a box for it. \
+         These items stay on the user's screen until they reply, whatever you write in between, so don't repeat them in progress notes. A new section replaces the old one: list again what is still open, and if nothing is needed any more, write the section with one line saying so. \
          If work remains, keep working instead of replying that you'll continue: a reply ends the turn.\n\n{}",
         BLOCKS.replace("{head}", head)
     )
@@ -6097,6 +6109,24 @@ mod menu_tests {
         assert!(slow_error("RESOURCE_EXHAUSTED: check quota") && !needs_human("RESOURCE_EXHAUSTED: check quota"));
         assert!(needs_human("API Error: 401 unauthorized") && !needs_human("$ cd /tmp/s/401678645126/work"));
         assert!(!needs_human("API Error: 529 overloaded") && !slow_error("API Error: 529 overloaded"));
+    }
+
+    #[test]
+    fn a_question_stays_open_until_the_user_answers() {
+        let m = |role: &str, text: &str| yade_core::model::Message { role: role.into(), text: text.into(), ..Default::default() };
+        let open = |l: &[yade_core::model::Message]| open_ask("no-such-task", l).map(|m| m.text.clone());
+        let ask = "好了。\n\n**要你做的**\n1. 选颜色。回「1A：蓝」或「1B：棕」";
+        let mut l = vec![m("user", "做个深色"), m("assistant", ask), m("user", "[ADE · 通知] 交回了"), m("assistant", "后台任务结束了，没有新情况。")];
+        assert_eq!(open(&l).as_deref(), Some(ask), "后来说的进展不算你回了");
+        let mut taken = l.clone();
+        taken.push(m("assistant", "**要你做的**\n目前无需操作。"));
+        assert_eq!(open(&taken).and_then(|t| decision_count(&t)), None, "它收回了");
+        let mut form = l.clone();
+        form.push(m("assistant", "看看：\n```ade\n@pick 修哪些\n- 甲\n```"));
+        assert!(open(&form).unwrap().contains("@pick"), "换成能点的组件了");
+        l.push(m("user", "1A：蓝"));
+        l.push(m("assistant", "好，用蓝色。"));
+        assert_eq!(open(&l), None);
     }
 
     #[test]

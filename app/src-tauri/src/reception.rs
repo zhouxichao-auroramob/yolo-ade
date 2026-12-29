@@ -956,7 +956,7 @@ fn quoted(said: &str, quote: &str) -> bool {
 }
 
 /// ADE 自己打进去的话，不是用户说的
-fn from_ade(t: &str) -> bool {
+pub fn from_ade(t: &str) -> bool {
     let t = t.trim_start();
     t.starts_with("（ADE") || (t.starts_with("[ADE · ") && !t.starts_with("[ADE · Updated instructions"))
 }

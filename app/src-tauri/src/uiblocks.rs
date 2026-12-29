@@ -20,8 +20,9 @@ fn load() -> Book {
     std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-fn mine(m: &Message) -> bool {
-    m.role == "user" && !m.text.starts_with("[ADE · ")
+/// 用户自己说的话（ADE 自动发的通知不算）
+pub fn mine(m: &Message) -> bool {
+    m.role == "user" && !crate::reception::from_ade(&m.text)
 }
 
 /// 要在翻译之前挂：按它真正写的原文解析
