@@ -1029,8 +1029,6 @@ EN["允许了，以后只有允许过的手机连得上"] ??= "Allowed. Only all
 EN["这部手机连不上了"] ??= "That phone can no longer connect";
 EN["有一部手机在连这台电脑，到「多设备」里确认是不是你的"] ??= "A phone is connecting to this Mac. Check in Devices that it is yours";
 EN["在办"] ??= "In progress";
-EN["主任务在办，办完把结果回给对方"] ??= "The main task is on it; they get the result when it is done";
-EN["主任务在办"] ??= "The main task is on it";
 EN["我来写结果"] ??= "Write the result myself";
 EN["你自己办完了，写一句直接回给对方"] ??= "Did it yourself? Write a line and it goes straight to them";
 EN["不用办了"] ??= "Drop it";
@@ -1200,3 +1198,16 @@ Object.assign(EN, {"{0} 的安全检查拦了一下，已自动换成 {1} 接着
 Object.assign(EN, {"，这轮结束后自动换回": ". It switches back after this turn", "「{0}」被安全检查换成了 {1}": "A safety check moved \"{0}\" to {1}", "，已连续几次，不再自动换回": ". It has happened several times, so it won't switch back by itself"});
 Object.assign(EN, {"点开可以看、可以给它补充要求": "Click to view it or add instructions", "你写给它的 · 等主代理转过去": "You wrote · waiting for the main agent to pass it on", "后来给它的": "Sent later", "交给它的任务": "Its task", "停掉这个子代理": "Stop this subagent", "只停它，主任务照常；由主代理去停": "Only this one stops; the main task carries on. The main agent does it", "给它补充要求…（回车发送，Shift+回车换行）": "Add instructions… (Enter to send, Shift+Enter for a new line)", "由主代理原样转给它": "The main agent passes it on word for word", "找不到它的主任务了": "Its main task can't be found", "主任务正在等你回答，先回答它，再给子代理发": "The main task is waiting for your answer. Answer it first, then message the subagent", "已经让主代理去停了": "The main agent has been asked to stop it"});
 Object.assign(EN, {"它开的本地服务，不用了可以点开停掉": "Local services it started. Expand to stop the ones you no longer need"});
+EN["停了"] ??= "Stopped";
+EN["等你"] ??= "Needs you";
+EN["办这件事的主任务找不到了"] ??= "The main task doing this can't be found";
+EN["主任务正在做："] ??= "Main task is on: ";
+EN["主任务正在干活"] ??= "The main task is working";
+EN["主任务停下来等你处理，处理完它接着办"] ??= "The main task is waiting for you; it goes on after that";
+EN["主任务在等后台命令跑完"] ??= "The main task is waiting for a background command";
+EN["主任务在等子任务做完"] ??= "The main task is waiting for its sub-tasks";
+EN["刚交给主任务，等它开始"] ??= "Just handed to the main task, about to start";
+EN["主任务停下来了，这件事还没有结果"] ??= "The main task stopped and there is no result yet";
+EN["办完把结果回给对方"] ??= "They get the result when it is done";
+EN["让它接着办"] ??= "Tell it to go on";
+EN["已经让主任务接着办"] ??= "Told the main task to go on";

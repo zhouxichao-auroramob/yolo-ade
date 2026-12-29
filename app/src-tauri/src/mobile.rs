@@ -1212,6 +1212,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "reception_move"
             | "reception_say"
             | "reception_answer"
+            | "reception_push"
             | "reception_send"
             | "reception_on"
             | "reception_model"
@@ -1324,6 +1325,7 @@ fn mutate(
             "reception_reply" => crate::reception::reply(app, id, target, text).map(|_| "回过去了".to_string())?,
             "reception_move" => crate::reception::move_to(app, id, target, text)?,
             "reception_answer" => crate::reception::answer(app, id, target, text)?,
+            "reception_push" => crate::reception::push(handle, app, id, target)?,
             "reception_send" => {
                 if text.is_empty() || target.is_empty() {
                     return Err("要写发给谁、说什么".into());

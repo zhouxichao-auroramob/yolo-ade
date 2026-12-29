@@ -596,6 +596,9 @@ pub struct Ask {
     /// 这个决定已经回给对方了（或由处理方去回）
     #[serde(default = "before")]
     pub told: bool,
+    /// 去办的是哪个主任务：只在给页面看时填上，不存
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub main: String,
     /// 不是选择，是你定完之后要办的事：交给主 agent，办完拿真实结果回给对方
     #[serde(default)]
     pub todo: bool,
@@ -678,17 +681,25 @@ fn job_note(a: &Ask) -> String {
 /// 交出去的事：编号 → （说过几次，上次什么时候）。只记在内存里：ADE 重启后没办完的会再说一次
 static GIVEN: Mutex<Option<HashMap<String, (u8, i64)>>> = Mutex::new(None);
 
-/// 该不该（再）跟主 agent 说：没说过的马上说，一小时没结果的再提一次，最多四次
-fn due(seen: Option<(u8, i64)>, now: i64) -> bool {
-    seen.is_none_or(|(n, at)| n < 4 && now - at > 3_600_000)
+/// 该不该（再）跟主 agent 说：没说过的马上说；一小时没结果的再提一次，最多四次。
+/// 它停下来了却没交结果，多半是忘了：第一次提醒提前到十分钟
+fn due(seen: Option<(u8, i64)>, now: i64, stopped: bool) -> bool {
+    seen.is_none_or(|(n, at)| n < 4 && now - at > if stopped && n == 1 { STOPPED } else { 3_600_000 })
+}
+
+const STOPPED: i64 = 10 * 60_000;
+
+/// 主 agent 这么久没动静了（后台也没有命令在跑）
+fn stopped(app: &crate::App, main: &str, now: i64) -> bool {
+    app.terminals.activity(main).is_some_and(|(alive, last)| alive && now - last > STOPPED) && crate::terminal_jobs(app).get(main).is_none_or(|j| j.is_empty())
 }
 
 /// 该说就记下这一次，返回以前说过几次。看和记一起做：几处同时来问，只有一处会去说
-fn claim(id: &str, now: i64) -> Option<u8> {
+fn claim(id: &str, now: i64, stopped: bool) -> Option<u8> {
     let mut g = GIVEN.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     let seen = m.get(id).copied();
-    let n = due(seen, now).then(|| seen.map_or(0, |s| s.0))?;
+    let n = due(seen, now, stopped).then(|| seen.map_or(0, |s| s.0))?;
     m.insert(id.to_string(), (n + 1, now));
     Some(n)
 }
@@ -696,19 +707,42 @@ fn claim(id: &str, now: i64) -> Option<u8> {
 /// 定了要办的事交给主 agent
 fn hand_jobs(app: &crate::App, c: &Conf) {
     let now = yade_core::now_ms();
-    for a in asks(app, &c.sub).iter().filter(|a| a.todo && a.state != "done") {
-        if let Some(n) = claim(&a.id, now) {
+    let list = asks(app, &c.sub);
+    let mut left = list.iter().filter(|a| a.todo && a.state != "done").peekable();
+    let stopped = left.peek().is_some() && stopped(app, &c.main, now);
+    for a in left {
+        if let Some(n) = claim(&a.id, now, stopped) {
             let again = if n > 0 { "这件还没交结果，办完了就交，还在等的不用管：" } else { "" };
             crate::progress::tell_now(&c.main, format!("{again}{}", job_note(a)));
         }
     }
 }
 
+/// 你在页面上点了「让它接着办」：马上再交代一次；它的终端关了就先接回来
+pub fn push(handle: &tauri::AppHandle, app: &Shared, sub: &str, id: &str) -> Result<String, String> {
+    let sub = holder(app, sub, id);
+    let c = all(app).into_iter().find(|c| c.sub == sub).ok_or("找不到这个接待")?;
+    let list = asks(app, &sub);
+    let a = list.iter().find(|a| a.id == id && a.todo && a.state != "done").ok_or("这件事已经有结果了")?;
+    let note = format!("用户在问这件事办得怎么样，没办完就接着办：{}", job_note(a));
+    if app.terminals.activity(&c.main).is_some_and(|(alive, _)| alive) {
+        crate::progress::tell_now(&c.main, note);
+    } else {
+        let t = app.store.tasks().into_iter().find(|t| t.id == c.main).ok_or("主任务已经删了")?;
+        let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).ok_or("找不到它的目录")?;
+        crate::resume_task(handle, app, &t.id, cwd, Some(note), false)?;
+    }
+    GIVEN.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_insert((1, 0)).1 = yade_core::now_ms();
+    Ok("已经让主任务接着办".into())
+}
+
 /// 接待页上看的：自己问的，加上改派过来的消息在原来那个接待里问的。
 /// 不带上的话，这边看不到你定了什么、回了什么，像是没人理
 pub fn asks_shown(app: &crate::App, sub: &str) -> Vec<Ask> {
-    let others: Vec<Ask> = all(app).iter().filter(|c| c.sub != sub).flat_map(|c| asks(app, &c.sub)).filter(|a| !a.from.is_empty()).collect();
-    let own = asks(app, sub);
+    let of = |c: &Conf| asks(app, &c.sub).into_iter().map(|a| Ask { main: c.main.clone(), ..a }).collect::<Vec<_>>();
+    let confs = all(app);
+    let others: Vec<Ask> = confs.iter().filter(|c| c.sub != sub).flat_map(of).filter(|a| !a.from.is_empty()).collect();
+    let own = confs.iter().find(|c| c.sub == sub).map(of).unwrap_or_else(|| asks(app, sub));
     if others.is_empty() {
         return own;
     }
@@ -1006,7 +1040,7 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     }
     // 主 agent 自己交回来的决定，下面直接把活告诉它：先记上，看着的那个循环就不会再说一遍
     if let Some((id, _)) = job.as_ref().filter(|_| !tell) {
-        claim(id, yade_core::now_ms());
+        claim(id, yade_core::now_ms(), false);
     }
     save_asks(app, sub, &list)?;
     if let Some((_, note)) = job {
@@ -1688,8 +1722,10 @@ mod tests {
         assert_eq!(super::done_already(&e("马上生效。回对方：已经上线了，你看下")), Some("已经上线了，你看下"));
         assert_eq!(super::done_already(&e("要办：上线。回对方：已经上线了")), None);
         assert_eq!(super::done_already(&e("已经查过。回对方：先不开，下周再说")), None);
-        assert!(super::due(None, 9) && !super::due(Some((1, 0)), 9) && super::due(Some((1, 0)), 3_600_001) && !super::due(Some((4, 0)), i64::MAX));
-        assert_eq!((super::claim("job-x", 9), super::claim("job-x", 9), super::claim("job-x", 3_600_010)), (Some(0), None, Some(1)), "同时来问只说一次");
+        assert!(super::due(None, 9, false) && !super::due(Some((1, 0)), 9, true) && super::due(Some((1, 0)), 3_600_001, false) && !super::due(Some((4, 0)), i64::MAX, true));
+        // 停下来没交结果：十分钟就提醒，还在干的不打扰；提醒过一次就回到一小时一次
+        assert!(super::due(Some((1, 0)), 600_001, true) && !super::due(Some((1, 0)), 600_001, false) && !super::due(Some((2, 0)), 600_001, true));
+        assert_eq!((super::claim("job-x", 9, false), super::claim("job-x", 9, false), super::claim("job-x", 3_600_010, false)), (Some(0), None, Some(1)), "同时来问只说一次");
     }
 
     #[test]

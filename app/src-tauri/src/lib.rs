@@ -5564,6 +5564,12 @@ async fn reception_answer(app: State<'_, Shared>, handle: tauri::AppHandle, sub:
     let _ = handle.emit("tasks-changed", ());
     r
 }
+/// 交给主任务的事停着没人办：让它接着办
+#[tauri::command]
+async fn reception_push(app: State<'_, Shared>, handle: tauri::AppHandle, sub: String, id: String) -> Result<String, String> {
+    let app = app.inner().clone();
+    blocking(move || reception::push(&handle, &app, &sub, &id)).await?
+}
 /// 审批：你在接待页点「同意 / 不同意」，就用你在消息渠道那边的登录把决定发出去，不弹窗也不跳页面。
 /// 只有界面上的按钮走得到这里，`ade` 命令没有这个入口：处理进程和 ADE 用同一把 Key，凭 Key 能批的话它就能自己批自己。
 /// 没登录过（或登录过期）才显示一次登录窗，登录完接着把刚才那个决定发出去。
@@ -5973,7 +5979,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
@@ -6029,9 +6035,12 @@ mod start_tests {
         // 听话的：很快就停；不理 TERM 的：强停。底下的 sleep 也一起停
         for (cmd, most) in [("sleep 61 & wait", 1500), ("trap '' TERM; while :; do sleep 0.2; done", 4000)] {
             let mut c = run(cmd);
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let (ids, t) = (super::process_tree(c.id()), std::time::Instant::now());
-            assert!(ids.len() > 1);
+            // 机器忙的时候，底下的 sleep 要过一会儿才起来
+            let ids = (0..100).find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                Some(super::process_tree(c.id())).filter(|l| l.len() > 1)
+            }).expect("底下的进程没起来");
+            let t = std::time::Instant::now();
             assert!(super::end_processes(ids));
             assert!(t.elapsed().as_millis() < most, "{cmd} {:?}", t.elapsed());
             let _ = c.wait();

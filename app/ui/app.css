@@ -2325,7 +2325,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 /* 接待：等你定的事 */
 
 /* 接待页：和普通对话一样从旧到新，输入框贴在底部 */
-.rc-page{display:flex;flex-direction:column;gap:14px;min-height:100%;box-sizing:border-box;padding-bottom:0!important}
+.rc-page{flex-shrink:0;display:flex;flex-direction:column;gap:14px;min-height:100%;box-sizing:border-box;padding-bottom:0!important}
 .rc-feed{display:flex;flex-direction:column;gap:20px;flex:1}
 .rc-av{flex:none;width:32px;height:32px;border-radius:50%;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;font-size:14px;color:#fff;background:hsl(var(--h,210) 42% 46%)}
 .rc-tx{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
@@ -2719,8 +2719,15 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 /* 接待：左边一人一个会话，右边是选中的那个 */
 .rc-cols{display:flex;gap:20px;flex:1;min-width:0}
 .rc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px}
-.rc-side{flex:none;width:232px;align-self:flex-start;position:sticky;top:0;max-height:calc(100vh - 150px);overflow:hidden auto;display:flex;flex-direction:column;gap:2px;padding:2px 0 14px}
+.rc-side{flex:none;width:232px;align-self:flex-start;position:sticky;top:var(--rch,90px);max-height:calc(100vh - 80px - var(--rch,90px));overflow:hidden auto;display:flex;flex-direction:column;gap:2px;padding:2px 0 14px}
 .rc-side[hidden]{display:none}
+/* 顶上的名字、状态、停止接待：消息再长也留在上面 */
+#rc-head{position:sticky;top:0;z-index:3;margin:-20px 0 -8px;padding:18px 0 8px;background:var(--bg)}
+#rc-head .rc-ctx[open]{max-height:45vh;overflow:auto}
+.rc-now{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
+.rc-now>span:not(.spin){min-width:0;overflow-wrap:anywhere}.rc-now time{flex:none;color:var(--weak);font-size:12px;font-variant-numeric:tabular-nums}
+.rc-now .spin,.rc-now svg{flex:none;width:13px;height:13px}
+.rc-now:not(.busy){color:var(--amber,#d4a72c)}.rc-job.warn{color:var(--amber,#d4a72c)}
 .rc-chat{display:flex;gap:10px;align-items:center;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;box-sizing:border-box}
 .rc-chat:hover{background:var(--hover)}
 .rc-chat.on{background:color-mix(in srgb,var(--blue) 14%,transparent)}
