@@ -1192,3 +1192,4 @@ Object.assign(EN, {
   '复制表格': 'Copy table', '能直接粘贴到电子表格': 'Pastes straight into a spreadsheet',
 });
 Object.assign(EN, { '原文：': 'Original: ' });
+Object.assign(EN, { '更多': 'More', '去处理': 'Open', '开始体检': 'Start' });

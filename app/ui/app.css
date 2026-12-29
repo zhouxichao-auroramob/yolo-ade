@@ -68,7 +68,7 @@ body:not(.rail-min) .logo-btn{cursor:default;background:none}
 .row:hover .count{display:none}
 .row .more:hover{color:var(--ink);background:var(--line)}
 .ava{position:relative;width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:8px;font-size:11px;font-weight:600;letter-spacing:.3px;
-  background:hsl(var(--h) 72% 93%);color:hsl(var(--h) 48% 36%)}
+  background:hsl(var(--h) 72% 93%);color:hsl(var(--h) 52% 28%)}
 .ava .dot{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border:2px solid var(--side)}
 .row.on .ava .dot{border-color:var(--wash)}
 .ava.ghost{background:none;border:1px dashed var(--line);color:var(--muted)}
@@ -189,7 +189,7 @@ details.bg .r time{flex:none;color:var(--weak);width:76px}
 .composer .bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 .composer .bar .primary{margin-left:auto}
 .hints{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
-.hints button{font-size:12px;color:var(--muted);border:1px solid var(--line);padding:3px 10px;border-radius:14px}
+.hints button{font-size:12px;color:var(--muted);border:1px solid var(--line);padding:3px 10px;border-radius:12px}
 
 /* 欢迎页 */
 .welcome{max-width:640px;margin:10vh auto 0;padding:0 28px 40px;width:100%}
@@ -260,7 +260,7 @@ details.bg .r time{flex:none;color:var(--weak);width:76px}
 .composer .bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 .composer .bar .primary{margin-left:auto}
 .hints{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
-.hints button{font-size:12px;color:var(--muted);border:1px solid var(--line);padding:3px 10px;border-radius:14px}
+.hints button{font-size:12px;color:var(--muted);border:1px solid var(--line);padding:3px 10px;border-radius:12px}
 
 /* 欢迎页 */
 .welcome{max-width:640px;margin:10vh auto 0;padding:0 28px 40px;width:100%}
@@ -499,7 +499,7 @@ body.rail-min .row .hostb{opacity:0}
 .uh{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px}.uh .sub{margin-left:auto;font-size:11px}
 .ubar{display:grid;grid-template-columns:48px 1fr 40px auto;align-items:center;gap:8px;font-size:12px;margin:4px 0}
 .ubar .l{color:var(--muted)}.ubar .p{text-align:right;font-variant-numeric:tabular-nums}.ubar .r{color:var(--weak);font-size:11px;white-space:nowrap}
-.ubar .bar{height:6px;border-radius:3px;background:var(--hover);overflow:hidden}.ubar .bar i{display:block;height:100%;background:var(--blue);border-radius:3px}
+.ubar .bar{height:6px;border-radius:4px;background:var(--hover);overflow:hidden}.ubar .bar i{display:block;height:100%;background:var(--blue);border-radius:4px}
 .ubar.warm .bar i{background:var(--amber)}.ubar.hot .bar i{background:var(--red)}
 .urow > .sub{font-size:12px}
 .ubar{grid-template-columns:48px 1fr 40px 104px}.ubar .r{text-align:right}
@@ -735,7 +735,7 @@ svg.vlogo{width:14px;height:14px;flex:none;display:block}
 .stats .kpi .ks{font-size:12px;color:var(--weak)}
 .stats .stitle{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;margin-bottom:8px}
 .stats .legend{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:400;color:var(--weak)}
-.stats .legend i{width:10px;height:10px;border-radius:3px;display:inline-block;margin-left:6px}
+.stats .legend i{width:10px;height:10px;border-radius:4px;display:inline-block;margin-left:6px}
 .stats .legend i.f,.stats .chart i.f{background:var(--blue)}
 .stats .legend i.c,.stats .chart i.c{background:color-mix(in srgb,var(--blue) 30%,transparent)}
 .stats .chart{display:flex;align-items:stretch;gap:6px;height:170px;padding:8px 0 0;border-bottom:1px solid var(--line)}
@@ -781,7 +781,7 @@ svg.vlogo{width:14px;height:14px;flex:none;display:block}
 .stats2 .kpi b{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
 .stats2 .kpi.main b{font-size:30px;color:var(--blue-ink)}
 .stats2 .kpi .ks{font-size:11.5px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stats2 .mix{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line)}
+.stats2 .mix{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--line)}
 .stats2 .mix i{display:block;height:100%}
 .stats2 .mixl{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--muted);margin-top:-4px}
 .stats2 .mixl span{display:flex;align-items:center;gap:6px}
@@ -802,8 +802,8 @@ svg.vlogo{width:14px;height:14px;flex:none;display:block}
 .stats2 .share .sn .vlogo{width:15px;height:15px;flex:none}
 .stats2 .share b{text-align:right;font-weight:600}
 .stats2 .share em{text-align:right;font-style:normal;font-size:12px;color:var(--weak)}
-.stats2 .sbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:block}
-.stats2 .sbar i{display:block;height:100%;background:var(--blue);border-radius:3px}
+.stats2 .sbar{height:6px;border-radius:4px;background:var(--line);overflow:hidden;display:block}
+.stats2 .sbar i{display:block;height:100%;background:var(--blue);border-radius:4px}
 .stats2 .trow{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 64px 64px 72px 110px;gap:10px;align-items:center;font-size:13px;padding:8px 4px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);border-radius:0}
 .stats2 button.trow:hover{background:var(--wash)}
 .stats2 .trow.thead{font-size:12px;color:var(--weak);border-top:0;padding-top:0}
@@ -923,7 +923,7 @@ body.task-dragging,body.task-dragging *{cursor:grabbing!important;user-select:no
 .mate2:hover{background:var(--wash)}
 .mate2.on{border-color:var(--blue);background:var(--wash)}
 .mate2 .mtop{display:flex;align-items:center;gap:6px;min-width:0}
-.mate2 .mrole{flex:none;font-size:11.5px;color:var(--blue-ink);background:var(--wash);border-radius:5px;padding:0 6px}
+.mate2 .mrole{flex:none;font-size:11.5px;color:var(--blue-ink);background:var(--wash);border-radius:6px;padding:0 6px}
 .mate2 .mt{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mate2 .mmeta{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mate2 .mmeta b{font-weight:500;margin-right:6px}
@@ -1042,7 +1042,7 @@ body.focus .colgrip{display:none}
 .item.kid.role .l1{gap:6px}
 .item.kid.role .l1 .rn{font-weight:600;font-size:13.5px;flex:none}
 .item.kid.role .l1 .kst{font-size:12px;font-weight:500;flex:none}
-.item.kid.role .l1 .kmore{font-size:11px;color:var(--blue);background:var(--wash);border-radius:5px;padding:0 5px;flex:none}
+.item.kid.role .l1 .kmore{font-size:11px;color:var(--blue);background:var(--wash);border-radius:6px;padding:0 5px;flex:none}
 .item.kid.role .l1 time{margin-left:auto;font-size:12px;color:var(--weak);flex:none}
 .item.kid.role .l2 .t{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kst.busy{color:var(--blue)}.kst.done{color:var(--green)}.kst.ask{color:var(--orange,#e8a33d)}.kst.idle,.kst.ended{color:var(--weak)}
@@ -1229,7 +1229,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .msg.compactline::before,.msg.compactline::after{content:"";flex:1;height:1px;background:var(--line)}
 .msg.compactline span{white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis}
 /* 输入框底栏：当前会话的上下文用量 */
-.ctxhud{position:relative;display:inline-flex;align-items:center;height:26px;padding:0 10px;margin-right:10px;border-radius:13px;background:var(--hover);overflow:hidden;font-size:12px;color:var(--muted)}
+.ctxhud{position:relative;display:inline-flex;align-items:center;height:26px;padding:0 10px;margin-right:10px;border-radius:12px;background:var(--hover);overflow:hidden;font-size:12px;color:var(--muted)}
 .ctxhud i{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--blue) 18%,transparent)}
 .ctxhud b{position:relative;font-weight:500}
 .ctxhud.hot{color:var(--amber)}
@@ -1277,7 +1277,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 #pick .pk-foot .link{color:var(--red);font-size:12px}
 /* 用了某个技能：一行小标签，点了抽屉里看全文 */
 .msg.skillnote{align-items:flex-start;margin:4px 0}
-.skillchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:13px;background:var(--side);font-size:12px;color:var(--muted)}
+.skillchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:12px;background:var(--side);font-size:12px;color:var(--muted)}
 .skillchip svg{width:13px;height:13px}
 .skillchip em{font-style:normal;color:var(--blue)}
 .skillchip:hover{border-color:var(--blue)}
@@ -1290,7 +1290,7 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 #slashpop .slashtip{font-size:11px;color:var(--weak);padding:6px 10px 2px;border-top:1px solid var(--line);margin-top:4px}
 /* 对话里的 / 命令：右边命令胶囊，和普通消息区分；输出灰色等宽小字 */
 .msg.cmd{align-items:flex-end}
-.cmdchip{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:1px solid color-mix(in srgb,var(--blue) 40%,var(--line));border-radius:14px;background:var(--side)}
+.cmdchip{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:1px solid color-mix(in srgb,var(--blue) 40%,var(--line));border-radius:12px;background:var(--side)}
 .cmdchip svg{width:14px;height:14px;color:var(--blue)}
 .cmdchip code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);background:none;padding:0}
 .msg.cmdout{align-items:flex-end;margin-top:-6px}
@@ -1332,7 +1332,7 @@ button.ctxhud:hover{color:var(--ink)}
 .rchip:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .rchip i{width:6px;height:6px;border-radius:50%;background:var(--weak);flex:none}
 .rchip.busy i{background:var(--blue)}.rchip.ask i{background:var(--amber)}.rchip.attn i{background:var(--red)}.rchip.done i{background:var(--green)}
-.rchip.more{flex:none !important;padding:0 6px;height:17px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--muted);font-size:11px}
+.rchip.more{flex:none !important;padding:0 6px;height:17px;border-radius:10px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--muted);font-size:11px}
 .rchip.more:hover{text-decoration:none;color:var(--ink)}
 .rline{display:flex;align-items:center;gap:6px;width:calc(100% - 22px);margin:1px 0 1px 22px;padding:5px 8px;border-radius:6px;font-size:12px;color:var(--muted);white-space:nowrap;text-align:left}
 .rline:hover{background:var(--hover)}
@@ -1376,7 +1376,7 @@ button.ctxhud:hover{color:var(--ink)}
 .rline.quiet b{color:var(--muted);font-weight:400}
 .rline.quiet .kst{font-weight:400}
 .rline.quiet .kst.done{color:var(--green)}
-.rline.quiet .rw,.rline.quiet time{opacity:.8}
+.rline.quiet .rw,.rline.quiet time{opacity:1}
 /* 「要你做的」每条都能点选 */
 #todocard .tform{display:flex;flex-direction:column;gap:2px;margin-top:6px}
 #todocard .trow{display:flex;align-items:flex-start;gap:10px;padding:7px 4px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
@@ -1411,7 +1411,7 @@ button.ctxhud:hover{color:var(--ink)}
 .composer{position:relative}
 .qprompts{position:absolute;top:10px;right:12px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:48%;pointer-events:auto}
 .qprompts[hidden]{display:none}
-.qprompts button{padding:3px 10px;border:1px solid var(--line);border-radius:14px;font-size:12px;color:var(--muted);background:var(--bg);white-space:nowrap}
+.qprompts button{padding:3px 10px;border:1px solid var(--line);border-radius:12px;font-size:12px;color:var(--muted);background:var(--bg);white-space:nowrap}
 .qprompts button:hover{border-color:var(--blue);color:var(--blue);background:var(--wash)}
 .pop-title.sub2{margin-top:14px;font-size:12px;color:var(--muted)}
 /* 主任务派的活：长路径、长列表在卡片里换行；引用的原文按 Markdown 排 */
@@ -1466,7 +1466,7 @@ a.tid{text-decoration:none}a.tid code{color:var(--blue);border-bottom:1px dashed
 .rline.helper .t{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .rmore.helper{margin-left:40px}
 /* 角色行上的「N 个帮手」开关 */
-.rline .hfold{flex:none;display:inline-flex;align-items:center;gap:2px;margin-left:auto;padding:1px 6px;border-radius:5px;color:var(--weak);font-size:11.5px}
+.rline .hfold{flex:none;display:inline-flex;align-items:center;gap:2px;margin-left:auto;padding:1px 6px;border-radius:6px;color:var(--weak);font-size:11.5px}
 .rline .hfold svg{width:11px;height:11px}
 .rline .hfold:hover{background:var(--wash);color:var(--ink)}
 .rline .hfold + time{margin-left:6px}
@@ -1501,11 +1501,11 @@ button.busy::after{content:'';display:inline-block;width:9px;height:9px;margin-l
 .skempty{padding:20px;color:var(--muted);text-align:center;font-size:13px}
 /* 底部终端的标签：任务自己的窗口 + 几个 shell */
 #dtabs{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
-.dtab{display:inline-flex;align-items:center;gap:6px;height:24px;max-width:220px;padding:0 10px;border:0;border-radius:5px;background:none;color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap}
+.dtab{display:inline-flex;align-items:center;gap:6px;height:24px;max-width:220px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap}
 .dtab span{overflow:hidden;text-overflow:ellipsis}
 .dtab:hover{background:var(--hover);color:var(--ink)}
 .dtab.on{background:var(--wash);color:var(--ink);font-weight:500}
-.dtab i{font-style:normal;opacity:.5;padding:0 2px;border-radius:3px}
+.dtab i{font-style:normal;opacity:.5;padding:0 2px;border-radius:4px}
 .dtab i:hover{opacity:1;background:var(--hover)}
 .dtab.add{padding:0 8px;font-size:14px}
 .dbar #dsub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -1736,7 +1736,7 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .skh-row .ghost.sm{display:inline-flex;align-items:center;gap:4px}
 .skh-chip{flex:none;font-size:11px;padding:1px 6px;border-radius:4px;color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
 .skrow{position:relative}
-.skrow .skdel{flex:none;display:none;align-items:center;justify-content:center;width:24px;height:22px;margin:-3px -4px -3px 0;border-radius:5px;color:var(--muted)}
+.skrow .skdel{flex:none;display:none;align-items:center;justify-content:center;width:24px;height:22px;margin:-3px -4px -3px 0;border-radius:6px;color:var(--muted)}
 .skrow .skdel svg{width:14px;height:14px}
 .skrow:hover .skdel{display:inline-flex}
 .skrow .skdel:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
@@ -1750,7 +1750,7 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .sy-st .ghost{margin-left:auto}
 .tag.elsewhere{color:var(--amber,#d4a72c);border-color:color-mix(in srgb,var(--amber,#d4a72c) 50%,transparent);background:color-mix(in srgb,var(--amber,#d4a72c) 12%,transparent)}
 /* 选中引用：选区末尾的小按钮 */
-#qbox{position:fixed;z-index:60;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 10px;border-radius:7px;border:1px solid var(--blue);background:var(--bg);color:var(--ink);font-size:12.5px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+#qbox{position:fixed;z-index:60;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--blue);background:var(--bg);color:var(--ink);font-size:12.5px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 #qbox:hover{background:color-mix(in srgb,var(--blue) 18%,var(--bg))}
 #qbox kbd{font:inherit;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px;line-height:16px}
 /* 附件块：「图 1」不换行 */
@@ -1775,7 +1775,7 @@ textarea.tok-on{position:relative;z-index:1;background:transparent}
 .bubble > :last-child{margin-bottom:0}
 .bubble ul,.bubble ol{margin:4px 0 14px}
 .bubble li{margin:5px 0}
-.bubble code{font-size:12.5px;padding:1px 6px;border-radius:5px}
+.bubble code{font-size:12.5px;padding:1px 6px;border-radius:6px}
 /* 终端抽屉：上面是 agent 自己的窗口，下面（或右边）是 shell，换底色 + 一条有抓手的分隔条，经纬分明 */
 #dps,#dps .dhost,#dps .termbox{background:var(--side)}
 #dps .dbar{background:color-mix(in srgb,var(--side) 70%,var(--hover))}
@@ -1813,7 +1813,7 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .stats2 .legend i.lf{width:14px;height:0;border-top:2px dashed var(--green,#34c27a);border-radius:0;background:none;vertical-align:middle}
 /* CLI 自己开的子代理：跟角色同一种行，前面一个「子代理」小标，跟 ADE 派的角色区分开 */
 .rline.subag{cursor:default}
-.rline.subag .sa-tag{flex:none;font-size:10.5px;font-weight:500;padding:0 5px;border-radius:4px;line-height:16px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.rline.subag .sa-tag{flex:none;font-size:11px;font-weight:500;padding:0 5px;border-radius:4px;line-height:16px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
 /* 提示条（12-20 重做）：卡片 + 图标，淡入上浮 */
 .toast{position:fixed;top:62px;bottom:auto;left:50%;transform:translate(-50%,-8px);opacity:0;transition:opacity .18s ease,transform .18s ease;z-index:80;
   display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 48px));padding:10px 16px 10px 12px;border-radius:12px;
@@ -1825,15 +1825,15 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 .toast.bad .ti{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}
 .toast .tt{min-width:0;overflow-wrap:anywhere}
 .toast.act{gap:10px}
-.toast.act .link{flex:none;margin-left:6px;padding:3px 10px;border-radius:7px;font-weight:500;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
+.toast.act .link{flex:none;margin-left:6px;padding:3px 10px;border-radius:8px;font-weight:500;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
 .toast.act .link:hover{background:color-mix(in srgb,var(--blue) 22%,transparent)}
 
 /* 删技能的确认框 */
-.dialog button.danger{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;border:0;border-radius:7px;padding:7px 14px;font-weight:500}
+.dialog button.danger{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;border:0;border-radius:8px;padding:7px 14px;font-weight:500}
 .dialog button.danger svg{width:14px;height:14px}
 .cf-list{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;max-height:150px;overflow:auto}
 .cf-list span{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--hover);color:var(--muted)}
-.cf-tip{display:flex;gap:10px;margin:12px 0;padding:10px 12px;border-radius:9px;font-size:13px;line-height:1.6;color:var(--muted);background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
+.cf-tip{display:flex;gap:10px;margin:12px 0;padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.6;color:var(--muted);background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent)}
 .cf-tip svg{flex:none;width:16px;height:16px;margin-top:2px;color:var(--blue)}
 
 /* 技能列表（12-20 精修）：名字一列、说明一列，标签收成浅色描边，行高一点、悬停才出删除 */
@@ -1851,7 +1851,7 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 /* @ 任务的候选 */
 #atpop{position:fixed;z-index:65;background:var(--side);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px;max-height:340px;overflow:auto}
 #atpop .ap-h{font-size:11.5px;color:var(--weak);padding:2px 8px 6px}
-#atpop .ap-row{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:7px;background:none;color:var(--ink);text-align:left;font-size:13px;cursor:pointer}
+#atpop .ap-row{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:none;color:var(--ink);text-align:left;font-size:13px;cursor:pointer}
 #atpop .ap-row.on,#atpop .ap-row:hover{background:var(--hover)}
 #atpop .ap-row b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 #atpop .ap-row .sub{flex:1;min-width:0;font-size:12px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1931,7 +1931,7 @@ body.rail-min #app{--rail:52px}
 /* 左栏：项目行 36，头像 22（中心仍在 28px，收起时不动） */
 .rail-scroll{padding:2px 8px}
 .row{height:36px;padding:0 9px;gap:8px;border-radius:var(--r-btn);font-size:13px;color:var(--ink)}
-.row .ava{width:22px;height:22px;border-radius:6px;font-size:10px;letter-spacing:0}
+.row .ava{width:22px;height:22px;border-radius:6px;font-size:11px;letter-spacing:0}
 .row .ic{width:22px;height:22px;color:var(--muted)}
 .row .ic svg{width:16px;height:16px}
 .row.set{height:32px}
@@ -1945,7 +1945,7 @@ body.rail-min #app{--rail:52px}
 .ava .dot,.ava .dot.attn{box-shadow:none}
 .ava .badge{right:-3px;bottom:-3px;border-width:2px}
 .ava .badge.run,.ava .badge.run .pulse{width:6px;height:6px}
-.ava .badge.attn{width:12px;height:11px;border-radius:3px;background:transparent;color:var(--amber);padding:0;border:0;right:-5px;bottom:-4px}
+.ava .badge.attn{width:12px;height:11px;border-radius:4px;background:transparent;color:var(--amber);padding:0;border:0;right:-5px;bottom:-4px}
 .ava .badge.attn svg{width:12px;height:11px;display:block}
 .ava .badge.attn svg .d{fill:var(--side)}
 /* 中栏：任务行 56，两行 */
@@ -2032,7 +2032,7 @@ body.rail-min #app{--rail:52px}
 .compose-page h3{font-size:18px;line-height:26px;font-weight:600;margin:0 0 12px}
 .compose-page .composer textarea{min-height:76px}
 .compose-page .hints{margin:12px 0 0;display:flex;flex-wrap:wrap;gap:8px}
-.compose-page .hints button{height:28px;padding:0 12px;border-radius:14px;font-size:12px;color:var(--muted);border:1px solid var(--line);background:none}
+.compose-page .hints button{height:28px;padding:0 12px;border-radius:12px;font-size:12px;color:var(--muted);border:1px solid var(--line);background:none}
 .compose-page .hints button:hover{background:var(--hover);color:var(--ink)}
 .pop-note.bad{color:var(--red)}
 .pop .ghost[data-mobile="status"]{align-self:flex-start;width:auto}
@@ -2206,7 +2206,7 @@ textarea.athl-on { position: relative; z-index: 1; background: transparent !impo
 /* 命令后面的小「!」：点了在任务终端里直接跑 */
 .runwrap{display:inline-flex;align-items:center;gap:5px;vertical-align:baseline;max-width:100%}
 .runwrap > code{flex:0 1 auto;min-width:auto;overflow-wrap:anywhere}
-.runbang{flex:none;position:static;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;border-radius:5px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
+.runbang{flex:none;position:static;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;border-radius:6px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);font:600 12px/1 ui-monospace,monospace;cursor:pointer;padding:0}
 .runbang:hover{background:var(--blue);color:#fff}
 pre.code .runbang{position:absolute;top:6px;right:38px;width:26px;height:26px;margin:0}
 /* 要你做的：问题文字占满一行，选项一律放在下面一行、和文字左对齐（放旁边会把问题挤成窄窄一条） */
@@ -2255,12 +2255,12 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-set{border:1px solid var(--line);border-radius:10px;padding:8px 12px}
 .rc-set summary{cursor:pointer;color:var(--muted);font-size:13px}
 .rc-set .fl{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);margin:10px 0}
-.rc-set input,.rc-set textarea{background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:6px 9px;font:inherit;font-size:13.5px}
-.rc-ctx pre{white-space:pre-wrap;font-size:12px;background:var(--code);padding:8px 10px;border-radius:7px}
+.rc-set input,.rc-set textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:6px 9px;font:inherit;font-size:13.5px}
+.rc-ctx pre{white-space:pre-wrap;font-size:12px;background:var(--code);padding:8px 10px;border-radius:8px}
 .rc-bs{font-size:11.5px;padding:1px 7px;border-radius:8px;background:var(--hover)}
 .rc-bs.ok{color:var(--green,#34c27a)}.rc-bs.warn{color:var(--amber,#d4a72c)}.rc-bs.busy{color:var(--blue)}
 .dialog .fl{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);margin:12px 0}
-.dialog .fl input,.dialog .fl select{background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:7px 10px;font:inherit;font-size:14px}
+.dialog .fl input,.dialog .fl select{background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:7px 10px;font:inherit;font-size:14px}
 .rc-set .foot{display:flex;justify-content:flex-end}
 .rc-what{font-size:13.5px;color:var(--muted)}
 .rc-what b{color:var(--ink);font-weight:500}
@@ -2321,7 +2321,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-ah time{margin-left:auto}
 .rc-aq{font-size:15px;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 .rc-why{font-size:13px;color:var(--muted);white-space:pre-wrap;line-height:1.6}
-.rc-ask pre{margin:0;max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:var(--code);padding:8px 10px;border-radius:7px}
+.rc-ask pre{margin:0;max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:var(--code);padding:8px 10px;border-radius:8px}
 .rc-opts{display:flex;flex-direction:column;gap:6px}
 .rc-opt{display:flex;align-items:baseline;gap:8px;text-align:left;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
 .rc-opt:hover{border-color:var(--blue);background:var(--hover)}
@@ -2370,7 +2370,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 #todocard .trow.sub .nimgs{margin-left:28px}
 #menucard .nimgs{margin-top:6px}
 .nimg{position:relative;display:inline-flex;align-items:center;gap:6px;padding:4px 26px 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12px;color:var(--muted);max-width:260px}
-.nimg img{display:block;height:44px;max-width:120px;object-fit:cover;border-radius:5px}
+.nimg img{display:block;height:44px;max-width:120px;object-fit:cover;border-radius:6px}
 .nimg svg{width:14px;height:14px}
 .nimg b{font-weight:500;color:var(--blue)}
 .nimg > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2418,7 +2418,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rel .uf p::before{content:"";position:absolute;left:2px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--weak)}
 .relold summary{cursor:pointer;padding:14px 0;color:var(--muted);font-size:13px}
 .relold summary:hover{color:var(--ink)}
-.updbar{height:6px;border-radius:3px;background:var(--wash);overflow:hidden}
+.updbar{height:6px;border-radius:4px;background:var(--wash);overflow:hidden}
 .updbar i{display:block;height:100%;background:var(--blue);transition:width .3s}
 .rc-guide{font-size:12.5px;padding:0}
 .flh{display:inline-flex;align-items:center;gap:5px}
@@ -2461,7 +2461,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .sc-all{display:flex;align-items:center;gap:4px;margin-top:10px;font-size:12.5px;color:var(--muted)}
 .sc-all:hover{color:var(--blue)}
 .sc-all svg{width:13px;height:13px}
-.sc-sw{width:32px;height:18px;border-radius:9px;background:var(--line);padding:2px;transition:background .15s}
+.sc-sw{width:32px;height:18px;border-radius:10px;background:var(--line);padding:2px;transition:background .15s}
 .sc-sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 .sc-sw.on{background:var(--blue)}.sc-sw.on i{transform:translateX(14px)}
 .sc-body .gtitle{margin-top:12px}
@@ -2469,7 +2469,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .dout.bad,.ranbad{color:var(--red,#e5534b)}
 .ranbad{font-style:normal;font-size:12px;flex:none}
 .edrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;align-items:center}
-.edchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:7px;background:var(--hover);color:var(--ink);font-size:12.5px;max-width:340px}
+.edchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:8px;background:var(--hover);color:var(--ink);font-size:12.5px;max-width:340px}
 .edchip:hover{background:var(--line)}
 .edchip svg{width:13px;height:13px;color:var(--weak);flex:none}
 .edchip b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2513,8 +2513,8 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .fired summary b{font-weight:400;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .firedbody{margin:6px 0 4px 7px;padding:2px 0 2px 14px;border-left:2px solid var(--line);font-size:13px;color:var(--muted);max-height:320px;overflow:auto}
 /* 说明文件体检 */
-.sktabs{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--line)}
-.sktabs button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:7px;font-size:13.5px;font-weight:500;color:var(--muted)}
+.sktabs{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--line)}
+.sktabs button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-size:13.5px;font-weight:500;color:var(--muted)}
 .sktabs button svg{width:14px;height:14px}
 .sktabs button:hover{color:var(--ink)}
 .sktabs button.on{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.18)}
@@ -2543,7 +2543,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rvname em{font-style:normal;font-weight:400;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rvf.open .rvname svg,.rvfold.on svg{transform:rotate(90deg)}
 .rvh > .sub{flex:none;margin:0;font-size:12px;font-variant-numeric:tabular-nums}
-.rvtag{flex:none;font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);color:var(--muted)}
+.rvtag{flex:none;font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--muted)}
 .rvc{border-top:1px solid var(--line);padding:4px 0 8px}
 .rvr{display:flex;align-items:center;gap:6px;padding:2px 6px 4px 14px;font-size:13px}
 .rvr b{flex:none;font-weight:600}
@@ -2615,7 +2615,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rcs button{display:inline-flex;align-items:center;gap:6px}
 .rcs button svg{width:13px;height:13px}
 .rcs-run{display:flex;gap:8px;margin-top:6px}
-.rcs-run input{flex:1;min-width:0;background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:7px 10px;outline:none;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+.rcs-run input{flex:1;min-width:0;background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:7px 10px;outline:none;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 #rcs-term{height:210px;margin:10px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;padding:6px 8px;background:var(--bg)}
 #rcs-key{color:var(--ink)}
 .rcs.ran #rcs-1 p,.rcs.ran #rcs-1 button{display:none}
@@ -2691,7 +2691,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .trmenu .trn,.pk-ultra .trn{display:flex;flex-direction:column;gap:2px;min-width:0}
 .trmenu .trn b,.pk-ultra .trn b{font-weight:500}
 .trmenu .trn em,.pk-ultra .trn em{font-style:normal;font-size:12px;color:var(--weak)}
-.trmenu .trsw,.pk-ultra .trsw{flex:none;width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
+.trmenu .trsw,.pk-ultra .trsw{flex:none;width:30px;height:18px;border-radius:10px;background:var(--line);position:relative;transition:background .15s}
 .trmenu .trsw::after,.pk-ultra .trsw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 .trmenu .on .trsw,.pk-ultra.on .trsw{background:var(--blue)}
 .trmenu .on .trsw::after,.pk-ultra.on .trsw::after{transform:translateX(12px)}
@@ -2720,7 +2720,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .rc-chip .rc-av.grp svg{width:12px;height:12px}
 
 .rc-to[hidden]{display:none}
-.rc-pickto{padding:3px 11px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
+.rc-pickto{padding:3px 11px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
 .rc-pickto:hover{border-color:var(--blue);color:var(--blue)}
 .rc-to .spin{width:11px;height:11px}
 
@@ -2740,13 +2740,13 @@ pre.code{min-height:38px}
 /* 你说的那条：时间跟气泡右边对齐，复制按钮放到左边 */
 .msg.user .who .mcopy{order:-1;margin:0}
 /* 顶栏的图标按钮 */
-.tabs .tabctx > button.tool{padding:0;border:0;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:none;color:var(--muted)}
+.tabs .tabctx > button.tool{padding:0;border:0;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;background:none;color:var(--muted)}
 .tabs .tabctx > button.tool:hover,.tabs .tabctx > button.tool.on{background:var(--hover);color:var(--ink)}
 .item .l2 .jobs{display:inline-flex;align-items:center;gap:3px;flex:none;overflow:visible}
 .item .l2 .jobs svg{width:12px;height:12px}
 
 /* 语音模式的小条 */
-#pilot{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:70;width:min(520px,calc(100vw - 48px));border-radius:14px;background:var(--bg);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.1);color:var(--ink);font-size:13.5px}
+#pilot{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:70;width:min(520px,calc(100vw - 48px));border-radius:12px;background:var(--bg);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.1);color:var(--ink);font-size:13.5px}
 #pilot .prow{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 14px}
 #pilot input{flex:1;min-width:0;border:0;background:none;outline:0;box-shadow:none;color:var(--ink);font:inherit;padding:0}
 #pilot .icon-btn{width:30px;height:30px;flex:none}
@@ -2780,11 +2780,11 @@ body:has(#pilot) .toast{top:130px}
 .skins{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:4px 0 14px}
 .skins button{display:block;padding:0;text-align:center;font-size:12.5px;color:var(--muted);border-radius:10px}
 .skins button.on{color:var(--ink);font-weight:600}
-.skin{display:flex;height:62px;margin-bottom:6px;border-radius:9px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px var(--line-strong)}
+.skin{display:flex;height:62px;margin-bottom:6px;border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px var(--line-strong)}
 .skins button:hover .skin{box-shadow:0 0 0 2px var(--line-strong)}
 #pop .skins button.on .skin{box-shadow:0 0 0 2px var(--blue)}
 .skin i{flex:0 0 26%;background:var(--side)}
-.skin span{flex:1;margin:10px 9px;padding:7px 8px;border-radius:5px;background:var(--surface);display:flex;flex-direction:column;gap:5px}
+.skin span{flex:1;margin:10px 9px;padding:7px 8px;border-radius:6px;background:var(--surface);display:flex;flex-direction:column;gap:5px}
 .skin em{height:4px;border-radius:2px;background:var(--ink);width:80%}.skin em+em{background:var(--weak);width:55%}.skin em+em+em{background:var(--blue);width:34%}
 .skins-h{display:flex;justify-content:space-between;max-width:460px;margin:2px 0 6px;font-size:12px;color:var(--weak)}
 .rc-quo{border-left:2px solid var(--line);padding-left:9px;color:var(--muted);font-size:12.5px}
@@ -2804,7 +2804,7 @@ body:has(#pilot) .toast{top:130px}
 .scard small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
 .scard .icon-btn svg{width:16px;height:16px}
 .scard .icon-btn.go{color:var(--blue);background:var(--wash);padding:8px;border-radius:8px}
-.msg .trtag{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding:1px 4px;border:0;border-radius:5px;background:none;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+.msg .trtag{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding:1px 4px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
 .msg .trtag svg{width:12px;height:12px}
 .msg .trtag:is(:hover,[aria-expanded=true]){color:var(--blue)}
 .msg.user .bubble .sent-en[hidden]{display:none}
@@ -2839,7 +2839,7 @@ body:has(#pilot) .toast{top:130px}
 #todocard .trow{row-gap:0;padding:8px 0}
 #todocard .trow .tt{line-height:22px}
 #todocard .trow > .tbtns{margin-top:6px}
-#todocard .tbtns button,#todocard .tbtns.wide button{padding:3px 12px;border-radius:7px;line-height:20px;color:var(--ink)}
+#todocard .tbtns button,#todocard .tbtns.wide button{padding:3px 12px;border-radius:8px;line-height:20px;color:var(--ink)}
 #todocard .solo .trow{padding-top:2px}
 #todocard .solo .trow:not(.sub) > .tbtns{padding-left:0}
 #todocard .solo .trow:not(.sub) > :is(.tnote,.nimgs){margin-left:0;max-width:100%}
@@ -2937,8 +2937,8 @@ body:has(#pilot) .toast{top:130px}
 .ab-kvs{display:grid;grid-template-columns:minmax(64px,max-content) minmax(0,1fr);gap:6px 16px;margin:0}
 .ab-kvs dt{color:var(--muted);max-width:180px}
 .ab-kvs dd{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.ab-bar{flex:0 1 160px;height:6px;border-radius:3px;background:color-mix(in srgb,var(--blue) 22%,transparent);overflow:hidden}
-.ab-bar i{display:block;height:100%;border-radius:3px;background:var(--blue)}
+.ab-bar{flex:0 1 160px;height:6px;border-radius:4px;background:color-mix(in srgb,var(--blue) 22%,transparent);overflow:hidden}
+.ab-bar i{display:block;height:100%;border-radius:4px;background:var(--blue)}
 .bubble .ab-steps li{position:relative;display:grid;grid-template-columns:16px minmax(0,auto) minmax(0,1fr);gap:0 10px;margin:0;padding:0 0 10px}
 .ab-steps li:last-child{padding-bottom:0!important}
 .ab-steps li:not(:last-child)::before{content:"";position:absolute;left:7.5px;top:21px;bottom:-1px;width:1px;background:var(--line-strong)}
@@ -3001,7 +3001,7 @@ body:has(#pilot) .toast{top:130px}
 .ab-plot .hit{fill:transparent}
 .ab-lg{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:8px;font-size:12px;line-height:18px;color:var(--muted)}
 .ab-lg span,.ab-tt span{display:flex;align-items:center;gap:6px}
-.ab-lg i,.ab-tt i,.ab-sl i{flex:none;width:10px;height:10px;border-radius:3px}
+.ab-lg i,.ab-tt i,.ab-sl i{flex:none;width:10px;height:10px;border-radius:4px}
 .ab-tt{position:absolute;top:0;z-index:2;padding:6px 10px;border-radius:var(--r-btn);background:var(--card,var(--surface));border:1px solid var(--line-strong);font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap;pointer-events:none}
 .ab-tt em{color:var(--ink)}
 .ab-tt b{margin-left:auto;padding-left:12px;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -3058,3 +3058,25 @@ body:has(#pilot) .toast{top:130px}
 #todocard .tbtns em{font-style:normal;font-size:11px;font-weight:500;color:var(--green);background:var(--green-wash);border-radius:4px;padding:0 5px;margin-left:6px}
 /* 接待消息下面的译文 */
 .rc-tr{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* 按下去马上有反应：全站可点的都一样，不用一个个加 */
+button:not(:disabled):active,summary:active,[role=button]:active,.skrow:active{opacity:.65}
+/* 选中、悬停的底色会让浅灰字看不清：这些行里次要的字深一档 */
+.row,.item,.rline,.nav,.seg2,.sktabs{--weak:var(--muted)}
+.pill.busy,.nav.on,.sa-tag{color:var(--blue-ink)!important}
+/* 提示条：有事要你处理是橙色；开着弹层时放到下面，不挡弹层的标题 */
+.toast{width:max-content}
+.toast.attn .ti{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
+/* 左栏「更多」 */
+.setmore{color:var(--muted)}
+/* 等的时候转圈，不只是一行字 */
+.empty > .spin{margin-right:8px;vertical-align:-1px}
+/* 同一件事只留一处在动：列表和输入框上面的进展在动，项目头像、标签栏状态字、分组标题不跟着动 */
+#rail .pulse::after,.gtitle .pulse::after{animation:none;opacity:0}
+#tabs .state.busy,#tabs .kst.busy,.tabctx .state.busy{animation:none;background:none;-webkit-text-fill-color:currentColor;color:var(--run)}
+/* 同一类东西框在一起：模型、技能的列表各一块 */
+.sklist:has(.skrow){border:1px solid var(--line);border-radius:var(--r-card);padding:4px;margin-top:12px}
+/* 系统里开了「减弱动态效果」：全站都停 */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.spin,button.busy::after,.st.busy svg{animation-duration:2s!important;animation-iteration-count:infinite!important}}
+.aopt i{color:var(--blue-ink)}

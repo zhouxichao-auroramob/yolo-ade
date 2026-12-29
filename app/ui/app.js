@@ -2,14 +2,14 @@
 // 刷新策略：窗口可见时，列表每 4 秒拉一次；打开的任务在跑时每 2 秒拉一次，否则每 8 秒。
 
 const T = window.__TAURI__;
-// 点了按钮、后台超过 150 毫秒还没办完：那个按钮自己转圈，办完就停。所有会改东西的操作都走这里，不用一个个加
+// 点了按钮、后台超过 150 毫秒还没办完：那个按钮自己转圈，办完就停。按钮引起的后台调用都走这里，不用一个个加；只是打开、切换页面的不转（页面自己马上就变）
 const SLOW_CMD = /^(set|save|delete|remove|rename|create|start|resume|stop|open|send|trash|skill_(trash|restore|review_run)|unify|rules_(apply|skip|undo)|reception|bridge_send|decide|answer|choose|cancel|fix|phone_decide|sync|update|switch|cross|handoff|prepare|add|import|mobile_login|habits_(set|refresh)|read_text)/;
 let clicked = null;
 document.addEventListener('click', e => { clicked = e.target.closest?.('button') ?? null; setTimeout(() => { clicked = null; }); }, true);
 const invoke = (cmd, a, o) => {
   const p = T.core.invoke(cmd, a, o), b = clicked;
   if (PREF_CMD.test(cmd) && a?.id) touchPrefs(a.id, p);
-  if (b && SLOW_CMD.test(cmd)) {
+  if (b && (SLOW_CMD.test(cmd) || !b.matches('[data-pop],[data-open],[data-rail-key],[data-project],[data-drawer],[data-dtab],[data-sktab],[data-gd-tab],[data-pilot],[data-mic],.row'))) {
     const t = setTimeout(() => { b.dataset.waiting = 1; b.classList.add('busy'); }, 150);
     const end = () => { clearTimeout(t); if (b.dataset.waiting) { delete b.dataset.waiting; b.classList.remove('busy'); } };
     p.then(end, end);
@@ -755,6 +755,7 @@ function jobsHtml(c) {
 const attnSeen = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem('attn-seen') || '{}'))); } catch { return new Map(); } })();
 const attnKind = a => String(a).replace(/\d+/g, '#');
 function noticeAttention(convs) {
+  let first = null;
   const fresh = [], now = Date.now(), open = S.detail?.conversation?.id;
   for (const c of convs.filter(c => c.attention && !c.archived)) {
     const k = attnKind(c.attention), seen = attnSeen.get(c.id);
@@ -762,10 +763,11 @@ function noticeAttention(convs) {
     if (seen?.k === k) continue;
     if (c.id === open || c.parent === open) continue;
     const who = c.parent ? `「${c.role || _t('子任务')}」${subTitle(c)}` : `「${c.title.slice(0, 20)}」`;
+    first ??= c.id;
     fresh.push(`${who} ${_t(`要你处理：`)}${c.attention.replace(/^(在等你确认|要你登录或授权)[：:]?/, '$1 ')}`);
   }
   // 一次冒出好几个：合成一条，不然只看得到最后一个
-  if (fresh.length) toast(fresh.length === 1 ? fresh[0] : `${fresh.length} ${_t('个任务要你处理')}：${fresh.join('；')}`);
+  if (fresh.length) toastAct(fresh.length === 1 ? fresh[0] : `${fresh.length} ${_t('个任务要你处理')}：${fresh.join('；')}`, _t('去处理'), () => goTask(first), 'attn');
   for (const [id, v] of attnSeen) if (now - (v?.at ?? 0) > 30 * 60e3) attnSeen.delete(id);
   try { localStorage.setItem('attn-seen', JSON.stringify(Object.fromEntries(attnSeen))); } catch {}
 }
@@ -1201,9 +1203,23 @@ function settingsList() {
     ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')}</i>` : up?.now ? 'v' + up.now : ''],
   ];
-  return rows.map(([k, ic, label, sum]) =>
-    `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('');
+  // 不常用的收进「更多」：记住你展开没有；正开着其中一项、或同步出错时不藏
+  const rare = ['mobile', 'habits', 'theme', 'guide'], bad = S.sync?.peer && S.sync.status && !S.sync.status.ok;
+  let more = false; try { more = localStorage.getItem('setMore') === '1'; } catch {}
+  const show = more || rare.includes(S.pop?.kind);
+  const main = rows.filter(r => !rare.includes(r[0])), rest = rows.filter(r => rare.includes(r[0]));
+  // 收着的也画出来只是不显示：语音说「打开外观」照样找得到
+  const hid = k => rare.includes(k) && !show && !(bad && k === 'mobile');
+  const fold = `<button class="row set setmore" data-set-more="${show ? 0 : 1}" aria-expanded="${show}" data-tip-min="${show ? _t('收起') : _t('更多')}" data-tip-sub="${show ? '' : [_t('多设备'), _t('我的习惯'), _t('外观'), _t('使用说明')].join(' · ')}"><span class="ic">${icon(show ? 'chevron' : 'right')}</span><span class="name">${show ? _t('收起') : _t('更多')}</span></button>`;
+  return [...main, ...rest].map(([k, ic, label, sum]) =>
+    `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" ${hid(k) ? 'hidden' : ''} data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('') + fold;
 }
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-set-more]'); if (!b) return;
+  try { localStorage.setItem('setMore', b.dataset.setMore); } catch {}
+  if (b.dataset.setMore === '0' && ['mobile', 'habits', 'theme', 'guide'].includes(S.pop?.kind)) closePop();
+  renderSettings();
+});
 // ---------- ADE 自己的新版：左栏最上面多一行，点开看改了什么、点一下就更新 ----------
 async function loadUpdate() {
   try { S.upd = await invoke('ade_update'); } catch { return; }
@@ -1580,7 +1596,7 @@ function schedRow(s) {
 }
 function schedHtml() {
   const l = S.scheds, of = S.schedOf, head = `<div class="pop-title">${of ? _t('这个任务的定时') : _t('定时任务')}</div>`;
-  if (!l) return `${head}<div class="pop-body"><div class="empty">${_t('正在找…')}</div></div>`;
+  if (!l) return `${head}<div class="pop-body"><div class="empty"><i class="spin"></i>${_t('正在找…')}</div></div>`;
   const at = s => schedNext(s) ?? Infinity, sort = a => a.sort((x, y) => at(x) - at(y));
   const box = a => `<div class="sc-box">${a.map(schedRow).join('')}</div>`;
   // 从任务底栏点开：只有它自己的，要看别的再点一下
@@ -1974,7 +1990,7 @@ function skillAiHtml() {
   const got = Object.entries(items).filter(([n]) => names.has(n));
   const by = v => got.filter(([, x]) => x.verdict === v);
   const run = r.running ? `<span class="sub">${_t('AI 在看')} ${r.done ?? 0}/${r.total || '…'} ${_t('批')}</span>`
-    : `<button class="ghost sm" data-skai-run>${icon('spark')}${got.length ? _t('重新体检') : _t('AI 体检')}</button>`;
+    : `<button class="ghost sm" data-skai-run>${icon('spark')}${got.length ? _t('重新体检') : _t('开始体检')}</button>`;
   const chips = got.length ? ['remove', 'merge', 'improve'].map(v => by(v).length ? `<button class="skh-chip ai ${v}${S.skaiOpen === v ? ' on' : ''}" data-skai-open="${v}">${_t(SK_AI[v].replace('AI：', ''))} ${by(v).length}</button>` : '').join('') + `<span class="sub">${_t('有用')} ${by('keep').length}</span>`
     : `<span class="sub">${_t('让 AI 读一遍每个技能，看写得清不清楚、能不能照着做、跟别的重没重、过没过时')}</span>`;
   const bar = `<div class="skh-bar skai-bar"><b>${_t('AI 体检')}</b>${chips}<span class="skh-sp"></span>${r.at && !r.running ? `<span class="sub">${when(r.at)}</span>` : ''}${run}</div>`;
@@ -2922,7 +2938,7 @@ const PARTS = [['input', _t('输入')], ['output', _t('输出')], ['cache_write'
 function statsHtml() {
   const a = S.stats, r = statsRange();
   const seg = `<div class="seg">${RANGES.map(([k, l]) => `<button class="${r === k ? 'on' : ''}" data-stats-range="${k}">${l}</button>`).join('')}</div>`;
-  if (!a) return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body"><div class="empty">${_t(`在算…`)}</div></div>`;
+  if (!a) return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body"><div class="empty"><i class="spin"></i>${_t(`在算…`)}</div></div>`;
   const T = a.total[r], all = tokSum(T) || 1, pct = v => Math.round(v / all * 100);
   const fresh = T.input + T.output + T.cache_write;
   const kpis = `<div class="kpis4">
@@ -3688,6 +3704,12 @@ function open(id) {
   S.sel = id; lastDetail = '';
   rememberSel(id);
   renderItems(); renderTabs(); refreshDetail();
+}
+// 跳到某个任务：不在当前项目里就先切过去
+function goTask(id) {
+  const p = convOf(id)?.project;
+  if (p && p !== S.project) { S.project = p; renderRail(); }
+  open(id);
 }
 // 每个项目最后选中的任务：换回这个项目时打开它（存在本机，重开 ADE 也记得）
 function projSel() { try { return JSON.parse(localStorage.getItem('proj-sel') || '{}'); } catch { return {}; } }
@@ -5327,8 +5349,9 @@ function toastEl(text, cls, err) {
   return t;
 }
 const toastOut = (t, ms) => setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 200); }, ms);
-function toastAct(text, label, fn) {
-  const t = toastEl(text, 'act');
+function toastAct(text, label, fn, kind = '') {
+  const t = toastEl(text, 'act ' + kind);
+  if (kind === 'attn') t.querySelector('.ti').innerHTML = icon('alert');
   t.append(Object.assign(document.createElement('button'), {className: 'link', textContent: label, onclick: () => { t.remove(); fn(); }}));
   toastOut(t, 6000);
 }
