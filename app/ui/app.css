@@ -3100,3 +3100,18 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .jobbox .jlab{margin:8px 0 3px;padding-top:7px;border-top:1px solid var(--line);color:var(--muted)}
 .jobbox .jnone{color:var(--muted)}
 .jobbox .jcpy{position:absolute;top:4px;right:4px}
+
+/* ---------- 技能自动更新 ---------- */
+.skup .skh-bar b{font-weight:500;font-size:13px}
+.skup .skh-bar .skh-n{font-size:20px;font-weight:600}
+.skup .skh-row{min-height:34px}
+.skup .icon-btn[disabled]{opacity:.45;pointer-events:none}
+.skrow .skup-chip{cursor:pointer;color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
+.skrow .skup-chip:hover{background:color-mix(in srgb,var(--blue) 12%,transparent)}
+#fileview.skupview .fvbar .icon-btn.go{color:var(--blue);background:color-mix(in srgb,var(--blue) 14%,transparent)}
+#fileview.skupview .fvbar .icon-btn.go:hover{background:var(--blue);color:#fff}
+#fileview.skupview .bubble{max-width:none}
+.skup-note{margin-bottom:10px}
+.skup-f{display:flex;align-items:baseline;gap:10px;margin:16px 0 6px}
+.skup-f b{font-size:13px;font-weight:600}
+.skup-skip{padding:6px 0}

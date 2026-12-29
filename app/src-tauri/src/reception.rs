@@ -110,7 +110,7 @@ fn cmd(args: &[&str]) -> Option<Command> {
     Some(c)
 }
 
-fn call(args: &[&str]) -> Result<String, String> {
+pub(crate) fn call(args: &[&str]) -> Result<String, String> {
     let o = cmd(args).ok_or("没有装消息桥")?.output().map_err(|e| e.to_string())?;
     if o.status.success() {
         return Ok(String::from_utf8_lossy(&o.stdout).trim().to_string());
@@ -119,7 +119,7 @@ fn call(args: &[&str]) -> Result<String, String> {
     Err(if e.is_empty() { "消息桥出错了".into() } else { e })
 }
 
-fn call_json(args: &[&str]) -> Option<serde_json::Value> {
+pub(crate) fn call_json(args: &[&str]) -> Option<serde_json::Value> {
     call(args).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 

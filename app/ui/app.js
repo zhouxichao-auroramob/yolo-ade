@@ -1196,7 +1196,7 @@ function settingsList() {
     ['models', 'cpu', _t('模型'), S.models.length ? `${_t(`能用`)} ${S.models.filter(usable).length} ${_t(`个`)}` : _t('还没导入')],
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
-    ['skills', 'blocks', _t('技能'), c ? (skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
+    ['skills', 'blocks', _t('技能'), c ? (upWait().length ? `${upWait().length} ${_t('个有新版本')}` : skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
     ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
@@ -1774,7 +1774,8 @@ function skillRows(list) {
     const one = !k.dirs.claude ? (nCx > half ? '' : _t('只装在 Codex')) : !k.dirs.codex ? (nCl > half ? '' : _t('只装在 Claude Code')) : '';
     const bad = (S.skillHealth?.items ?? []).find(x => x.name === k.name && x.flags.some(f => SK_CLEAN.includes(f)));
     const ai = S.skillReview?.items?.[k.name];
-    const chip = (bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '')
+    const up = upOf(k);
+    const chip = (up ? `<button class="skh-chip skup-chip" data-skup-diff="${esc(up.dir)}" data-tip="${_t('点开对比')}">${_t('有新版本')}</button>` : '') + (bad ? `<span class="skh-chip">${_t(SK_WHY[bad.flags.find(f => SK_CLEAN.includes(f))])}</span>` : '')
       + (ai && ai.verdict !== 'keep' ? `<span class="skh-chip ai ${ai.verdict}" data-tip="${esc(ai.reason + (ai.overlap ? ' · ' + _t('跟') + ' ' + ai.overlap + ' ' + _t('重了') : ''))}">${_t(SK_AI[ai.verdict])}</span>` : '');
     return `<div class="skrow${on ? ' on' : ''}" data-skill="${esc(k.name)}"><b>${esc(k.name)}</b><span class="skg">${esc(skillGist(k.description))}</span>${chip}${one ? `<span class="tag">${one}</span>` : ''}${S.skillHealth ? `<button class="skdel" data-skh-delname="${esc(k.name)}" data-tip="${_t('删掉（进垃圾桶，能恢复）')}">${icon('trash')}</button>` : ''}</div>`;
   }).join('');
@@ -1792,7 +1793,7 @@ function skillsHtml(c) {
   if (!S.skillHealth) loadSkillHealth();
   if (!S.skillReview) { S.skillReview = {items: {}}; loadSkillReview(); }
   if (S.skTab === 'rules') return rulesHtml(list.length);
-  return `<div class="pop-title">${skTabs(list.length)}<input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}"></div><div class="pop-body skbody">${fix}${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
+  return `<div class="pop-title">${skTabs(list.length)}<input class="skq" data-skq placeholder="${_t('搜技能')}" value="${esc(S.skillQ || '')}"></div><div class="pop-body skbody">${skillUpHtml()}${fix}${skillHealthHtml()}<div class="sklist">${skillRows(skillsShown(c))}</div></div>`;
 }
 // ---------- 技能体检：过期、没人用、坏了的标出来，一键移到技能垃圾（能恢复）；说明太长的提醒一下（每次对话都要带上） ----------
 const SK_WHY = {deprecated: '已废弃', backup: '备份', broken: '坏了', unused: '90 天没用'};

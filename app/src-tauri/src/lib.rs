@@ -22,6 +22,7 @@ mod uiblocks;
 mod suggest;
 mod rules_review;
 mod skill_review;
+mod skill_update;
 mod sounds;
 mod codex_account;
 mod profile;
@@ -5427,6 +5428,15 @@ fn trash_purge(app: State<'_, Shared>, id: String) -> Result<(), String> {
 }
 pub(crate) const TRASH_KEEP_MS: i64 = 7 * 24 * 3600_000;
 
+/// 技能自动更新：现在的情况（本机没有这个能力就是 None）；开启、检查、对比、更新、保留
+#[tauri::command]
+async fn skill_updates() -> Result<Option<serde_json::Value>, String> {
+    blocking(skill_update::state).await
+}
+#[tauri::command]
+async fn skill_update_do(op: String, name: String, version: Option<i64>) -> Result<serde_json::Value, String> {
+    blocking(move || skill_update::run(&op, &name, version)).await?
+}
 /// 消息桥（本机装了才有）：名字、默认接待名
 #[tauri::command]
 async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
@@ -5854,6 +5864,7 @@ pub fn run() {
             // 各台机器上的 CLI 自动升级，升了就刷新型号、把空闲的 Claude 任务换到新版本
             updater::start(app.handle().clone(), app.state::<Shared>().inner().clone());
             selfup::start(app.handle().clone());
+            skill_update::start(app.handle().clone());
             reception::supervise(app.state::<Shared>().inner().clone());
             watch_main_reviews(app.handle().clone(), app.state::<Shared>().inner().clone());
             // 语音用的快模型先在后台起好（第一句不用等七八秒）
@@ -5890,7 +5901,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
