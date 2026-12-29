@@ -1317,9 +1317,6 @@ function showTip(el) {
   let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : el.matches('.qm') ? r.left - 10 : r.left + r.width / 2 - w / 2;
   let top = inRail ? r.top + r.height / 2 - h / 2 : r.bottom + 6;
   if (top + h > innerHeight - 6) top = r.top - h - 6;
-  // 菜单里的长说明放在菜单旁边，不盖住别的选项
-  const box = el.closest('.exmenu')?.getBoundingClientRect();
-  if (box) { left = box.left > w + 14 ? box.left - w - 8 : box.right + 8; top = Math.min(r.top, innerHeight - h - 6); }
   tip.style.left = Math.max(6, Math.min(left, innerWidth - w - 6)) + 'px';
   tip.style.top = Math.max(6, top) + 'px';
   tip.classList.toggle('side', !!inRail);
@@ -3836,7 +3833,8 @@ function showNewBtn() {
   // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
   // 每一帧画之前看一眼：人停在最底下、没在自己滚，就贴回底。内容整段重画时一删一加、下面的状态框变高把对话区挤矮，
   // 浏览器会先把滚动位置截短；等滚动事件 / 尺寸通知再拉回去就晚了一帧，看得见一跳、还会被输入框盖住最后几行
-  const pin = () => { if (stick && !holding && !climbing() && !document.hidden && Date.now() - touched > 250 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
+  // 最后一下是往上拨的、只挪了几像素：先不动它（可能正慢慢往上翻），有新内容来了再跟
+  const pin = () => { if (stick && !holding && !climbing() && !document.hidden && Date.now() - touched > 250 && gapOf(b) > (upAt === touched ? 8 : 1)) toBottom(b); requestAnimationFrame(pin); };
   requestAnimationFrame(pin);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
