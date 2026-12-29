@@ -2814,6 +2814,9 @@ body:has(#pilot) .toast{top:130px}
 .skin em{height:4px;border-radius:2px;background:var(--ink);width:80%}.skin em+em{background:var(--weak);width:55%}.skin em+em+em{background:var(--blue);width:34%}
 .skins-h{display:flex;justify-content:space-between;max-width:460px;margin:2px 0 6px;font-size:12px;color:var(--weak)}
 .rc-quo{border-left:2px solid var(--line);padding-left:9px;color:var(--muted);font-size:12.5px}
+.rc-pics{display:flex;flex-wrap:wrap;gap:8px}
+.rc-pics .imgcard{width:auto;max-width:100%}.rc-pics .imgcard img{width:auto;max-width:100%;height:auto;max-height:240px;min-height:40px;object-fit:contain}
+.rc-quo .rc-pics .imgcard img{max-height:120px}.rc-pics .uvid{max-width:100%;max-height:240px;border-radius:8px}
 .rc-quo b{font-weight:500;margin-right:6px}
 
 /* 要输密码的命令 */

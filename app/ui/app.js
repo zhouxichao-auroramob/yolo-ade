@@ -5144,7 +5144,7 @@ let pic = null;   // {list, i}
 const picGone = new Set();   // 文件已经不在了的
 function showPic(full) {
   const abs = expandHome(full);
-  const list = [...new Set([...document.querySelectorAll('#msgs a[data-file]')].map(a => absOf(a.dataset.file)).filter(p => PIC.test(p) && (p === abs || !picGone.has(p))))];
+  const list = [...new Set([...document.querySelectorAll('#msgs a[data-file],#rc-feed a[data-file]')].map(a => absOf(a.dataset.file)).filter(p => PIC.test(p) && (p === abs || !picGone.has(p))))];
   if (!list.includes(abs)) list.splice(0, list.length, abs);
   pic = {list, i: list.indexOf(abs), conv: S.detail?.conversation?.id, back: document.activeElement}; document.activeElement?.blur?.(); drawPic();
 }
@@ -5205,7 +5205,9 @@ function picsIn(html) {
 let picShown = new Set();   // 这段对话里单独摆出来过的图（你贴的、它看过的）
 // 图比留的高度矮（横条截图）：把多出来的空白收掉
 document.addEventListener('load', e => {
-  const m = e.target; if (m.tagName !== 'IMG' || !m.closest?.('#msgs .imgcard') || !m.naturalWidth) return;
+  const m = e.target;
+  if (stick && m.closest?.('.rc-pics') && !climbing()) { const b = $('#body'); b.scrollTop = b.scrollHeight; return; }   // 接待：图出来了把最新的顶下去，跟着走
+  if (m.tagName !== 'IMG' || !m.closest?.('#msgs .imgcard') || !m.naturalWidth) return;
   const h = Math.ceil(Math.min(m.naturalHeight, m.clientWidth * m.naturalHeight / m.naturalWidth));
   if (h > 8 && h < m.clientHeight - 4) m.style.height = h + 'px';
 }, true);
@@ -6860,7 +6862,7 @@ function rcChats(feed, asks, on, sub) {
   const seen = (h, at, text) => { if (at >= h.at) { h.at = at; if (text) h.text = text; } };
   for (const x of feed) {
     const h = of(x); h.feed.push(x);
-    seen(h, x.at, x.texts.map(pastNotice).join(' ').trim());
+    seen(h, x.at, x.choice ? `${_t('你定了')}：${x.choice.answer}` : x.texts.map(pastNotice).join(' ').trim());
     for (const y of x.replies) seen(h, y.at || x.at, y.text);
     h.wait += x.approvals.filter(a => !a.stale).length;
     if (!x.from_owner && rcDoing(x, on)) h.busy = true;
@@ -6946,6 +6948,7 @@ function rcPill(sub, spec) {
 }
 // 照手上的内容画，不等任何东西
 const rcInfos = new Map();
+const rcRead = new Map();   // 每个会话报过已读的最后一条
 function rcPaint(c) {
   const b = $('#body'), info = rcInfos.get(c.id), feed = structuredClone(rcFeeds.get(c.id) ?? []);
   const f = info.conf, on = info.running;
@@ -6968,6 +6971,9 @@ function rcPaint(c) {
   else rcHint(c.id);
   const now = chats.find(h => h.key === rcChat.get(c.id)) ?? {feed: [], asks: []}, side = $('#rc-side');
   side.hidden = chats.length < 2; setHtml(side, rcSide(chats, now.key));
+  // 看过了：消息渠道那边的未读数跟着减
+  const last = now.feed.findLast(x => !x.from_owner && x.id.startsWith('om_'));
+  if (last && document.hasFocus() && rcRead.get(c.id + now.key) !== last.id) { rcRead.set(c.id + now.key, last.id); invoke('reception_read', {sub: c.id, id: last.id}).catch(() => {}); }
   const jump = rcJump; rcJump = false;
   if (jump) { upAt = 0; stick = true; }
   const at = $('#rc-feed'), end = stick && !climbing(), top = b.getBoundingClientRect().top + $('#rc-head').offsetHeight;
@@ -6988,7 +6994,10 @@ function rcTimeline(feed, asks, sub, bot, on) {
   const cp = t => `<button class="mcopy" data-msg-copy="${esc(t)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button>`;
   // 分错了：转给另一个接待
   const mv = x => x.id.startsWith('om_') && !x.passed && !x.to ? `<button class="mcopy" data-rc-move="${esc(x.id)}" data-sub="${esc(sub)}" aria-label="${_t('转交')}" data-tip="${_t('转交给别的接待')}" data-tip-sub="${_t('分错了点这里，这边就不再回了')}">${icon('forward')}</button>` : '';
-  const quo = x => (x.quotes ?? []).map((k, i) => `<div class="rc-quo">${k.who ? `<b>${esc(k.who)}</b>` : ''}${rcText(`${x.id}q${i}`, k.text)}</div>`).join('');
+  const quo = x => (x.quotes ?? []).map((k, i) => `<div class="rc-quo">${k.who ? `<b>${esc(k.who)}</b>` : ''}${pics(k.files)}${words(`${x.id}q${i}`, k.text, k.files)}</div>`).join('');
+  // 图片、视频就地显示，点一下看大图；下到了的不再写「[图片]」，还没下到的先留着这几个字
+  const pics = l => l?.length ? `<div class="rc-pics">${l.map(p => isVidPath(p) ? `<video class="uvid" src="${fileSrc(p)}" controls preload="metadata"></video>` : `<a class="imgcard" href="#" data-file="${esc(p)}"><img loading="lazy" src="${fileSrc(p)}" alt="${_t('图片')}"></a>`).join('')}</div>` : '';
+  const words = (key, t, l) => { let n = l?.length ?? 0; t = t.replace(/\[(?:图片|视频)[^\]]*\]\n?/g, m => n-- > 0 ? '' : m).trim(); return t ? rcText(key, t) : ''; };
   // raw：复制用的原文
   const right = (who, label, t, body, cls = '', raw = '', more = '') => `<div class="rc-r ${cls}"><div class="rc-sh"><b>${who}</b>${label ? `<span>${label}</span>` : ''}${t ? `<time>${when(t)}</time>` : ''}${more}${raw ? cp(raw) : ''}</div><div class="rc-bub">${body}</div></div>`;
   // 你定的、办完的、批过的：跟右边的回复对齐，一件一行，结论在前、问的是什么在下面；点开看全文
@@ -6998,7 +7007,7 @@ function rcTimeline(feed, asks, sub, bot, on) {
   for (const x of feed) x.along = !!x.handler && x.state !== 'done' && lead[x.handler] !== x && !x.approvals.some(a => !a.stale);
   const shown = feed.filter(x => !(x.choice && ids.has(x.choice.from)) && x.texts.join('').trim());
   const list = shown.map(x => {
-    if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : x.passed ? `${_t('让它去办')} <button class="rc-more" data-rc-main="${esc(sub)}">${_t('看进展')}</button>` : x.chat_type === 'group' ? _t('群里') : _t('跟接待说'), x.at, quo(x) + rcText(x.id, x.texts.join('\n')) + rcTr(x), 'me', x.texts.join('\n'), mv(x))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text) + rcTr(r), '', r.text)).join('')}</div>`};
+    if (x.from_owner) return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}">${right(_t('你'), x.to ? `${_t('发给')} ${esc(x.to)}` : x.passed ? `${_t('让它去办')} <button class="rc-more" data-rc-main="${esc(sub)}">${_t('看进展')}</button>` : x.chat_type === 'group' ? _t('群里') : _t('跟接待说'), x.at, quo(x) + pics(x.files) + words(x.id, x.texts.join('\n'), x.files) + rcTr(x), 'me', x.texts.join('\n'), mv(x))}${rcWorkHtml(x)}${x.replies.map((r, i) => right(esc(bot), _t('回复'), r.at, rcText(x.id + ':' + i, r.text) + rcTr(r), '', r.text)).join('')}</div>`};
     const n = nameOf(x), mine = asks.filter(a => a.from === x.id && a.state === 'done' && a.answer);
     const ev = [...x.replies.map((r, i) => ({at: r.at || x.at + i, html: right(r.mine ? _t('你') : esc(bot), r.mine ? _t('亲自回复') : r.pending ? _t('先回了一句') : '', r.at, rcText(x.id + ':' + i, r.text) + rcTr(r), r.mine ? 'me' : r.pending ? 'pend' : '', r.text)})),
       ...mine.map(a => ({at: a.done_at || a.at, html: askNote(a)})),
@@ -7007,7 +7016,7 @@ function rcTimeline(feed, asks, sub, bot, on) {
     const job = asks.find(a => a.from === x.id && a.state !== 'done' && a.todo);
     const st = x.approvals.some(a => !a.stale) ? `<span class="rc-bs warn">${_t('等你批')}</span>` : asks.some(a => a.from === x.id && a.state !== 'done' && a.state !== 'fyi' && !a.todo) ? `<span class="rc-bs warn">${_t('等你定')}</span>` : job ? rcTag(rcJob(job, sub)) : x.state === 'done' ? '' : rcDoing(x, on) ? `<span class="rc-bs busy">${_t('处理中')}</span>` : `<span class="rc-bs">${_t('没处理完')}</span>`;
     return {at: x.at, html: `<div class="rc-m" data-k="${esc(x.id)}"><div class="rc-l">${rcAv(n, rcPic(n))}<div class="rc-lb"><div class="rc-sh"><b>${esc(n)}</b><span>${x.chat_type === 'group' ? _t('群里') : _t('私聊')}</span><time>${when(x.at)}</time>${st}<button class="rc-more" data-rc-to-msg="${esc(x.id)}" data-name="${esc(n)}">${_t('回复')}</button>${mv(x)}${cp(x.texts.join('\n'))}</div>
-      <div class="rc-bub">${quo(x)}${rcText(x.id, x.texts.join('\n')) + rcTr(x)}</div></div></div>${ev.map(e => e.html).join('')}${rcWorkHtml(x)}</div>`};
+      <div class="rc-bub">${quo(x)}${pics(x.files)}${words(x.id, x.texts.join('\n'), x.files)}${rcTr(x)}</div></div></div>${ev.map(e => e.html).join('')}${rcWorkHtml(x)}</div>`};
   });
   // 找不到对应消息的（主任务发起的事）也按时间排进去
   // 比这里最早那条消息还早的，消息已经不在了，只剩「问了你」一长串：收成一行，点了再看

@@ -26,7 +26,7 @@ fn ext_of(p: &Path) -> String {
 }
 
 /// 对话里写的路径 → 真实文件。相对路径从任务目录算起；
-/// 只给这个任务对话里出现过的、或者 ADE 收的上传（不能拿它读电脑上随便哪个文件）
+/// 只给这个任务对话里出现过的、ADE 收的上传、消息渠道里发来的（不能拿它读电脑上随便哪个文件）
 fn locate(app: &Shared, id: &str, path: &str, kinds: &[&str]) -> Result<PathBuf, String> {
     let full = match path.strip_prefix("~/") {
         Some(rest) => yade_core::home().join(rest),
@@ -41,10 +41,11 @@ fn locate(app: &Shared, id: &str, path: &str, kinds: &[&str]) -> Result<PathBuf,
     if !real.is_file() || !kinds.contains(&ext_of(&real).as_str()) {
         return Err("这种文件手机上打不开".into());
     }
-    let uploads = yade_core::store::workspace_root().join("uploads").canonicalize().ok();
-    let uploaded = uploads.as_ref().is_some_and(|u| real.starts_with(u));
+    // 你传上来的，和别人在消息渠道里发来的（桥下到自己的目录里）
+    let ours = |d: &str| yade_core::store::workspace_root().join(d).canonicalize().is_ok_and(|u| real.starts_with(u));
+    let received = ours("uploads") || ours("bridge-data/media");
     let in_chat = || app.scanner.detail_n(&app.store, id, 600).is_some_and(|d| d.messages.iter().any(|m| m.text.contains(path)));
-    if !uploaded && !in_chat() {
+    if !received && !in_chat() {
         return Err("这个文件不在这个任务的对话里".into());
     }
     Ok(real)

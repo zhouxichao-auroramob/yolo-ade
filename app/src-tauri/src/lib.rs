@@ -5564,6 +5564,11 @@ async fn reception_answer(app: State<'_, Shared>, handle: tauri::AppHandle, sub:
     let _ = handle.emit("tasks-changed", ());
     r
 }
+/// 看过了这个会话：消息渠道那边的未读数跟着减
+#[tauri::command]
+async fn reception_read(sub: String, id: String) -> Result<(), String> {
+    blocking(move || reception::read(&sub, &id)).await
+}
 /// 交给主任务的事停着没人办：让它接着办
 #[tauri::command]
 async fn reception_push(app: State<'_, Shared>, handle: tauri::AppHandle, sub: String, id: String) -> Result<String, String> {
@@ -5979,7 +5984,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

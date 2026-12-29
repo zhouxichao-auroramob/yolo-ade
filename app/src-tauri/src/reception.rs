@@ -7,6 +7,7 @@
 //!   给处理方的可公开上下文（白名单），以及把每批经过（`bridge feed`）给页面看。
 //! - 找人：任务里 `ade msg <人> "<话>"`，替你发一条过去（只发，不等回复、不转回任务）。
 //!
+//! feed 里每条消息、每条引用可以带 files：图片、视频下到本机后的路径，页面就地显示。
 //! 桥的协议：info | update（把渠道那边的工具更新到最新，ADE 每次更新后跑一次）| bots | listen <sid> <bot> <name> <focus>（常驻；退出码 0 取消 / 2 凭证失效 / 3 没权限 / 4 已在监听）
 //! | stop <sid> | report <sid> <name> <focus> | context <sid>（标准输入）| feed <sid> <cwd> | send <bot> <to> <text> | people <关键字>（[{name}]）
 //! | owner <sid> <bot> <text> <选项，| 分隔，可空> <原消息，可空>（在渠道里请用户定，输出 {id}）| can-sync <sid>（{sync}：渠道里的卡片能不能跟着这边变成已答）| close-card <sid> <id> <决定>（{answer, changed}）| answer <sid> <原消息> <决定>（把用户的决定回给提问的人）
@@ -591,6 +592,9 @@ pub struct Ask {
     /// 消息渠道里那张卡片的编号；空 = 没发，或那边的卡片同步不了
     #[serde(default)]
     pub card: String,
+    /// 那张卡片上选了什么，由 ADE 去办、去回；不是的（旧的桥）由处理方去回
+    #[serde(default)]
+    pub own: bool,
     /// 已经查清、等定完一起回给对方的内容
     #[serde(default)]
     pub reply: String,
@@ -717,6 +721,11 @@ fn hand_jobs(app: &crate::App, c: &Conf) {
             crate::progress::tell_now(&c.main, format!("{again}{}", job_note(a)));
         }
     }
+}
+
+/// 你在页面上看过这条消息所在的会话：消息渠道那边的未读数跟着减。桥不支持、没标成都不要紧
+pub fn read(sub: &str, id: &str) {
+    let _ = call(&["read", sub, id]);
 }
 
 /// 你在页面上点了「让它接着办」：马上再交代一次；它的终端关了就先接回来
@@ -884,8 +893,8 @@ pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: 
         let c = get(app, sub).unwrap_or_default();
         if let Some(a) = list.last_mut().filter(|a| a.state == "open" && !a.options.is_empty() && can_sync(sub)) {
             // 发不出去也没关系：ADE 里照样能答，过一会儿还会再转
-            if let Ok(id) = send_card(&c, a) {
-                a.card = id;
+            if let Ok((id, own)) = send_card(&c, a) {
+                (a.card, a.own) = (id, own);
                 save_asks(app, sub, &list)?;
             }
         }
@@ -897,7 +906,8 @@ fn can_sync(sub: &str) -> bool {
     call_json(&["can-sync", sub]).is_some_and(|v| v["sync"] == true)
 }
 
-fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
+/// 返回（卡片编号，选完由不由 ADE 接着办）
+fn send_card(c: &Conf, a: &Ask) -> Result<(String, bool), String> {
     let mut text = a.text.clone();
     if !a.why.is_empty() {
         text += &format!("\n{}", a.why);
@@ -905,8 +915,9 @@ fn send_card(c: &Conf, a: &Ask) -> Result<String, String> {
     for (o, e) in a.options.iter().zip(&a.effects) {
         text += &format!("\n· {o}：{e}");
     }
-    let r = call(&["owner", &c.sub, &c.bot, &text, &a.options.join("|"), &a.from])?;
-    Ok(serde_json::from_str::<serde_json::Value>(&r).ok().and_then(|v| v["id"].as_str().map(str::to_string)).unwrap_or_default())
+    let r = call(&["owner", &c.sub, &c.bot, &text, &a.options.join("|"), &a.from, "own"])?;
+    let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
+    Ok((v["id"].as_str().unwrap_or_default().to_string(), v["own"] == true))
 }
 
 /// 你在 ADE 里定了：把决定回给提问的人，再告诉主 agent（要接着做事的由它做）。返回给你看的一句话
@@ -1008,6 +1019,9 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
         if r["changed"] != true && !(mine && r["answer"] == text) {
             // 消息渠道那边先答了：以那边的为准，处理方会照它办
             let theirs = r["answer"].as_str().unwrap_or_default().to_string();
+            if list[i].own {
+                return Ok(format!("那边已经选过「{theirs}」，按那个办")); // 几秒内 settle_asks 会看到那边的选择，照它办
+            }
             let a = &mut list[i];
             a.state = "done".into();
             a.answer = theirs.clone();
@@ -1074,10 +1088,13 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
     let waiting = list.iter().any(|a| !a.card.is_empty() && matches!(a.state.as_str(), "open" | "sent"));
     let said = if waiting { call_json(&["inbox", &c.sub, "0"]).map(|v| v["items"].clone()).unwrap_or_default() } else { serde_json::Value::Null };
     let mut steps: Vec<Ask> = vec![];
+    let mut tell = vec![];
     for a in list.iter_mut().filter(|a| !a.todo) {
         let there = a.state == "sent" || (a.state == "open" && !a.card.is_empty());
         if there {
-            let v = choice_for(feed, a).or_else(|| {
+            let picked = choice_for(feed, a);
+            let ours = a.own && picked.is_some();
+            let v = picked.or_else(|| {
                 let t = reply_for(&said, a)?;
                 // 那边的卡片也收成已答；要是按钮已经先点了，以按钮为准。没收成也不耽误这边
                 let r: serde_json::Value = call(&["close-card", &c.sub, &a.card, &t]).ok().and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default();
@@ -1088,14 +1105,17 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                 a.state = "done".into();
                 a.answer = v;
                 a.done_at = now;
-                a.told = true; // 在那边答的，由处理方去回
+                a.told = !ours; // 直接回了一句话的，由处理方去回
                 if let Some(n) = follow_up(a, now) {
                     a.told = false; // 还要去办的：办好了由 ADE 一起回
                     steps.push(n);
+                } else if ours {
+                    tell.push(format!("用户在接待里定了一件事：「{}」→「{}」，会回给对方（需要接着做什么就由你来做；只是知会的不用回复）", a.text, a.answer));
                 }
             }
         } else if a.state == "open" && now - a.at > ASK_WAIT {
-            if let Ok(id) = send_card(c, a) {
+            if let Ok((id, own)) = send_card(c, a) {
+                a.own = own;
                 if !id.is_empty() && can_sync(&c.sub) {
                     a.card = id;
                 } else {
@@ -1113,14 +1133,24 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
         }
     }
     // 同一条消息的几件事，有的在 ADE 里定、最后一件在那边答的：ADE 里定的那几件这时补回
-    let last: Vec<String> = list.iter().zip(&before).filter(|(a, b)| a.state == "done" && b.state != "done" && !a.from.is_empty()).map(|(a, _)| a.from.clone()).collect();
+    let last: Vec<String> = list.iter().zip(&before).filter(|(a, b)| a.state == "done" && !a.from.is_empty() && (b.state != "done" || a.own && !a.told)).map(|(a, _)| a.from.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     for from in last {
-        if whole_reply(&list, &from).is_some_and(|t| call(&["answer", &c.sub, &from, &t]).is_ok()) {
-            list.iter_mut().filter(|x| x.from == from && x.state == "done").for_each(|x| x.told = true);
+        let Some(t) = whole_reply(&list, &from) else { continue };
+        if call(&["answer", &c.sub, &from, &t]).is_err() {
+            // 过几秒再试（内容一样，对方那边不会收到两遍）；十分钟还不行才让你看一眼
+            if list.iter().any(|x| x.from == from && x.own && !x.told && now - x.done_at < 10 * 60_000) {
+                continue;
+            }
+            let who = list.iter().find(|x| x.from == from).map(|x| x.who.clone()).unwrap_or_default();
+            list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: now, text: format!("你定的结果没发给对方，请在下面回一句：{t}"), from: from.clone(), who, state: "fyi".into(), ..Default::default() });
         }
+        list.iter_mut().filter(|x| x.from == from && x.state == "done").for_each(|x| x.told = true);
     }
     if list != before {
         let _ = save_asks(app, &c.sub, &list);
+    }
+    for t in tell {
+        crate::progress::tell_now(&c.main, t);
     }
 }
 
@@ -1423,12 +1453,13 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
     }
     let list = feed.as_array().cloned().unwrap_or_default();
     let age = |b: &serde_json::Value| now - b["at"].as_i64().unwrap_or(0);
-    let who = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string();
+    let mine = |b: &serde_json::Value| b["from_owner"].as_bool().unwrap_or(false);
+    let who = |b: &serde_json::Value| if mine(b) { "你".into() } else { b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string() };
     if let Some(b) = list.iter().rev().find(|b| age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| a.iter().any(|x| x["stale"] != true))) {
-        return ("listen".into(), if b["from_owner"].as_bool().unwrap_or(false) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
+        return ("listen".into(), if mine(b) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
     }
     if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 30 * 60_000) {
-        return ("busy".into(), format!("正在处理{}的消息", who(b)), false);
+        return ("busy".into(), match b["choice"]["answer"].as_str() { Some(t) => format!("正在按你选的「{t}」接着办"), None => format!("正在处理{}的消息", who(b)) }, false);
     }
     if let Some(a) = asks.iter().rev().find(|a| a.state == "open" && a.todo) {
         return ("listen".into(), format!("在办：{}", a.text.chars().take(40).collect::<String>()), false);
@@ -1623,6 +1654,10 @@ mod tests {
         assert_eq!(latest(&json!([{"at": 9, "sender": "小王", "texts": ["【AI 代发】本条由助手整理。\n关键数字建议人工复核。\n\n导出改好了\n请再看"]}])).as_deref(), Some("小王：导出改好了 请再看"));
         let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
+        // 你自己说的、你在卡片上选的：不写你的名字，免得看着像别人发来的
+        let own = |x: serde_json::Value| state_of(&json!([{"state": "handling", "at": now - 5000, "from_owner": true, "sender": "小陈", "choice": x, "approvals": []}]), &[], now).1;
+        assert_eq!(own(json!(null)), "正在处理你的消息");
+        assert_eq!(own(json!({"answer": "开"})), "正在按你选的「开」接着办");
         assert!(state_of(&json!([{"state": "handling", "at": now - 5000, "approvals": ["推分支"]}]), &[], now).2);
         // 处理到一半进程没了：半小时后不再算在忙
         assert_eq!(state_of(&json!([{"state": "handling", "at": now - 3_600_000, "approvals": []}]), &[], now).0, "listen");
