@@ -815,6 +815,8 @@ function attnBanner(c) {
 const stIcon = (st, tip) => `<span class="st ${st}" data-tip="${tip ? esc(tip) : STATUS_ALL[st] ?? ''}">${st === 'busy' ? '<i class="pulse"></i>' : icon('st-' + st)}</span>`;
 
 // 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
+// 学士帽：帮我提问
+ICONS.expert = '<path d="M12 4 2.5 9 12 14l9.5-5L12 4z"/><path d="M6.5 11.3V16c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4v-4.7"/><path d="M21.5 9v5.5"/>';
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
 
 // ---------- 时间 ----------
@@ -1315,6 +1317,9 @@ function showTip(el) {
   let left = inRail ? $('#rail').getBoundingClientRect().right + 8 : el.matches('.qm') ? r.left - 10 : r.left + r.width / 2 - w / 2;
   let top = inRail ? r.top + r.height / 2 - h / 2 : r.bottom + 6;
   if (top + h > innerHeight - 6) top = r.top - h - 6;
+  // 菜单里的长说明放在菜单旁边，不盖住别的选项
+  const box = el.closest('.exmenu')?.getBoundingClientRect();
+  if (box) { left = box.left > w + 14 ? box.left - w - 8 : box.right + 8; top = Math.min(r.top, innerHeight - h - 6); }
   tip.style.left = Math.max(6, Math.min(left, innerWidth - w - 6)) + 'px';
   tip.style.top = Math.max(6, top) + 'px';
   tip.classList.toggle('side', !!inRail);
@@ -2318,7 +2323,7 @@ function renderBody() {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
       resume.innerHTML = `<div class="rbox"><div id="secretcard"></div><div id="attnnear"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
-        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="trpill">${trPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span><button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
+        <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="trpill">${trPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span>${expertBtn('reply')}<button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
       const ta = $('#reply'), dr = drafts()[c.id];
@@ -3116,7 +3121,7 @@ function composePage() {
   return `<div class="compose-page"><div class="cp-block"><h3>${S.sel === 'new' ? _t('新任务') : esc(p?.name ?? _t('新任务'))}</h3>
     <div class="composer"><div class="atts" hidden>${attsHtml('new')}</div><textarea id="prompt" rows="3" placeholder="${_t(`想让它做什么？（回车开始，Shift+回车换行）`)}">${esc(drafts()['new:' + (S.project ?? '')] ?? '')}</textarea>
       <div class="bar"><span id="mpick">${pill(coordNow(), 'coord')}</span><span id="ppick">${permPill('new', coordNow().cli)}</span><span id="rcpick">${S.bridge ? receptPill() : rcSetupPill('')}</span><span style="flex:1"></span>
-        <button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
+        ${expertBtn('prompt')}<button class="sendbtn" data-start="prompt" data-tip="${_t(`开始`)}" data-tip-sub="${_t(`回车`)}">${icon('up')}</button></div></div>
     ${hints}</div>
 </div>`;
 }
