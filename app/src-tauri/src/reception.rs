@@ -607,6 +607,14 @@ pub struct Ask {
     /// 不是选择，是你定完之后要办的事：交给主 agent，办完拿真实结果回给对方
     #[serde(default)]
     pub todo: bool,
+    /// 主 agent 说的：这件事暂时在等什么（给用户看的一句话）。空 = 没在等
+    #[serde(default)]
+    pub wait: String,
+    #[serde(default)]
+    pub wait_at: i64,
+    /// 用户当初定的是哪件事（text 是写给 agent 的办事说明）：只在给页面看时填上，不存
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub topic: String,
 }
 
 const SAY: &str = "回对方";
@@ -641,13 +649,18 @@ fn step_of(effect: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// 选中的那项里要办的事
+fn chosen_step(a: &Ask) -> Option<String> {
+    let i = a.options.iter().position(|o| *o == a.answer)?;
+    step_of(a.effects.get(i)?)
+}
+
 /// 刚定的那项还要动手：列成一件在办的事。没办完，whole_reply 就不会去回对方
 fn follow_up(a: &Ask, now: i64) -> Option<Ask> {
-    let i = a.options.iter().position(|o| *o == a.answer)?;
     Some(Ask {
         id: uuid::Uuid::new_v4().to_string(),
         at: now,
-        text: step_of(a.effects.get(i)?)?,
+        text: chosen_step(a)?,
         why: format!("你选了「{}」", a.answer),
         from: a.from.clone(),
         who: a.who.clone(),
@@ -655,6 +668,14 @@ fn follow_up(a: &Ask, now: i64) -> Option<Ask> {
         todo: true,
         ..Default::default()
     })
+}
+
+/// 要办的这件，是用户定哪件事时定下来的
+fn topic_of<'a>(list: &'a [Ask], job: &Ask) -> Option<&'a str> {
+    if !job.todo {
+        return None;
+    }
+    list.iter().find(|a| !a.todo && a.from == job.from && chosen_step(a).as_deref() == Some(&job.text)).map(|a| a.text.as_str())
 }
 
 /// 说了要动手，却没写成「要办」：退回去补上，不然你一点选项就当办完回出去了
@@ -678,7 +699,8 @@ fn job_note(a: &Ask) -> String {
     let who = if a.who.is_empty() { "对方" } else { &a.who };
     format!(
         "{ROLE}里用户已经拿了主意（{}），现在由你去办：{}。能做的直接做，不要再问用户做不做；只有用户本人才做得了的那一步（登录、付款、你没有权限的），在你这里跟用户说清楚要点什么。\
-         办完、确认真的生效了，运行 `ade decided {id} \"<发给{who}的原话：第一人称，一两句，只说真实结果>\"`，ADE 马上回给{who}；没办成也这样交，照实说。没结果之前不要交，也不要另外去回{who}",
+         办完、确认真的生效了，运行 `ade decided {id} \"<发给{who}的原话：第一人称，一两句，只说真实结果>\"`，ADE 马上回给{who}；没办成也这样交，照实说。没结果之前不要交，也不要另外去回{who}。\
+         要等别人、等时间，现在办不下去的，停下之前运行 `ade decided {id} --wait \"<在等谁做什么，等到后你接着做什么>\"`：这句直接显示给用户看，一句大白话，不写编号和内部名词",
         a.why, a.text
     )
 }
@@ -693,6 +715,8 @@ fn due(seen: Option<(u8, i64)>, now: i64, stopped: bool) -> bool {
 }
 
 const STOPPED: i64 = 10 * 60_000;
+/// 说了在等别人的：不按「没交结果」去催，隔这么久才问一次等到了没有
+const WAITING: i64 = 24 * 3_600_000;
 
 /// 主 agent 这么久没动静了（后台也没有命令在跑；一直开着的本地服务不算）
 fn stopped(app: &crate::App, main: &str, now: i64) -> bool {
@@ -716,11 +740,25 @@ fn hand_jobs(app: &crate::App, c: &Conf) {
     let mut left = list.iter().filter(|a| a.todo && a.state != "done").peekable();
     let stopped = left.peek().is_some() && stopped(app, &c.main, now);
     for a in left {
-        if let Some(n) = claim(&a.id, now, stopped) {
+        if !a.wait.is_empty() {
+            if now - a.wait_at > WAITING && set_wait(app, &c.sub, &a.id, &a.wait).is_ok() {
+                crate::progress::tell_now(&c.main, format!("你一天前说这件在等：「{}」。等到了就接着办，还在等就不用管：{}", a.wait, job_note(a)));
+            }
+        } else if let Some(n) = claim(&a.id, now, stopped) {
             let again = if n > 0 { "这件还没交结果，办完了就交，还在等的不用管：" } else { "" };
             crate::progress::tell_now(&c.main, format!("{again}{}", job_note(a)));
         }
     }
+}
+
+/// 记下这件事在等什么；空 = 不等了
+fn set_wait(app: &crate::App, sub: &str, id: &str, text: &str) -> Result<(), String> {
+    let _g = ASKS.lock().unwrap();
+    let mut list = asks(app, sub);
+    let a = list.iter_mut().find(|a| a.id == id && a.todo && a.state != "done").ok_or("这件事已经有结果了")?;
+    a.wait = text.into();
+    a.wait_at = yade_core::now_ms();
+    save_asks(app, sub, &list)
 }
 
 /// 你在页面上看过这条消息所在的会话：消息渠道那边的未读数跟着减。桥不支持、没标成都不要紧
@@ -734,6 +772,7 @@ pub fn push(handle: &tauri::AppHandle, app: &Shared, sub: &str, id: &str) -> Res
     let c = all(app).into_iter().find(|c| c.sub == sub).ok_or("找不到这个接待")?;
     let list = asks(app, &sub);
     let a = list.iter().find(|a| a.id == id && a.todo && a.state != "done").ok_or("这件事已经有结果了")?;
+    set_wait(app, &sub, id, "")?; // 先清再叫它：它一醒来就可能写上新的
     let note = format!("用户在问这件事办得怎么样，没办完就接着办：{}", job_note(a));
     if app.terminals.activity(&c.main).is_some_and(|(alive, _)| alive) {
         crate::progress::tell_now(&c.main, note);
@@ -750,7 +789,10 @@ pub fn push(handle: &tauri::AppHandle, app: &Shared, sub: &str, id: &str) -> Res
 /// 接待页上看的：自己问的，加上改派过来的消息在原来那个接待里问的。
 /// 不带上的话，这边看不到你定了什么、回了什么，像是没人理
 pub fn asks_shown(app: &crate::App, sub: &str) -> Vec<Ask> {
-    let of = |c: &Conf| asks(app, &c.sub).into_iter().map(|a| Ask { main: c.main.clone(), ..a }).collect::<Vec<_>>();
+    let of = |c: &Conf| {
+        let list = asks(app, &c.sub);
+        list.iter().map(|a| Ask { main: c.main.clone(), topic: topic_of(&list, a).unwrap_or_default().into(), ..a.clone() }).collect::<Vec<_>>()
+    };
     let confs = all(app);
     let others: Vec<Ask> = confs.iter().filter(|c| c.sub != sub).flat_map(of).filter(|a| !a.from.is_empty()).collect();
     let own = confs.iter().find(|c| c.sub == sub).map(of).unwrap_or_else(|| asks(app, sub));
@@ -928,9 +970,7 @@ pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, S
 /// 主任务里问了同一件事、你在那边答了：主 agent 把你的决定交回来，这边的框、渠道里的卡片一起收，对方也收到回复。
 /// 要你动手的事它已经替你做完了：直接回，不用你再点。要你拿主意的：你在问了之后说过话，或者它引得出你以前定这件事的原话
 pub fn decided(app: &Shared, main: &str, id: &str, text: &str, quote: &str) -> Result<String, String> {
-    let id = id.trim();
-    let c = all(app).into_iter().filter(|c| c.main == main);
-    let (sub, a) = c.flat_map(|c| asks(app, &c.sub).into_iter().map(move |a| (c.sub.clone(), a))).find(|(_, a)| id.len() >= 6 && a.id.starts_with(id)).ok_or("没有这个编号的问题")?;
+    let (sub, a) = by_id(app, main, id)?;
     if a.state == "done" {
         return Ok(format!("这件事已经定了：「{}」，不用再交", a.answer));
     }
@@ -946,6 +986,27 @@ pub fn decided(app: &Shared, main: &str, id: &str, text: &str, quote: &str) -> R
         }
     }
     settle(app, &sub, &a.id, &text, false)
+}
+
+/// 主 agent 手上的一件，按编号开头找。返回它记在哪个接待里
+fn by_id(app: &crate::App, main: &str, id: &str) -> Result<(String, Ask), String> {
+    let id = id.trim();
+    let c = all(app).into_iter().filter(|c| c.main == main);
+    c.flat_map(|c| asks(app, &c.sub).into_iter().map(move |a| (c.sub.clone(), a))).find(|(_, a)| id.len() >= 6 && a.id.starts_with(id)).ok_or("没有这个编号的问题".into())
+}
+
+/// 主 agent 说这件事在等什么：页面上照这句写，不当成没人办
+pub fn waiting(app: &crate::App, main: &str, id: &str, text: &str) -> Result<String, String> {
+    let (sub, a) = by_id(app, main, id)?;
+    if !a.todo {
+        return Err("--wait 只用在交给你办的事上；这件是在等用户定".into());
+    }
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !(4..=80).contains(&text.chars().count()) {
+        return Err("写一句话，80 字以内：在等谁做什么，等到后你接着做什么".into());
+    }
+    set_wait(app, &sub, &a.id, &text)?;
+    Ok("记下了，用户看得到在等什么。等到了接着办，办完照常交结果".into())
 }
 
 /// 引的确实是这句话里的（空白不同不算不同；太短的说明不了什么）
@@ -1473,7 +1534,8 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
         return ("busy".into(), match b["choice"]["answer"].as_str() { Some(t) => format!("正在按你选的「{t}」接着办"), None => format!("正在处理{}的消息", who(b)) }, false);
     }
     if let Some(a) = asks.iter().rev().find(|a| a.state == "open" && a.todo) {
-        return ("listen".into(), format!("在办：{}", a.text.chars().take(40).collect::<String>()), false);
+        let (tag, t) = if a.wait.is_empty() { ("在办", topic_of(asks, a).unwrap_or(&a.text)) } else { ("在等", a.wait.as_str()) };
+        return ("listen".into(), format!("{tag}：{}", t.chars().take(40).collect::<String>()), false);
     }
     ("listen".into(), "在等消息".into(), false)
 }
@@ -1771,6 +1833,11 @@ mod tests {
         assert_eq!((n.text.as_str(), n.options.len()), ("下单 2 台测试机，拿到连接方式", 0));
         assert!(!state_of(&json!([]), &[n.clone()], 200).2); // 不算要你处理
         assert!(super::job_note(&n).contains(&format!("ade decided {}", &n.id[..8])));
+        // 页面上写用户当初定的那件事，不写给 agent 的办事说明；说了在等什么就写在等什么
+        let now_on = |n: &Ask| state_of(&json!([]), &[a.clone(), n.clone()], 200).1;
+        assert_eq!(now_on(&n), "在办：开几台？");
+        assert_eq!(now_on(&Ask { wait: "等小王选好机型，选好就下单".into(), ..n.clone() }), "在等：等小王选好机型，选好就下单");
+        assert_eq!(super::topic_of(&[a.clone()], &Ask { text: "别的事".into(), ..n.clone() }), None);
         assert_eq!(whole_reply(&[a.clone(), n.clone()], "m1"), None);
         n.state = "done".into();
         n.answer = "只开出来 1 台，10.0.0.1:5555，另一台没库存".into();
