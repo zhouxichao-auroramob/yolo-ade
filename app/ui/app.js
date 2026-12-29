@@ -6445,9 +6445,12 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     });
     dispatchEvent(new CustomEvent('dictate', {detail: true}));
     paint('on'); wave(0);
-    try { await invoke('asr_start', {id}); } catch (e) { rec = null; paint(); toast(String(e)); dispatchEvent(new CustomEvent('dictate', {detail: false})); }
+    r.up = invoke('asr_start', {id});
+    try { await r.up; } catch (e) { if (rec !== r) return; rec = null; paint(); toast(String(e)); dispatchEvent(new CustomEvent('dictate', {detail: false})); }
   }
-  function stopAsr(r) { if (!r.asrDone) { r.asrDone = true; invoke('asr_stop').catch(() => {}); } }
+  // 点了马上又结束：等它起来了再叫停，不然停了个空、它自己一直录
+  const afterUp = (r, cmd) => Promise.resolve(r.up).catch(() => {}).then(() => { if (!rec || rec === r) return invoke(cmd); }).catch(() => {});
+  function stopAsr(r) { if (!r.asrDone) { r.asrDone = true; afterUp(r, 'asr_stop'); } }
   // 这次说话彻底结束：收起胶囊、换个干净的模型会话备着
   function end(r) {
     if (r.ended) return; r.ended = true;
@@ -6483,7 +6486,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   // Esc / 「算了」：不要这次说的，输入框回到开始前
   function cancel() {
     const r = rec; if (!r) return;
-    r.dropped = r.asrDone = true; invoke('asr_cancel').catch(() => {});
+    r.dropped = r.asrDone = true; afterUp(r, 'asr_cancel');
     restore(r); end(r);
   }
   // 你在输入框里点了 / 打字了：停止听写，字留着，之后整理好的不再动它

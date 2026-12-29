@@ -22,19 +22,22 @@ pub fn start(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), Str
         args.extend(["--keep".to_string(), p.to_string_lossy().into_owned()]);
     }
     args.push("zh-CN".into());
-    args.extend(hints(app, id));
+    args.extend(hints_ready(app, id));
     run(handle, args)
 }
 
 /// 语音模式：一直听着，不留录音。id 是眼前的任务（可以没有）
 pub fn start_long(handle: tauri::AppHandle, app: &Shared, id: &str) -> Result<(), String> {
     let mut args = vec!["--long".to_string(), "zh-CN".into()];
-    args.extend(if id.is_empty() { people_names().into_iter().take(40).collect() } else { hints(app, id) });
+    args.extend(if id.is_empty() { PEOPLE.lock().unwrap().as_ref().map(|c| c.1.iter().take(40).cloned().collect()).unwrap_or_default() } else { hints_ready(app, id) });
     run(handle, args)
 }
 
 fn run(handle: tauri::AppHandle, args: Vec<String>) -> Result<(), String> {
     static NO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    // 一次只起一个：连着点两下，后一个等前一个起完再换掉它
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     cancel();
     let exe = helper().ok_or("这个版本没带语音识别的小工具，重新装一下 ADE")?;
     let mut child = std::process::Command::new(exe)
@@ -166,8 +169,24 @@ struct Known {
     words: std::sync::Arc<crate::sounds::Words>,
 }
 
+static KNOWN_NOW: Mutex<Option<(String, i64, Known)>> = Mutex::new(None);
+
+/// 开录音用的：只拿手上现成的，没有就先不给。点了就得马上开始听，不能等翻完会话记录（要好几秒）；旧了的后台去更新
+fn hints_ready(app: &Shared, id: &str) -> Vec<String> {
+    let en = KNOWN_NOW.lock().unwrap().as_ref().filter(|k| k.0 == id).map(|k| k.2.en.clone());
+    let people = PEOPLE.lock().unwrap().as_ref().map(|c| c.1.clone());
+    if en.is_none() || people.is_none() {
+        let (app, id) = (app.clone(), id.to_string());
+        std::thread::spawn(move || hints(&app, &id));
+    }
+    people.unwrap_or_default().into_iter().take(20).chain(en.unwrap_or_default()).take(100).collect()
+}
+
 fn known(app: &Shared, id: &str) -> Known {
-    static C: Mutex<Option<(String, i64, Known)>> = Mutex::new(None);
+    use KNOWN_NOW as C;
+    // 同时来问的等第一个读完，不各读一遍
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let now = yade_core::now_ms();
     if let Some((i, at, k)) = C.lock().unwrap().as_ref() {
         if i == id && now - at < 60_000 {
@@ -651,8 +670,9 @@ fn background(app: &Shared) -> Vec<(String, String)> {
 // ---------- 说「给某某发消息」：查到底是谁 ----------
 
 /// 常联系的人；没装消息桥是空的。10 分钟内不重查
+static PEOPLE: Mutex<Option<(i64, Vec<String>)>> = Mutex::new(None);
 fn people_names() -> Vec<String> {
-    static C: Mutex<Option<(i64, Vec<String>)>> = Mutex::new(None);
+    use PEOPLE as C;
     let now = yade_core::now_ms();
     if let Some((at, l)) = C.lock().unwrap().as_ref() {
         if now - at < 600_000 {
@@ -1033,6 +1053,23 @@ mod voice_tests {
         }
         assert!(FIXER.lock().unwrap().as_ref().unwrap().stand_in);
         (*FIXER.lock().unwrap(), *SPARE.lock().unwrap()) = (None, None);
+    }
+
+    /// 点语音前的准备要多久（真会话，只读）：YADE_T=会话编号
+    #[test]
+    #[ignore]
+    fn mic_starts_at_once() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: Shared = std::sync::Arc::new(crate::App { store, scanner: Default::default(), terminals: Default::default() });
+        let id = std::env::var("YADE_T").unwrap();
+        let t = std::time::Instant::now();
+        hints_ready(&app, &id);
+        let now = t.elapsed();
+        let t = std::time::Instant::now();
+        hints(&app, &id);
+        println!("现在 {now:?}，以前 {:?}", t.elapsed());
+        assert!(now.as_millis() < 50);
+        assert!(!hints_ready(&app, &id).is_empty(), "备好以后词表要用上");
     }
 
     /// 真模型 + 真会话：YADE_T=会话编号

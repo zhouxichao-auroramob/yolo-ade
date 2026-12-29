@@ -5336,7 +5336,8 @@ fn phone_decide(fp: String, ok: bool) -> Result<(), String> {
 }
 
 /// 语音输入：开始录 / 说完了 / 不要了 / 改错字
-#[tauri::command]
+/// 要等旧的录音退出、起新进程：不能占着窗口的主线程
+#[tauri::command(async)]
 fn asr_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     asr::start(handle, app.inner(), &id)
 }
@@ -5352,7 +5353,7 @@ fn asr_session_end(app: State<'_, Shared>) {
     asr::session_end(app.inner());
 }
 /// 语音模式：一直听着 / 换一段 / 想下一步（look：先拍一张自己的窗口给它看）
-#[tauri::command]
+#[tauri::command(async)]
 fn pilot_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     pilot::warm(&app);
     asr::start_long(handle, app.inner(), &id)
