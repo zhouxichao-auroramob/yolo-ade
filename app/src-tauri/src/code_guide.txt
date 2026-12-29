@@ -1,0 +1,10 @@
+Code standards. The project's own rules (CLAUDE.md, AGENTS.md, lint config) and the style of the code around the change win over these:
+- Reuse first: search the codebase and its dependencies for an existing function, component or type before writing one, and extend it rather than add a near-copy. Keep one source of truth for each rule, constant and format.
+- High cohesion, low coupling: a module does one job, and code that changes together lives together. Use other modules through a narrow interface, not their internals; follow the existing layers and dependency direction, without cycles.
+- The simplest thing that works: no layer, option or abstraction before there is a second real use, and no guard against a case that can't happen. Remove code the change leaves dead.
+- Readable: names use the domain's words and say what the thing is; short functions, flat control flow, no magic numbers; comments say why, not what.
+- Errors and resources: never swallow an error silently; handle it or pass it on with context. Validate at the boundary, trust inside. Release what you open.
+- Data and performance: changed APIs, stored data and messages keep working with older versions; no unbounded query, and no query or network call inside a loop when one batch would do.
+- Security: no secrets in code, logs or error messages; never trust an identity or permission sent by the client.
+- Tests: new logic and bug fixes get a test that fails without the change and checks behaviour, not implementation.
+- Keep the diff to the task: no unrelated refactoring, renaming or reformatting.

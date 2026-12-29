@@ -1505,7 +1505,10 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
          Check the real work, not the description: open images and drafts, read the diff for code and check its reported test results (run the affected tests only if they're missing or doubtful), verify documents against the data and sources.\n\
          List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
          \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
-         Style, naming, hypothetical edge cases and nice-to-haves are \"should fix\" and don't block. Don't hunt for problems or re-raise settled points; with no must-fix items, pass it.\n\
+         Don't hunt for problems, raise hypothetical edge cases or re-raise settled points; with no must-fix items, pass it.\n\
+         For code or a technical plan, once you've checked it is correct, check its design against the standards below. Search the codebase before calling something duplicated or missing. \
+         A design problem is \"should fix\" and doesn't block: at most five, worst first, each naming the concrete cost and what to do instead (the existing code to use, the dependency to cut, the code to delete). Leave out anything a formatter or linter would catch.\n\
+         {CODE_GUIDE}\n\
          Hand back as soon as you hit a blocker or a trade-off, with your recommendation; the lead decides, not you or the user directly. Aim to finish within 20 minutes.\n\
          End with a verdict (pass / pass after fixes / wrong direction) and one sentence why. Review only; don't edit anyone's files. Hand back with ade done.",
         cut(&asked, 3000)
@@ -2851,7 +2854,7 @@ fn is_solo(app: &App, id: &str) -> bool {
 
 /// 主任务的说明：新任务一个 loop，老任务派角色
 fn main_brief(app: &App, id: &str) -> String {
-    format!("{}\n{SECRET_RULE}\n{PASTE_RULE}", if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) })
+    format!("{}\n{CODE_GUIDE}\n{SECRET_RULE}\n{PASTE_RULE}", if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) })
 }
 
 /// 要用户输密码的命令怎么跑（主任务、子任务都一样）
@@ -2862,6 +2865,9 @@ Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ss
 /// 用户贴的图和文件只看话里写了路径的
 const PASTE_RULE: &str = "Images and files the user attaches come with their full path in the message. Open only those: don't browse ~/.yolo/ade/uploads for others, they were given to other tasks. \
 If you need a picture you have no path for, say which one and ask the user to paste it here.";
+
+/// 编码和设计准则：写的人和评审的人看的是同一份，免得写完了才在评审里发现
+const CODE_GUIDE: &str = include_str!("code_guide.txt").trim_ascii_end();
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 const BRIEF_VERSION: u32 = 11;
@@ -3003,7 +3009,7 @@ fn report_rules(id: &str) -> String {
 
 /// 子任务的说明：只做派给它的事，做完交回、卡住就问
 fn worker_brief(id: &str) -> String {
-    format!("You are a role dispatched by the lead agent (id {}). Do only the assigned task and change only the agreed files.\n{}", short(id), report_rules(id))
+    format!("You are a role dispatched by the lead agent (id {}). Do only the assigned task and change only the agreed files.\n{}\n{CODE_GUIDE}", short(id), report_rules(id))
 }
 
 /// 说「先停下、等着」的话，Codex 会真去调一个等待工具，一挂一小时
@@ -3012,7 +3018,7 @@ const END_TURN: &str = "现在直接结束这一轮，不要调用等待、sleep
 /// 角色负责人的说明：这个角色的活都归他，一件接一件；尽量自己做，实在大才找帮手
 fn lead_brief(id: &str) -> String {
     format!(
-        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input. Do each yourself, hand back, then end your turn; never call a wait or sleep tool for the next job, it arrives as a new message.\n{}",
+        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input. Do each yourself, hand back, then end your turn; never call a wait or sleep tool for the next job, it arrives as a new message.\n{}\n{CODE_GUIDE}",
         short(id),
         report_rules(id)
     )
