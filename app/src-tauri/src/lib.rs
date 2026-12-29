@@ -789,24 +789,31 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
     }
 }
 
-/// 输入框里粘贴的图片、文件：存到 ~/.yolo/ade/uploads/<日期>/，返回路径，发出去时把路径带上让模型自己打开
+/// 输入框里粘贴的图片、文件：存到这个任务自己的目录，返回路径，发出去时把路径带上让模型自己打开
 #[tauri::command(async)]
-fn save_paste(name: String, data: String) -> Result<String, String> {
+fn save_paste(id: Option<String>, name: String, data: String) -> Result<String, String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "文件读不出来".to_string())?;
     if bytes.len() > 50 * 1024 * 1024 {
         return Err("文件太大（超过 50MB）".into());
     }
-    save_paste_bytes(name, bytes)
+    save_paste_bytes(id.as_deref().unwrap_or(""), name, bytes)
 }
 
-/// 存到 uploads/<天>/ 下，名字只留安全的字符；同名的加时间
-pub(crate) fn save_paste_bytes(name: String, bytes: Vec<u8>) -> Result<String, String> {
+/// 粘贴的东西放哪个目录：一个任务一个。都放一起的话，agent 列目录找图会翻到贴给别的任务的。
+/// 还没建的任务没有编号，每次给一个新目录
+fn paste_dir(id: &str, now: i64) -> String {
+    let id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(80).collect();
+    if id.is_empty() || id == "new" { format!("new-{now}") } else { id }
+}
+
+/// 存到 uploads/<任务>/ 下，名字只留安全的字符；同名的加时间
+pub(crate) fn save_paste_bytes(id: &str, name: String, bytes: Vec<u8>) -> Result<String, String> {
     // 名字只留安全的字符；同名的加时间
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
     let clean = if clean.trim_matches(['.', '_']).is_empty() { "粘贴的文件".to_string() } else { clean };
     let now = yade_core::now_ms();
-    let dir = yade_core::store::workspace_root().join("uploads").join(format!("{}", now / 86_400_000));
+    let dir = yade_core::store::workspace_root().join("uploads").join(paste_dir(id, now));
     std::fs::create_dir_all(&dir).map_err(err)?;
     let mut path = dir.join(&clean);
     if path.exists() {
@@ -2837,13 +2844,17 @@ fn is_solo(app: &App, id: &str) -> bool {
 
 /// 主任务的说明：新任务一个 loop，老任务派角色
 fn main_brief(app: &App, id: &str) -> String {
-    format!("{}\n{SECRET_RULE}", if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) })
+    format!("{}\n{SECRET_RULE}\n{PASTE_RULE}", if is_solo(app, id) { solo_brief() } else { coordinator_brief(app) })
 }
 
 /// 要用户输密码的命令怎么跑（主任务、子任务都一样）
 const SECRET_RULE: &str = "When a command needs a password, passphrase or one-time code typed by the user (a database, sudo, ssh, a login), never open a Terminal window for it, ask for the secret in chat, or put it in a file: run `ade secret \"<why, and which password>\" '<command>'`. \
 The user sees the command and types it in ADE on the computer or the phone, only then does the command run (so nothing times out), and you get its output with the secret removed. \
 Quote one self-contained command that prompts on its terminal (e.g. mysql -p, ssh -t host 'sudo …'). If they haven't typed it yet, go on or end your turn; ADE tells you when it has finished. If the card is no longer needed (they ran it themselves and pasted the output, or the plan changed), remove it with `ade secret --drop <id>`.";
+
+/// 用户贴的图和文件只看话里写了路径的
+const PASTE_RULE: &str = "Images and files the user attaches come with their full path in the message. Open only those: don't browse ~/.yolo/ade/uploads for others, they were given to other tasks. \
+If you need a picture you have no path for, say which one and ask the user to paste it here.";
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 const BRIEF_VERSION: u32 = 11;
@@ -3346,7 +3357,7 @@ fn start_task(handle: &tauri::AppHandle, app: &App, r: StartReq) -> Result<Start
         (Some(_), _) => {
             // 新开的主任务：一个 agent loop（不派角色）
             let _ = app.store.set_setting(&format!("mode:{id}"), "solo");
-            (Some(with_send(app, &id, solo_brief())), "User request")
+            (Some(with_send(app, &id, main_brief(app, &id))), "User request")
         }
         (None, Some(_)) if host.is_none() => (Some(if r.lead { lead_brief(&id) } else { worker_brief(&id) }), "Your task"),
         _ => (None, ""),
@@ -5970,6 +5981,22 @@ pub fn run() {
                 reception::shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod paste_test {
+    use super::*;
+
+    #[test]
+    fn pasted_files_of_different_tasks_never_share_a_folder() {
+        assert_eq!(paste_dir("0a1b-22", 5), "0a1b-22");
+        assert_ne!(paste_dir("0a1b-22", 5), paste_dir("0a1b-23", 5));
+        // 还没建的任务：每次一个新目录
+        assert_eq!(paste_dir("", 5), "new-5");
+        assert_ne!(paste_dir("new", 5), paste_dir("new", 6));
+        // 编号里的符号不能走出 uploads
+        assert_eq!(paste_dir("../../x", 5), "______x");
+    }
 }
 
 #[cfg(test)]

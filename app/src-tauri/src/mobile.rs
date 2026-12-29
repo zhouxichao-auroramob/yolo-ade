@@ -1447,7 +1447,7 @@ fn mutate(
     if action == "upload" {
         let name = req["name"].as_str().unwrap_or("手机的图片.jpg").to_string();
         let data = req["data"].as_str().ok_or("没有图")?.to_string();
-        let path = crate::save_paste(name, data)?;
+        let path = crate::save_paste(Some(id.to_string()), name, data)?;
         return Ok(json!({"id": id, "path": path}));
     }
     // 大文件（视频）分段传：每段写到临时目录，最后一段到了按顺序拼起来，存进 uploads
@@ -1474,7 +1474,7 @@ fn mutate(
         }
         let _ = std::fs::remove_dir_all(&dir);
         let name = req["name"].as_str().unwrap_or("手机的视频.mp4").to_string();
-        let path = crate::save_paste_bytes(name, all)?;
+        let path = crate::save_paste_bytes(id, name, all)?;
         return Ok(json!({"id": id, "path": path}));
     }
     // 「还没送到 · 取回」：不再重试，把那句话还给手机放回输入框

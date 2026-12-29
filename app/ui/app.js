@@ -5083,10 +5083,12 @@ document.addEventListener('paste', async e => {
   const files = [...(e.clipboardData?.files ?? [])];
   if (!files.length) return;
   e.preventDefault();
+  // 每个任务的图各放各的目录；子任务的提问卡显示在主任务里，图归子任务
+  const id = el.matches('.ainput') && asking ? asking.id : mainKey();
   for (const f of files) {
     const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.readAsDataURL(f); });
     const name = f.name && f.name !== 'image.png' ? f.name : `${_t(`粘贴的图片-`)}${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
-    try { const p = await invoke('save_paste', {name, data}); inCard ? addCardAtt(el, p, name) : addAtt(p, name); } catch (err) { toast(String(err)); }
+    try { const p = await invoke('save_paste', {id, name, data}); inCard ? addCardAtt(el, p, name) : addAtt(p, name); } catch (err) { toast(String(err)); }
   }
 });
 // 从 Finder 拖文件进来：直接用原来的路径
