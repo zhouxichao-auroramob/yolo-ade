@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Manager, RunEvent, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+use yade_core::codex_log::{ASKED, HANDED};
 use yade_core::model::{Catalog, ConversationDetail, ModelSpec, Overview};
 use yade_core::models::{self, Host, LocalModel, Prompt};
 use yade_core::store::{Store, Task};
@@ -160,10 +161,11 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     for t in app.terminals.list().into_iter().filter(|t| t.alive && !t.id.starts_with("shell:")) {
         let Some(root) = app.terminals.pid(&t.id) else { continue };
         let mut jobs = vec![];
-        // 根是登录 shell，下一层是 CLI 本身；CLI 往下找 shell，shell 就是一条命令
+        // 根是登录 shell，下一层是 CLI 本身；CLI 往下找 shell，shell 就是一条命令。
+        // 登录 shell 跑最后一条命令时常常直接变成那个命令（exec）：这时根就是 CLI，从它开始找，不然它让跑的命令都看不到
         // 包 CLI 的 shell 函数会开子 shell（命令行和根一样），那不是命令，接着往下找
         let root_cmd = procs.iter().find(|x| x.0 == root).map(|x| x.3.clone()).unwrap_or_default();
-        let mut stack: Vec<u32> = kids(root).map(|x| x.0).collect();
+        let mut stack: Vec<u32> = cli_tops(root, &procs, is_shell(&root_cmd));
         while let Some(p) = stack.pop() {
             for k in kids(p) {
                 // ADE 自己的脚本不算命令；只有「让别家模型看一次」要列出来，不然等评审的几分钟像什么都没在跑
@@ -213,6 +215,11 @@ fn listening() -> std::collections::HashSet<u32> {
         *c = Some((now, out.lines().filter_map(|l| l.trim().parse().ok()).collect()));
     }
     c.as_ref().map(|(_, s)| s.clone()).unwrap_or_default()
+}
+
+/// 从哪几个进程往下找命令：根是 shell 就从它的下一层，根已经是 CLI 就从根
+fn cli_tops(root: u32, procs: &[(u32, u32, i64, String)], shell: bool) -> Vec<u32> {
+    if shell { procs.iter().filter(|x| x.1 == root).map(|x| x.0).collect() } else { vec![root] }
 }
 
 /// 这条命令自己、或者它下面的进程在等连接
@@ -2988,7 +2995,7 @@ fn report_rules(id: &str) -> String {
          No full suite unless asked; don't rerun tests whose results you already have.\n\
          Hand back promptly with `ade done \"<result, files changed, test command and result, what wasn't verified>\"` as plain text. \
          Write an HTML report (at {html}, local only, never publish it; it is also read on a phone: viewport meta, readable at 360px wide) only if asked.\n\
-         If blocked or a decision is needed: `ade ask \"<question>\"`, then stop and wait. You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\"; the lead decides or asks the user.\n\
+         If blocked or a decision is needed: `ade ask \"<question>\"`, then end your turn (no wait or sleep tool); the answer arrives as a new message. You don't talk to the user directly: put decisions in your hand-back under \"Decisions needed\"; the lead decides or asks the user.\n\
          On long work, `ade progress \"<one sentence>\"` shows your progress on the user's page without interrupting the lead.\n\
          Follow-ups may come from the lead or straight from the user. Permission and trust prompts are confirmed by the user in ADE; don't bypass them.\n{SECRET_RULE}"
     )
@@ -2999,10 +3006,13 @@ fn worker_brief(id: &str) -> String {
     format!("You are a role dispatched by the lead agent (id {}). Do only the assigned task and change only the agreed files.\n{}", short(id), report_rules(id))
 }
 
+/// 说「先停下、等着」的话，Codex 会真去调一个等待工具，一挂一小时
+const END_TURN: &str = "现在直接结束这一轮，不要调用等待、sleep 之类的工具：回复和返工会作为新消息发给你";
+
 /// 角色负责人的说明：这个角色的活都归他，一件接一件；尽量自己做，实在大才找帮手
 fn lead_brief(id: &str) -> String {
     format!(
-        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input. Do each yourself, hand back, and wait for the next.\n{}",
+        "You own this role in the task (id {}). The lead sends you jobs one after another; new ones arrive in your input. Do each yourself, hand back, then end your turn; never call a wait or sleep tool for the next job, it arrives as a new message.\n{}",
         short(id),
         report_rules(id)
     )
@@ -3913,7 +3923,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                         r.held_for = Some(rid);
                         app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
                         let _ = handle.emit("tasks-changed", ());
-                        return Ok("已交回。ADE 先让另一个模型交叉评审，审完连同评审意见一起给主 agent。先停下，有返工会发给你".into());
+                        return Ok(format!("{HANDED}ADE 先让另一个模型交叉评审，审完连同评审意见一起给主 agent。{END_TURN}"));
                     }
                     Err(e) if e.starts_with("Already reviewed") => progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: this job was already reviewed twice. Verify it yourself; take open disagreements to the user.)", report_note(me, &r))),
                     Err(e) => progress::tell(up, Some(&me.id), format!("{} (Auto-review failed to start: {e}. Verify it yourself, or retry with ade review {}.)", report_note(me, &r), short(&me.id))),
@@ -3928,7 +3938,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 progress::tell(up, Some(&me.id), report_note(me, &r));
             }
             let _ = handle.emit("tasks-changed", ());
-            return Ok(if path == "done" { "已交回，等主 agent 验收。先停下，有返工会发给你".into() } else { "已经问了，先停下等回复".into() });
+            return Ok(if path == "done" { format!("{HANDED}主 agent 会验收。{END_TURN}") } else { format!("{ASKED}{END_TURN}") });
         }
         // 接待的处理进程请用户拍板 / 说一声
         if path == "owner" {
@@ -5981,6 +5991,18 @@ pub fn run() {
                 reception::shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod tops_test {
+    #[test]
+    fn commands_are_found_whether_or_not_the_login_shell_is_still_there() {
+        let p = |pid, up, cmd: &str| (pid, up, 9, cmd.to_string());
+        let direct = [p(10, 1, "claude --resume x"), p(11, 10, "/bin/zsh -c python3 wait.py"), p(12, 11, "python3 wait.py")];
+        assert_eq!(super::cli_tops(10, &direct, false), [10], "登录 shell 已经变成 CLI：从它自己开始找，它下一层才是命令");
+        let wrapped = [p(9, 1, "/bin/zsh -l -i -c codex"), p(10, 9, "codex"), p(11, 10, "/bin/zsh -c ls")];
+        assert_eq!(super::cli_tops(9, &wrapped, true), [10]);
+    }
 }
 
 #[cfg(test)]

@@ -486,7 +486,7 @@ fn turn_done_read(path: &Path) -> bool {
             }
         }
         if let Some(d) = done {
-            return d;
+            return d || resting(path).is_some();
         }
         if std::fs::metadata(path).is_ok_and(|m| m.len() <= bytes) {
             break;
@@ -505,7 +505,41 @@ pub fn steps_since_prompt(path: &Path) -> crate::model::Turn {
         Some(_) => crate::transcript::forget_start(path),
         None => t.started = crate::transcript::earlier_start(path, || turn_in(path, 40_000_000).started),
     }
+    t.ended = t.ended.or_else(|| resting(path));
     t
+}
+
+/// ade done / ade ask 回给它的话都这样开头（见 app 的 api_handler）
+pub const HANDED: &str = "已交回，";
+pub const ASKED: &str = "已经问了，";
+
+/// 活交回了（或问了上面），却没结束这一轮，挂着「等别的 agent」的工具干等（一等一小时）：当它做完了，
+/// 不然页面一直转圈、过一会儿还说它卡住了。返回从什么时候开始等的；来了新话、又接着干，就不算
+fn resting(path: &Path) -> Option<i64> {
+    let (mut handed, mut since) = (false, None);
+    for line in tail_lines(path, 200_000) {
+        if !line.contains("\"response_item\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(p) = v.get("payload") else { continue };
+        match p.get("type").and_then(Value::as_str).unwrap_or_default() {
+            "function_call_output" | "custom_tool_call_output" => {
+                // 输出是一段字，或者几段；等完了返回的不算又干起活来，它可能接着等
+                let out = p.get("output");
+                let said = out.and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")).or_else(|| out.and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+                handed = since.take().is_some() || said.lines().any(|l| l.starts_with(HANDED) || l.starts_with(ASKED));
+            }
+            "function_call" | "custom_tool_call" => {
+                let wait = p.get("name").and_then(Value::as_str) == Some("wait_agent");
+                since = (handed && wait).then(|| v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0));
+                handed = false;
+            }
+            "message" if p.get("role").and_then(Value::as_str) == Some("user") => (handed, since) = (false, None),
+            _ => {}
+        }
+    }
+    since
 }
 
 fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
@@ -554,6 +588,29 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waiting_after_handing_back_counts_as_done() {
+        let f = std::env::temp_dir().join(format!("yade-rest-{}.jsonl", std::process::id()));
+        let user = r#"{"timestamp":"2026-12-15T09:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"看一下这段"}]}}"#;
+        let start = r#"{"timestamp":"2026-12-15T09:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#;
+        let out = |t: &str| format!(r#"{{"timestamp":"2026-12-15T09:01:00Z","type":"response_item","payload":{{"type":"custom_tool_call_output","call_id":"a","output":[{{"type":"input_text","text":"Script completed"}},{{"type":"input_text","text":"{t}"}}]}}}}"#);
+        let wait = r#"{"timestamp":"2026-12-15T09:01:02Z","type":"response_item","payload":{"type":"function_call","name":"wait_agent","namespace":"collaboration","arguments":"{}","call_id":"b"}}"#;
+        let over = r#"{"timestamp":"2026-12-15T10:01:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"b","output":"timed out"}}"#;
+        let run = r#"{"timestamp":"2026-12-15T10:01:05Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"ls\"]}","call_id":"c"}}"#;
+        let handed = out(&format!("{}结束这一轮", super::HANDED));
+        let done = |l: &[&str]| {
+            std::fs::write(&f, l.join("\n")).unwrap();
+            (super::turn_done_read(&f), super::steps_since_prompt(&f).ended.is_some())
+        };
+        assert_eq!(done(&[start, user, &handed, wait]), (true, true));
+        assert_eq!(done(&[start, user, &handed, wait, over, wait]), (true, true), "等完接着等");
+        assert_eq!(done(&[start, user, &handed]), (false, false), "刚交回，还在收尾");
+        assert_eq!(done(&[start, user, &out("ok"), wait]), (false, false), "没交回，是真在等它派出去的人");
+        assert_eq!(done(&[start, user, &handed, wait, over, run]), (false, false), "又接着干了");
+        assert_eq!(done(&[start, user, &handed, wait, user]), (false, false), "来了新话");
+        std::fs::remove_file(&f).ok();
+    }
+
     #[test]
     fn async_question_until_user_replies() {
         let dir = std::env::temp_dir().join(format!("yade-ask-{}", std::process::id()));
