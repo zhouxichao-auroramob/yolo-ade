@@ -1090,7 +1090,8 @@ document.addEventListener('click', e => {
 async function refreshDetail() {
   if (!S.sel || S.sel === 'new') { S.detail = null; lastDetail = ''; renderBody(); return; }
   try {
-    const from = Date.now(), d = await invoke('conversation', {id: S.sel, limit: S.msgLimit[S.sel] ?? 60});
+    const id = S.sel, from = Date.now(), d = await invoke('conversation', {id, limit: S.msgLimit[id] ?? 60});
+    if (S.sel !== id) return;   // 等的这会儿已经切走了：晚到的不能画到现在这个任务上
     withChanges({projects: [], conversations: [d.conversation]}, from);
     const o = convOf(d.conversation.id);
     d.conversation.report = o?.report ?? null;
@@ -2294,6 +2295,7 @@ function renderBody() {
   if (!d) return;
 
   const c = d.conversation;
+  if (c.id !== S.sel) return;   // 刚切过来、它的内容还没到：先不动
   const key = c.id;
   if (c.role === RECEPT_ROLE) { renderReception(c); return; }
   restoreDrawer();
@@ -6775,7 +6777,7 @@ document.addEventListener('click', e => {
 let rcJump = false;
 async function renderReception(c) {
   const b = $('#body'), resume = $('#resume'), live = $('#live');
-  resume.hidden = true; live.hidden = true; $('#drawer') && !$('#drawer').hidden && toggleDrawer(false);
+  resume.hidden = true; live.hidden = true; if ($('#drawer') && !$('#drawer').hidden) toggleDrawer(false, true); drawerFor = drawerKey();   // 接待页不放终端；只是收起，别的任务开没开照旧记着
   // 是不是已经画着这个接待，看页面上有没有它，不看 dataset.key：那个在代码仓库的 Git 状态变了时会被清掉，
   // 跟着整页重画的话，正在看的位置就没了
   const k = 'recept:' + c.id, here = () => $('#rc-feed')?.dataset.sub === c.id, first = !here();
