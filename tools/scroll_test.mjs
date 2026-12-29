@@ -1,0 +1,49 @@
+// 往上翻着看时，新内容、发送状态变化都不能把页面拉回底；停在最底时要一直跟着。用法：node tools/scroll_test.mjs
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {readFile, mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, extname, normalize} from 'node:path';
+
+const here = import.meta.dirname, ui = join(here, '../app/ui');
+const types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png'};
+const srv = createServer(async (q, r) => {
+  const p = normalize(new URL(q.url, 'http://x').pathname);
+  try {
+    let b = p === '/demo.js' ? await readFile(join(here, 'shots/demo.js')) : await readFile(join(ui, p === '/' ? 'index.html' : p));
+    if (p === '/') b = b.toString().replace('<script src="vendor/xterm.js">', '<script src="demo.js"></script>$&');
+    r.writeHead(200, {'content-type': (types[extname(p)] ?? (p === '/' ? 'text/html' : 'application/octet-stream')) + ';charset=utf-8'}).end(b);
+  } catch { r.writeHead(404).end(); }
+}).listen(0, '127.0.0.1');
+await new Promise(r => srv.once('listening', r));
+const base = `http://127.0.0.1:${srv.address().port}/`, dir = await mkdtemp(join(tmpdir(), 'shots-'));
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--hide-scrollbars', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+const ws = new WebSocket(await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]); }); }));
+await new Promise(r => ws.onopen = r);
+let n = 0; const wait = new Map();
+ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { wait.get(m.id)?.(m); wait.delete(m.id); } else if (m.method === 'Runtime.exceptionThrown') console.log('  页面报错：', m.params.exceptionDetails.exception?.description?.slice(0, 300)); };
+const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const id = ++n; wait.set(id, m => m.error ? no(new Error(method + ' ' + m.error.message)) : ok(m.result)); ws.send(JSON.stringify({id, method, params, sessionId})); });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const {targetId} = await send('Target.createTarget', {url: 'about:blank'}), {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+const cdp = (m, p) => send(m, p, sessionId);
+await cdp('Runtime.enable'); await cdp('Page.enable');
+await cdp('Emulation.setDeviceMetricsOverride', {width: 1240, height: 800, deviceScaleFactor: 1, mobile: false});
+await cdp('Page.navigate', {url: base + '?theme=dark'}); await sleep(1200);
+const run = async code => { const r = await cdp('Runtime.evaluate', {expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) console.log(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
+const wheel = async (dy, k = 1) => { for (let i = 0; i < k; i++) { await cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: 620, y: 300, deltaX: 0, deltaY: dy}); await sleep(16); } };
+const st = () => run(`const b=$('#body');return {gap:Math.round(gapOf(b)),top:Math.round(b.scrollTop),stick}`);
+const grow = n => run(`const m=$('#msgs');for(let i=0;i<${n};i++){m.insertAdjacentHTML('beforeend','<p class="msg">新内容 '+i+'<br>第二行</p>');await new Promise(r=>setTimeout(r,40));}`);
+let bad = 0; const ok = (n, v, x) => { if (!v) bad++; console.log(v ? '✓' : '✗', n, JSON.stringify(x)); };
+await run(`const t=DEMO.tasks.find(t=>!t.parent);S.sel=t.id;$('#body').innerHTML='<div class="page"><div class="msgs" id="msgs"></div><div id="pendbox"></div></div>';clearInterval(0);renderBody=()=>{};refreshDetail=async()=>{};`);
+await grow(40); await sleep(900);
+let a = await st(); ok('一直在底：跟着新内容', a.gap <= 1, a);
+await wheel(-6, 5); await grow(6); await sleep(1200); a = await st(); ok('慢慢往上翻 30 像素，新内容来了不拉回', a.gap > 100 && !a.stick, a);
+await run(`stick=true;toBottom($('#body'))`); await sleep(900);
+await wheel(-100, 4); await sleep(1000); let t0 = (await st()).top; await grow(20); await run(`showPending(S.sel);showPending(S.sel)`); await sleep(1000); a = await st();
+ok('翻上去读，出内容 + 发送状态变化，位置不动', a.top === t0 && !a.stick, [t0, a]);
+await wheel(3000, 3); await sleep(900); a = await st(); await grow(5); await sleep(300); let c = await st(); ok('自己滑回最底，接着跟', a.stick && c.gap <= 1, [a, c]);
+await run(`$('#body').scrollTop-=300`); await sleep(100); await grow(5); await sleep(900); a = await st(); ok('拖滚动条往上（没有按下通知），不拉回', a.gap > 300 && !a.stick, a);
+await run(`showPending(S.sel,true)`); await sleep(300); a = await st(); ok('自己发一句，跳到最底', a.gap <= 1 && a.stick, a);
+await run(`const m=$('#msgs'),k=[...m.children].slice(-10);k.forEach(x=>x.remove());await new Promise(r=>setTimeout(r,30));k.forEach(x=>m.append(x));`); await sleep(300); a = await st(); ok('在最底时重画（一缩一涨），仍在底', a.gap <= 1 && a.stick, a);
+chrome.kill(); srv.close(); ws.close(); await sleep(300); await rm(dir, {recursive: true, force: true}).catch(() => {}); console.log(bad ? '有 ' + bad + ' 项不对' : '全部通过'); process.exit(bad ? 1 : 0);

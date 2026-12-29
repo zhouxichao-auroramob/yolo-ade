@@ -1094,7 +1094,6 @@ async function refreshDetail() {
     d.conversation.status = shownStatus(d.conversation, S.overview?.conversations ?? []);
     // 刚发的话在对话记录里出现了：去掉对应的「发送中」（按内容认，几条被 CLI 并成一条的一起去掉）
     const pruned = prunePending(d.conversation.id, d.messages ?? [], working(d.conversation));
-    if (pruned) stick = true;
     const key = JSON.stringify(d);
     // 内容没变：「发送中」去掉了的话，被它挡着的「要你做的」卡片也要放回来
     if (key === lastDetail) { if (!pending[d.conversation.id]) setHtml($('#pendbox'), ''); else if (pruned) showPending(d.conversation.id); if (pruned && S.detail) setTodo(S.detail, S.detail.conversation); return; }
@@ -3761,20 +3760,24 @@ let stick = true;
 // 不靠脚本追（WebView 里尺寸变化通知会晚一拍，脚本追底会跳）。这里的「离底多远」两种排法都算对
 const gapOf = b => b.classList.contains('chat') ? Math.abs(Math.min(0, b.scrollTop)) : b.scrollHeight - b.scrollTop - b.clientHeight;
 const toBottom = b => { b.scrollTop = b.classList.contains('chat') ? 0 : b.scrollHeight; };
-function follow() { const b = $('#body'); if (stick && b) toBottom(b); }
+// 人正在往上翻（刚拨过滚轮 / 触控板 / 按过往上的键）：这一小会儿谁都不许把页面拉回底
+let upAt = 0;
+const climbing = () => Date.now() - upAt < 800;
+function follow() { const b = $('#body'); if (stick && b && !climbing()) toBottom(b); }
 // 往上翻着看的时候来了新内容：输入框上面出一个「有新内容」，点了回到底部、接着贴底
 function showNewBtn() {
   const b = $('#body'), rb = $('#resume .rbox'); if (!b || !rb) return;
   const away = gapOf(b) > (stick ? 120 : 40);   // 没在跟着最新的走、下面又有东西被挡住：就给「回到最新」
   let n = $('#newbtn');
   if (!away) { n?.remove(); return; }
-  if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}${_t(`回到最新`)}</button>`); n = $('#newbtn'); n.onclick = () => { stick = true; toBottom(b); n.remove(); }; }
+  if (!n) { rb.insertAdjacentHTML('afterbegin', `<button id="newbtn" class="tolatest">${icon('down')}${_t(`回到最新`)}</button>`); n = $('#newbtn'); n.onclick = () => { upAt = 0; stick = true; toBottom(b); n.remove(); }; }
 }
 {
   const b = $('#body');
   // 只有人自己滚（滚轮、触控板、按键、拖滚动条）才改「贴底」；页面重画时内容一缩一涨引起的滚动不算，不然新内容来了不往下跟
   // 停止跟随只认「往上翻」：往下滑、点一下的同时来了新内容，离底一下子变远，那不是人要离开底部
-  let touched = 0, holding = false, upAt = 0, lastTop = 0;
+  let touched = 0, holding = false, lastTop = 0, lastSize = '', changed = 0;
+  const sizeOf = () => b.scrollHeight + '/' + b.clientHeight;
   const mark = () => { touched = Date.now(); };
   b.addEventListener('wheel', e => { mark(); if (e.deltaY < 0) upAt = touched; else if (e.deltaY > 0) upAt = 0; }, {passive: true});
   b.addEventListener('touchmove', () => { mark(); upAt = touched; }, {passive: true});
@@ -3785,22 +3788,25 @@ function showNewBtn() {
   let lastGap = 0;
   // 不是人在滚、人又停在最底下：不管是谁把它挪开了（内容一缩一涨、尺寸通知晚一拍），这一帧就拉回去，不等下面的兜底（晚了就看得见一跳）
   b.addEventListener('scroll', () => {
-    const own = holding || Date.now() - touched < 800;
-    const up = Date.now() - upAt < 800 || (holding && b.scrollTop < lastTop - 2);
-    lastTop = b.scrollTop;
-    if (own && gapOf(b) <= 40) stick = true;
-    else if (own && up) stick = false;
-    else if (stick && gapOf(b) > 4) toBottom(b);
+    const now = Date.now(), own = holding || now - touched < 800, gap = gapOf(b), size = sizeOf(), rose = b.scrollTop < lastTop - 2;
+    // 拖滚动条不一定有按下的通知：内容没变过、高度也没变，位置却往上走了，就是人在拖
+    const up = rose && (climbing() || holding || (size === lastSize && now - changed > 150));
+    lastTop = b.scrollTop; lastSize = size;
+    // 离底多近才算「在最底下」：往上翻的人翻开一点点就算离开了，往下滑的人差一点也算到底了
+    if (gap <= 8) stick = true;
+    else if (up) stick = false;
+    else if (own && !climbing() && gap <= 40) stick = true;
+    else if (stick && !own && !climbing() && gap > 4) toBottom(b);
     lastGap = gapOf(b); showNewBtn();
   });
   // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
   // 每一帧画之前看一眼：人停在最底下、没在自己滚，就贴回底。内容整段重画时一删一加、下面的状态框变高把对话区挤矮，
   // 浏览器会先把滚动位置截短；等滚动事件 / 尺寸通知再拉回去就晚了一帧，看得见一跳、还会被输入框盖住最后几行
-  const pin = () => { if (stick && !holding && !document.hidden && Date.now() - touched > 800 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
+  const pin = () => { if (stick && !holding && !climbing() && !document.hidden && Date.now() - touched > 800 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
   requestAnimationFrame(pin);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
-  const ro = new ResizeObserver(() => { if (stick || lastGap <= 40) { stick = true; toBottom(b); } lastGap = gapOf(b); });
+  const ro = new ResizeObserver(() => { changed = Date.now(); if (!climbing() && (stick || lastGap <= 1)) { stick = true; toBottom(b); } lastGap = gapOf(b); });
   ro.observe(b);
   let watched = null;
   const below = new Set();
@@ -3809,7 +3815,7 @@ function showNewBtn() {
     // 对话区下面那几块（状态、要你做的、输入框）变高也要贴底
     for (const el of ['#live', '#todocard', '#resume'].map(q => $(q)).filter(Boolean)) if (!below.has(el)) { below.add(el); ro.observe(el); }
   };
-  new MutationObserver(() => { watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
+  new MutationObserver(() => { changed = Date.now(); watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
   watchPage();
 }
 // 只在内容真的变了才换（每秒走的计时不算变化，由计时器自己更新），免得刷新太勤把正要点的按钮换掉
@@ -4306,7 +4312,7 @@ function openMate(id) {
   const main = k.parent; if (main) loadThreads(main, true);
 }
 // 抽屉里按时间排的来往：打开就在最下面（最新的）；停在底部时新内容来了跟着走，往上翻着看就不动
-const sideAtEnd = () => { const b = $('#fileview .fvbody'); return !b || gapOf(b) < 60; };
+const sideAtEnd = () => { const b = $('#fileview .fvbody'); return !b || gapOf(b) <= 8; };
 const sideToEnd = () => { const b = $('#fileview .fvbody'); if (b) toBottom(b); };
 // 抽屉开着：有新来往或进展就换里面的内容
 function refreshMate() {
@@ -4531,7 +4537,8 @@ function saveDraft(id, text) {
   if (text.trim()) all[id] = text; else delete all[id];
   localStorage.setItem('drafts', JSON.stringify(all));
 }
-function showPending(id) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); stick = true; follow(); }
+// sent：你刚发出去的这一下才拉到最底；之后它的状态变化（送到了、翻译好了、收起来了）不动你正在看的位置
+function showPending(id, sent) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); if (sent) { upAt = 0; stick = true; } follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
 // S.voiced[任务]：输入框里这句有语音说的，发出去要标出来；voice：不经过输入框、直接发的语音
 S.voiced = {};
@@ -4572,7 +4579,7 @@ async function sendReply(id, fixed, viaTarget, voice) {
   voice ||= own && !!S.voiced[id]; if (own) delete S.voiced[id];
   if (voice) invoke('voiced', {id, text}).catch(() => {});
   const mine = {text, voice, at: Date.now(), running: !!c?.terminal && c.cli === 'agy' && /^\s*!\s*\S/.test(text) && !text.trim().includes('\n')};
-  (pending[id] ??= []).push(mine); clear(); showPending(id);
+  (pending[id] ??= []).push(mine); clear(); showPending(id, true);
   // 话发出去了，「要你做的」卡片马上收起（不等对话记录刷新）
   { const tc = $('#todocard'); if (tc && S.sel === id && !tc.hidden) { tc.hidden = true; foldTodoSection(); } }
   try {
@@ -4663,7 +4670,7 @@ function cardAnswered(label) {
   if (card) card.hidden = true;
   { const sc = convOf(id); if (sc) renderAttn(sc); }
   const mine = label && id ? {text: label, at: Date.now(), pick: true} : null;
-  if (mine) { (pending[id] ??= []).push(mine); showPending(id); }
+  if (mine) { (pending[id] ??= []).push(mine); showPending(id, true); }
   const undo = () => {
     // 没答上：去掉上屏的那句，卡片重新读一次
     cardMute = null;
@@ -6742,7 +6749,8 @@ function rcPaint(c) {
   const now = chats.find(h => h.key === rcChat.get(c.id)) ?? {feed: [], asks: []}, side = $('#rc-side');
   side.hidden = chats.length < 2; setHtml(side, rcSide(chats, now.key));
   const jump = rcJump; rcJump = false;
-  const at = $('#rc-feed'), end = jump || b.scrollHeight - b.scrollTop - b.clientHeight < 120, top = b.getBoundingClientRect().top;
+  if (jump) { upAt = 0; stick = true; }
+  const at = $('#rc-feed'), end = stick && !climbing(), top = b.getBoundingClientRect().top;
   const eye = end ? null : [...at.querySelectorAll('[data-k]')].find(e => e.getBoundingClientRect().bottom > top), off = eye?.getBoundingClientRect().top;
   setHtml(at, rcTimeline(now.feed, now.asks, c.id, f.bot, on));
   if (end) { b.scrollTop = b.scrollHeight; return; }
@@ -6903,7 +6911,7 @@ async function rcSend(sub, force) {
     ta.value = ''; delete rcSay[rcKey(sub)]; rcAim(sub);
   } catch (e) { toast(String(e)); }
   btn.disabled = false; rcDrawTo();
-  const c = convOf(sub); if (c && S.sel === sub) { $('#body').scrollTop = $('#body').scrollHeight; renderReception(c); }
+  const c = convOf(sub); if (c && S.sel === sub) { rcJump = true; renderReception(c); }
 }
 async function rcAnswer(sub, id, answer, btn) {
   btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = true; });
