@@ -5,6 +5,9 @@ mod api;
 mod reception;
 mod schedules;
 mod asr;
+mod hearfix;
+mod helper;
+mod myvoice;
 mod media;
 mod mobile;
 mod prefs;
@@ -647,10 +650,21 @@ fn decision_count(text: &str) -> Option<usize> {
     (!(is_notice(&whole) && !whole.contains(['?', '？']))).then_some(1)
 }
 
+/// 整条就一句「没有」「目前没有要你做的事」（和页面的 NONE_RE 一样）
+fn says_none(low: &str) -> bool {
+    let t = low.trim().trim_start_matches(|c: char| c.is_ascii_digit() || " .、)）-*".contains(c)).trim_end_matches(['。', '.', '！', '!', ' ', '*']);
+    let t = ["目前", "现在", "暂时", "这次", "今天"].iter().fold(t, |t, p| t.strip_prefix(p).unwrap_or(t)).trim_start_matches(['都', '，']);
+    let Some(rest) = ["没有", "没什么", "没", "暂无", "无"].iter().find_map(|p| t.strip_prefix(p)) else { return matches!(t, "none" | "nothing" | "nothing right now" | "nothing for now" | "nothing needed") };
+    matches!(rest, "" | "了" | "事" | "事了" | "事情" | "要你做的" | "要你做的事" | "需要你做的" | "需要你做的事" | "要你处理的" | "需要你处理的" | "要你定的" | "需要你定的")
+}
+
 /// 只是告诉你一声、不用你做的一条（和页面的 isNotice 一样）
 fn is_notice(l: &str) -> bool {
     let low = l.to_lowercase().replace("不用回滚", "").replace("不用回退", "");
-    let notice = ["无需操作", "无需你", "无需处理", "无需回复", "无需动手", "不用操作", "不用你", "不用处理", "不用管", "不用回", "不需要你", "只是提醒", "只是告知", "只是说一声", "仅供参考", "fyi", "no action"];
+    if says_none(&low) {
+        return true;
+    }
+    let notice = ["不用做什么", "无需做什么", "不需要做什么", "不用再做", "无需操作", "无需你", "无需处理", "无需回复", "无需动手", "不用操作", "不用你", "不用处理", "不用管", "不用回", "不需要你", "只是提醒", "只是告知", "只是说一声", "仅供参考", "fyi", "no action"];
     let Some(k) = notice.iter().find(|k| low.contains(*k)) else { return false };
     let rest = low.replacen(k, "", 1);
     let ask = ["请", "麻烦", "确认", "提供", "给我", "给出", "告诉我", "选", "决定", "填", "回「", "please", "confirm", "provide", "choose", "decide", "let me know"];
@@ -2937,13 +2951,13 @@ fn with_update(app: &App, id: &str, text: &str) -> String {
 
 /// 回复给人看的写法：先说状态，再分点；要用户回的写成能点的选项
 fn reply_style(en: bool) -> String {
-    let (lang, head, q, hole) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"", "Reply \"Ran it: {output}\"") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」", "回「查了：{查询结果}」") };
+    let (lang, head, q, hole, none) = if en { ("English", "**For you**", "Reply \"1A\" or \"1B\"", "Reply \"Ran it: {output}\"", "No action needed.") } else { ("Simplified Chinese", "**要你做的**", "回「1A」或「1B」", "回「查了：{查询结果}」", "无需操作。") };
     format!(
         "Replies to the user: write in {lang}. Open with one sentence on state and conclusion (done / in progress / stuck), then short points: at most two levels, one or two sentences each, no filler, code formatting for commands, files and branches. \
          When the user must act or decide, end with a line \"{head}\" and at most 3 numbered items: what to do or decide and your recommendation, ending with the exact replies quoted, e.g. {q} (ADE turns them into buttons the user clicks). \
          Two or more decisions at once, or options that differ on several points: ask with one `ade` block (below) instead of this section. Every item should be answerable by clicking: give 2-4 quoted replies covering the realistic choices (recommended one first). Ask the user to type only when no choice can be listed (an account, a URL, wording), and then say exactly what to write. \
          A quoted reply is sent as is on click, so it must be complete by itself; when the user has to add something (command output, an ID, a screenshot), mark the spot with braces, e.g. {hole}, and ADE opens a box for it. \
-         These items stay on the user's screen until they reply, whatever you write in between, so don't repeat them in progress notes. A new section replaces the old one: list again what is still open, and if nothing is needed any more, write the section with one line saying so. \
+         These items stay on the user's screen until they reply, whatever you write in between, so don't repeat them in progress notes. A new section replaces the old one: list again what is still open, and if nothing is needed any more, write the section with the single line \"{none}\". When nothing was open and nothing is needed, leave the section out. \
          If work remains, keep working instead of replying that you'll continue: a reply ends the turn.\n\n{}",
         BLOCKS.replace("{head}", head)
     )
@@ -4615,6 +4629,17 @@ fn role_models_key(name: &str) -> String {
     format!("role-models:{name}")
 }
 
+/// 本地时间
+fn local(ms: i64) -> libc::tm {
+    let (t, mut tm) = ((ms / 1000) as libc::time_t, unsafe { std::mem::zeroed::<libc::tm>() });
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    tm
+}
+fn ymd(ms: i64) -> String {
+    let tm = local(ms);
+    format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+}
+
 fn valid_spec(s: &ModelSpec) -> bool {
     models::CLIS.iter().any(|c| c.0 == s.cli) && s.model.iter().chain(&s.effort).all(|v| models::safe_arg(v))
 }
@@ -5431,6 +5456,22 @@ async fn asr_read(app: State<'_, Shared>, id: String, text: String, ctx: serde_j
     let app = app.inner().clone();
     blocking(move || Ok(asr::read_for(&app, &id, &text, &ctx))).await?
 }
+/// 说着话：把听到的改对错字（见 hearfix::fix）
+#[tauri::command]
+async fn asr_live(done: String, text: String, shown: String, also: String) -> Result<hearfix::Fixed, String> {
+    blocking(move || hearfix::fix(&done, &text, &shown, &also)).await
+}
+/// 后台帮忙的模型：语音用哪个、各个用处用了多少
+#[tauri::command]
+async fn helpers(app: State<'_, Shared>, id: String) -> Result<serde_json::Value, String> {
+    let app = app.inner().clone();
+    blocking(move || helper::info(&app, &id)).await
+}
+#[tauri::command]
+async fn helper_choose(app: State<'_, Shared>, spec: Option<ModelSpec>) -> Result<(), String> {
+    let app = app.inner().clone();
+    blocking(move || helper::choose(&app, spec)).await?
+}
 /// 一次说话结束（发了、取消了、你接手了）：换个干净的模型会话备着
 #[tauri::command]
 fn asr_session_end(app: State<'_, Shared>) {
@@ -5460,8 +5501,8 @@ fn pilot_hush() {
     asr::hush()
 }
 #[tauri::command]
-fn ask_help_warm(app: State<'_, Shared>) {
-    askhelp::warm(&app);
+fn ask_help_warm(app: State<'_, Shared>, id: String) {
+    askhelp::warm(&app, &id);
 }
 #[tauri::command]
 async fn ask_help(app: State<'_, Shared>, id: String, text: String, not: Vec<String>) -> Result<serde_json::Value, String> {
@@ -6005,7 +6046,8 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read,
+            asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
@@ -6147,6 +6189,10 @@ mod menu_tests {
         assert_eq!(decision_count("**要你做的**\n1. 确认版本\n\n## 我已经完成的\n1. 修改代码\n2. 跑完测试"), Some(1));
         // 没编号的纯提醒
         assert_eq!(decision_count("**要你做的**\n目前无需操作，等结果即可。"), None);
+        for t in ["现在不用做什么，等对方改完找你看。", "暂时没有。", "无", "1. 没有", "目前没有要你做的事。", "No action needed."] {
+            assert_eq!(decision_count(&format!("**要你做的**\n{t}")), None, "{t}");
+        }
+        assert_eq!(decision_count("**要你做的**\n没有权限，去后台开一下。"), Some(1));
         // 「不用回滚」不是「不用回」；「无需…，请…」还是要你做
         assert_eq!(decision_count("**要你做的**\n1. 不用回滚，请确认上线时间。"), Some(1));
         assert_eq!(decision_count("**要你做的**\n1. 不需要你改代码，只需要提供测试账号。"), Some(1));

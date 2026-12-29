@@ -121,7 +121,7 @@ function todoOf(text) {
 }
 // ---------- 各 CLI 的版本和升级：模型页顶上一节，能手动检查更新、开关自动更新 ----------
 S.cliUpd = null; S.cliAuto = true;
-function loadCliUpd() { invoke('cli_updates').then(([l, on]) => { S.cliUpd = l; S.cliAuto = on; if (S.pop?.kind === 'models') renderPop(); }).catch(() => {}); }
+function loadCliUpd() { invoke('cli_updates').then(([l, on]) => { S.cliUpd = l ?? []; S.cliAuto = on; if (S.pop?.kind === 'models') renderPop(); }).catch(() => {}); }
 T.event.listen('cli-update', ({payload: u}) => {
   if (!S.cliUpd) return loadCliUpd();
   const i = S.cliUpd.findIndex(x => x.cli === u.cli && (x.host ?? null) === (u.host ?? null));
@@ -244,9 +244,11 @@ function replyOpts(text) {
 }
 // 只是告诉你一声、不用你回的条目（「期间无需操作」「不用回」「只是提醒」）：不给输入框
 // 后端数「要你定 N 件」用同一套（decision_count 里的 NOTICE）。说了「不用你做」但同一条里还有「请 / 确认 / 给我…」的，仍然是要你做的事
-const NOTICE_RE = /无需(你)?(操作|处理|回复|动手)(?![^，。；,;]{0,6}(数据库|代码|配置|文件))|不用(你)?(操作|处理|管|回复|回(?![滚退]))|不需要你(操作|处理|做|回)|只是(提醒|告知|说一声)|仅供参考|\bFYI\b|no action (is )?(needed|required)/i;
+const NOTICE_RE = /(不用|无需|不需要)(你)?(再)?做什么|不用再做|无需(你)?(操作|处理|回复|动手)(?![^，。；,;]{0,6}(数据库|代码|配置|文件))|不用(你)?(操作|处理|管|回复|回(?![滚退]))|不需要你(操作|处理|做|回)|只是(提醒|告知|说一声)|仅供参考|\bFYI\b|no action (is )?(needed|required)/i;
 const ASK_RE = /请|麻烦|确认|提供|给(我|出)|告诉我|选(一|个|择)?|决定|填|回「|please|confirm|provide|choose|decide|let me know/i;
-const isNotice = t => NOTICE_RE.test(t) && !ASK_RE.test(t.replace(NOTICE_RE, ''));
+// 整条就一句「没有」「目前没有要你做的事」
+const NONE_RE = /^[\s\d.、)）*-]*(目前|现在|暂时|这次|今天)?[都，]?((没有|没什么|没|暂无|无)(了|事了?|事情|(需要|要)你(做|处理|定)的事?)?|none|nothing( right now| for now| needed)?)[\s。.！!*]*$/i;
+const isNotice = t => NONE_RE.test(t) || NOTICE_RE.test(t) && !ASK_RE.test(t.replace(NOTICE_RE, ''));
 // 要不要再给一个「其他…」：它说了「或说… / 或者写… / 直接写… / or tell me…」，或者本来就只有一个选项
 const wantsOther = t => /或(者)?(说|写|告诉|直接写)|直接写|\bor (tell|write|say)\b/i.test(t);
 function optsOf(it) {
@@ -830,7 +832,7 @@ function attnBanner(c) {
 const stIcon = (st, tip) => `<span class="st ${st}" data-tip="${tip ? esc(tip) : STATUS_ALL[st] ?? ''}">${st === 'busy' ? '<i class="pulse"></i>' : icon('st-' + st)}</span>`;
 
 // 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
-// 学士帽：帮我提问
+// 学士帽：写成专业 prompt
 ICONS.expert = '<path d="M12 4 2.5 9 12 14l9.5-5L12 4z"/><path d="M6.5 11.3V16c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4v-4.7"/><path d="M21.5 9v5.5"/>';
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
 
@@ -1750,7 +1752,7 @@ function popHtml(kind) {
       ${h ? `<button class="link" data-edit-host="${esc(id)}">${_t('编辑')}</button><button class="link danger" data-remove-host="${esc(id)}${_t(`">移除`)}</button>` : ''}</div>`
       + (h && S.hostErr?.[id] && !busy ? `<div class="herr"><b>${S.hostErr[id].kind === 'NET' ? _t('连不上这台机器，下面的结果都是旧的') : _t('这台机器检测失败')}</b><p>${S.hostErr[id].kind === 'NET' ? _t('那台机器关了、没连上内网，或者地址变了（组网工具会重新分 IP）。地址变了就点「改地址」。') : ''}</p><button class="ghost sm" data-edit-host="${esc(id)}">${_t('改地址')}</button><div class="raw">${esc(S.hostErr[id].raw)}</div></div>` : '');
     return `<div class="pop-title">${_t(`模型`)}</div>${head}${actions}
-      <div class="pop-body">${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
+      <div class="pop-body">${id ? '' : helpersHtml()}${rows || `<div class="empty">${busy ? _t('正在给每个模型发一句话试，要十几秒到一分钟…') : hidden.length ? _t('这台机器上的模型现在都用不了') : h ? _t('这台机器上没找到模型') : _t('还没导入。点「一键导入」，会给本机装的每个模型发一句话试，能回上来的才列出来。')}</div>`}</div>
  <div class="pop-note">${busy || tried || !list.length ? _t('每次检测都会给每个模型发一句「只回复 ok」，回得上来才算能用。') : _t('这些是旧的检测结果，点「重新检测」真试一遍。')}${_t(`启动方式跟你在终端里敲命令一样，.zshrc 里的代理照样管用。`)}</div>`;
   }
   if (kind === 'roles') {
@@ -2082,6 +2084,7 @@ function openPop(kind, anchor) {
   placePop(anchor); renderSettings();
   if (kind === 'mobile') mobileAccess('status');
   if (kind === 'usage') loadCodexResets();
+  if (kind === 'models') loadHelpers();
   if (kind === 'sched') loadScheds();
 }
 // 抽屉右上角多一个关闭按钮
@@ -2492,6 +2495,20 @@ const specLabel = s => [modelName(s.cli), s.model && variantName(s), s.effort, s
 const EFFORT_CN = {none: _t('不思考'), low: _t('低'), medium: _t('中'), high: _t('高'), xhigh: _t('很高'), max: _t('最高'), ultra: _t('全力')};
 const effortCN = e => EFFORT_CN[e] ?? e;
 
+// ---------- 后台帮忙的小模型：语音用哪个、各个用处用了多少 ----------
+const HELPS = {voice: _t('语音输入'), prompt: _t('写成专业 prompt'), doing: _t('任务进展'), translate: _t('翻译'), reception: _t('接待')};
+const loadHelpers = () => invoke('helpers', {id: S.sel && S.sel !== 'new' ? S.sel : ''}).then(h => { S.helpers = h; if (S.pop?.kind === 'models') renderPop(); if (pk) renderPick(); }).catch(() => {});
+const helpUsed = (what, k) => (S.helpers?.used ?? []).filter(u => u.what === what).reduce((n, u) => n + u[k].input + u[k].output, 0);
+function helpersHtml() {
+  const h = S.helpers; if (!h?.voice) return '';
+  const names = what => [...new Set(h.used.filter(u => u.what === what).map(u => prettyModel(u.model || modelName(u.cli))))].join(_t('、'));
+  const row = what => `<div class="hrow"><b>${HELPS[what]}</b><span class="hm">${what === 'voice' ? pill(h.voice, 'voice') : esc(names(what))}</span><span class="ht">${tok(helpUsed(what, 'today'))}</span><span class="ht">${tok(helpUsed(what, 'all'))}</span></div>`;
+  const rest = Object.keys(HELPS).filter(k => k !== 'voice' && helpUsed(k, 'all'));
+  return `<div class="helps"><div class="hrow head"><span>${_t('后台小模型')}${qm(_t('语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换'))}</span><span class="hm"></span><span class="ht">${_t('今天')}</span><span class="ht">${_t('近 14 天')}</span></div>${['voice', ...rest].map(row).join('')}</div>`;
+}
+// 点任务的模型时，下面写一行语音用的是哪个
+const voiceFoot = () => S.helpers?.voice ? `<div class="pk-foot"><span>${_t('语音输入用')}</span><button class="link keep" data-pk-voice>${esc(shortSpec(S.helpers.voice))}</button><span>${_t('今天')} ${tok(helpUsed('voice', 'today'))} token</span></div>` : '';
+
 // 这个用法现在的型号、能选的档位、生效的档位（没选就是 CLI 自己的默认）
 function specInfo(s) {
   const m = modelOf(s.cli, s.host), variants = m?.variants ?? [];
@@ -2735,6 +2752,7 @@ function specTarget(key) {
   if (key.startsWith('trn:')) { const t = S.tr[key.slice(4)] ??= {}; return t.spec ??= {cli: 'claude', model: 'haiku', effort: null, host: null, forced: false}; }
   if (key.startsWith('rc:')) { const id = key.slice(3), s = rcInfos.get(id)?.spec; return S.rcSpec[id] ??= s && {...s}; }
   if (key === 'review') return S.review?.spec;
+  if (key === 'voice') return S.helpers?.voice;
   if (key.startsWith('task:')) return S.taskSpec[key.slice(5)];
   if (key.startsWith('role:')) return S.editRole?.models[+key.slice(5)];
 }
@@ -2745,6 +2763,7 @@ function openPick(key, anchor) {
   if (key.startsWith('role:')) syncRoleForm();
   pk = {key, anchor, view: 'effort'};
   renderPick();
+  if (key === 'coord' || key.startsWith('task:')) loadHelpers();
 }
 function closePick() { if (pk?.key.startsWith('rc:')) delete S.rcSpec[pk.key.slice(3)]; pk = null; $('#pick').hidden = true; }
 function renderPick() {
@@ -2755,6 +2774,8 @@ function renderPick() {
     + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
     + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
     + (pk.key.startsWith('rc:') ? `<div class="pk-foot">${s.own ? `<button class="link keep" data-rc-model-reset="${esc(pk.key.slice(3))}">${_t('改回跟主任务')}</button>` : ''}<span>${_t('下一条消息开始用')}</span></div>` : '')
+    + (pk.key === 'voice' ? `<div class="pk-foot">${S.helpers.chosen ? `<button class="link keep" data-voice-reset>${_t('改回跟主 agent')}</button>` : ''}<span>${S.helpers.chosen ? '' : _t('跟主 agent 用同一家')}</span></div>` : '')
+    + (pk.view === 'effort' && (pk.key === 'coord' || pk.key.startsWith('task:')) ? voiceFoot() : '')
     // 工具条上只有图标，改回默认放在这里
     + (s.forced && /^(kid|rev):/.test(pk.key) ? `<div class="pk-foot"><button class="link keep" data-${pk.key.slice(0, 3)}-reset="${pk.key.slice(4)}">${pk.key.startsWith('kid:') ? _t('改回跟主 agent') : _t('改回默认')}</button><span>${pk.key.startsWith('kid:') ? _t('派出去的人跟主 agent 用一样的模型') : _t('用和被审的不一样的模型')}</span></div>` : '');
   setHtml(el, html);
@@ -2797,7 +2818,8 @@ function pickModels(s) {
   // 本机的主任务也能选别家：选了就走交接（开新任务接着做），不是当场换
   const tc = inTask ? convOf(pk.key.slice(5)) : null, canSwitch = tc && !tc.parent && !tc.host;
   const inRc = pk.key.startsWith('rc:');   // 接待回消息只能用 Claude
-  const clis = inRc || (inTask && !canSwitch) ? [s.cli] : [...new Set(S.models.filter(m => usable(m) && (m.host ?? '') === (s.host ?? '')).map(cliOf))];
+  const inVoice = pk.key === 'voice', only = c => !inVoice || ['claude', 'codex', 'agy'].includes(c);   // 语音要一直开着，这三家才行
+  const clis = inRc || (inTask && !canSwitch) ? [s.cli] : [...new Set(S.models.filter(m => usable(m) && (m.host ?? '') === (s.host ?? '')).map(cliOf))].filter(only);
   const cur = specInfo(s);
   const rows = clis.map(cli => {
     const vs = modelOf(cli, s.host)?.variants?.filter(v => v.id) ?? [];
@@ -2817,12 +2839,12 @@ function pickModels(s) {
       : `<button class="pk-row more" data-pk-custom="${esc(cli)}${_t(`">其他型号…`)}</button>`);
   }).join('');
   // 整家用不了的（检测没过）：收在最下面，点开看为什么，选不了
-  const badClis = inRc || (inTask && !canSwitch) ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)));
+  const badClis = inRc || (inTask && !canSwitch) ? [] : S.models.filter(m => !usable(m) && m.kind !== 'none' && (m.host ?? '') === (s.host ?? '') && !clis.includes(cliOf(m)) && only(cliOf(m)));
   const badOpen = pk.showBad?.has('*');
   const badRows = badClis.length ? `<button class="pk-row more" data-pk-bad="*">${_t('用不了的')} ${badClis.length} ${_t('家')} ${icon(badOpen ? 'up' : 'down')}</button>`
     + (badOpen ? badClis.map(m => `<div class="pk-row off" data-tip="${esc(m.fail || '')}">${esc(m.name)}<span class="pk-bad">${esc((m.fail || _t('没回复')).slice(0, 24))}</span></div>`).join('') : '') : '';
   return `<div class="pk-head"><button class="icon-btn" data-pk-view="effort">${icon('left')}</button><b class="pk-h">${_t(`选模型`)}</b><span></span></div>
-    ${inTask || inRc ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
+    ${inTask || inRc || inVoice ? '' : S.hosts.length ? `<div class="seg2 full pk-hosts">${machines.map(([id, nm]) => `<button class="${(s.host ?? '') === id ? 'on' : ''}" data-pk-host="${esc(id)}">${esc(nm)}</button>`).join('')}</div>` : ''}
     <div class="pk-list">${rows || _t('<div class="pk-none">这台机器上没有能用的模型</div>')}${badRows}</div>`;
 }
 // 改完：协调用的模型马上存，角色的等点保存；胶囊跟着变
@@ -2846,6 +2868,10 @@ function pickChanged() {
     invoke('set_review_spec', {id, spec: {...spec, host: null}}).catch(e => toast(String(e)));
     document.querySelectorAll('#rvpick').forEach(el => { el.innerHTML = revPill(id); });
     return renderPick();
+  }
+  if (pk.key === 'voice') {
+    S.helpers.chosen = true;
+    voiceSave({...S.helpers.voice, host: null});
   }
   if (pk.key.startsWith('trn:')) {
     const id = pk.key.slice(4);
@@ -2876,6 +2902,11 @@ function pickChanged() {
   document.querySelectorAll(`[data-pick="${pk.key}"]`).forEach(b => { b.outerHTML = pill(specTarget(pk.key), pk.key); });
   renderPick();
 }
+const voiceSave = spec => invoke('helper_choose', {spec}).catch(e => toast(String(e))).then(loadHelpers);
+document.addEventListener('click', e => {
+  if (e.target.closest?.('[data-voice-reset]')) { closePick(); voiceSave(null); return; }
+  const b = e.target.closest?.('[data-pk-voice]'); if (b) { const a = pk?.anchor; e.stopPropagation(); closePick(); openPick('voice', a); }
+}, true);
 // 先照选的显示；没存上就说一声，再按存着的画回来
 function rcSetModel(sub, s) {
   const info = rcInfos.get(sub), el = $(`#rc-head [data-pick="rc:${sub}"]`);
@@ -6570,6 +6601,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     r.core = new VoiceCore({
       show: mid => render(r, mid),
       read: async x => { const v = await invoke('asr_read', {id, text: x.text, ctx: {...screen(r), ...x}}); if (v?.to) people(r, v.to); else if (v) pickBox(null); return v; },
+      live: x => invoke('asr_live', x),
       canSend: () => !!boxOf(r)?.value.trim(),
       ring, status: st => { if (rec === r) hint(TIP[st]()); if (st === 'failed') toast(TIP.failed()); },
       act: a => act(r, a), send: () => sendNow(r), end: () => end(r),
@@ -6630,6 +6662,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
     if (p.error) { toast(p.error); return end(r); }
     if (p.level != null) wave(p.level);
     if (p.voice != null) r.core.voice(p.voice);
+    if (p.also != null) r.core.also(p.also);
     if (p.partial != null) r.core.text(p.partial);
     if (p.final != null) r.core.finish(p.final);
     if (p.end) r.core.finish(null);

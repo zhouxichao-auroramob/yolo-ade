@@ -28,6 +28,7 @@ const SYS: &str = r#"你给一个消息分派助手写任务档案。每条消�
 只写资料里有的。不写密钥、密码、账号、IP。"#;
 
 const JOB: Job<'static> = Job {
+    what: "reception",
     sys: SYS,
     hello: "用户：把登录页的报错提示改了\nagent：改好了，在等小王验收",
     note: "按上面的格式只输出「做过：」「涉及：」「等着：」三行，不用任何工具",

@@ -571,5 +571,76 @@
         1
       ]
     }
+  },
+  {
+    "name": "另一个识别器写对了人名：照它的",
+    "prev": "",
+    "terms": "",
+    "also": "也发给韩梅梅",
+    "timeline": "[0.0s] [NEW] 也发给韩美梅。\n[2.3s] (停顿中，已 0.7 秒)",
+    "expect": {
+      "clean_has": "韩梅梅"
+    }
+  },
+  {
+    "name": "另一个识别器写对了术语：照它的",
+    "prev": "",
+    "conversation": "assistant: 接口每次都查数据库，建议加一层 Redis 缓存。\nuser: 可以",
+    "terms": "Redis",
+    "also": "先存到redis里在查",
+    "timeline": "[0.0s] [NEW] 先存到瑞迪斯里，再查数据库\n[3.3s] (停顿中，已 0.7 秒)",
+    "expect": {
+      "clean_has": "Redis",
+      "clean_not": "瑞迪斯"
+    }
+  },
+  {
+    "name": "另一个识别器听错的别的字：不照它的",
+    "prev": "",
+    "conversation": "assistant: 接口每次都查数据库，建议加一层 Redis 缓存。\nuser: 可以",
+    "terms": "Redis",
+    "also": "复发了之后听一下有没有其他问题",
+    "timeline": "[0.0s] [NEW] 服务发了之后盯一下，看有没有其他问题\n[4.3s] (停顿中，已 0.7 秒)",
+    "expect": {
+      "clean_has": "服务发了之后盯一下"
+    }
+  },
+  {
+    "name": "都擦掉：清空",
+    "prev": "登录页的按钮颜色再深一点",
+    "conversation": "assistant: 登录页改好了，你看看颜色。",
+    "timeline": "[0.0s] 登录页的按钮颜色再深一点\n[3.4s] (停顿 1.2 秒)\n[4.6s] [NEW] 都擦掉都擦掉\n[6.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "act": "clear"
+    }
+  },
+  {
+    "name": "都擦掉听成多擦掉",
+    "prev": "你把首页的图",
+    "conversation": "assistant: 首页改好了，你看看图。",
+    "timeline": "[0.0s] [NEW] 你把首页的图多擦掉多擦掉\n[4.6s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "act": "clear"
+    }
+  },
+  {
+    "name": "叫 agent 删东西：不是清空",
+    "prev": "",
+    "conversation": "assistant: 测试库里还留着上周的旧日志。",
+    "timeline": "[0.0s] [NEW] 旧日志都删掉，表留着\n[3.0s] (停顿中，已 0.8 秒)",
+    "expect": {
+      "clean_has": "旧日志都删掉",
+      "act": null
+    }
+  },
+  {
+    "name": "跟旁边人说的闲话：不留",
+    "prev": "",
+    "conversation": "assistant: 导出功能写好了，还没有测试。",
+    "timeline": "[0.0s] [NEW] 导出功能测一下大文件的情况\n[4.0s] (停顿 1.6 秒)\n[5.6s] [NEW] 等会儿啊我说完这句就去吃饭\n[8.0s] (停顿 1.2 秒)\n[9.2s] [NEW] 超过一万行的也要能导出来\n[12.0s] (停顿中，已 0.9 秒)",
+    "expect": {
+      "clean_has": "一万行",
+      "clean_not": "吃饭"
+    }
   }
 ]

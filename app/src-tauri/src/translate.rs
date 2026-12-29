@@ -146,6 +146,7 @@ const IDLE: i64 = 15 * 60_000;
 fn start(app: &Shared, spec: Option<&ModelSpec>) -> Result<Fixer, String> {
     let clis = spec.map(|s| vec![s.cli.clone()]).unwrap_or_else(|| crate::suggest::by_room(app));
     let job = Job {
+        what: "translate",
         sys: SYS,
         hello: HELLO,
         note: "只输出译文，不用任何工具",
@@ -207,6 +208,7 @@ pub fn start_reaper() {
         crate::rcsay::close_idle();
         crate::askhelp::close_idle();
         crate::pilot::close_idle();
+        crate::hearfix::close_idle();
         for held in [&IN, &OUT] {
             if let Ok(mut h) = held.try_lock() {
                 if h.as_ref().is_some_and(|x| yade_core::now_ms() - x.1 > IDLE) {

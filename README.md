@@ -212,6 +212,10 @@ Tauri merges it into `tauri.conf.json` at build time.
 - Gemini (Antigravity) stores sessions in an undocumented format parsed from real data; CLI updates may require changes.
 - Conversation logs for Kimi and Cursor Agent aren't parsed yet — use their terminals.
 
+## Third-party model
+
+Voice input tells your voice apart from others with [CAM++](https://github.com/modelscope/3D-Speaker) (3D-Speaker, Apache-2.0). It is not bundled: ADE downloads it (about 28 MB) the first time you use voice input, and it runs only on your Mac.
+
 ## License
 
 [MIT](LICENSE)

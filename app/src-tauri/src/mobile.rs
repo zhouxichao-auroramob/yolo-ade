@@ -1126,12 +1126,19 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "voice_read" {
         return Ok(json!({"res": crate::asr::read_for(app, id, req["text"].as_str().unwrap_or(""), &req["ctx"])}));
     }
+    // 手机说着话：边说边改错字
+    if action == "voice_live" {
+        let text = req["text"].as_str().unwrap_or("");
+        let also = crate::asr::also_of(id, req["dictated"].as_str().unwrap_or(text));
+        let s = |k: &str| req[k].as_str().unwrap_or("");
+        return Ok(json!({"res": crate::hearfix::fix(s("done"), text, s("shown"), &also)}));
+    }
     if action == "ask_help" {
         let not: Vec<String> = req["not"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
         return crate::askhelp::ask(app, id, req["text"].as_str().unwrap_or(""), &not);
     }
     if action == "ask_help_warm" {
-        crate::askhelp::warm(app);
+        crate::askhelp::warm(app, id);
         return Ok(json!({"ok": true}));
     }
     if action == "voice_polish" {
@@ -1142,6 +1149,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         crate::asr::warm(app);
         // 对话也先给它看过，松手后那次判断就不用从头读
         crate::asr::prime(app, id);
+        crate::hearfix::prime(app, id);
         return Ok(json!({"ok": true}));
     }
     if action == "file" {

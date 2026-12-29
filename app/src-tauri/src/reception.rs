@@ -284,8 +284,7 @@ fn add_step(mut l: Vec<(i64, String)>, now: i64, text: &str) -> Option<Vec<(i64,
 
 fn steps_text(steps: &[(i64, String)]) -> String {
     let at = |ms: i64| {
-        let (t, mut tm) = ((ms / 1000) as libc::time_t, unsafe { std::mem::zeroed::<libc::tm>() });
-        unsafe { libc::localtime_r(&t, &mut tm) };
+        let tm = crate::local(ms);
         format!("{:02}-{:02} {:02}:{:02}", tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
     };
     steps.iter().map(|(t, x)| format!("- {} {x}", at(*t))).collect::<Vec<_>>().join("\n")
