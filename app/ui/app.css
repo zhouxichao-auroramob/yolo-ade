@@ -2078,6 +2078,12 @@ body.rail-min #app{--rail:52px}
 .lchart .ly.l{left:0;text-align:right}.lchart .ly.l span{right:4px}
 .lchart .ly.r{right:0}.lchart .ly.r span{left:6px;color:color-mix(in srgb,var(--green) 80%,var(--weak))}
 .lchart .lx,.lchart .lds{left:52px;right:56px}
+/* 按天的图：日期下面多一行周几，周末颜色深一点 */
+.lchart.wd{padding-bottom:38px}
+.lchart.wd .ly{bottom:38px}
+.lchart.wd .lx{height:34px;line-height:16px;text-align:center}
+.lchart .lx em{display:block;font-style:normal}
+.lchart .lx em.we{color:var(--ink)}
 /* 技能：行高 40，名字一列 220 */
 .skrow{min-height:40px}
 .skrow b{flex-basis:220px}

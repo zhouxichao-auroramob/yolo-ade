@@ -2956,7 +2956,7 @@ function statsHtml() {
   const byHour = r === 'today';
   const fr = t => t.input + t.output + t.cache_write;
   const max = Math.max(1, ...series.map(([, t]) => tokSum(t))), fmax = Math.max(1, ...series.map(([, t]) => fr(t)));
-  const label = at => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()}`; };
+  const label = at => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()} ${WD()[d.getDay()]}`; };
   const W = 1000, H = 200, n = series.length, x = i => n > 1 ? i / (n - 1) * W : W / 2;
   const ya = v => (H - v / max * (H - 8)).toFixed(1), yf = v => (H - v / fmax * (H - 8)).toFixed(1);
   const drawn = series.filter(([at]) => at <= Date.now()), lastX = x(drawn.length - 1).toFixed(1);
@@ -2968,12 +2968,12 @@ function statsHtml() {
   const ticks = [];
   series.forEach(([at], i) => {
     const d = new Date(at);
-    if (byHour ? d.getHours() % 3 === 0 : r === 'all' ? i % 5 === 0 || i === n - 1 : true) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}`]);
+    if (byHour ? d.getHours() % 3 === 0 : r === 'all' ? i % 5 === 0 || i === n - 1 : true) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}<em${d.getDay() % 6 ? '' : ' class="we"'}>${WD()[d.getDay()]}</em>`]);
   });
   const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
     + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
   const hits = drawn.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
-  const chart = `<div class="lchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
+  const chart = `<div class="lchart${byHour ? '' : ' wd'}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gridl}
       <path d="${totalPath}L${lastX} ${H}L${x(0).toFixed(1)} ${H}Z" class="la"/><path d="${totalPath}" class="lt"/><path d="${freshPath}" class="lf"/>${hits}</svg>
       <div class="lds">${dots}</div>
       <div class="lx">${ticks.map(([i, t]) => `<span style="left:${(x(i) / W * 100).toFixed(2)}%">${t}</span>`).join('')}</div>
