@@ -267,6 +267,12 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     for p in src {
                         messages.push(Message { role: if mine { "user-image" } else { "image" }.into(), text: p, at, ..Default::default() });
                     }
+                // 主代理后来发给子代理的话：外面包了一层英文说明，只留原话
+                } else if v.pointer("/origin/kind").and_then(Value::as_str) == Some("coordinator") {
+                    let t = unwrap_pasted(raw.trim().trim_start_matches("The coordinator sent a message while you were working:").trim_end().trim_end_matches("Address this before completing your current task."));
+                    if !t.is_empty() {
+                        messages.push(Message { role: "user".into(), text: t, at, ..Default::default() });
+                    }
                 } else if std::mem::take(&mut fired) {
                     messages.push(Message { role: "command".into(), text: format!("定时到点：{}", raw.trim().chars().take(6000).collect::<String>()), at, ..Default::default() });
                 } else if user_text(&v).is_none() {
@@ -305,6 +311,8 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
             }
             // 它在干活时用户又说的话：Claude Code 不记成一条用户消息，而是记成 queued_command 附件，插在被它读到的那个位置
             Some("attachment") if v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
+                // 开子代理时，CLI 把主对话最近的几句附在它的记录开头当背景：不是给它的话
+                && v.pointer("/attachment/forwardedIntent").is_none()
                 && v.pointer("/attachment/commandMode").and_then(Value::as_str).is_none_or(|m| m == "prompt") =>
             {
                 // 只有字时是一个字符串；带了图时是一组块（字 + 图），图存在哪另外列着
@@ -315,7 +323,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 };
                 let imgs: Vec<String> = v.pointer("/attachment/inlinedImagePaths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
                 let n = v.pointer("/attachment/prompt").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count());
-                let mut text = strip_image_tags(text.trim());
+                let mut text = strip_image_tags(&unwrap_pasted(&text));
                 if text.is_empty() && imgs.is_empty() && n > 0 {
                     text = format!("（贴了{}张图）", if n == 1 { "一".to_string() } else { n.to_string() });
                 }
@@ -1053,6 +1061,23 @@ mod tests {
         let (msgs, _, _) = read_window(&p, 1 << 20, 100);
         let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
         assert_eq!(roles, vec![("user", "查一下填充率"), ("assistant", "先看截图。"), ("user", "看一下 ArrowTemplate"), ("assistant", "好，看 ArrowTemplate。")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subagent_shows_only_what_it_was_told() {
+        let dir = std::env::temp_dir().join(format!("yade-sub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("agent-a.jsonl");
+        std::fs::write(&p, concat!(
+            r#"{"type":"attachment","timestamp":"2026-12-29T04:00:00Z","attachment":{"type":"queued_command","isMeta":true,"origin":{"kind":"unclassified"},"forwardedIntent":{"source":"typed"},"prompt":"<pasted_content id=\"67dd\">\n主对话里的话\n</pasted_content id=\"67dd\">"}}"#, "\n",
+            r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-29T04:00:01Z","message":{"role":"user","content":"查一下接口"}}"#, "\n",
+            r#"{"type":"attachment","timestamp":"2026-12-29T04:01:00Z","attachment":{"type":"queued_command","isMeta":true,"origin":{"kind":"coordinator"},"prompt":"<pasted_content id=\"1\">\n只看只读接口\n</pasted_content id=\"1\">"}}"#, "\n",
+            r#"{"type":"user","isMeta":true,"isSidechain":true,"origin":{"kind":"coordinator"},"timestamp":"2026-12-29T04:02:00Z","message":{"role":"user","content":"The coordinator sent a message while you were working:\n再补测试\n\nAddress this before completing your current task."}}"#, "\n",
+        )).unwrap();
+        let (msgs, _, _) = read_window(&p, 1 << 20, 100);
+        let got: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
+        assert_eq!(got, vec![("user", "查一下接口"), ("user", "只看只读接口"), ("user", "再补测试")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
