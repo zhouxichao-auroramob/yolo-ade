@@ -1142,6 +1142,14 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "voice_read" {
         return Ok(json!({"res": crate::asr::read_for(app, id, req["text"].as_str().unwrap_or(""), &req["ctx"])}));
     }
+    if action == "ask_help" {
+        let not: Vec<String> = req["not"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        return crate::askhelp::ask(app, id, req["text"].as_str().unwrap_or(""), &not);
+    }
+    if action == "ask_help_warm" {
+        crate::askhelp::warm(app);
+        return Ok(json!({"ok": true}));
+    }
     if action == "voice_polish" {
         return Ok(json!({"text": crate::asr::fix_for(app, id, req["text"].as_str().unwrap_or(""))}));
     }

@@ -205,6 +205,7 @@ pub fn start_reaper() {
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(60));
         crate::rcsay::close_idle();
+        crate::askhelp::close_idle();
         crate::pilot::close_idle();
         for held in [&IN, &OUT] {
             if let Ok(mut h) = held.try_lock() {
