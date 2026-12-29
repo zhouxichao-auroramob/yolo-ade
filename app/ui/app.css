@@ -3083,3 +3083,17 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 /* 帮我提问 */
 .exmenu{width:320px}
 .exmenu .trn em{color:var(--muted);line-height:1.5;white-space:normal}
+/* 后台命令：点一行展开完整命令和最近的输出 */
+#feedbox .dstep .jopen{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dock .jopen > svg{width:12px;height:12px;flex:none}
+.dock .jopen .jar{color:var(--muted)}
+.dock .jopen:hover .jar,.dock .jmore:hover{color:var(--ink)}
+.dock .jmore{border:0;background:none;font:inherit;font-size:12px;cursor:pointer;width:max-content}
+.dock .jmore svg{width:12px;height:12px}
+.jobbox{position:relative;flex:none;margin:2px 0 6px 23px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px 10px;font-size:12px}
+.jobbox pre{margin:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;user-select:text;-webkit-user-select:text}
+.jobbox .jcmd{color:var(--ink);max-height:140px;padding-right:28px}
+.jobbox .jout{color:var(--muted);max-height:180px}
+.jobbox .jlab{margin:8px 0 3px;padding-top:7px;border-top:1px solid var(--line);color:var(--muted)}
+.jobbox .jnone{color:var(--muted)}
+.jobbox .jcpy{position:absolute;top:4px;right:4px}

@@ -165,17 +165,14 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                 let asks = consult_of(&k.3);
                 if is_shell(&k.3) && k.3 != root_cmd && !k.3.contains("YADE_") && (asks.is_some() || !k.3.contains(".yolo/ade/bin")) {
                     if k.2 >= 5 {
-                        // 「sh -c <命令>」取命令；「zsh 脚本 参数」去掉前面的 shell
-                        let cmd = k.3.split_once(" -c ").map(|(_, c)| c).or_else(|| k.3.split_once(' ').map(|(_, r)| r)).unwrap_or(&k.3).trim().trim_matches(['"', '\'']);
-                        // 「exec 3<&0; "$@" & watcher=$!; …; kill $stopper sh <命令>」：CLI 包命令的壳，真正的命令在最后（去掉 $0）
-                        let cmd = cmd.rsplit_once("kill $stopper ").map_or(cmd, |(_, r)| r.split_once(' ').map_or(r, |(_, c)| c)).trim();
+                        let cmd = inner_cmd(&k.3);
                         let bare = bare_cmd(cmd);
                         let cmd = bare.as_str();
                         // CLI 自己在后台看 git 状态，不是它让跑的命令
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
                         }
-                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 160), secs: k.2, pid: k.0, service: false, who: asks.unwrap_or_default().into() });
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 600), secs: k.2, pid: k.0, service: false, who: asks.unwrap_or_default().into() });
                     }
                 } else {
                     stack.push(k.0);
@@ -189,7 +186,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 140)), 160), secs, pid, service: false, who: consult_of(&cmd).unwrap_or_default().into() });
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 560)), 600), secs, pid, service: false, who: consult_of(&cmd).unwrap_or_default().into() });
     }
     if res.values().flatten().any(|j| j.secs >= 60) {
         let ears = listening();
@@ -226,6 +223,83 @@ fn serves(pid: u32, procs: &[(u32, u32, i64, String)], ears: &std::collections::
         i += 1;
     }
     false
+}
+
+/// ps 里那一行去掉外面的 shell，剩下它真正跑的命令
+fn inner_cmd(line: &str) -> &str {
+    // 「sh -c <命令>」取命令；「zsh 脚本 参数」去掉前面的 shell
+    let cmd = line.split_once(" -c ").map(|(_, c)| c).or_else(|| line.split_once(' ').map(|(_, r)| r)).unwrap_or(line).trim().trim_matches(['"', '\'']);
+    // 「exec 3<&0; "$@" & watcher=$!; …; kill $stopper sh <命令>」：CLI 包命令的壳，真正的命令在最后（去掉 $0）
+    cmd.rsplit_once("kill $stopper ").map_or(cmd, |(_, r)| r.split_once(' ').map_or(r, |(_, c)| c)).trim()
+}
+
+#[derive(serde::Serialize)]
+struct JobPeek {
+    cmd: String,
+    /// 最近的输出；None = 它的输出没有写到文件里，看不到
+    out: Option<String>,
+}
+
+/// 点开一条后台命令：完整的命令（保留换行）和最近的输出。只认这个任务名下、此刻还在跑的那条
+#[tauri::command]
+async fn job_peek(app: State<'_, Shared>, id: String, pid: u32) -> Result<JobPeek, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        if !terminal_jobs(&app).get(&id).is_some_and(|l| l.iter().any(|j| j.pid == pid)) {
+            return Err("这条命令已经不在跑了".to_string());
+        }
+        let line = std::process::Command::new("/bin/ps").args(["-ww", "-o", "command=", "-p", &pid.to_string()]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        Ok(JobPeek { cmd: yade_core::transcript::shorten(&bare_lines(inner_cmd(line.trim())), 20_000), out: job_output(&process_tree(pid)) })
+    })
+    .await?
+}
+
+/// 这串进程的输出写在哪个文件里，读最后一段
+fn job_output(pids: &[String]) -> Option<String> {
+    let out = std::process::Command::new("/usr/sbin/lsof").args(["-nP", "-a", "-p", &pids.join(","), "-d", "1", "-Ftn"]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (mut reg, mut file) = (false, None);
+    for l in text.lines() {
+        match l.split_at_checked(1) {
+            Some(("t", t)) => reg = t == "REG",
+            Some(("n", n)) if reg => { file = Some(n.to_string()); break }
+            _ => {}
+        }
+    }
+    use std::io::{Read, Seek};
+    let mut f = std::fs::File::open(file?).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(std::io::SeekFrom::Start(len.saturating_sub(16_384))).ok()?;
+    let mut buf = vec![];
+    f.take(16_384).read_to_end(&mut buf).ok()?;
+    out_tail(&buf, len > 16_384)
+}
+
+/// 最后 60 行：去掉颜色代码，进度条只留最新的样子。不是文字（图片、压缩包）就不给
+fn out_tail(buf: &[u8], cut: bool) -> Option<String> {
+    if buf.contains(&0) {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(buf);
+    let mut plain = String::new();
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\u{1b}' {
+            plain.push(c);
+        } else if it.next_if_eq(&'[').is_some() {
+            for x in it.by_ref() {
+                if ('@'..='~').contains(&x) {
+                    break;
+                }
+            }
+        }
+    }
+    // 从中间开始读的，第一行多半不完整
+    let mut lines: Vec<&str> = plain.lines().skip(cut as usize).map(|l| l.trim_end_matches('\r').rsplit('\r').next().unwrap_or("").trim_end()).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    Some(lines[lines.len().saturating_sub(60)..].join("\n"))
 }
 
 /// 停掉一条后台命令：只认这个任务名下、此刻还在跑的那条；从它往下整串一起结束，先好好说，2 秒还在就强停
@@ -1856,12 +1930,20 @@ fn consult_of(cmd: &str) -> Option<&'static str> {
 
 /// Claude 跑命令时套的壳（source 快照 && … && eval '命令' < /dev/null && pwd …）去掉，只留它真正跑的那条
 fn bare_cmd(cmd: &str) -> String {
-    let Some((_, r)) = cmd.split_once("/shell-snapshots/").and_then(|(_, r)| r.split_once("&& eval ")) else { return cmd.to_string() };
+    if !cmd.contains("/shell-snapshots/") {
+        return cmd.to_string();
+    }
+    bare_lines(cmd).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 同上，保留原来的换行
+fn bare_lines(cmd: &str) -> String {
+    let Some((_, r)) = cmd.split_once("/shell-snapshots/").and_then(|(_, r)| r.split_once("&& eval ")) else { return cmd.replace("\\012", "\n") };
     let r = r.rsplit_once(" && pwd -P >|").map_or(r, |(c, _)| c).trim_end();
     let r = r.strip_suffix("< /dev/null").unwrap_or(r).trim();
     let r = r.strip_prefix('\'').map_or(r, |x| x.strip_suffix('\'').unwrap_or(x));
     // ps 把换行写成 \012
-    r.replace("'\"'\"'", "'").replace("'\\''", "'").replace("\\012", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    r.replace("'\"'\"'", "'").replace("'\\''", "'").replace("\\012", "\n").trim().to_string()
 }
 
 /// 在项目目录里用选中的模型开一个新对话，返回对话 id；
@@ -5807,7 +5889,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
@@ -6092,5 +6174,41 @@ mod review_args_test {
         assert_eq!(review_args(s("d8883182"), s("重点")), (s("d8883182"), s("重点")));
         assert_eq!(review_args(s(""), s("重点")), (None, s("重点")));
         assert_eq!(review_args(None, None), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod job_peek_tests {
+    use super::*;
+
+    #[test]
+    fn output_tail_is_readable_text() {
+        assert_eq!(out_tail(b"\x1b[32mok\x1b[0m a\n10%\r50%\r90%\nend\r\n\n", false).as_deref(), Some("ok a\n90%\nend"));
+        assert_eq!(out_tail(b"lf line\nwhole\n", true).as_deref(), Some("whole"));
+        assert_eq!(out_tail(b"PNG\0\0", false), None);
+        assert_eq!(out_tail(b"", false).as_deref(), Some(""));
+        let many = (0..100).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
+        assert!(out_tail(many.as_bytes(), false).unwrap().starts_with("40\n"));
+    }
+
+    #[test]
+    fn full_command_keeps_its_lines() {
+        let l = "/bin/zsh -c source /u/.claude/shell-snapshots/snap.sh 2>/dev/null || true && eval 'for i in 1 2; do\\012  echo '\"'\"'a'\"'\"'\\012done' < /dev/null && pwd -P >| /tmp/x";
+        assert_eq!(bare_lines(inner_cmd(l)), "for i in 1 2; do\n  echo 'a'\ndone");
+        assert_eq!(bare_cmd(inner_cmd(l)), "for i in 1 2; do echo 'a' done");
+        assert_eq!(bare_lines(inner_cmd("sh -c a\\012b")), "a\nb");
+    }
+
+    #[test]
+    fn reads_what_a_running_command_printed() {
+        let f = std::env::temp_dir().join(format!("yade-peek-{}", std::process::id()));
+        let mut c = std::process::Command::new("/bin/sh").args(["-c", "echo hello; sleep 20 | cat"]).stdout(std::fs::File::create(&f).unwrap()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let tree = process_tree(c.id());
+        let out = job_output(&tree);
+        let _ = std::process::Command::new("/bin/kill").args(&tree).status();
+        let _ = c.wait();
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(out.as_deref(), Some("hello"));
     }
 }

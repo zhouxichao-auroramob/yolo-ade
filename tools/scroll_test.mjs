@@ -43,7 +43,20 @@ await run(`stick=true;toBottom($('#body'))`); await sleep(900);
 await wheel(-100, 4); await sleep(1000); let t0 = (await st()).top; await grow(20); await run(`showPending(S.sel);showPending(S.sel)`); await sleep(1000); a = await st();
 ok('翻上去读，出内容 + 发送状态变化，位置不动', a.top === t0 && !a.stick, [t0, a]);
 await wheel(3000, 3); await sleep(900); a = await st(); await grow(5); await sleep(300); let c = await st(); ok('自己滑回最底，接着跟', a.stick && c.gap <= 1, [a, c]);
-await run(`$('#body').scrollTop-=300`); await sleep(100); await grow(5); await sleep(900); a = await st(); ok('拖滚动条往上（没有按下通知），不拉回', a.gap > 300 && !a.stick, a);
+await cdp('Input.dispatchMouseEvent', {type: 'mouseMoved', x: await run(`return $('#body').getBoundingClientRect().right-6`), y: 300}); await run(`$('#body').scrollTop-=300`); await sleep(100); await grow(5); await sleep(900); a = await st(); ok('拖滚动条往上（没有按下通知），不拉回', a.gap > 300 && !a.stick, a);
 await run(`showPending(S.sel,true)`); await sleep(300); a = await st(); ok('自己发一句，跳到最底', a.gap <= 1 && a.stick, a);
 await run(`const m=$('#msgs'),k=[...m.children].slice(-10);k.forEach(x=>x.remove());await new Promise(r=>setTimeout(r,30));k.forEach(x=>m.append(x));`); await sleep(300); a = await st(); ok('在最底时重画（一缩一涨），仍在底', a.gap <= 1 && a.stick, a);
+// 以下都没有人在滚：不管页面自己怎么变，停在最底的就要一直在最底
+await cdp('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 620, y: 300});
+const home = async () => { await run(`upAt=0;stick=true;toBottom($('#body'))`); await sleep(1000); };
+await home(); await run(`const f=$('#resume')||$('#body').nextElementSibling;for(let i=0;i<4;i++){f.style.display='none';void $('#body').scrollTop;f.style.display='';void $('#body').scrollTop;await new Promise(r=>setTimeout(r,250));}`); await grow(4); await sleep(400); a = await st(); ok('下面的进展栏刷新（一缩一涨）后，新内容照样跟', a.gap <= 1 && a.stick, a);
+await home(); await run(`const m=$('#msgs'),k=[...m.children].slice(-10);k.forEach(x=>x.remove());void $('#body').scrollTop;k.forEach(x=>m.append(x));void $('#body').scrollTop;await 0;const t=performance.now();while(performance.now()-t<300);`); await sleep(300); await grow(4); await sleep(400); a = await st(); ok('重画时电脑正忙（卡 0.3 秒），新内容照样跟', a.gap <= 1 && a.stick, a);
+await home(); await run(`$('#msgs').insertAdjacentHTML('beforeend','<p class="msg"><img id="late"></p>');await new Promise(r=>setTimeout(r,300));$('#late').src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"/>')`); await sleep(500); a = await st(); ok('图片后加载出来把页面撑高，仍在底', a.gap <= 1 && a.stick, a);
+await home(); await run(`$('#late').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));$('#late').dispatchEvent(new PointerEvent('pointercancel',{bubbles:true}))`); await sleep(900); await run(`$('#body').scrollTop-=60`); await sleep(100); await grow(4); await sleep(400); a = await st(); ok('拖过图片（没有松手通知）后，照样跟', a.gap <= 1 && a.stick, a);
+await home(); await wheel(-1, 3); await grow(6); await sleep(1200); a = await st(); ok('手指蹭了一下（3 像素），新内容照样跟', a.gap <= 1 && a.stick, a);
+// 逐帧看：画到屏幕上的每一帧都要在底，不能先跳开再拉回来
+await home(); a = await run(`const b=$('#body'),m=$('#msgs'),f=b.nextElementSibling,ch=new MessageChannel();let on=true,worst=0,n=0;ch.port1.onmessage=()=>{worst=Math.max(worst,gapOf(b));n++;};
+const tick=()=>{ch.port2.postMessage(0);on&&requestAnimationFrame(tick)};requestAnimationFrame(tick);const w=ms=>new Promise(r=>setTimeout(r,ms));
+for(let i=0;i<30;i++){m.insertAdjacentHTML('beforeend','<p class="msg">流式内容 '+i+'<br>第二行</p>');if(i%5===0)f.style.paddingTop=(i%10?60:0)+'px';if(i%7===0){const k=[...m.children].slice(-6);k.forEach(x=>x.remove());void b.scrollTop;k.forEach(x=>m.append(x));}await w(35);}
+m.insertAdjacentHTML('beforeend','<img id="late2">');$('#late2').src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"/>');await w(400);f.style.paddingTop='';await w(100);on=false;return {worst:Math.round(worst),n}`); ok('边输出边重画、进展栏变高变矮、图片加载：每一帧都在底，不跳', a.worst <= 1 && a.n > 40, a);
 chrome.kill(); srv.close(); ws.close(); await sleep(300); await rm(dir, {recursive: true, force: true}).catch(() => {}); console.log(bad ? '有 ' + bad + ' 项不对' : '全部通过'); process.exit(bad ? 1 : 0);

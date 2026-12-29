@@ -3789,7 +3789,8 @@ const gapOf = b => b.classList.contains('chat') ? Math.abs(Math.min(0, b.scrollT
 const toBottom = b => { b.scrollTop = b.classList.contains('chat') ? 0 : b.scrollHeight; };
 // 人正在往上翻（刚拨过滚轮 / 触控板 / 按过往上的键）：这一小会儿谁都不许把页面拉回底
 let upAt = 0;
-const climbing = () => Date.now() - upAt < 800;
+// 还没真正离开底部（只是蹭了一下）的，很快就接着跟，免得攒一大段再跳下去
+const climbing = () => Date.now() - upAt < (stick ? 250 : 800);
 function follow() { const b = $('#body'); if (stick && b && !climbing()) toBottom(b); }
 // 往上翻着看的时候来了新内容：输入框上面出一个「有新内容」，点了回到底部、接着贴底
 function showNewBtn() {
@@ -3803,24 +3804,30 @@ function showNewBtn() {
   const b = $('#body');
   // 只有人自己滚（滚轮、触控板、按键、拖滚动条）才改「贴底」；页面重画时内容一缩一涨引起的滚动不算，不然新内容来了不往下跟
   // 停止跟随只认「往上翻」：往下滑、点一下的同时来了新内容，离底一下子变远，那不是人要离开底部
-  let touched = 0, holding = false, lastTop = 0, lastSize = '', changed = 0;
-  const sizeOf = () => b.scrollHeight + '/' + b.clientHeight;
+  let touched = 0, holding = false, dragged = false, downAt = null, edge = false, rest = 0;
   const mark = () => { touched = Date.now(); };
   b.addEventListener('wheel', e => { mark(); if (e.deltaY < 0) upAt = touched; else if (e.deltaY > 0) upAt = 0; }, {passive: true});
   b.addEventListener('touchmove', () => { mark(); upAt = touched; }, {passive: true});
   b.addEventListener('keydown', e => { mark(); if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) upAt = touched; }, {passive: true});
-  b.addEventListener('pointerdown', () => { holding = true; mark(); }, {passive: true});
-  window.addEventListener('pointerup', () => { if (holding) { holding = false; mark(); } }, {passive: true});
+  b.addEventListener('pointerdown', e => { holding = true; dragged = false; downAt = [e.clientX, e.clientY]; mark(); }, {passive: true});
+  // 松手不一定有 pointerup：拖图片、拖文字时系统接管，只给「取消」；切走窗口什么都不给。漏了一次就会一直当成按着、再也不跟
+  const release = () => { if (holding) { holding = false; mark(); } };
+  for (const t of ['pointerup', 'pointercancel', 'dragend', 'blur']) window.addEventListener(t, release, {passive: true});
+  window.addEventListener('pointermove', e => {
+    if (!e.buttons) release(); else if (holding && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) dragged = true;
+    // 拖滚动条不一定有按下的通知：看鼠标是不是在对话区右边那一条上
+    const q = b.getBoundingClientRect(); edge = e.clientX > q.right - 40 && e.clientX <= q.right + 4 && e.clientY >= q.top && e.clientY <= q.bottom;
+  }, {passive: true});
   // 上一次看到的离底距离：下面的状态框 / 卡片 / 输入框变高把对话区挤矮之前，人是不是在最底下
   let lastGap = 0;
   // 不是人在滚、人又停在最底下：不管是谁把它挪开了（内容一缩一涨、尺寸通知晚一拍），这一帧就拉回去，不等下面的兜底（晚了就看得见一跳）
   b.addEventListener('scroll', () => {
-    const now = Date.now(), own = holding || now - touched < 800, gap = gapOf(b), size = sizeOf(), rose = b.scrollTop < lastTop - 2;
-    // 拖滚动条不一定有按下的通知：内容没变过、高度也没变，位置却往上走了，就是人在拖
-    const up = rose && (climbing() || holding || (size === lastSize && now - changed > 150));
-    lastTop = b.scrollTop; lastSize = size;
+    const own = holding || Date.now() - touched < 800, gap = gapOf(b);
+    // 离开底部只认人的动作（往上拨、按键、按着拖、拖滚动条），而且真的往上走了一段。
+    // 页面自己重画、下面的进展栏一缩一涨也会让位置往上挪，那不是人要离开
+    const up = (climbing() || (holding && dragged) || edge) && rest - b.scrollTop > 8;
     // 离底多近才算「在最底下」：往上翻的人翻开一点点就算离开了，往下滑的人差一点也算到底了
-    if (gap <= 8) stick = true;
+    if (gap <= 8) { stick = true; if (gap <= 1) rest = b.scrollTop; }
     else if (up) stick = false;
     else if (own && !climbing() && gap <= 40) stick = true;
     else if (stick && !own && !climbing() && gap > 4) toBottom(b);
@@ -3829,11 +3836,11 @@ function showNewBtn() {
   // 兜底：人最后是停在最底下的（没往上翻），过一会儿发现不在底了（不管是什么挤的），拉回去。人正在滚的时候不动
   // 每一帧画之前看一眼：人停在最底下、没在自己滚，就贴回底。内容整段重画时一删一加、下面的状态框变高把对话区挤矮，
   // 浏览器会先把滚动位置截短；等滚动事件 / 尺寸通知再拉回去就晚了一帧，看得见一跳、还会被输入框盖住最后几行
-  const pin = () => { if (stick && !holding && !climbing() && !document.hidden && Date.now() - touched > 800 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
+  const pin = () => { if (stick && !holding && !climbing() && !document.hidden && Date.now() - touched > 250 && gapOf(b) > 1) toBottom(b); requestAnimationFrame(pin); };
   requestAnimationFrame(pin);
   // 内容变高、或者底下输入框 / 卡片变高把它挤矮了，都接着贴底
   // 里面内容的高度一变就贴底（长消息插进去之后才折叠、样式后套上这种，元素没增减但高度变了，也要跟上）
-  const ro = new ResizeObserver(() => { changed = Date.now(); if (!climbing() && (stick || lastGap <= 1)) { stick = true; toBottom(b); } lastGap = gapOf(b); });
+  const ro = new ResizeObserver(() => { if (!climbing() && (stick || lastGap <= 1)) { stick = true; toBottom(b); } lastGap = gapOf(b); });
   ro.observe(b);
   let watched = null;
   const below = new Set();
@@ -3842,7 +3849,7 @@ function showNewBtn() {
     // 对话区下面那几块（状态、要你做的、输入框）变高也要贴底
     for (const el of ['#live', '#todocard', '#resume'].map(q => $(q)).filter(Boolean)) if (!below.has(el)) { below.add(el); ro.observe(el); }
   };
-  new MutationObserver(() => { changed = Date.now(); watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
+  new MutationObserver(() => { watchPage(); follow(); }).observe(b, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden']});
   watchPage();
 }
 // 只在内容真的变了才换（每秒走的计时不算变化，由计时器自己更新），免得刷新太勤把正要点的按钮换掉
@@ -3929,6 +3936,7 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('[data-sq-jump]') && stickAt?.isConnected) {
     const body = $('#body'), off = stickAt.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    upAt = Date.now();
     body.scrollTo({top: body.scrollTop + off - 12, behavior: 'smooth'});
   }
 });
@@ -4143,7 +4151,7 @@ function roleChips(main) {
 function subLines(c) {
   const now = Date.now(), subs = (c.subs ?? []).filter(x => x.running || now - x.last < 5 * 60_000);
   // 让别家模型看一次（ade call）：没有自己的任务，跑着的时候也列一行
-  const asks = (c.jobs ?? []).filter(j => j.who).map(j => `<div class="rline quiet" data-open="${c.id}" data-tip="${esc(j.cmd)}"><span class="st busy"><i class="pulse"></i></span><span class="rw">${esc(j.who)} ${_t('在看')}</span><time><span data-tick="${now - j.secs * 1000}">${dur(j.secs * 1000)}</span></time></div>`).join('');
+  const asks = (c.jobs ?? []).filter(j => j.who).map(j => `<div class="rline quiet" data-open="${c.id}" data-tip="${esc(j.cmd.slice(0, 160))}"><span class="st busy"><i class="pulse"></i></span><span class="rw">${esc(j.who)} ${_t('在看')}</span><time><span data-tick="${now - j.secs * 1000}">${dur(j.secs * 1000)}</span></time></div>`).join('');
   if (!subs.length) return asks;
   const run = subs.filter(x => x.running), done = subs.filter(x => !x.running);
   const show = [...run.slice(0, 3), ...done.slice(-2)], more = run.length - Math.min(run.length, 3);
@@ -4367,6 +4375,42 @@ async function loadThreads(id, force) {
   } catch {}
 }
 
+// 一条后台命令：平时一行，点开看完整命令和最近的输出（开着时每 2 秒更新）
+S.jobOpen = new Map();   // pid → {id, cmd, out}
+function jobHtml(j, id, now) {
+  const o = S.jobOpen.get(j.pid), what = j.service ? _t(`本地服务`) : j.who ? `${esc(j.who)} ${_t('在看')}` : _t(`后台在跑`);
+  const tip = o ? _t('收起') : _t('展开看完整命令和输出');
+  return `<div class="dstep job${o ? ' open' : ''}"><button class="jopen" data-job-open="${j.pid}" data-of="${id}" aria-expanded="${!!o}" data-tip="${tip}"${j.service ? ` data-tip-sub="${_t('它开的本地服务，一直开着是正常的')}"` : ''}>${icon('terminal')}<span>${what}：<code>${esc(j.cmd)}</code></span>${icon(o ? 'up' : 'down', 'jar')}</button><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`
+    + (o ? `<div class="jobbox"><pre class="jcmd">${esc(o.cmd ?? j.cmd)}</pre><button class="icon-btn jcpy" data-job-copy="${j.pid}" aria-label="${_t('复制命令')}" data-tip="${_t('复制命令')}">${icon('copy')}</button><div class="jlab">${_t('最近的输出')}</div>${o.out ? `<pre class="jout">${esc(o.out)}</pre>` : `<div class="jnone">${o.wait ? _t('正在读取…') : o.out === '' ? _t('还没有输出') : _t('这条命令的输出看不到，可以到终端里查看')}</div>`}</div>` : '');
+}
+const drawFeed = id => { const c = S.detail?.conversation; if (c?.id === id) setHtml($('#feedbox'), feedHtml(c)); };
+async function peekJob(pid) {
+  const o = S.jobOpen.get(pid); if (!o || o.busy) return;
+  o.busy = true;
+  try { const {cmd, out} = await invoke('job_peek', {id: o.id, pid}); Object.assign(o, {cmd: cmd || o.cmd, out}); } catch {}
+  o.busy = o.wait = false;
+  if (S.jobOpen.get(pid) !== o || S.detail?.conversation?.id !== o.id) return;
+  // 你往上翻着看输出时不拉到底
+  const at = () => $(`#feedbox [data-job-open="${pid}"]`)?.closest('.dstep').nextElementSibling?.querySelector('.jout'), was = at();
+  const end = !was || was.scrollHeight - was.scrollTop - was.clientHeight <= 8;
+  drawFeed(o.id);
+  const b = at(); if (b && end) b.scrollTop = b.scrollHeight;
+}
+setInterval(() => {
+  const c = S.detail?.conversation; if (!S.jobOpen.size || document.hidden || !c) return;
+  const on = new Set((convOf(c.id)?.jobs ?? c.jobs ?? []).map(j => j.pid));
+  for (const [pid, o] of S.jobOpen) if (o.id === c.id) on.has(pid) ? peekJob(pid) : S.jobOpen.delete(pid);
+}, 2000);
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-job-open],[data-job-copy],[data-job-all]'); if (!b) return;
+  const d = b.dataset;
+  if (d.jobCopy) return navigator.clipboard.writeText(b.closest('.jobbox').querySelector('.jcmd').textContent).then(() => toast(_t('已复制')), err => toast(String(err)));
+  if (d.jobAll) { const s = S.jobAll ??= new Set(); s.has(d.jobAll) ? s.delete(d.jobAll) : s.add(d.jobAll); return drawFeed(d.jobAll); }
+  const pid = +d.jobOpen;
+  S.jobOpen.has(pid) ? S.jobOpen.delete(pid) : S.jobOpen.set(pid, {id: d.of, wait: true});
+  drawFeed(d.of); peekJob(pid);
+});
+
 // 进展面板：固定三行高（状态一行 + 最近两步），在干活、做完了、出错都在这三行里换内容，高度不变
 function feedHtml(c) {
   const L = S.live[c.id];
@@ -4382,7 +4426,8 @@ function feedHtml(c) {
   const flat = t => (t ?? '').replace(/^运行 /, '').replace(/\s+/g, '').slice(0, 50);
   const doing = new Set((S.live?.[c.id] ?? S.detail?.live)?.steps?.filter(s => !s.done).map(s => flat(s.cmd ?? s.text)) ?? []);
   const jobs = (convOf(c.id)?.jobs ?? c.jobs ?? []).filter(j => !doing.has(flat(j.cmd)));
-  const jobRow = jobs.slice(0, 3).map(j => `<div class="dstep job">${icon('terminal')}<span${j.service ? ` data-tip="${_t('它开的本地服务，一直开着是正常的')}" data-tip-sub="${_t('用完了可以点右边停掉')}"` : ''}>${j.service ? _t(`本地服务`) : j.who ? `${esc(j.who)} ${_t('在看')}` : _t(`后台在跑`)}：<code title="${esc(j.cmd)}">${esc(j.cmd)}</code></span><em data-tip="${_t('开始于')} ${when(now - j.secs * 1000)}">${dur(j.secs * 1000)}</em><button class="jstop" data-stop-job="${j.pid}" data-of="${c.id}" data-tip="${_t('停掉这条命令')}" data-tip-sub="${_t('任务不受影响')}">${icon('stop')}</button></div>`).join('') + (jobs.length > 3 ? `<div class="dstep past early">${_t('后台还有')} ${jobs.length - 3} ${_t('条')}</div>` : '');
+  const jobAll = S.jobAll?.has(c.id);
+  const jobRow = (jobAll ? jobs : jobs.slice(0, 3)).map(j => jobHtml(j, c.id, now)).join('') + (jobs.length > 3 ? `<button class="dstep past early jmore" data-job-all="${c.id}">${jobAll ? _t('收起') : `${_t('后台还有')} ${jobs.length - 3} ${_t('条')}`}${icon(jobAll ? 'up' : 'down')}</button>` : '');
   // 平时放正在跑的那步（同时跑几条就放几条）和它的命令；点「N 步」展开最近 20 步
   const all = L?.steps ?? [], open = S.feedOpen?.has(c.id) && all.length > 0;
   // 没等到结果的才是「正在做」：同时发了两条、后一条先跑完时，正在做的是前一条
@@ -4425,7 +4470,7 @@ document.addEventListener('click', e => {
   const sj = e.target.closest?.('[data-stop-job]');
   if (sj) {
     e.stopPropagation(); sj.disabled = true; sj.classList.add('spin');
-    invoke('stop_job_cmd', {id: sj.dataset.of, pid: +sj.dataset.stopJob}).then(() => { sj.closest('.dstep')?.remove(); toast(_t('停掉了')); }, err => { sj.disabled = false; sj.classList.remove('spin'); toast(String(err)); });
+    invoke('stop_job_cmd', {id: sj.dataset.of, pid: +sj.dataset.stopJob}).then(() => { S.jobOpen.delete(+sj.dataset.stopJob); const row = sj.closest('.dstep'); row?.nextElementSibling?.matches('.jobbox') && row.nextElementSibling.remove(); row?.remove(); toast(_t('停掉了')); }, err => { sj.disabled = false; sj.classList.remove('spin'); toast(String(err)); });
     return;
   }
   const b = e.target.closest?.('[data-feed-more]'); if (!b) return;

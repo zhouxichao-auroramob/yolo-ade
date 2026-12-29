@@ -85,7 +85,7 @@ const Hands = (() => {
     d.style.cssText = `left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px`;
     document.body.append(d); setTimeout(() => d.remove(), 700);
   }
-  function show(el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({block: 'center'}); flash(el); }
+  function show(el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) { upAt = Date.now(); el.scrollIntoView({block: 'center'}); } flash(el); }
   function click(el) {
     if (el.disabled) throw new Error(`「${name(el)}」${_t('现在点不了')}`);
     show(el); if (isField(el)) el.focus(); el.click();
@@ -116,6 +116,7 @@ const Hands = (() => {
     el ??= from && [...from.querySelectorAll('*')].find(can);
     if (!el) throw new Error(_t('这里不用滚动'));
     const was = el.scrollTop, h = el.clientHeight * .8;
+    if (dir === 'up' || dir === 'top') upAt = Date.now();
     el.scrollTop = {up: was - h, down: was + h, top: 0, bottom: el.scrollHeight}[dir] ?? was + h;
     return el.scrollTop === was ? _t('已经到头了') : _t('滚动了');
   }
