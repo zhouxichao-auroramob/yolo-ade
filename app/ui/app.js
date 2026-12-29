@@ -6344,7 +6344,7 @@ ICONS.mic ??= '<path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <re
   const hint = t => { const h = $('#voicecap .vhint'); if (h) h.textContent = t; };
   const defaultHint = () => rec?.hold ? _t('松开结束 · 点输入框接着改') : _t('再点一下结束 · 点输入框接着改');
   const paint = st => {
-    for (const b of document.querySelectorAll('.micbtn')) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
+    for (const b of document.querySelectorAll('.micbtn[data-mic]')) { b.classList.toggle('on', st === 'on'); b.classList.toggle('fixing', st === 'fixing'); }
     if (!st) return $('#voicecap')?.remove();
     const c = cap(); c.className = st;
     hint(st === 'fixing' ? _t('在整理…') : defaultHint());
