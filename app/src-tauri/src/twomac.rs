@@ -328,10 +328,8 @@ impl Pair<'_> {
     fn fetch_b(&self) -> Result<PathBuf, String> {
         let tmp = dir().join(format!("other-{}", if self.b.cli == "agy" { "agy.db" } else { "talk.jsonl" }));
         if self.b.cli != "agy" && self.b.size as usize > crate::bigsend::SMALL {
-            let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(self.h, s, d, u);
             let mine = std::fs::read(local_path(&self.a.path)).map_err(|e| e.to_string())?;
-            let seed = shared_start(&sync::rewrite_chunk(&mine, self.ha, self.hb).0, self.b.size);
-            let data = crate::bigsend::fetch(&run, &remote_path_var(&self.b.path), self.b.size as usize, &seed, &dir().join(format!("part-{}", self.id)), crate::bigsend::until())?;
+            let data = fetch_big(self.h, self.b, &mine, self.ha, self.hb, &dir().join(format!("part-{}", self.id)))?;
             std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
             return Ok(tmp);
         }
@@ -545,6 +543,13 @@ fn shared_start(mine: &[u8], size: u64) -> Vec<u8> {
     m[..m.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)].to_vec()
 }
 
+/// 大的从那边接着取：`mine` 是这边已有的，换成那边的写法（家目录 `here` → `there`）当开头
+fn fetch_big(h: &Host, f: &FileInfo, mine: &[u8], here: &str, there: &str, part: &Path) -> Result<Vec<u8>, String> {
+    let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(h, s, d, u);
+    let seed = shared_start(&sync::rewrite_chunk(mine, here, there).0, f.size);
+    crate::bigsend::fetch(&run, &remote_path_var(&f.path), f.size as usize, &seed, part, crate::bigsend::until())
+}
+
 /// 覆盖、合并前留一份（压缩过的），每个任务留最近 3 份：在 run/sync/backup
 fn backup_script(id: &str, cli: &str) -> String {
     let src = if cli == "agy" { "T=$(mktemp); sqlite3 \"$P\" \".backup '$T'\" && gzip -c \"$T\" > \"$F\" && rm -f \"$T\"" } else { "gzip -c \"$P\" > \"$F\"" };
@@ -681,18 +686,20 @@ fn pull_whole(h: &Host, f: &FileInfo, to: &str, from_home: &str, to_home: &str, 
         std::fs::rename(&inc, &dst).map_err(|e| e.to_string())?;
         return Ok((data.len() as u64, f.size));
     }
-    let p = remote_path_var(&f.path);
+    // 取的时候这边自己写了它（新开的会话）：不覆盖，下一轮再比
+    let size = || std::fs::metadata(&dst).map_or(0, |m| m.len());
+    let was = size();
     let bytes = if f.size as usize > crate::bigsend::SMALL {
-        let run = |s: &str, d: Option<&[u8]>, u: Option<std::time::Instant>| remote_until(h, s, d, u);
         let mine = std::fs::read(&dst).unwrap_or_default();
-        let seed = shared_start(&sync::rewrite_chunk(&mine, to_home, from_home).0, f.size);
-        let part = PathBuf::from(format!("{}.ade-part", dst.display()));
-        crate::bigsend::fetch(&run, &p, f.size as usize, &seed, &part, crate::bigsend::until())?
+        fetch_big(h, f, &mine, to_home, from_home, &PathBuf::from(format!("{}.ade-part", dst.display())))?
     } else {
-        remote(h, &format!("{p}; cat \"$P\""), None)?
+        remote(h, &format!("{}; cat \"$P\"", remote_path_var(&f.path)), None)?
     };
     let (out, used) = sync::rewrite_chunk(&bytes, from_home, to_home);
     before()?;
+    if size() != was {
+        return Err("这边刚又变了，下一轮再写".into());
+    }
     write_atomic(&dst, &out)?;
     Ok((out.len() as u64, used as u64))
 }

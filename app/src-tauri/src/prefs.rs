@@ -204,9 +204,9 @@ fn swap_seen(app: &App, id: &str) -> Option<(i64, u32)> {
 
 /// 给页面看的：换走的这次会不会自动换回
 pub fn fill_swap(app: &App, d: &mut yade_core::model::ConversationDetail) {
-    let id = d.conversation.id.clone();
+    let id = &d.conversation.id;
     if let Some(s) = d.swap.as_mut() {
-        s.auto = alive(app, &id) && swap_count(swap_seen(app, &id), s.at).1 <= AUTO_TIMES;
+        s.auto = alive(app, id) && swap_count(swap_seen(app, id), s.at).1 <= AUTO_TIMES;
     }
 }
 
@@ -231,8 +231,9 @@ pub fn watch_swaps(handle: tauri::AppHandle) {
                     let _ = handle.emit("model-swapped", json!({"id": t.id, "from": s.from, "to": s.to, "auto": auto}));
                     crate::mobile::changed();
                 }
-                if auto {
-                    let _ = swap_back(&handle, &app, &t.id);
+                // 没换成（那一刻终端正好没了）：下一趟再试
+                if auto && swap_back(&handle, &app, &t.id).is_err() {
+                    done.remove(&t.id);
                 }
             }
         }

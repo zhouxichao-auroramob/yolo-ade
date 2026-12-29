@@ -14,12 +14,13 @@ pub const SMALL: usize = 512 * 1024;
 const PULL: usize = 2 * 1024 * 1024;
 
 /// 一轮同步里传大文件最多用多久：到点就停，让别的任务、检测也能用上线路
+const ROUND: Duration = Duration::from_secs(90);
 static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 pub fn start_round() {
-    *UNTIL.lock().unwrap() = Some(Instant::now() + Duration::from_secs(90));
+    *UNTIL.lock().unwrap() = Some(Instant::now() + ROUND);
 }
 pub fn until() -> Instant {
-    UNTIL.lock().unwrap().unwrap_or_else(|| Instant::now() + Duration::from_secs(90))
+    UNTIL.lock().unwrap().unwrap_or_else(|| Instant::now() + ROUND)
 }
 
 fn sha(b: &[u8]) -> String {
@@ -39,6 +40,8 @@ pub fn send(run: Run, pvar: &str, data: &[u8], guard: &str, before: &str, until:
         "{pvar}; mkdir -p \"$(dirname \"$P\")\"; for F in \"$P.ade-part\" \"$P\"; do if [ -f \"$F\" ]; then echo \"$(stat -f %z \"$F\") $(shasum -a 256 < \"$F\" | cut -d' ' -f1)\"; else echo '0 -'; fi; done"
     );
     let out = String::from_utf8_lossy(&run(&look, None, None)?.0).into_owned();
+    // 传的时候那边自己写了它（新开的会话）：到换的时候大小就不是这个了，不换
+    let was: usize = out.lines().nth(1).and_then(|l| l.split(' ').next()?.parse().ok()).ok_or("看不到那边的文件")?;
     // 那边已有的（上次没传完的、现在用的那份）是不是正好是 data 的开头
     let mut good = out.lines().map(|l| {
         let (n, h) = l.split_once(' ').unwrap_or(("0", "-"));
@@ -61,7 +64,7 @@ pub fn send(run: Run, pvar: &str, data: &[u8], guard: &str, before: &str, until:
         return Err(not_done(have, data.len()));
     }
     let done = format!(
-        "{pvar}; [ \"$(shasum -a 256 < \"$P.ade-part\" | cut -d' ' -f1)\" = {} ] || {{ rm -f \"$P.ade-part\"; echo '传过去的对不上，下一轮重传' >&2; exit 7; }}; {{ {guard}; }} && {{ {before}; }} && mv \"$P.ade-part\" \"$P\"",
+        "{pvar}; [ \"$(shasum -a 256 < \"$P.ade-part\" | cut -d' ' -f1)\" = {} ] || {{ rm -f \"$P.ade-part\"; echo '传过去的对不上，下一轮重传' >&2; exit 7; }}; [ \"$(stat -f %z \"$P\" 2>/dev/null || echo 0)\" = {was} ] || {{ echo '那边刚又变了，下一轮再写' >&2; exit 5; }}; {{ {guard}; }} && {{ {before}; }} && mv \"$P.ade-part\" \"$P\"",
         sha(data)
     );
     run(&done, None, None).map(|_| ())
@@ -92,7 +95,14 @@ pub fn fetch(run: Run, pvar: &str, size: usize, seed: &[u8], part: &Path, until:
             }
         }
     }
+    // 分很多次取的，中间那边可能改过前面的内容：整份对上才算取到。核对时网断了，取到的留着
+    let ok = same(&got).inspect_err(|_| {
+        let _ = std::fs::write(part, &got);
+    })?;
     let _ = std::fs::remove_file(part);
+    if !ok {
+        return Err("取回来的对不上，下一轮重取".into());
+    }
     Ok(got)
 }
 
@@ -166,6 +176,47 @@ mod tests {
         assert!(fetch(&run, &pvar, data.len(), &data[..100], &part, Instant::now()).is_err());
         assert_eq!(fetch(&run, &pvar, data.len(), &data[..100], &part, far).unwrap(), data);
         assert_eq!(fetch(&run, &pvar, data.len(), b"xx", &part, far).unwrap(), data);
+        assert!(!part.exists());
+        // 最后核对时网断了：取到的留着，下一轮不用重传
+        let (n, cut) = (Cell::new(0), Cell::new(true));
+        let flaky = |s: &str, d: Option<&[u8]>, u: Option<Instant>| {
+            if s.contains("tail -c") {
+                n.set(n.get() + 1);
+            } else if n.get() > 0 && cut.get() {
+                return Err("断了".to_string());
+            }
+            run(s, d, u)
+        };
+        assert!(fetch(&flaky, &pvar, data.len(), b"", &part, far).is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), data);
+        cut.set(false);
+        n.set(0);
+        assert_eq!(fetch(&flaky, &pvar, data.len(), b"", &part, far).unwrap(), data);
+        assert_eq!(n.get(), 0, "没再传一遍");
+        // 传的时候那边自己写了它：不覆盖
+        let writing = |s: &str, d: Option<&[u8]>, u: Option<Instant>| {
+            let r = run(s, d, u);
+            if d.is_some() {
+                std::fs::write(&p, "新写的").unwrap();
+            }
+            r
+        };
+        std::fs::remove_file(&p).unwrap();
+        assert!(send(&writing, &pvar, &data, "true", "true", far).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "新写的");
+        std::fs::write(&p, &data).unwrap();
+        // 取到一半那边把前面改了：不能把两个版本拼在一起
+        let n = Cell::new(0);
+        let changing = |s: &str, d: Option<&[u8]>, u: Option<Instant>| {
+            if s.contains("tail -c") {
+                n.set(n.get() + 1);
+                if n.get() == 2 {
+                    std::fs::write(&p, vec![b'x'; data.len()]).unwrap();
+                }
+            }
+            run(s, d, u)
+        };
+        assert!(fetch(&changing, &pvar, data.len(), b"", &part, far).unwrap_err().contains("对不上"));
         assert!(!part.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
