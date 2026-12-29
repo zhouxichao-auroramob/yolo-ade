@@ -1079,6 +1079,23 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     Ok(match (text.is_empty(), a.from.is_empty()) { (true, _) => "好", (_, true) => "记下了", _ => "已经回给对方了" }.into())
 }
 
+/// 你在消息渠道那边定了这件事。ours = 选的是 ADE 自己的卡片：由 ADE 去回；直接回了一句话的，由处理方去回。
+/// 还要动手的返回要办的那件，办好了由 ADE 一起回
+fn decide_there(a: &mut Ask, answer: String, ours: bool, now: i64) -> Option<Ask> {
+    a.state = "done".into();
+    a.answer = answer;
+    a.done_at = now;
+    let next = follow_up(a, now);
+    a.told = !ours && next.is_none();
+    next
+}
+
+/// 这一轮该回哪几条消息：刚定下来的，和上次没发出去的
+fn to_reply(list: &[Ask], before: &[Ask]) -> std::collections::BTreeSet<String> {
+    let was_open = |i: usize| before.get(i).is_some_and(|b| b.state != "done");
+    list.iter().enumerate().filter(|(i, a)| a.state == "done" && !a.from.is_empty() && (was_open(*i) || a.own && !a.told)).map(|(_, a)| a.from.clone()).collect()
+}
+
 /// 放久了没答的转到消息渠道；已经转过去、在那边答了的，这边收起
 fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
     let _g = ASKS.lock().unwrap();
@@ -1102,12 +1119,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                 Some(theirs.unwrap_or(t))
             });
             if let Some(v) = v {
-                a.state = "done".into();
-                a.answer = v;
-                a.done_at = now;
-                a.told = !ours; // 直接回了一句话的，由处理方去回
-                if let Some(n) = follow_up(a, now) {
-                    a.told = false; // 还要去办的：办好了由 ADE 一起回
+                if let Some(n) = decide_there(a, v, ours, now) {
                     steps.push(n);
                 } else if ours {
                     tell.push(format!("用户在接待里定了一件事：「{}」→「{}」，会回给对方（需要接着做什么就由你来做；只是知会的不用回复）", a.text, a.answer));
@@ -1133,8 +1145,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
         }
     }
     // 同一条消息的几件事，有的在 ADE 里定、最后一件在那边答的：ADE 里定的那几件这时补回
-    let last: Vec<String> = list.iter().zip(&before).filter(|(a, b)| a.state == "done" && !a.from.is_empty() && (b.state != "done" || a.own && !a.told)).map(|(a, _)| a.from.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    for from in last {
+    for from in to_reply(&list, &before) {
         let Some(t) = whole_reply(&list, &from) else { continue };
         if call(&["answer", &c.sub, &from, &t]).is_err() {
             // 过几秒再试（内容一样，对方那边不会收到两遍）；十分钟还不行才让你看一眼
@@ -1568,7 +1579,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
+    use super::{decide_there, to_reply, add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1638,6 +1649,30 @@ mod tests {
         let a = |id: &str, at: i64, from: &str| Ask { id: id.into(), at, from: from.into(), ..Default::default() };
         let l = with_moved(vec![a("mine", 5, "m2")], vec![a("moved", 3, "m1"), a("elsewhere", 4, "m9")], &["m1".into(), "m2".into()]);
         assert_eq!(l.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["moved", "mine"]);
+    }
+
+    #[test]
+    fn a_choice_on_our_card_is_carried_out_and_answered_once() {
+        let ask = |id: &str, effect: &str| Ask { id: id.into(), at: 1, from: "m1".into(), card: format!("card-{id}"), own: true, state: "open".into(), told: false, options: vec!["开".into()], effects: vec![effect.into()], ..Default::default() };
+        // 不用动手的：这一轮就回；没发出去下一轮接着回，发出去了就不再回
+        let before = vec![ask("a", "回对方：可以开")];
+        let mut list = before.clone();
+        assert!(decide_there(&mut list[0], "开".into(), true, 9).is_none());
+        for was in [&before, &list.clone()] {
+            assert_eq!(to_reply(&list, was).into_iter().collect::<Vec<_>>(), ["m1"]);
+            assert_eq!(whole_reply(&list, "m1").as_deref(), Some("可以开"));
+        }
+        list[0].told = true;
+        assert!(to_reply(&list, &list.clone()).is_empty());
+        // 要动手的：只多出一件要办的，办完之前不回
+        let mut list = vec![ask("b", "要办：加上只读权限")];
+        let todo = decide_there(&mut list[0], "开".into(), true, 9).unwrap();
+        assert!(todo.todo && todo.text.contains("只读权限"));
+        list.push(todo);
+        assert_eq!(whole_reply(&list, "m1"), None);
+        // 直接回了一句话的：由处理方去回，这边不再回
+        let mut a = ask("c", "回对方：可以开");
+        assert!(decide_there(&mut a, "开".into(), false, 9).is_none() && a.told);
     }
 
     #[test]
