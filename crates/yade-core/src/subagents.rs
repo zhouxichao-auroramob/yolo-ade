@@ -38,6 +38,20 @@ fn ctime(p: &Path) -> i64 {
 /// 记录超过这么久没动，就算它没写 finished 也当做完了（被打断、ADE 重启）
 const STALE_MS: i64 = 10 * 60_000;
 
+/// Claude 子代理的名字：派活时写的那句说明，没写就用种类
+fn name_in(meta: &serde_json::Value) -> String {
+    [&meta["description"], &meta["agentType"]].into_iter().filter_map(|v| v.as_str()).map(str::trim).find(|s| !s.is_empty()).unwrap_or("").to_string()
+}
+
+/// Claude：按 id 找它开的子代理叫什么
+pub(crate) fn claude_name(session: &Path, id: &str) -> Option<String> {
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return None;
+    }
+    let s = std::fs::read_to_string(session.with_extension("").join(format!("subagents/agent-{id}.meta.json"))).ok()?;
+    Some(name_in(&serde_json::from_str(&s).ok()?)).filter(|n| !n.is_empty())
+}
+
 /// Claude：`<会话>.jsonl` → 它开的子代理
 pub fn claude(session: &Path, now: i64) -> Vec<SubAgent> {
     let dir = session.with_extension("").join("subagents");
@@ -51,11 +65,10 @@ pub fn claude(session: &Path, now: i64) -> Vec<SubAgent> {
         let log = dir.join(format!("{stem}.jsonl"));
         let last = mtime(&log).max(mtime(&p));
         let finished = meta["finished"].as_bool().unwrap_or(false);
-        let desc = meta["description"].as_str().unwrap_or("").trim();
         let kind = meta["agentType"].as_str().unwrap_or("").to_string();
         out.push(SubAgent {
             id: log.to_string_lossy().into_owned(),
-            name: if desc.is_empty() { kind.clone() } else { desc.to_string() },
+            name: name_in(&meta),
             kind,
             running: !finished && now - last < STALE_MS,
             started: ctime(&log),

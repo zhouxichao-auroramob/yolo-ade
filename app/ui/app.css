@@ -2531,7 +2531,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .fired details[open] summary svg:last-child{transform:rotate(90deg)}
 .fired summary span{flex:none}
 .fired summary b{font-weight:400;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.firedbody{margin:6px 0 4px 7px;padding:2px 0 2px 14px;border-left:2px solid var(--line);font-size:13px;color:var(--muted);max-height:320px;overflow:auto}
+.firedbody{margin:6px 0 4px 7px;padding:2px 0 2px 14px;border-left:2px solid var(--line);font-size:13px;color:var(--muted);max-height:60vh;overflow:auto}
 /* 说明文件体检 */
 .sktabs{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--line)}
 .sktabs button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-size:13.5px;font-weight:500;color:var(--muted)}

@@ -66,7 +66,8 @@ fn claude_key(v: &Value) -> Option<Key> {
         "attachment" if v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command") => {
             let typed = v.pointer("/attachment/commandMode").and_then(Value::as_str).is_none_or(|m| m == "prompt");
             let img = has(v.pointer("/attachment/prompt"), "image");
-            if typed && (img || !auto(&texts(v.pointer("/attachment/prompt")))) { USER } else { 0 }
+            let t = texts(v.pointer("/attachment/prompt"));
+            if typed && (img || !auto(&t) && !crate::transcript::claude_injected(t.trim_start())) { USER } else { 0 }
         }
         _ => 0,
     };

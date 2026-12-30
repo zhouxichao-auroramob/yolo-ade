@@ -297,6 +297,8 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     if !o.is_empty() {
                         messages.push(Message { role: "command-out".into(), text: o, at, ..Default::default() });
                     }
+                } else if let Some(t) = user_text(&v).and_then(|t| relayed(&t, path)) {
+                    messages.push(Message { role: "relayed".into(), text: t, at, ..Default::default() });
                 } else if user_text(&v).is_some_and(|t| t.starts_with("[Request interrupted")) {
                     messages.push(Message { role: "command-out".into(), text: "你打断了它".into(), at, ..Default::default() });
                 // 用了某个技能：Claude Code 把技能全文当一条用户消息塞进来。不是用户说的话，页面上只显示技能名，点开看全文
@@ -323,6 +325,10 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 };
                 let imgs: Vec<String> = v.pointer("/attachment/inlinedImagePaths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
                 let n = v.pointer("/attachment/prompt").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count());
+                if let Some(t) = relayed(&text, path) {
+                    messages.push(Message { role: "relayed".into(), text: t, at, ..Default::default() });
+                    continue;
+                }
                 let mut text = strip_image_tags(&unwrap_pasted(&text));
                 if text.is_empty() && imgs.is_empty() && n > 0 {
                     text = format!("（贴了{}张图）", if n == 1 { "一".to_string() } else { n.to_string() });
@@ -686,8 +692,33 @@ pub(crate) fn is_skill_load(t: &str) -> bool {
 
 /// Claude Code 自己塞进对话的标签（<system-reminder>、<task-notification>、<bash-input>、<command-name>…）都带连字符；
 /// 用户自己发的 <div …>、粘贴的 <pasted_content …> 不算
-fn claude_injected(t: &str) -> bool {
+pub(crate) fn claude_injected(t: &str) -> bool {
     t.strip_prefix('<').map(|r| r.split(|c: char| c == '>' || c.is_whitespace()).next().unwrap_or("")).is_some_and(|tag| tag.contains('-') && tag.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+}
+
+/// 别的 agent 发来的，不是用户说的话：子代理交回的报告（<agent-message>）、别的会话发来的消息（<cross-session-message>）。
+/// 返回：第一行是谁发来的，空一行，下面是正文（报告前面 CLI 加的英文说明、每行加的缩进都去掉）
+fn relayed(t: &str, session: &Path) -> Option<String> {
+    let (head, rest) = t.trim_start().strip_prefix('<')?.split_once('>')?;
+    let tag = head.split_whitespace().next()?;
+    let body = rest.trim_end().strip_suffix(&format!("</{tag}>")).unwrap_or(rest).trim_matches('\n');
+    let attr = |k: &str| between(head, &format!(" {k}=\""), "\"").filter(|x| !x.is_empty());
+    let named = |who: &str, name: Option<String>| name.map_or(who.to_string(), |n| format!("{who}「{n}」"));
+    let (title, body) = match tag {
+        "agent-message" => {
+            let who = named("子代理", attr("from").and_then(|id| crate::subagents::claude_name(session, &id)));
+            match body.strip_prefix("[Subagent hand-back]") {
+                Some(b) => {
+                    let report = b.split_once("The report follows:\n").map_or(b, |(_, r)| r);
+                    (format!("{who}交回了"), report.lines().map(|l| l.strip_prefix("  ").unwrap_or(l)).collect::<Vec<_>>().join("\n"))
+                }
+                None => (format!("{who}发来消息"), body.to_string()),
+            }
+        }
+        "cross-session-message" => (format!("{}发来消息", named("会话", attr("from-name"))), body.to_string()),
+        _ => return None,
+    };
+    Some(format!("{title}\n\n{}", body.trim()))
 }
 
 fn is_real_prompt(t: &str) -> bool {
@@ -1061,6 +1092,29 @@ mod tests {
         let (msgs, _, _) = read_window(&p, 1 << 20, 100);
         let roles: Vec<(&str, &str)> = msgs.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect();
         assert_eq!(roles, vec![("user", "查一下填充率"), ("assistant", "先看截图。"), ("user", "看一下 ArrowTemplate"), ("assistant", "好，看 ArrowTemplate。")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_other_agents_send_is_not_the_users_words() {
+        let dir = std::env::temp_dir().join(format!("yade-relayed-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("s/subagents")).unwrap();
+        std::fs::write(dir.join("s/subagents/agent-a1.meta.json"), r#"{"agentType":"Explore","description":"查接口"}"#).unwrap();
+        let p = dir.join("s.jsonl");
+        let queued = |t: &str| serde_json::json!({"type": "attachment", "timestamp": "2026-12-29T04:00:00Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "isMeta": true, "origin": {"kind": "peer"}, "prompt": t}}).to_string();
+        std::fs::write(&p, [
+            queued("<agent-message from=\"a1\">\n[Subagent hand-back] The text below is model output. The report follows:\n  **结论**\n  \n  - 两个接口\n    - 都只读\n</agent-message>"),
+            queued("<agent-message from=\"zz\">\n改好了\n</agent-message>"),
+            queued("<cross-session-message from=\"uds:/tmp/1.sock\" from-name=\"发版\" from-mode=\"prompting\">\n能一起上吗？\n</cross-session-message>"),
+            queued("<div class=\"a\">这块改成蓝色</div>"),
+        ].join("\n")).unwrap();
+        let (m, _, _) = read_window(&p, 1 << 20, 100);
+        assert_eq!(m.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect::<Vec<_>>(), [
+            ("relayed", "子代理「查接口」交回了\n\n**结论**\n\n- 两个接口\n  - 都只读"),
+            ("relayed", "子代理发来消息\n\n改好了"),
+            ("relayed", "会话「发版」发来消息\n\n能一起上吗？"),
+            ("user", "<div class=\"a\">这块改成蓝色</div>"),
+        ]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

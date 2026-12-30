@@ -4092,10 +4092,17 @@ function renderMsgs(d, c, fresh) {
   });
   function msgHtml(g, j) {
     // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
-    // 定时任务到点：一行小字，点开看它要做的事
+    // 不是你说的、可以点开看全文的：一行小字
+    const fold = (ic, head, one, body) => `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon(ic)}<span>${esc(head)}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(body)}</div></details></div>`;
+    // 子代理交回的报告、别的会话发来的消息：第一行是谁，下面是正文
+    if (g.role === 'relayed') {
+      const [head, ...rest] = g.parts[0].text.split('\n'), body = rest.join('\n').trim();
+      return fold('users', _tb(head), body.split('\n').map(l => l.replace(/[#*`>|]+/g, ' ').trim()).find(l => /[\p{L}\p{N}]/u.test(l)) ?? '', body);
+    }
+    // 定时任务到点：点开看它要做的事
     if (g.role === 'command' && g.parts[0].text.startsWith('定时到点：')) {
       const t = g.parts[0].text.slice(5).trim(), one = t.replace(/^【[^】]*】\s*/, '').split(/\n|(?<=[。；])/)[0].trim() || t;
-      return `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon('clock')}<span>${_t('定时到点')}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(t)}</div></details></div>`;
+      return fold('clock', _t('定时到点'), one, t);
     }
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     // 接口报错：不是它说的话，一行小字；停在这里的，ADE 会自己让它接着做
