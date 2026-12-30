@@ -1529,8 +1529,9 @@ fn start_review(handle: &tauri::AppHandle, app: &App, target: &str, spec: Option
          {latest}{subject}{changes}{focus}\n\
          Check the real work, not the description: open images and drafts, read the diff for code and check its reported test results (run the affected tests only if they're missing or doubtful), verify documents against the data and sources.\n\
          List issues as must fix / should fix / optional, each with evidence (file:line, link or command output) and the concrete fix. \
-         \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements. \
+         \"Must fix\" is only for real breakage: wrong results, lost money or data, crashes, security holes, clearly unmet requirements, wasted load on a path that runs often. \
          Don't hunt for problems, raise hypothetical edge cases or re-raise settled points; with no must-fix items, pass it.\n\
+         {PERF_CHECK}\n\
          For code or a technical plan, once you've checked it is correct, check its design against the standards below. Search the codebase before calling something duplicated or missing. \
          A design problem is \"should fix\" and doesn't block: at most five, worst first, each naming the concrete cost and what to do instead (the existing code to use, the dependency to cut, the code to delete). Leave out anything a formatter or linter would catch.\n\
          {CODE_GUIDE}\n\
@@ -2895,7 +2896,10 @@ If you need a picture you have no path for, say which one and ask the user to pa
 const CODE_GUIDE: &str = include_str!("code_guide.txt").trim_ascii_end();
 
 /// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
-const BRIEF_VERSION: u32 = 12;
+/// 评审必查的性能：从头到尾数一笔要发多少条查询、多少是重复读的
+const PERF_CHECK: &str = include_str!("perf_check.txt").trim_ascii_end();
+
+const BRIEF_VERSION: u32 = 13;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
 fn with_carry(app: &App, id: &str, text: &str) -> String {
@@ -3170,46 +3174,6 @@ fn watch_main_reviews(handle: tauri::AppHandle, app: Shared) {
             }
         }
     });
-}
-
-/// 这段时间里目录里有没有改动：git 仓库看提交和没提交的改动，不是仓库就看有没有文件改过（只看三层、最多几千个）
-fn produced_changes(dir: &std::path::Path, since_ms: i64) -> bool {
-    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
-    if git(&["rev-parse", "--is-inside-work-tree"]).is_some_and(|o| o.trim() == "true") {
-        let after = format!("--since=@{}", since_ms / 1000);
-        let commits = git(&["log", "--all", "--oneline", &after]).is_some_and(|o| !o.trim().is_empty());
-        return commits || git(&["status", "--porcelain"]).is_some_and(|o| !o.trim().is_empty());
-    }
-    fn walk(d: &std::path::Path, since: std::time::SystemTime, depth: u32, seen: &mut u32) -> bool {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            *seen += 1;
-            if *seen > 5000 {
-                return false;
-            }
-            let p = e.path();
-            let name = e.file_name();
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            if p.is_dir() {
-                if depth > 0 && walk(&p, since, depth - 1, seen) {
-                    return true;
-                }
-            } else if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t > since) {
-                return true;
-            }
-        }
-        false
-    }
-    let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since_ms.max(0) as u64);
-    walk(dir, since, 3, &mut 0)
-}
-
-/// 交回的是不是阶段成果（方案、完整模块、合并提测这类），是才自动送交叉评审；修一两处的小改动攒着，到阶段成果再审
-fn milestone(text: &str) -> bool {
-    let low = text.to_lowercase();
-    text.chars().count() > 300
-        || ["方案", "设计", "prd", "阶段", "模块", "全部", "整体", "合并", "提测", "上线", "完整", "milestone", "plan", "design", "complete", "ready for review"].iter().any(|k| low.contains(k))
 }
 
 /// 这个人本身就是评审（ADE 开的交叉评审，或者主 agent ade review 派的）：它交回的是评审意见，不能再拿去评审，
@@ -3942,12 +3906,9 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
             app.store.set_setting(&format!("report:{}", me.id), &serde_json::to_string(&r).map_err(err)?).map_err(err)?;
             thread_push(&app, &me.id, "kid", path, &text);
             // 方案、代码这类交回：ADE 自动交给交叉评审，评审交回时连同这份一起给主 agent（免得主 agent 没等评审就往下走）
-            // 只审真改了东西的阶段成果；排查、回答、一两步操作这类没改文件的不送审（用户 12-17：简单任务不用自动评审）
+            // 只审改得多的；小改动、排查、回答不送审
             let since = thread_of(&app, &me.id).iter().rev().find(|x| x.kind == "dispatch" || (x.kind == "send" && x.who != "kid")).map_or(me.created_at, |x| x.at);
-            let dir = me.cwd.clone().or_else(|| app.store.projects().into_iter().find(|p| p.id == me.project).map(|p| p.path));
-            let big = milestone(&text)
-                && if matches!(me.cli.as_str(), "claude" | "codex") { !own_work(&app, &tasks, me, since, false).is_empty() } else { dir.is_some_and(|d| produced_changes(std::path::Path::new(&d), since)) };
-            if path == "done" && auto_review(&app, me, &tasks) && big {
+            if path == "done" && auto_review(&app, me, &tasks) && yade_core::own::big(&own_work(&app, &tasks, me, since, false)) {
                 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _guard = LOCK.lock().unwrap();
                 match start_review(&handle, &app, &me.id, None, None, ReviewBy::Auto) {
@@ -3961,8 +3922,8 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                     Err(e) => progress::tell(up, Some(&me.id), format!("{} (Auto-review failed to start: {e}. Verify it yourself, or retry with ade review {}.)", report_note(me, &r), short(&me.id))),
                 }
             } else if path == "done" && auto_review(&app, me, &tasks) {
-                // 小改动、没改文件的：不单独送审，攒到阶段成果再审
-                progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: no file changes or not a milestone. Use ade review at the next milestone if it needs one.)", report_note(me, &r)));
+                // 小改动、没改文件的：不自动送审
+                progress::tell(up, Some(&me.id), format!("{} (Not auto-reviewed: a small change or no file changes. Check it yourself; use ade review only if it is high-risk.)", report_note(me, &r)));
             } else if is_reviewer(&app, me) && path == "done" {
                 // 评审交回：把它审的那几份交回一起带上
                 progress::tell(up, Some(&me.id), format!("{}{}", report_note(me, &r), release_held(&app, &me.id)));

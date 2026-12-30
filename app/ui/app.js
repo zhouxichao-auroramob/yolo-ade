@@ -2577,7 +2577,7 @@ function permMenu(btn) {
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：改动较大时自动交给另一个模型审，小改动不审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
   if (!s?.forced) return `<button class="mpill kid ${S.revOff?.[id] === false ? 'on' : ''}" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
@@ -2771,7 +2771,7 @@ function renderPick() {
   if (!s) return closePick();
   // 开着的时候会被后台的同步反复重画：没变就不动，变了也留住滚到哪
   const html = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
-    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
+    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`改动较大时也不再自动审`)}</span></div>` : '')
     + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
     + (pk.key.startsWith('rc:') ? `<div class="pk-foot">${s.own ? `<button class="link keep" data-rc-model-reset="${esc(pk.key.slice(3))}">${_t('改回跟主任务')}</button>` : ''}<span>${_t('下一条消息开始用')}</span></div>` : '')
     + (pk.key === 'voice' ? `<div class="pk-foot">${S.helpers.chosen ? `<button class="link keep" data-voice-reset>${_t('改回跟主 agent')}</button>` : ''}<span>${S.helpers.chosen ? '' : _t('跟主 agent 用同一家')}</span></div>` : '')
@@ -5826,7 +5826,7 @@ document.addEventListener('click', async e => {
     (S.revOff ??= {})[id] = off; closePick(); renderItems();
     invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
     const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
-    toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：方案、代码交回后自动审'));
+    toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：改动较大时自动审，小改动不审'));
     if (!off) openPick('rev:' + id, $('#rvpick button') ?? ro);   // 打开的同时就能选用谁审，不用再点一次
     return;
   }

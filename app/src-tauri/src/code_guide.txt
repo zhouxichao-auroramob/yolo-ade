@@ -4,7 +4,8 @@ Code standards. The project's own rules (CLAUDE.md, AGENTS.md, lint config) and 
 - The simplest thing that works: no layer, option or abstraction before there is a second real use, and no guard against a case that can't happen. Remove code the change leaves dead.
 - Readable: names use the domain's words and say what the thing is; short functions, flat control flow, no magic numbers; comments say why, not what.
 - Errors and resources: never swallow an error silently; handle it or pass it on with context. Validate at the boundary, trust inside. Release what you open.
-- Data and performance: changed APIs, stored data and messages keep working with older versions; no unbounded query, and no query or network call inside a loop when one batch would do.
+- Data: changed APIs, stored data and messages keep working with older versions.
+- Performance: know how many queries and remote calls one request, message or job costs, end to end. Read each piece of data once and pass it down instead of letting every method read it again; batch instead of querying or calling in a loop; no unbounded query and nothing that grows with history; do slow work before taking a lock. A path that runs often gets a test that caps its query count.
 - Security: no secrets in code, logs or error messages; never trust an identity or permission sent by the client.
 - Tests: new logic and bug fixes get a test that fails without the change and checks behaviour, not implementation.
 - Keep the diff to the task: no unrelated refactoring, renaming or reformatting.

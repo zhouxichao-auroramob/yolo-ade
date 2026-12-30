@@ -8,9 +8,17 @@ use std::path::Path;
 /// 文件 → 改了几行
 pub type Work = BTreeMap<String, usize>;
 
-/// 临时目录里的草稿、写给用户看的网页报告，不算改动
+/// 临时目录里的草稿、写给用户看的网页报告、agent 自己的笔记和缓存，不算改动
 fn scratch(p: &str) -> bool {
-    ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/dev/"].iter().any(|d| p.starts_with(d)) || p.contains("/.yolo/ade/")
+    ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/dev/"].iter().any(|d| p.starts_with(d))
+        || ["/.yolo/ade/", "/.claude/projects/", "/.cache/"].iter().any(|d| p.contains(d))
+        || p.ends_with("/&1")
+}
+
+/// 素材、数据、说明、自动生成的：行数再多也不是要审的代码
+fn not_code(p: &str) -> bool {
+    let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+    name.contains(".min.") || name.rsplit_once('.').is_some_and(|(_, e)| ["md", "txt", "log", "csv", "tsv", "json", "lock", "svg", "asset", "meta", "map", "snap", "pbxproj"].contains(&e))
 }
 
 /// 记录里 since 以后的那些行。记录可能几百 MB：从末尾往前翻，翻到更早的为止
@@ -220,9 +228,10 @@ pub fn work(records: &[std::path::PathBuf], dirs: &[String], since: i64, known: 
     out
 }
 
-/// 值得让另一个模型看一遍的大小
+/// 够大才自动交叉评审：代码改了 300 行以上，或者写了一份 100 行以上的文档（方案、设计）。
+/// 只看行数不看文件数：十个文件各改一两行也是小改动
 pub fn big(w: &Work) -> bool {
-    w.len() >= 8 || w.values().sum::<usize>() >= 300
+    w.iter().filter(|(p, _)| !not_code(p)).map(|(_, n)| n).sum::<usize>() >= 300 || w.iter().any(|(p, n)| p.to_lowercase().ends_with(".md") && *n >= 100)
 }
 
 #[cfg(test)]
@@ -268,6 +277,17 @@ mod tests {
         std::fs::write(&rec, line("python3 fix.py mine.py")).unwrap();
         assert_eq!(go().len(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_a_large_change_is_reviewed_by_itself() {
+        let w = |l: &[(&str, usize)]| l.iter().map(|(p, n)| (p.to_string(), *n)).collect::<Work>();
+        let many: Work = (0..12).map(|i| (format!("/r/src/f{i}.rs"), 9)).collect();
+        assert!(!big(&many), "十几个文件各改几行");
+        assert!(!big(&w(&[("/r/a.rs", 200), ("/r/font.asset", 9000), ("/r/package-lock.json", 5000), ("/r/README.md", 60)])));
+        assert!(big(&w(&[("/r/a.rs", 200), ("/r/b.kt", 100)])));
+        assert!(big(&w(&[("/r/doc/plan.md", 120)])));
+        assert!(scratch("/h/.claude/projects/x/memory/a.md") && scratch("/h/.cache/t/run.py") && scratch("/r/&1"));
     }
 
     #[test]
