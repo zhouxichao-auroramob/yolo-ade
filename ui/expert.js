@@ -1,9 +1,25 @@
 // 「写成专业 prompt」：看最近的对话和这次写的，认出你真正要办的事，指出哪里没说清，写成一段行家会这样写的 prompt。
 // 你定不了的地方给几个看得懂的方向点选。填进输入框，发之前看得到、能改；再点一下按钮恢复原文。
 const askSwap = new Map();    // 哪个输入框 → {was: 原文, now: 换上去的}
-let askPane = null;           // {ta, key, id, text, res, picks, not, busy, err, n}
+let askPane = null;           // {ta, key, id, nudge, text, res, picks, not, busy, err, n}
 const LOOK = -1;              // 选了「做成样例」
 const expertBtn = to => `<button class="micbtn exbtn" data-expert="${to}" aria-label="${_t('写成专业 prompt')}" data-tip="${_t('写成专业 prompt')}" data-tip-sub="${_t('看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文')}">${icon('expert')}</button>`;
+// 同一件事提了几次还没说清：图标呼吸亮，旁边写上行家的叫法，点了就用它写。点过、你又说了新的就收起来
+const nudgeSeen = new Map();   // 任务 id → 点过的是哪次（几点说的那句）
+const nudgeOf = id => { const n = S.detail?.conversation.id === id ? S.detail.nudge : null; return n && nudgeSeen.get(id) !== n.at && !pending[id]?.length ? n : null; };
+const nudgeWhy = n => _t('「{0}」提了 {1} 次，还没说清要改成什么样', n.about, n.times);
+function showNudge() {
+  const b = $('[data-expert="reply"]'), n = nudgeOf(S.sel); if (!b || (b.dataset.nudge ?? '') === String(n?.at ?? '')) return;
+  const el = document.createElement('div'); el.innerHTML = expertBtn('reply'); const nb = el.firstElementChild;
+  if (n) {
+    nb.dataset.nudge = n.at; nb.classList.add('nudge');
+    nb.dataset.tip = _t('换个问法：{0}', n.term);
+    nb.dataset.tipSub = [nudgeWhy(n), n.what, _t('点一下，用专业的说法写成 prompt')].filter(Boolean).join('\n');
+    nb.setAttribute('aria-label', nb.dataset.tip);
+    nb.insertAdjacentHTML('beforeend', `<span>${esc(nb.dataset.tip)}</span>`);
+  }
+  b.replaceWith(nb);
+}
 const askTask = box => box === 'prompt' ? '' : S.sel ?? '';   // box：输入框的元素 id
 const askKey = ta => ta.dataset.key || `${ta.id}:${askTask(ta.id)}`;
 
@@ -22,9 +38,10 @@ function askText(res, picks) {
 }
 function askHtml(p) {
   const {res, picks} = p;
-  const body = p.err ? `<div class="ax-msg">${esc(p.err)}<button class="ghost" data-ax-again>${_t('重试')}</button></div>`
+  const why = p.nudge ? `<p class="ax-why">${esc(nudgeWhy(p.nudge))}</p>` : '';
+  const body = why + (p.err ? `<div class="ax-msg">${esc(p.err)}<button class="ghost" data-ax-again>${_t('重试')}</button></div>`
     : !res || p.busy ? `<div class="ax-msg"><i class="spin"></i>${_t('在看最近的对话，写成专业的 prompt…')}</div>`
-    : `${res.goal ? `<p class="ax-say"><b>${_t('你要办的事')}</b>${esc(res.goal)}</p>` : ''}${res.issues?.length ? `<div class="ax-iss"><b>${_t('原来写的问题')}</b><ul>${res.issues.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}<div class="ax-p">${esc(res.prompt)}</div>${res.ask.map((a, i) => `<div class="ax-q" role="radiogroup" aria-label="${esc(a.q)}"><b>${esc(a.q)}</b><div class="ax-o${(a.opts.length + a.look) % 3 ? '' : ' three'}">${a.opts.map((o, j) => `<button role="radio" aria-checked="${picks[i] === j}" data-ax="${i}:${j}"><span>${esc(o.see)}</span><small>${esc(o.term)}</small></button>`).join('')}${a.look ? `<button class="look" role="radio" aria-checked="${picks[i] === LOOK}" data-ax="${i}:${LOOK}"><span>${_t('看了才知道')}</span><small>${_t('每种做一个小样例给我选')}</small></button>` : ''}</div></div>`).join('')}`;
+    : `${res.goal ? `<p class="ax-say"><b>${_t('你要办的事')}</b>${esc(res.goal)}</p>` : ''}${res.names?.length ? `<div class="ax-names"><b>${_t('专业的叫法')}</b><dl>${res.names.map(x => `<dt>${esc(x.term)}</dt><dd>${esc(x.what)}</dd>`).join('')}</dl></div>` : ''}${res.issues?.length ? `<div class="ax-iss"><b>${_t('原来写的问题')}</b><ul>${res.issues.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}<div class="ax-p">${esc(res.prompt)}</div>${res.ask.map((a, i) => `<div class="ax-q" role="radiogroup" aria-label="${esc(a.q)}"><b>${esc(a.q)}</b><div class="ax-o${(a.opts.length + a.look) % 3 ? '' : ' three'}">${a.opts.map((o, j) => `<button role="radio" aria-checked="${picks[i] === j}" data-ax="${i}:${j}"><span>${esc(o.see)}</span><small>${esc(o.term)}</small></button>`).join('')}${a.look ? `<button class="look" role="radio" aria-checked="${picks[i] === LOOK}" data-ax="${i}:${LOOK}"><span>${_t('看了才知道')}</span><small>${_t('每种做一个小样例给我选')}</small></button>` : ''}</div></div>`).join('')}`);
   const ready = res && !p.busy && !p.err;
   return `<header><b>${_t('写成专业 prompt')}</b>${ready ? `<button class="ibtn" data-ax-other data-tip="${res.ask.length ? _t('都不像，换一批') : _t('重新写一份')}">${icon('reset')}</button>` : ''}<button class="ibtn" data-ax-close data-tip="${_t('关闭')}" data-tip-sub="Esc">${icon('x')}</button></header><div class="ax-b">${body}</div>${ready ? `<footer><span>${res.ask.length ? _t('不选的由 AI 按最合适的定') : _t('填进去以后还能改，再点一下图标恢复原文')}</span><button class="primary sm" data-ax-use>${_t('填进输入框')}</button></footer>` : ''}`;
 }
@@ -68,7 +85,9 @@ document.addEventListener('click', e => {
     if (last && ta.value === last.now) { askSwap.delete(key); return askSet(ta, last.was); }
     // 任务里空着也行：按最近聊的写
     if (!ta.value.trim() && !id) { ta.focus(); return toast(_t('先写一句你想要的，再点这里')); }
-    askPane = {ta, key, id, text: ta.value, res: null, picks: [], not: [], busy: true, err: '', n: 0};
+    const nudge = ta.id === 'reply' ? nudgeOf(id) : null;
+    if (nudge) { nudgeSeen.set(id, nudge.at); showNudge(); }
+    askPane = {ta, key, id, nudge, text: ta.value, res: null, picks: [], not: [], busy: true, err: '', n: 0};
     return askLoad();
   }
   const p = askPane; if (!p || !e.target.closest?.('#askpane')) return;

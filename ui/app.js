@@ -2338,7 +2338,7 @@ function renderBody() {
   renderMsgs(d, c, firstOpen);
   maybeSuggest(c);
   setHtml($('#pendbox'), pendHtml(c.id));
-  refreshSug();
+  refreshSug(); showNudge();
   renderAttn(c);
 
   resume.hidden = false;
@@ -2577,7 +2577,7 @@ function permMenu(btn) {
 }
 // 交叉评审用哪个模型：默认用和被审的不一样的工具；选了就一律用选的
 function revPill(id) {
-  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
+  if (S.revOff?.[id]) return `<button class="mpill kid off" data-rev-on="${id}${_t(`" data-tip="点一下打开：改动较大时自动交给另一个模型审，小改动不审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('关')}</span></button>`;
   const s = S.revSpec[id];
   if (!s?.forced) return `<button class="mpill kid ${S.revOff?.[id] === false ? 'on' : ''}" data-pick="rev:${id}${_t(`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`)}${icon('clipboard-check')}<span class="pre">${_t(`交叉评审：`)}</span><span class="val">${_t('另一个模型')}</span></button>`;
   const {eff, name} = specInfo(s);
@@ -2771,7 +2771,7 @@ function renderPick() {
   if (!s) return closePick();
   // 开着的时候会被后台的同步反复重画：没变就不动，变了也留住滚到哪
   const html = (pk.view === 'models' ? pickModels(s) : pickEffort(s))
-    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`方案、代码交回后不再自动审`)}</span></div>` : '')
+    + (pk.key.startsWith('rev:') ? `<div class="pk-foot"><button class="link" data-rev-off="${pk.key.slice(4)}${_t(`">不交叉评审`)}</button><span>${_t(`改动较大时也不再自动审`)}</span></div>` : '')
     + (pk.key.startsWith('trn:') && s.forced !== false ? `<div class="pk-foot"><button class="link keep" data-trn-reset="${pk.key.slice(4)}">${_t('改回自动')}</button><span>${_t('用剩得最多那家的小模型，最快')}</span></div>` : '')
     + (pk.key.startsWith('rc:') ? `<div class="pk-foot">${s.own ? `<button class="link keep" data-rc-model-reset="${esc(pk.key.slice(3))}">${_t('改回跟主任务')}</button>` : ''}<span>${_t('下一条消息开始用')}</span></div>` : '')
     + (pk.key === 'voice' ? `<div class="pk-foot">${S.helpers.chosen ? `<button class="link keep" data-voice-reset>${_t('改回跟主 agent')}</button>` : ''}<span>${S.helpers.chosen ? '' : _t('跟主 agent 用同一家')}</span></div>` : '')
@@ -4092,10 +4092,17 @@ function renderMsgs(d, c, fresh) {
   });
   function msgHtml(g, j) {
     // 打的 / 命令：右边一枚等宽字体的命令胶囊；命令的输出接在下面，灰色小字
-    // 定时任务到点：一行小字，点开看它要做的事
+    // 不是你说的、可以点开看全文的：一行小字
+    const fold = (ic, head, one, body) => `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon(ic)}<span>${esc(head)}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(body)}</div></details></div>`;
+    // 子代理交回的报告、别的会话发来的消息：第一行是谁，下面是正文
+    if (g.role === 'relayed') {
+      const [head, ...rest] = g.parts[0].text.split('\n'), body = rest.join('\n').trim();
+      return fold('users', _tb(head), body.split('\n').map(l => l.replace(/[#*`>|]+/g, ' ').trim()).find(l => /[\p{L}\p{N}]/u.test(l)) ?? '', body);
+    }
+    // 定时任务到点：点开看它要做的事
     if (g.role === 'command' && g.parts[0].text.startsWith('定时到点：')) {
       const t = g.parts[0].text.slice(5).trim(), one = t.replace(/^【[^】]*】\s*/, '').split(/\n|(?<=[。；])/)[0].trim() || t;
-      return `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon('clock')}<span>${_t('定时到点')}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(t)}</div></details></div>`;
+      return fold('clock', _t('定时到点'), one, t);
     }
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     // 接口报错：不是它说的话，一行小字；停在这里的，ADE 会自己让它接着做
@@ -4756,7 +4763,7 @@ function saveDraft(id, text) {
   localStorage.setItem('drafts', JSON.stringify(all));
 }
 // sent：你刚发出去的这一下才拉到最底；之后它的状态变化（送到了、翻译好了、收起来了）不动你正在看的位置
-function showPending(id, sent) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); if (sent) { upAt = 0; stick = true; } follow(); }
+function showPending(id, sent) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); showNudge(); if (sent) { upAt = 0; stick = true; } follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
 // S.voiced[任务]：输入框里这句有语音说的，发出去要标出来；voice：不经过输入框、直接发的语音
 S.voiced = {};
@@ -5819,7 +5826,7 @@ document.addEventListener('click', async e => {
     (S.revOff ??= {})[id] = off; closePick(); renderItems();
     invoke('set_review_off', {id, off}).catch(err => toast(String(err)));
     const el = $('#rvpick'); if (el) el.innerHTML = revPill(id);
-    toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：方案、代码交回后自动审'));
+    toast(off ? _t('这个任务不交叉评审了') : _t('交叉评审打开了：改动较大时自动审，小改动不审'));
     if (!off) openPick('rev:' + id, $('#rvpick button') ?? ro);   // 打开的同时就能选用谁审，不用再点一次
     return;
   }
