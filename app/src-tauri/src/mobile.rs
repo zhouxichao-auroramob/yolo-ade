@@ -1137,7 +1137,12 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     }
     if action == "ask_help" {
         let not: Vec<String> = req["not"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
-        return crate::askhelp::ask(app, id, req["text"].as_str().unwrap_or(""), &not);
+        let res = crate::askhelp::ask(app, id, req["text"].as_str().unwrap_or(""), &not)?;
+        // 0.7.31 及以前的手机不认识 fine，当一句提示给它
+        if res["fine"] == true && req["fine"] != true {
+            return Err("都说清楚了，没有要改的".into());
+        }
+        return Ok(res);
     }
     if action == "ask_help_warm" {
         crate::askhelp::warm(app, id);
