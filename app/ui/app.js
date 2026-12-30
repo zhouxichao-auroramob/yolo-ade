@@ -1220,7 +1220,8 @@ function settingsList() {
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
     ['skills', 'blocks', _t('技能'), c ? (upWait().length ? `${upWait().length} ${_t('个有新版本')}` : skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
-    ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
+    // 两个数都是今天的：地方窄，「今天」只在悬停说明里写
+    ['stats', 'chart', _t('用量'), !S.stats ? '' : S.stats.github?.at ? `<i hidden>${_t(`今天`)} </i>${tok(tokSum(S.stats.total.today))} · ${S.stats.github.total.today.commits} ${_t('次提交')}` : `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}`],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
@@ -3009,6 +3010,20 @@ function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
   return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 14 天`)} ${tok(tokSum(a.total.d14))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
+// GitHub 上提交了几次、改了多少行。没装 gh 就不显示；没登录、没读成时说清楚
+function githubHtml(g, r) {
+  if (!g) return '';
+  const t = g.total[r], when0 = r === 'all' ? _t('最近 30 天') : '', n = v => v.toLocaleString('en-US');
+  const why = g.err === 'login' ? _t('gh 还没登录：在终端运行 gh auth login，登录后这里会显示') : g.err ? `${_t('这次没读到，稍后会再试：')}${g.err}` : '';
+  const title = `<div class="ctitle">${_t('GitHub 提交')}${when0 ? `<span class="sub">${when0}</span>` : ''}<span class="cmax">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : g.at ? `${esc(g.login)} · ${when(g.at)}${_t('读取')}` : ''}</span></div>`;
+  if (!g.at) return `<div class="card gh">${title}<div class="empty sm">${why ? esc(why) : _t('第一次要读最近 30 天的，大约一分钟')}</div></div>`;
+  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits), top = rows.slice(0, 6), rest = rows.slice(6);
+  const line = (name, v) => `<div class="ghr"><span class="sn">${name}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></div>`;
+  return `<div class="card gh">${title}
+    <div class="ghs"><span><b>${n(t.commits)}</b>${_t('次提交')}</span><span><b class="add">+${n(t.add)}</b>${_t('行')}</span><span><b class="del">−${n(t.del)}</b>${_t('行')}</span><span class="sub">${rows.length} ${_t('个仓库')}</span></div>
+    ${top.map(([k, v]) => line(esc(k), v)).join('')}${rest.length ? line(`${_t('另外')} ${rest.length} ${_t('个仓库')}`, rest.reduce((a, [, v]) => ({commits: a.commits + v.commits, add: a.add + v.add, del: a.del + v.del}), {commits: 0, add: 0, del: 0})) : ''}
+    <div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div></div>`;
+}
 // 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
 const RANGES = [['today', _t('今天')], ['d14', _t('近 14 天')], ['all', _t('全部')]];
 function statsRange() { try { const k = localStorage.getItem('statsRange'); return k === 'week' ? 'd14' : k || 'today'; } catch { return 'today'; } }
@@ -3099,7 +3114,7 @@ function statsHtml() {
         return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　${_t(`派出去`)} ${m.kids.length} ${_t(`人，自己`)} ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
       }).join('')}</details>`).join('') || _t('<div class="empty sm">这段时间没有任务用过</div>')}</div>`;
   const note = `<div class="sub snote">${_t(`只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。`)}${a.missing ? `${_t(`另有`)} ${a.missing} ${_t(`个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。`)}` : ''}</div>`;
-  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
+  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${githubHtml(a.github, r)}${byModel}${grid}${table}${note}</div>`;
 }
 function usagePop() {
   const list = S.usage ?? [];
@@ -3169,7 +3184,12 @@ async function refreshUsage() {
   S.usage = await invoke('usage').catch(() => S.usage);
   S.stats = await invoke('ade_stats', {tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => S.stats);
   renderSettings();
-  if (S.pop?.kind === 'stats') renderPop();
+  if (S.pop?.kind === 'stats') {
+    renderPop();
+    // GitHub 那边还在读：开着面板时隔几秒看一眼
+    clearTimeout(refreshUsage.again);
+    if (S.stats?.github?.busy) refreshUsage.again = setTimeout(refreshUsage, 5000);
+  }
   renderTabs(); if (S.pop?.kind === 'usage') renderPop();
 }
 

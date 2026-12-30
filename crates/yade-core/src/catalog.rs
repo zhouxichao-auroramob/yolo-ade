@@ -82,6 +82,11 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// 找一个命令行程序：从 Finder 打开的 App 的 PATH 很短，常见的安装目录也看
+pub fn which(name: &str) -> Option<String> {
+    find_cli(name, &search_dirs()).map(|p| p.to_string_lossy().into_owned())
+}
+
 fn find_cli(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let hit = dirs.iter().map(|d| d.join(name)).find(|p| p.is_file());
     if hit.is_some() || name != "codex" {

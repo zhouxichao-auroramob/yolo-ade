@@ -154,8 +154,8 @@ pub fn parse_claude(text: &str) -> Vec<Window> {
         .collect()
 }
 
-/// 只认 claude-hud 写的 ISO 时间：2026-12-15T10:00:00.000Z
-fn iso_ms(s: &str) -> Option<i64> {
+/// 只认 UTC 的 ISO 时间：2026-12-15T10:00:00.000Z、2026-12-15T10:00:00Z
+pub fn iso_ms(s: &str) -> Option<i64> {
     let (d, t) = s.trim_end_matches('Z').split_once('T')?;
     let mut d = d.split('-').map(|x| x.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
@@ -169,6 +169,18 @@ fn iso_ms(s: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(((days * 86_400 + h * 3600 + mi * 60) as f64 * 1000.0 + sec * 1000.0) as i64)
+}
+
+/// 反过来：毫秒 → 2026-12-15T10:00:00Z
+pub fn ms_iso(ms: i64) -> String {
+    let (days, s) = (ms.div_euclid(86_400_000) + 719_468, ms.rem_euclid(86_400_000) / 1000);
+    let (era, doe) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let m2 = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * m2 + 2) / 5 + 1, if m2 < 10 { m2 + 3 } else { m2 - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
 pub fn claude_snapshot() -> PathBuf {
@@ -343,6 +355,13 @@ pub fn all(clis: &[String]) -> Vec<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iso_time_goes_both_ways() {
+        for t in ["2026-12-30T05:03:09Z", "2024-02-29T23:59:59Z", "2025-01-01T00:00:00Z", "2000-03-01T12:00:00Z"] {
+            assert_eq!(super::ms_iso(super::iso_ms(t).unwrap()), t);
+        }
+    }
 
     #[test]
     fn finds_real_codex_logs() {

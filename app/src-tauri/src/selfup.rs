@@ -53,7 +53,7 @@ fn open_feed(raw: &str, pubkey: &[u8]) -> Option<Value> {
 }
 
 /// 直连、系统代理、终端里的代理，挨个试（国内直连 GitHub 经常不通）
-fn routes() -> Vec<(&'static str, Option<String>)> {
+pub(crate) fn routes() -> Vec<(&'static str, Option<String>)> {
     let sys = Command::new("/usr/sbin/scutil").arg("--proxy").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let mut out = vec![];
     if let Some(p) = system_proxy(&sys) {

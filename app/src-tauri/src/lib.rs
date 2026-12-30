@@ -36,6 +36,7 @@ mod live;
 mod updater;
 mod secret;
 mod selfup;
+mod github;
 mod pty;
 
 use std::sync::{Arc, Mutex};
@@ -750,6 +751,8 @@ pub(crate) struct AdeStats {
     counted: usize,
     /// 读不到记录的任务数（远程机器上的、Kimi/Gemini 这类还没接上的）
     missing: usize,
+    /// 最近在 GitHub 上的提交次数、改动行数；没装 gh 是空的
+    github: serde_json::Value,
 }
 
 /// 在 ADE 里开的任务一共用了多少 token（本机的 Claude、Codex 任务），给用量面板；tz_ms 是本地时区比 UTC 快多少毫秒
@@ -817,6 +820,7 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
         out.models.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
         out.projects = projects.iter().map(|(k, u)| (names.get(k).cloned().unwrap_or_default(), span(u))).collect();
         out.projects.sort_by_key(|(_, s)| std::cmp::Reverse(sum(&s.all)));
+        out.github = github::stats(tz_ms);
         out
     }
 }
