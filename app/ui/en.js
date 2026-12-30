@@ -258,7 +258,7 @@ Object.assign(EN, {
   [`什么都不问，直接做（小心）`]: `Never asks, just does it (careful)`,
   [`" data-tip="权限模式">`]: `" data-tip="Permission mode">`,
   [`<div class="mnote">正在跑的任务：下次接着跑时生效；现在就要换，在终端里按 Shift+Tab</div>`]: `<div class="mnote">For a running task this applies next time it resumes; to switch now, press Shift+Tab in its terminal</div>`,
-  [`" data-tip="点一下打开：方案、代码交回后自动交给另一个模型审">`]: `" data-tip="Click to turn on: plans and code handed back are reviewed by another model">`,
+  [`" data-tip="点一下打开：改动较大时自动交给另一个模型审，小改动不审">`]: `" data-tip="Click to turn on: large changes are reviewed by another model, small ones are not">`,
   [`交叉评审：关`]: `Cross-review: off`,
   [`" data-tip="每个大模块做完，主 agent 会让这个模型交叉评审">`]: `" data-tip="After each major piece of work, the lead has this model cross-review it">`,
   [`交叉评审：另一个模型`]: `Cross-review: another model`,
@@ -271,7 +271,7 @@ Object.assign(EN, {
   [`子任务：`]: `Sub-tasks: `,
   [`" data-tip="改回跟主 agent">`]: `" data-tip="Back to: same as lead">`,
   [`">不交叉评审`]: `">No cross-review`,
-  [`方案、代码交回后不再自动审`]: `Plans and code handed back won't be reviewed automatically`,
+  [`改动较大时也不再自动审`]: `Large changes won't be reviewed automatically either`,
   [`默认`]: `Default`,
   [`恢复默认`]: `Reset to default`,
   [`这个模型不分档位`]: `This model has no effort levels`,
@@ -598,7 +598,7 @@ Object.assign(EN, {
   [`两边已经都有了`]: `Already in both`,
   [`技能「`]: `Skill “`,
   [`这个任务不交叉评审了`]: `This task won't be cross-reviewed`,
-  [`交叉评审打开了：方案、代码交回后自动审`]: `Cross-review on: plans and code handed back are reviewed automatically`,
+  [`交叉评审打开了：改动较大时自动审，小改动不审`]: `Cross-review on: large changes are reviewed automatically, small ones are not`,
   [`保存好了，之后新开的任务都能用这些目录`]: `Saved — new tasks can use these folders`,
   [`接着做你刚才说的这些，一件件做完；全部做完、或者真需要我定的时候再停下来回我`]: `Carry on with what you just said, one by one; only stop and reply when it's all done or you really need my decision`,
   [`在交接…`]: `Handing over…`,
@@ -1219,5 +1219,5 @@ EN["主任务有事要你处理，处理完它接着办"] ??= "The main task nee
 EN["让它接着办"] ??= "Tell it to go on";
 EN["已经让主任务接着办"] ??= "Told the main task to go on";
 EN["下面有更新的一份，在那边选"] ??= "There is a newer one below, answer there";
-for (const [k, v] of Object.entries({"写成专业 prompt": "Write a professional prompt", "看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文": "Reads the recent conversation, points out what is unclear and writes a professional prompt for you. Click again to restore your text", "在看最近的对话，写成专业的 prompt…": "Reading the recent conversation and writing the prompt…", "你要办的事": "What you want done", "原来写的问题": "What was unclear", "重新写一份": "Write another one", "填进去以后还能改，再点一下图标恢复原文": "You can still edit it. Click the icon again to restore your text", "先写一句你想要的，再点这里": "Write what you want first, then click here", "语音输入": "Voice input", "任务进展": "Task progress", "接待": "Reception", "翻译": "Translation", "后台小模型": "Background models", "语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换": "Models used for small jobs such as fixing misheard words and writing task progress. Voice follows the task's main agent by default; click the model name to change it. Prompts and progress follow the main agent too; change translation in the task's translation settings", "语音输入用": "Voice input uses", "改回跟主 agent": "Follow the main agent again", "跟主 agent 用同一家": "Follows the main agent", "今天": "Today", "近 14 天": "Last 14 days"})) EN[k] ??= v;
+for (const [k, v] of Object.entries({"写成专业 prompt": "Write a professional prompt", "「{0}」提了 {1} 次，还没说清要改成什么样": "You have raised “{0}” {1} times without saying what it should become", "换个问法：{0}": "Ask it this way: {0}", "点一下，用专业的说法写成 prompt": "Click to turn it into a prompt that uses the right term", "专业的叫法": "The right term", "看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文": "Reads the recent conversation, points out what is unclear and writes a professional prompt for you. Click again to restore your text", "在看最近的对话，写成专业的 prompt…": "Reading the recent conversation and writing the prompt…", "你要办的事": "What you want done", "原来写的问题": "What was unclear", "重新写一份": "Write another one", "填进去以后还能改，再点一下图标恢复原文": "You can still edit it. Click the icon again to restore your text", "先写一句你想要的，再点这里": "Write what you want first, then click here", "语音输入": "Voice input", "任务进展": "Task progress", "接待": "Reception", "翻译": "Translation", "后台小模型": "Background models", "语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换": "Models used for small jobs such as fixing misheard words and writing task progress. Voice follows the task's main agent by default; click the model name to change it. Prompts and progress follow the main agent too; change translation in the task's translation settings", "语音输入用": "Voice input uses", "改回跟主 agent": "Follow the main agent again", "跟主 agent 用同一家": "Follows the main agent", "今天": "Today", "近 14 天": "Last 14 days"})) EN[k] ??= v;
 EN_RE.push([/^子代理(「.*」)?交回了$/, (_, n) => `Subagent ${n ?? ''} reported back`.replace('  ', ' ')], [/^子代理(「.*」)?发来消息$/, (_, n) => `Message from subagent ${n ?? ''}`.trim()], [/^会话(「.*」)?发来消息$/, (_, n) => `Message from session ${n ?? ''}`.trim()]);

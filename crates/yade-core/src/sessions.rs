@@ -309,7 +309,7 @@ impl Scanner {
         let swap = files.get(id).and_then(|(p, _)| transcript::swap_of(p))
             // 用户后来选的就是它换成的那个：不算换走
             .filter(|s| task.as_ref().and_then(|t| t.model.as_deref()) != Some(s.to.as_str()));
-        Some(ConversationDetail { conversation, messages, activity, model, background, context, more, swap })
+        Some(ConversationDetail { conversation, messages, activity, model, background, context, more, swap, nudge: None })
     }
 }
 

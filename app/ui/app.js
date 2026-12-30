@@ -2338,7 +2338,7 @@ function renderBody() {
   renderMsgs(d, c, firstOpen);
   maybeSuggest(c);
   setHtml($('#pendbox'), pendHtml(c.id));
-  refreshSug();
+  refreshSug(); showNudge();
   renderAttn(c);
 
   resume.hidden = false;
@@ -4763,7 +4763,7 @@ function saveDraft(id, text) {
   localStorage.setItem('drafts', JSON.stringify(all));
 }
 // sent：你刚发出去的这一下才拉到最底；之后它的状态变化（送到了、翻译好了、收起来了）不动你正在看的位置
-function showPending(id, sent) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); if (sent) { upAt = 0; stick = true; } follow(); }
+function showPending(id, sent) { setHtml($('#pendbox'), pendHtml(id)); refreshSug(); showNudge(); if (sent) { upAt = 0; stick = true; } follow(); }
 // fixed：按钮发的固定一句（选项、要你做的、接着做、/compact）——只发这句，下面输入框里写了一半的话不动
 // S.voiced[任务]：输入框里这句有语音说的，发出去要标出来；voice：不经过输入框、直接发的语音
 S.voiced = {};

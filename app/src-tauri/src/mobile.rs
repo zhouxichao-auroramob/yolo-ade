@@ -949,6 +949,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
         let suggest = if d.conversation.host.is_none() { crate::suggest::peek_or_start(app, id, d.conversation.status == "busy", &last_key) } else { None };
         crate::uiblocks::attach(id, &mut d.messages);
         crate::translate::attach(app, handle, &mut d);
+        crate::askhelp::attach(app, handle, &mut d);
         crate::voiced::attach(id, &mut d.messages);
         // 手机上命令只看个大概：每条留开头，流量省一点
         let mut messages = d.messages;
@@ -978,6 +979,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "secrets": crate::secret::cards(app, id),
             "context": d.context,
             "swap": d.swap,
+            "nudge": d.nudge,
             "activity": d.activity,
             "perm": perm_of(app, id),
             // 只有 Claude 有；空的就不显示这个开关

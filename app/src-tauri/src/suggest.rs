@@ -161,7 +161,7 @@ pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
 /// 任务 id → (最后一条回复的记号, 提示)。同一轮只算一次
 static NEXT: Mutex<Option<HashMap<String, (String, Option<String>)>>> = Mutex::new(None);
 
-fn own(t: &str) -> String {
+pub(crate) fn own(t: &str) -> String {
     let t = t.split("\n\n[ADE · 提到的任务]").next().unwrap_or(t);
     // ADE 自动发的（重启后接着做、点了取消）、任务之间互相发的：不是你说的
     if ["[ADE · ", "（ADE 刚重启", "（用户在 ADE 里", "<cross-session", "<agent-message"].iter().any(|p| t.trim_start().starts_with(p)) { String::new() } else { t.trim().to_string() }
@@ -269,7 +269,7 @@ pub(crate) fn by_room(app: &Shared) -> Vec<String> {
 }
 
 /// 只是在回答选项（1A、2B、A、是、好、选 2…），不算习惯
-fn is_option_answer(t: &str) -> bool {
+pub(crate) fn is_option_answer(t: &str) -> bool {
     let t = t.trim().trim_matches(|c: char| c.is_ascii_punctuation() || "，。！？、".contains(c)).trim();
     if t.is_empty() {
         return true;

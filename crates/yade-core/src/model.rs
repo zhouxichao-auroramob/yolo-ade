@@ -284,6 +284,20 @@ pub struct ConversationDetail {
     pub more: bool,
     /// CLI 自己换了型号，现在还没换回来（设置里记的还是原来那个）
     pub swap: Option<ModelSwap>,
+    /// 同一件事提了几次还没说清：告诉用户这一行管它叫什么
+    pub nudge: Option<Nudge>,
+}
+
+/// 用户反复提、一直没说清要改成什么样的那件事
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Nudge {
+    pub about: String,
+    pub times: u64,
+    /// 行家的叫法，和它是什么
+    pub term: String,
+    pub what: String,
+    /// 看到他几点说的那句为止
+    pub at: i64,
 }
 
 /// CLI 自己换的型号：安全检查拦下来以后，改由另一个型号接着答

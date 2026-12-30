@@ -1901,6 +1901,7 @@ async fn conversation(handle: tauri::AppHandle, app: State<'_, Shared>, id: Stri
             stepsum::attach(&app, &handle, &mut d);
             uiblocks::attach(&id, &mut d.messages);
             translate::attach(&app, &handle, &mut d);
+            askhelp::attach(&app, &handle, &mut d);
         }
         voiced::attach(&id, &mut d.messages);
         Some(d)
@@ -2895,10 +2896,10 @@ If you need a picture you have no path for, say which one and ask the user to pa
 /// 编码和设计准则：写的人和评审的人看的是同一份，免得写完了才在评审里发现
 const CODE_GUIDE: &str = include_str!("code_guide.txt").trim_ascii_end();
 
-/// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 /// 评审必查的性能：从头到尾数一笔要发多少条查询、多少是重复读的
 const PERF_CHECK: &str = include_str!("perf_check.txt").trim_ascii_end();
 
+/// 说明的版本：改了说明就加一。之前开的任务下一次收到话时，前面带上新说明（一次）
 const BRIEF_VERSION: u32 = 13;
 
 /// 另一台电脑上聊过、没能并进这份对话的那段：放在这句话前面带给它（一次）
