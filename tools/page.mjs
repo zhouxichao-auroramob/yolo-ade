@@ -12,7 +12,7 @@ export async function openPage() {
   const srv = createServer(async (q, r) => {
     const p = normalize(new URL(q.url, 'http://x').pathname);
     try {
-      let b = p === '/demo.js' ? await readFile(join(here, 'shots/demo.js')) : await readFile(join(ui, p === '/' ? 'index.html' : p));
+      let b = p === '/demo.js' ? await readFile(join(here, '../site/demo-data.js')) : await readFile(join(ui, p === '/' ? 'index.html' : p));
       if (p === '/') b = b.toString().replace('<script src="vendor/xterm.js">', '<script src="demo.js"></script>$&');
       r.writeHead(200, {'content-type': (types[extname(p)] ?? (p === '/' ? 'text/html' : 'application/octet-stream')) + ';charset=utf-8'}).end(b);
     } catch { r.writeHead(404).end(); }
