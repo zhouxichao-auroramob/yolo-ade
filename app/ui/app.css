@@ -3168,15 +3168,21 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .swapbar>span{flex:1;min-width:0}
 .mpill.swapped::before{content:"";flex:none;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--amber)}
 
-/* 写成专业 prompt：长在输入框里、文字上面，和输入框是一整块。写的时候不展开，图标转圈 */
-#askpane{margin:-12px -12px 10px;display:flex;flex-direction:column;max-height:min(46vh,460px);border-bottom:1px solid var(--line);font-size:13px;line-height:20px;transition:opacity .15s ease-out}
-#askpane.busy{opacity:.45;pointer-events:none}
+/* 写成专业 prompt：长在输入框里、文字上面。底色和输入框分开，一眼认出是哪块 */
+#askpane{margin:-12px -12px 10px;display:flex;flex-direction:column;max-height:min(46vh,460px);border-radius:calc(var(--r-input) - 1px) calc(var(--r-input) - 1px) 0 0;border-bottom:1px solid color-mix(in srgb,var(--blue) 35%,transparent);background:color-mix(in srgb,var(--wash) 60%,var(--surface));font-size:13px;line-height:20px}
+#askpane.busy :is(.ax-b,footer){opacity:.45;pointer-events:none}
 .composer:has(#askpane) .qprompts{display:none}
-.composer.asking .exbtn svg,.composer.asking .exbtn span,.composer.asking .exbtn::after{display:none}
-.composer.asking .exbtn{pointer-events:auto;opacity:1}
-.composer.asking .exbtn::before{content:"";width:14px;height:14px;box-sizing:border-box;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
-#askpane header{display:flex;align-items:center;gap:4px;padding:10px 10px 4px 16px}
-#askpane header b{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.composer:has(#askpane) .exbtn{pointer-events:auto;opacity:1;color:var(--blue)}
+.composer:has(#askpane) .exbtn::after{display:none}
+#askpane header{display:flex;align-items:flex-start;gap:8px;padding:8px 8px 8px 16px}
+#askpane header>:not(.ibtn){padding:4px 0}
+#askpane header i{flex:none;display:grid;place-items:center;width:16px;height:28px;color:var(--blue)}
+#askpane header i svg{width:16px;height:16px}
+#askpane header i u{width:14px;height:14px;box-sizing:border-box;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
+#askpane header b{flex:none;font-weight:600;color:var(--blue)}
+#askpane header span{flex:1;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+#askpane header time{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+#askpane header.bad i,#askpane header.bad span{color:var(--amber)}
 #askpane header .ibtn{flex:none;width:28px;height:28px;display:grid;place-items:center;border-radius:8px;color:var(--muted)}
 #askpane header .ibtn:hover{background:var(--hover);color:var(--ink)}
 #askpane header .ibtn svg{width:15px;height:15px}
@@ -3198,7 +3204,7 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 #askpane .ax-o .look{border-style:dashed}
 #askpane .ax-o button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #askpane footer{display:flex;align-items:center;gap:12px;padding:4px 12px 12px 16px}
-#askpane footer span{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--weak)}
+#askpane footer span{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--muted)}
 
 /* 模型里的「后台小模型」：哪个用处、用哪个、用了多少 */
 .helps{padding:4px 0 8px;margin-bottom:8px;border-bottom:1px solid var(--line)}

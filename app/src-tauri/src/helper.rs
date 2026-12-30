@@ -56,9 +56,10 @@ fn main_first(main: &str, by_room: Vec<String>, no_claude: bool) -> Vec<String> 
     clis
 }
 
-/// 中等的那档、思考深度也中等：要动脑子、又得等着看结果的活
+/// 中等的那档、低思考：要动脑子、又得等着看结果的活。
+/// 比过低和中两种思考深度：写出来差不多，低的 GPT 快一半、Gemini 快三分之一，Claude 一样快
 pub fn middle(app: &Shared, cli: &str) -> ModelSpec {
-    ModelSpec { cli: cli.into(), model: middle_of(cli, &crate::suggest::variants_of(app, cli)), effort: Some("medium".into()), host: None }
+    ModelSpec { cli: cli.into(), model: middle_of(cli, &crate::suggest::variants_of(app, cli)), effort: Some("low".into()), host: None }
 }
 
 fn middle_of(cli: &str, vars: &[String]) -> Option<String> {
