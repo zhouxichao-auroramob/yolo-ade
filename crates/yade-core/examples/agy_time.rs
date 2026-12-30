@@ -13,6 +13,6 @@ fn main() {
         let f = |x: &yade_core::model::Turn| format!("{:?} {:?} {}", x.started, x.ended, serde_json::to_string(&x.steps).unwrap());
         if f(&all) != f(&a) || f(&a) != f(&b) { bad += 1; println!("不一样 {}", p.display()); }
     }
-    for _ in 0..2 { let i = Instant::now(); let r = yade_core::agy_log::find("yade-example-no-such-task", 1_797_517_586_000, "对不上任何标题的任务"); println!("找一个对不上的任务 {:?} {:?}", i.elapsed(), r.is_some()); }
+    for _ in 0..2 { let i = Instant::now(); let r = yade_core::agy_log::find("yade-example-no-such-task", "/", 1_797_517_586_000, "对不上任何标题的任务"); println!("找一个对不上的任务 {:?} {:?}", i.elapsed(), r.is_some()); }
     println!("{n} 个会话，不一样 {bad}；整份 {:.0} ms，最后一轮 {:.0} ms，最后时间 {:.1} ms，没变时两样一起 {:.1} ms", t[0], t[1], t[2], t[3]);
 }

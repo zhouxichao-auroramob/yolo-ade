@@ -97,9 +97,9 @@ fn attention_of(app: &App, id: &str) -> Option<String> {
 pub(crate) fn record_mtime(app: &App, t: &Task) -> Option<i64> {
     let mt = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
     match t.cli.as_str() {
-        "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| yade_core::agy_log::last_at(&p)),
+        "agy" => yade_core::agy_log::find(&t.id, &app.store.dir_of(t), t.created_at, &t.title).map(|p| yade_core::agy_log::last_at(&p)),
         "codex" => {
-            let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
+            let cwd = app.store.dir_of(t);
             yade_core::codex_log::find(&t.id, &cwd, t.created_at, &t.title).and_then(|p| mt(&p))
         }
         "claude" => transcript_of(&t.id).and_then(|p| mt(&p)),
@@ -691,7 +691,7 @@ fn terminal_status(c: &mut yade_core::model::Conversation, alive: bool, quiet_ms
             }),
             // Gemini：会话库里这一轮回了话就是等你回复
             // 点过「打断」、之后会话再没动过：也算停了（agy 被打断、或者早就出错停了，不会再写「这一轮完了」）
-            "agy" if local => task.and_then(|x| yade_core::agy_log::find(&c.id, x.created_at, &x.title)).map(|p| {
+            "agy" if local => task.and_then(|x| yade_core::agy_log::find(&c.id, &c.cwd, x.created_at, &x.title)).map(|p| {
                 let t = yade_core::agy_log::steps_since_prompt(&p);
                 // 断在上一个终端里的那一轮不会再接着跑（和 Codex 一样）；之后又有新步骤的不算
                 let cut = term_started.is_some_and(|ts| t.started.is_some_and(|s| s < ts - 3000) && yade_core::agy_log::last_at(&p) < ts - 3000);
@@ -779,12 +779,12 @@ pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
             })
             .collect();
         for t in app.store.tasks() {
-            let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).unwrap_or_default();
+            let cwd = app.store.dir_of(&t);
             let file = match t.cli.as_str() {
                 _ if t.host.is_some() => None,
                 "claude" => transcript_of(&t.id).map(|p| (p, false)),
                 "codex" => yade_core::codex_log::find(&t.id, &cwd, t.created_at, &t.title).map(|p| (p, true)),
-                "agy" => yade_core::agy_log::find(&t.id, t.created_at, &t.title).map(|p| (p, false)),
+                "agy" => yade_core::agy_log::find(&t.id, &cwd, t.created_at, &t.title).map(|p| (p, false)),
                 _ => None,
             };
             let Some((path, codex)) = file else {
@@ -2161,7 +2161,7 @@ pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
     }
     // Gemini 的出错记在会话里（屏幕上不一定有）：这一轮最后一步是出错，就是出错停的
     if t.cli == "agy" {
-        let last = yade_core::agy_log::find(&t.id, t.created_at, &t.title).and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()));
+        let last = yade_core::agy_log::find(&t.id, &app.store.dir_of(t), t.created_at, &t.title).and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()));
         if let Some(e) = last.filter(|s| s.starts_with("出错：")) {
             return format!("出错了：{}，这一轮停在这里了（ade send 它让它接着做）", e.trim_start_matches("出错："));
         }
@@ -2245,7 +2245,7 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
             (c.cli == "agy")
                 .then(|| app.store.tasks().into_iter().find(|t| t.id == c.id))
                 .flatten()
-                .and_then(|t| yade_core::agy_log::find(&t.id, t.created_at, &t.title))
+                .and_then(|t| yade_core::agy_log::find(&t.id, &app.store.dir_of(&t), t.created_at, &t.title))
                 .and_then(|p| yade_core::agy_log::steps_since_prompt(&p).steps.last().map(|s| s.text.clone()))
                 .and_then(|s| s.strip_prefix("出错：").map(str::to_string))
         };
@@ -4446,7 +4446,7 @@ fn resume_inner(handle: &tauri::AppHandle, app: &App, id: &str, cwd: String, pro
     }
     // Gemini（agy）：会话库的文件名就是会话编号，agy --conversation 接上
     if let Some(t) = task.as_ref().filter(|t| t.cli == "agy") {
-        let db = yade_core::agy_log::find(&id, t.created_at, &t.title).ok_or("Gemini 的对话记录没找到，接不上")?;
+        let db = yade_core::agy_log::find(&id, &cwd, t.created_at, &t.title).ok_or("Gemini 的对话记录没找到，接不上")?;
         let sid = yade_core::agy_log::conversation_id(&db).ok_or("Gemini 的对话记录没找到，接不上")?;
         yade_core::agy_log::fix_workspace(&db, &cwd);
         let flags = models::spec_flags("agy", t.model.as_deref(), t.effort.as_deref()) + &perm_flags("agy", &perm_of(app, &id));

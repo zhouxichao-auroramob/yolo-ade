@@ -243,7 +243,7 @@ impl Scanner {
                 let cwd = task.cwd.clone().or_else(|| store.project(&task.project).map(|p| p.path))?;
                 crate::codex_log::find(id, &cwd, task.created_at, &task.title).and_then(|p| crate::codex_log::context_of(&p))
             }
-            "agy" => crate::agy_log::find(id, task.created_at, &task.title).and_then(|p| crate::agy_log::context_of(&p)),
+            "agy" => crate::agy_log::find(id, &store.dir_of(&task), task.created_at, &task.title).and_then(|p| crate::agy_log::context_of(&p)),
             _ => None,
         }
     }
@@ -267,7 +267,7 @@ impl Scanner {
     pub fn step_text(&self, store: &Store, id: &str, step: &str, out: bool, shown: &str) -> Option<String> {
         if step.starts_with("agy-") {
             let t = store.tasks().into_iter().find(|t| t.id == id)?;
-            return crate::agy_log::command_of(&crate::agy_log::find(id, t.created_at, &t.title)?, step, shown).filter(|_| !out);
+            return crate::agy_log::command_of(&crate::agy_log::find(id, &store.dir_of(&t), t.created_at, &t.title)?, step, shown).filter(|_| !out);
         }
         crate::transcript::step_text(&self.record_of(store, id)?, step, out)
     }
@@ -287,7 +287,7 @@ impl Scanner {
                 .unwrap_or_default(),
             None if conversation.cli == "agy" => task
                 .as_ref()
-                .and_then(|t| crate::agy_log::find(id, t.created_at, &t.title))
+                .and_then(|t| crate::agy_log::find(id, &conversation.cwd, t.created_at, &t.title))
                 .map(|p| (crate::agy_log::read(&p, limit), crate::agy_log::context_of(&p)))
                 .unwrap_or_default(),
             None => Default::default(),

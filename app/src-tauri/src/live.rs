@@ -88,9 +88,9 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     if let Some(p) = crate::transcript_of(&t.id) {
                         files.insert(t.id.clone(), (p, 0, 0));
                     } else if let Some(task) = app.store.tasks().into_iter().find(|x| x.id == t.id && (x.cli == "codex" || x.cli == "agy")) {
-                        let cwd = task.cwd.clone().or_else(|| app.store.project(&task.project).map(|p| p.path)).unwrap_or_default();
+                        let cwd = app.store.dir_of(&task);
                         let found = if task.cli == "agy" {
-                            yade_core::agy_log::find(&t.id, task.created_at, &task.title).map(|p| (p, 2))
+                            yade_core::agy_log::find(&t.id, &cwd, task.created_at, &task.title).map(|p| (p, 2))
                         } else {
                             yade_core::codex_log::find(&t.id, &cwd, task.created_at, &task.title).map(|p| (p, 1))
                         };
@@ -110,7 +110,7 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 if let Some((p, size, 1)) = files.get_mut(&t.id).filter(|_| due) {
                     rebind_at.insert(t.id.clone(), yade_core::now_ms());
                     if let Some(task) = app.store.tasks().into_iter().find(|x| x.id == t.id) {
-                        let cwd = task.cwd.clone().or_else(|| app.store.project(&task.project).map(|p| p.path)).unwrap_or_default();
+                        let cwd = app.store.dir_of(&task);
                         if let Some(np) = yade_core::codex_log::find(&t.id, &cwd, task.created_at, &task.title).filter(|np| np != p) {
                             *p = np;
                             *size = 0;

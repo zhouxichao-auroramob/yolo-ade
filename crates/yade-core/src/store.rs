@@ -168,6 +168,11 @@ impl Store {
         self.projects().into_iter().find(|p| p.id == id)
     }
 
+    /// 任务在哪个目录里跑：自己指定的，没有就是项目的
+    pub fn dir_of(&self, t: &Task) -> String {
+        t.cwd.clone().or_else(|| self.project(&t.project).map(|p| p.path)).unwrap_or_default()
+    }
+
     pub fn hosts(&self) -> Vec<crate::models::Host> {
         let conn = self.conn.lock().unwrap();
         let Ok(mut st) = conn.prepare_cached("SELECT data FROM host ORDER BY added_at") else { return vec![] };

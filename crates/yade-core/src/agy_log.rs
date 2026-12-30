@@ -175,6 +175,29 @@ pub fn fix_workspace(db: &Path, cwd: &str) -> bool {
     Path::new(cwd).is_dir() && db.is_file() && run().unwrap_or(false)
 }
 
+/// 会话记着的工作目录；库还没写到这里、读不了是空的
+fn workspaces(db: &Path) -> Vec<PathBuf> {
+    let run = || -> rusqlite::Result<Vec<Vec<u8>>> {
+        let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        c.busy_timeout(std::time::Duration::from_millis(300))?;
+        let rows = c.prepare("select data from trajectory_metadata_blob")?.query_map([], |r| r.get(0))?.collect();
+        rows
+    };
+    let mut fields = vec![];
+    for d in run().unwrap_or_default() {
+        walk(&d, &mut vec![], &mut fields, 0);
+    }
+    fields.iter().filter_map(|(_, v)| if let Val::Str(s) = v { uri_path(s) } else { None }).map(PathBuf::from).collect()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
+fn in_dir(db: &Path, cwd: &str) -> bool {
+    workspaces(db).iter().any(|d| same_dir(d, Path::new(cwd)))
+}
+
 struct Row {
     kind: i64,
     fields: Vec<(Vec<u32>, Val)>,
@@ -514,37 +537,87 @@ pub fn modified_ms(db: &Path) -> i64 {
     m(db).max(m(&PathBuf::from(format!("{}-wal", db.display()))))
 }
 
+/// 记下的对应关系
+fn load(found: &mut Option<HashMap<String, PathBuf>>) -> &mut HashMap<String, PathBuf> {
+    found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+}
+
 /// 另一台同步过来的对应关系：内存里那份一起改，不然下次存的时候把它盖掉
 pub fn remember(task: &str, db: PathBuf) {
     let mut found = FOUND.lock().unwrap();
-    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    let map = load(&mut found);
     map.insert(task.to_string(), db);
     if let Ok(t) = serde_json::to_string(map) {
         let _ = std::fs::write(map_file(), t);
     }
 }
 
-/// 这个任务对应的 Gemini 会话：记过就用记下的；没记过按开始时间（第一句话的时间）和第一句话里的标题对，对上了记下来
 /// 已经记下的这个任务的 Gemini 会话（不去找，便宜）
 pub fn known(task: &str) -> Option<PathBuf> {
     let mut found = FOUND.lock().unwrap();
-    let map = found.get_or_insert_with(|| std::fs::read_to_string(map_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
-    map.get(task).cloned()
+    load(&mut found).get(task).cloned()
 }
 
-pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
-    if let Some(p) = known(task) {
-        return Some(p);
+/// 这个任务对应的 Gemini 会话：记过就用记下的；没记过按工作目录、开始时间（第一句话的时间）和第一句话里的标题对，对上了记下来
+pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
+    static CHECKED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    let had = known(task);
+    if let Some(p) = &had {
+        // 以前只按时间认，会认到别的项目的会话上：每次启动核对一遍目录，不对的重新找
+        if !CHECKED.lock().unwrap().insert(task.to_string()) || in_dir(p, cwd) {
+            return had;
+        }
+    }
+    // 开了一阵还没对上的（会话清掉了）：一分钟最多再翻一次，别每次刷列表都把几千个会话过一遍
+    static MISSED: std::sync::LazyLock<Mutex<HashMap<String, i64>>> = std::sync::LazyLock::new(Default::default);
+    let now = crate::now_ms();
+    if had.is_none() && now - since_ms > 600_000 {
+        let mut missed = MISSED.lock().unwrap();
+        if missed.get(task).is_some_and(|at| now - at < 60_000) {
+            return None;
+        }
+        missed.insert(task.to_string(), now);
     }
     // 翻会话的时候不占着锁：几千个会话要翻一阵，占着锁别的地方（任务列表、对话）全得等
     let taken: std::collections::HashSet<PathBuf> = FOUND.lock().unwrap().iter().flat_map(|m| m.values().cloned()).collect();
+    // 只是核对的，看那会儿新建的几份就够，不为它把几千个会话都打开一遍
+    let mut cands = candidates(task, cwd, since_ms, title, had.is_some());
+    cands.retain(|c| !taken.contains(&c.2));
+    // 标题对不上、又有好几份挨得近的（同一个目录前后脚开两个 Gemini）：先不认，免得看到别的任务的对话；过一会儿它的第一句写进去了再认
+    if cands.first().is_some_and(|c| c.0) && cands.len() > 1 && crate::now_ms() - since_ms < 120_000 {
+        return had;
+    }
+    // 目录对不上、也没有更合适的：任务挪过项目、或者从另一台同步过来的，接着用原来那份
+    let Some((_, _, p)) = cands.into_iter().next() else { return had };
+    let mut found = FOUND.lock().unwrap();
+    let map = load(&mut found);
+    // 翻的这会儿别处已经给它对上了，或者这份被别的任务认走了
+    if let Some(now) = map.get(task).filter(|x| Some(*x) != had.as_ref()) {
+        return Some(now.clone());
+    }
+    if map.values().any(|x| *x == p) {
+        return had;
+    }
+    map.insert(task.to_string(), p.clone());
+    if let Ok(t) = serde_json::to_string(map) {
+        let _ = std::fs::write(map_file(), t);
+    }
+    Some(p)
+}
+
+/// 在这个目录里、这个时间前后开的会话：（第一句里没有标题和编号，第一句话是几点，会话库），最像的在前。
+/// few：只看那会儿新建的文件，快；同步、整理过的会话文件是后来重建的，会漏
+fn candidates(task: &str, cwd: &str, since_ms: i64, title: &str, few: bool) -> Vec<(bool, i64, PathBuf)> {
     let hint: String = title.chars().take(16).collect();
+    // ADE 开的子任务，第一句里写着它的编号
+    let no: String = task.chars().take(8).collect();
+    let made = |p: &Path| p.metadata().and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let mut cands: Vec<(bool, i64, PathBuf)> = std::fs::read_dir(dir())
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db") && !taken.contains(p) && modified_ms(p) >= since_ms - 60_000)
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db") && modified_ms(p) >= since_ms - 60_000 && (!few || made(p) <= since_ms + 240_000))
         .filter_map(|p| {
             // 第一句话是几点不会变，读过就记着；时间对不上的不用再打开
             let began = BEGAN.lock().unwrap().get(&p).copied();
@@ -554,31 +627,15 @@ pub fn find(task: &str, since_ms: i64, title: &str) -> Option<PathBuf> {
             let first = rows_head(&p)?;
             BEGAN.lock().unwrap().insert(p.clone(), first.0);
             // 子任务的标题是 ADE 起的，不一定在第一句话里：对不上标题时只认开始时间挨得很近的
-            let named = hint.chars().count() >= 4 && first.1.contains(&hint);
+            let named = (hint.chars().count() >= 4 && first.1.contains(&hint)) || first.1.contains(&no);
             let near = first.0 >= since_ms - 15_000 && first.0 <= since_ms + if named { 180_000 } else { 60_000 };
-            near.then_some((!named, first.0, p))
+            // 目录对不上的是别的项目的、或者 ADE 后台小模型的
+            (near && in_dir(&p, cwd)).then_some((!named, first.0, p))
         })
         .collect();
-    cands.sort();
-    // 标题对不上、又有好几份挨得近的（两个项目前后脚开 Gemini）：先不认，免得看到别的项目的对话；过一会儿它的第一句写进去了再认
-    if cands.first().is_some_and(|c| c.0) && cands.len() > 1 && crate::now_ms() - since_ms < 120_000 {
-        return None;
-    }
-    let p = cands.into_iter().next()?.2;
-    let mut found = FOUND.lock().unwrap();
-    let map = found.get_or_insert_with(Default::default);
-    // 翻的这会儿别处已经给它对上了，或者这份被别的任务认走了
-    if let Some(had) = map.get(task) {
-        return Some(had.clone());
-    }
-    if map.values().any(|x| *x == p) {
-        return None;
-    }
-    map.insert(task.to_string(), p.clone());
-    if let Ok(t) = serde_json::to_string(map) {
-        let _ = std::fs::write(map_file(), t);
-    }
-    Some(p)
+    // 任务建好以前就开了的（时间只记到秒，差 2 秒以内不算）排后面
+    cands.sort_by_key(|(unnamed, at, _)| (*unnamed, *at < since_ms - 2_000, *at));
+    cands
 }
 
 /// 第 from 步往后调工具的那些步骤（原始内容），和现在到第几步了；读不了是 None
@@ -787,6 +844,8 @@ mod tests {
         let got: Vec<u8> = c.query_row("select data from trajectory_metadata_blob", [], |r| r.get(0)).unwrap();
         assert_eq!(got, blob(&file_uri(cwd)));
         assert_eq!(uri_path(&file_uri(cwd)).as_deref(), Some(cwd));
+        // 认会话要对目录：同一个目录才算，别的项目、后台小模型用的都不算
+        assert!(in_dir(&db, cwd) && !in_dir(&db, "/") && !in_dir(&dir.join("没有的.db"), cwd));
         // 目录在的就不动
         assert!(!fix_workspace(&db, "/"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -857,7 +916,23 @@ mod tests {
         let (m, _, _) = read(&p, 60);
         assert!(m.iter().any(|m| m.role == "user"), "{p:?} 读不出用户的话");
     }
+
+    /// 本机真实的 Gemini 任务，按现在的规则认，和记下的对不对得上（只读）
+    #[test]
+    #[ignore]
+    fn real_workspaces() {
+        let store = crate::store::Store::open(crate::store::default_path()).unwrap();
+        let map: HashMap<String, PathBuf> = serde_json::from_str(&std::fs::read_to_string(map_file()).unwrap()).unwrap();
+        let (mut ok, mut took) = (0, vec![]);
+        for t in store.tasks().into_iter().filter(|t| t.cli == "agy" && t.host.is_none()) {
+            let Some(db) = map.get(&t.id) else { continue };
+            let (dir, at) = (store.dir_of(&t), std::time::Instant::now());
+            let l = candidates(&t.id, &dir, t.created_at, &t.title, !in_dir(db, &dir));
+            took.push(at.elapsed().as_millis());
+            if l.first().is_some_and(|c| c.2 == *db) { ok += 1; continue }
+            println!("{} {} 记的那份目录{}，现在认 {:?}（{} 份）", &t.id[..8], t.title, if in_dir(db, &dir) { "对" } else { "不对" }, l.first().map(|c| c.2.file_name().unwrap().to_owned()), l.len());
+        }
+        took.sort();
+        println!("一样 {ok}，最慢 {:?} 毫秒，中间 {:?} 毫秒", took.last(), took.get(took.len() / 2));
+    }
 }
-
-
-
