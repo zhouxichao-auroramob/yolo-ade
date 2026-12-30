@@ -3187,6 +3187,8 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 #askpane header .ibtn:hover{background:var(--hover);color:var(--ink)}
 #askpane header .ibtn svg{width:15px;height:15px}
 #askpane .ax-b{overflow:auto;min-height:0;padding:0 16px 10px}
+#askpane .ax-from{margin:0 0 10px;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+#askpane .ax-from q{quotes:"「" "」"}
 #askpane .ax-names{margin:0 0 10px;display:flex;flex-direction:column;gap:2px}
 #askpane .ax-names div{display:flex;flex-wrap:wrap;gap:0 12px}
 #askpane .ax-names dt{color:var(--blue);font-weight:500}

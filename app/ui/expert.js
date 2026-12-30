@@ -1,4 +1,4 @@
-// 「写成专业 prompt」：看最近的对话和这次写的，认出你真正要办的事，指出哪里没说清，写成一段行家会这样写的 prompt。
+// 「写成专业 prompt」：看最近的对话和这次写的（空着就看最近说的几句），认出你真正要办的事，指出哪里没说清，写成一段行家会这样写的 prompt。
 // 你定不了的地方给几个看得懂的方向点选。填进输入框，发之前看得到、能改；再点一下按钮恢复原文。
 const askSwap = new Map();    // 哪个输入框 → {was: 原文, now: 换上去的}
 let askPane = null;           // {ta, key, id, nudge, text, res, picks, not, busy, at: 几点开始写的, say: 没有要改的 / 没答上来的那句话, bad: 是没答上来, n}
@@ -39,14 +39,15 @@ function askText(res, picks) {
 // 三种样子同一块地方、同一个抬头：正在写 → 写好的 / 一句话（没有要改的、没答上来）
 function askHtml(p) {
   const {res, picks, nudge} = p;
-  const say = p.busy ? (res ? _t('正在重写…') : p.text ? _t('正在看最近的对话，把你写的改写成专业 prompt…') : _t('正在看最近的对话，找反复提了还没说清的问题…')) : p.say || res?.goal || '';
+  const say = p.busy ? (res ? _t('正在重写…') : p.text ? _t('正在看最近的对话，把你写的改写成专业 prompt…') : _t('正在看你最近说的几句，挑没说清的改写…')) : p.say || res?.goal || '';
   const again = p.busy ? '' : p.bad ? _t('再试一次') : !res ? '' : res.ask.length ? _t('都不像，换一批') : _t('重新写一份');
   const head = `<header class="${p.bad ? 'bad' : ''}"><i>${p.busy ? '<u></u>' : icon(p.bad ? 'alert' : 'expert')}</i><b>${_t('专业 prompt')}</b><span role="status">${esc(say)}</span>${p.busy ? '<time></time>' : ''}${again ? `<button class="ibtn" data-ax-other data-tip="${again}">${icon('reset')}</button>` : ''}<button class="ibtn" data-ax-close data-tip="${p.busy ? _t('取消') : _t('收起')}" data-tip-sub="Esc">${icon('x')}</button></header>`;
   if (!res) return head;
   const names = res.names?.length ? `<dl class="ax-names">${res.names.map(x => `<div><dt>${esc(x.term)}</dt><dd>${esc(x.what)}</dd></div>`).join('')}</dl>` : '';
   const gap = nudge ? nudgeWhy(nudge) : res.issues?.length ? _t('原来没说清：{0}', res.issues.join(_t('；'))) : '';
   const asks = res.ask.map((a, i) => `<div class="ax-q" role="radiogroup" aria-label="${esc(a.q)}"><b>${esc(a.q)}</b><div class="ax-o${(a.opts.length + a.look) % 3 ? '' : ' three'}">${a.opts.map((o, j) => `<button role="radio" aria-checked="${picks[i] === j}" data-ax="${i}:${j}"><span>${esc(o.see)}</span><small>${esc(o.term)}</small></button>`).join('')}${a.look ? `<button class="look" role="radio" aria-checked="${picks[i] === LOOK}" data-ax="${i}:${LOOK}"><span>${_t('看了才知道')}</span><small>${_t('每种做一个小样例给我选')}</small></button>` : ''}</div></div>`).join('');
-  return `${head}<div class="ax-b">${names}<div class="ax-p">${esc(res.prompt)}</div>${asks}</div><footer><span>${esc(gap)}</span><button class="primary sm" data-ax-use data-tip="${_t('填进去以后还能改，再点一下图标恢复原文')}">${_t('填进输入框')}</button></footer>`;
+  const from = res.from ? `<div class="ax-from">${_t('根据你最近说的：')}<q>${userBubble(res.from)}</q></div>` : '';
+  return `${head}<div class="ax-b">${from}${names}<div class="ax-p">${esc(res.prompt)}</div>${asks}</div><footer><span>${esc(gap)}</span><button class="primary sm" data-ax-use data-tip="${_t('填进去以后还能改，再点一下图标恢复原文')}">${_t('填进输入框')}</button></footer>`;
 }
 const askBox = p => p.ta.closest('.composer');
 // 就长在输入框里、文字上面
@@ -86,9 +87,9 @@ async function askLoad() {
   p.busy = false;
   if (res && !res.fine) Object.assign(p, {res, picks: res.ask.map(() => null)});
   // 已经展开着一份的留着，只在抬头说一句
-  else Object.assign(p, {bad: !!err, say: err || (p.text ? _t('已经说清楚了，不用改') : _t('没有要提醒的'))});
+  else Object.assign(p, {bad: !!err, say: err || (p.text ? _t('已经说清楚了，不用改') : _t('最近说的都清楚，不用改写。想改哪句，写在输入框里再点'))});
   askDraw();
-  if (p.say && !p.bad && !p.res) setTimeout(() => { if (askPane === p && p.n === n) askClose(); }, 4000);
+  if (p.say && !p.bad && !p.res) setTimeout(() => { if (askPane === p && p.n === n) askClose(); }, 6000);
 }
 const askSet = (ta, v) => { ta.focus(); ta.value = v; ta.setSelectionRange(v.length, v.length); ta.dispatchEvent(new Event('input', {bubbles: true})); };
 document.addEventListener('click', e => {
@@ -99,7 +100,7 @@ document.addEventListener('click', e => {
     const key = askKey(ta), last = askSwap.get(key), id = askTask(ta.id);
     if (askPane?.key === key) return askClose();
     if (last && ta.value === last.now) { askSwap.delete(key); return askSet(ta, last.was); }
-    // 任务里空着也行：按最近聊的写
+    // 任务里空着也行：从最近说的几句里挑没说清的
     if (!ta.value.trim() && !id) { ta.focus(); return toast(_t('先写一句你想要的，再点这里')); }
     const nudge = ta.id === 'reply' ? nudgeOf(id) : null;
     if (nudge) { nudgeSeen.set(id, nudge.at); showNudge(); }
