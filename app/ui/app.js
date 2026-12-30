@@ -320,7 +320,10 @@ const fillIn = (v, n) => {
 // 选了、但该写的还没写：不算答完
 const todoDone = (picks, notes) => new Set([...Object.keys(picks).filter(k => !needNote(picks[k]) || notes[k]?.trim()), ...Object.keys(notes).filter(k => notes[k].trim())]);
 // ---------- 卡片上选了、写了还没发的：按任务记着（存在本机，重开也在）。它又出了新回复、问题换了一版，就搬到新卡片里对应的那一条 ----------
-const todoKept = (() => { try { return JSON.parse(localStorage.getItem('todo-kept') || '{}'); } catch { return {}; } })();
+// 存在本机的一份「名字 → 值」。读坏了、或者是老版本留下的别的写法（比如一个 0），当作空的：往 0 里记东西不报错，也记不进去
+const savedMap = key => { try { const m = JSON.parse(localStorage.getItem(key)); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch { return {}; } };
+const saveMap = (key, m) => { try { localStorage.setItem(key, JSON.stringify(m)); } catch {} };
+const todoKept = savedMap('todo-kept');
 function saveKept() {
   const l = Object.entries(todoKept).filter(([, x]) => Date.now() - x.t < 7 * 864e5).sort((a, b) => b[1].t - a[1].t).slice(0, 50);
   try { localStorage.setItem('todo-kept', JSON.stringify(Object.fromEntries(l))); } catch {}
@@ -769,7 +772,7 @@ function jobsHtml(c) {
 }
 // 要你处理的：新冒出来的弹一下（同一件事只弹一次）。记在本机（ADE 重启不再弹一遍）；
 // 它干活时这一条会暂时没了，又回来的不算新事（消失 30 分钟以后再冒出来才算）；正开着的那个任务不弹（输入框上面已经有横条）
-const attnSeen = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem('attn-seen') || '{}'))); } catch { return new Map(); } })();
+const attnSeen = new Map(Object.entries(savedMap('attn-seen')));
 const attnKind = a => String(a).replace(/\d+/g, '#');
 function noticeAttention(convs) {
   let first = null;
@@ -1020,6 +1023,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 function toggleFocus(on = !document.body.classList.contains('focus')) {
   document.body.classList.toggle('focus', on);
+  try { localStorage.setItem('focus', on ? '1' : ''); } catch {}
   renderTabs();
 }
 
@@ -2306,6 +2310,7 @@ function renderBody() {
   }
   if (S.sel === 'new') {
     noTask();
+    restoreDrawer();
     if (b.dataset.key !== 'new') { b.dataset.key = 'new'; b.innerHTML = composePage(); $('#prompt')?.focus(); }
     return;
   }
@@ -2313,7 +2318,7 @@ function renderBody() {
   // 没开任务：右边就是输入框，直接打字开新任务（每个项目一份，轮询刷新时不重画、打的字不丢）
   if (!S.sel) {
     const k = 'home:' + S.project;
-    noTask();
+    noTask(); restoreDrawer();
     if (b.dataset.key !== k) { b.dataset.key = k; b.innerHTML = composePage(); $('#prompt')?.focus(); }
     return;
   }
@@ -2598,7 +2603,7 @@ function tgtPill(id) {
   return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('at-sign')}<span class="pre">${_t('发给：')}</span><span class="val">${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</span></button>`;
 }
 // 暂存：写了一半的话先放一边（⌘S 或点「暂存」），输入框空出来说别的；之后点「暂存」挑一条取回。每个任务各存各的，存在本机，重开 ADE 也在
-const stashAll = () => { try { return JSON.parse(localStorage.getItem('stash') || '{}'); } catch { return {}; } };
+const stashAll = () => savedMap('stash');
 const stashList = id => stashAll()[id] ?? [];
 function setStash(id, list) {
   const all = stashAll();
@@ -3500,30 +3505,29 @@ document.addEventListener('click', e => {
 try { const w = localStorage.getItem('drawer-w'); if (w) document.documentElement.style.setProperty('--drawerw', w + 'px'); } catch {}
 // 终端开没开：每个任务（没开任务时每个项目）各记各的，切回来照原样；默认不开
 const drawerKey = () => S.sel && S.sel !== 'new' ? 't:' + S.sel : 'p:' + S.project;
-const drawerMap = () => { try { return JSON.parse(localStorage.getItem('drawer-open') || '{}'); } catch { return {}; } };
-function saveDrawerOpen(on) {
-  const m = drawerMap(), k = drawerKey();
+function saveDrawerOpen(on, k = drawerKey()) {
+  const m = savedMap('drawer-open');
   if (on) m[k] = 1; else delete m[k];
-  try { localStorage.setItem('drawer-open', JSON.stringify(m)); } catch {}
+  saveMap('drawer-open', m);
 }
 let drawerFor = null;
 // 换了任务 / 项目：照它上次的样子开或关；没换就只让开着的抽屉跟着内容走
 function restoreDrawer() {
   const k = drawerKey(), dr = $('#drawer'); if (!dr) return;
   if (k === drawerFor) { if (!dr.hidden) followDrawer(); return; }
+  const want = !!savedMap('drawer-open')[k], p = projectOf(S.project);
+  if (want && (!p || (p.host && !drawerTask()))) { dr.hidden = true; return; }   // 现在还开不了（项目没读到、远程的任务还没连上）：先收着，能开了再照上次的开
   drawerFor = k;
-  const want = !!drawerMap()[k], p = projectOf(S.project);
-  if (want && p && (!p.host || drawerTask())) { if (dr.hidden) toggleDrawer(true, true); else followDrawer(); }
+  if (want) { if (dr.hidden) toggleDrawer(true, true); else followDrawer(); }
   else if (!want && !dr.hidden) { dr.hidden = true; renderTabs(); }
   else if (!dr.hidden) followDrawer();
 }
 // 打开终端总是只有项目目录的 shell；任务自己的 AI CLI 窗口点「Claude Code」之类的按钮才在旁边打开，只管这一个任务、开着的这一次
 // （远程项目开不了 shell，就直接是任务的窗口）
-const cliShownMap = () => { try { return JSON.parse(localStorage.getItem('cli-shown') || '{}'); } catch { return {}; } };
-const cliShown = id => !!cliShownMap()[id];
+const cliShown = id => !!savedMap('cli-shown')[id];
 function setCliShown(id, on) {
-  const m = cliShownMap(); if (on) m[id] = 1; else delete m[id];
-  try { localStorage.setItem('cli-shown', JSON.stringify(m)); } catch {}
+  const m = savedMap('cli-shown'); if (on) m[id] = 1; else delete m[id];
+  saveMap('cli-shown', m);
 }
 const showShellPane = p => !p.host;
 const showCliPane = (p, c) => !!c && (!!p.host || cliShown(c.id));
@@ -3540,14 +3544,16 @@ async function toggleDrawer(show = $('#drawer').hidden, restoring, cli = false) 
 // 底部分两半：左边是当前任务自己的 CLI 窗口（任务在 ADE 里跑才有），右边是项目目录的 shell（可以开好几个，用标签切）
 const shellId = (path, n) => n ? `shell:${path}#${n}` : `shell:${path}`;
 function shellTabs(path) {
-  S.shellTabs ??= (() => { try { return JSON.parse(localStorage.getItem('shell-tabs') || '{}'); } catch { return {}; } })();
+  S.shellTabs ??= savedMap('shell-tabs');
   return S.shellTabs[path]?.length ? S.shellTabs[path] : [0];
 }
 function saveShellTabs(path, list) {
   S.shellTabs[path] = list;
-  try { localStorage.setItem('shell-tabs', JSON.stringify(S.shellTabs)); } catch {}
+  saveMap('shell-tabs', S.shellTabs);
 }
-S.drawerOn = {};
+// 每个项目看的是第几个 shell，重开 ADE 也记得
+S.drawerOn = savedMap('shell-on');
+function pickShell(path, n) { S.drawerOn[path] = n; saveMap('shell-on', S.drawerOn); }
 const shellPick = p => { const tabs = shellTabs(p.path), on = S.drawerOn[p.path]; return tabs.includes(on) ? on : tabs[0]; };
 let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
@@ -3581,7 +3587,7 @@ async function mountDrawer(p, fresh, focusShell) {
 function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
-  if (p.host && !c) { $('#drawer').hidden = true; return; }
+  if (p.host && !c) { $('#drawer').hidden = true; drawerFor = null; return; }   // 远程的断了一下：连回来再照原样打开
   const on = showShellPane(p) ? shellPick(p) : null;
   if (drawerA !== (showCliPane(p, c) ? c.id : null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
 }
@@ -3606,16 +3612,16 @@ document.addEventListener('click', e => {
     terms.get(id)?.term.dispose(); terms.delete(id); invoke('close_shell', {id}).catch(() => {});
     const i = list.indexOf(n), rest = list.filter(k => k !== n);
     saveShellTabs(p.path, rest);
-    if (S.drawerOn[p.path] === n) S.drawerOn[p.path] = rest[Math.max(0, i - 1)];
+    if (S.drawerOn[p.path] === n) pickShell(p.path, rest[Math.max(0, i - 1)]);
     return mountDrawer(p);
   }
   if (e.target.closest?.('[data-dtab-new]')) {
     const list = shellTabs(p.path), n = Math.max(...list) + 1;
-    saveShellTabs(p.path, [...list, n]); S.drawerOn[p.path] = n;
+    saveShellTabs(p.path, [...list, n]); pickShell(p.path, n);
     return mountDrawer(p, false, true);
   }
   const b = e.target.closest?.('[data-dtab]'); if (!b) return;
-  S.drawerOn[p.path] = +b.dataset.dtab;
+  pickShell(p.path, +b.dataset.dtab);
   mountDrawer(p, false, true);
 });
 // 拖上边沿调高度
@@ -3810,7 +3816,7 @@ function goTask(id) {
   open(id);
 }
 // 每个项目最后选中的任务：换回这个项目时打开它（存在本机，重开 ADE 也记得）
-function projSel() { try { return JSON.parse(localStorage.getItem('proj-sel') || '{}'); } catch { return {}; } }
+function projSel() { return savedMap('proj-sel'); }
 function rememberSel(id) {
   const p = convOf(id)?.project; if (!p) return;
   const all = projSel(); all[p] = id; localStorage.setItem('proj-sel', JSON.stringify(all));
@@ -3844,6 +3850,7 @@ async function start(prompt) {
     if (S.bridge && S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || '', bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
     closePop();
     const t = ensureTerm(id);
+    if (!$('#drawer').hidden) saveDrawerOpen(true, 't:' + id);   // 新任务页上开着的终端，开成任务后接着开着
     S.tabs = S.tabs.filter(x => x !== 'new');
     lastOverview = '';
     await refreshOverview();
@@ -4368,7 +4375,7 @@ const helpersOf = g => (S.overview?.conversations ?? []).filter(x => !x.archived
 // 帮手收没收起来：点过的记住；没点过的，有帮手在干活 / 在问就展开，否则收起
 function helpersFolded(g) {
   const key = g[0].id;
-  let m = {}; try { m = JSON.parse(localStorage.getItem('helper-fold') || '{}'); } catch {}
+  const m = savedMap('helper-fold');
   if (key in m) return m[key];
   return !helpersOf(g).some(h => working(h) || h.status === 'attn' || h.report?.kind === 'ask');
 }
@@ -4778,7 +4785,7 @@ function renderQuick() {
     + S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
-function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
+function drafts() { return savedMap('drafts'); }
 function saveDraft(id, text) {
   const all = drafts();
   if (text.trim()) all[id] = text; else delete all[id];
@@ -5804,7 +5811,7 @@ document.addEventListener('click', async e => {
   if (hf) {
     e.stopPropagation(); e.preventDefault();
     const g = [...roleGroupsAll()].find(x => x[0].id === hf.dataset.hfold) ?? [{id: hf.dataset.hfold}];
-    let m = {}; try { m = JSON.parse(localStorage.getItem('helper-fold') || '{}'); } catch {}
+    const m = savedMap('helper-fold');
     m[hf.dataset.hfold] = !helpersFolded(g);
     try { localStorage.setItem('helper-fold', JSON.stringify(m)); } catch {}
     return renderItems();
@@ -6322,6 +6329,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshOverview(); refreshDetail(); } });
 
 document.body.classList.toggle('rail-min', railMin());
+try { document.body.classList.toggle('focus', localStorage.getItem('focus') === '1'); } catch {}
 try { drawerHeight(+localStorage.getItem('drawer-h') || 0); } catch {}
 document.addEventListener('scroll', e => {
   const el = e.target;
