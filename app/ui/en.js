@@ -636,7 +636,7 @@ const EN_RE = [
   [/^命令「(.+)」跑了 (\d+) 分钟还没完，可能卡住了$/, 'Command “$1” has run for $2 min without finishing — may be stuck'],
   [/^已经想了 (\d+) 分钟还没有新步骤，可能卡住了$/, 'Thinking for $1 min with no new step — may be stuck'],
   [/^已经 (\d+) 分钟没动静了/, 'No progress for $1 min'], [/，屏幕停在「(.*)」$/, '; screen stuck at “$1”'],
-  [/^上下文满了，自动压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was full and got compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
+  [/^自动压缩了一次上下文(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was compacted automatically${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^按 \/compact 压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Compacted with /compact${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^压缩了一次上下文(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^运行 /, 'Run '], [/^读取 /, 'Read '], [/^读 /, 'Read '], [/^修改 /, 'Edit '], [/^改 /, 'Edit '], [/^写入 /, 'Write '],

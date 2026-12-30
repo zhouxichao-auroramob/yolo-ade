@@ -459,40 +459,51 @@ pub fn context_of(path: &Path) -> Option<crate::model::ContextUse> {
     None
 }
 
-/// 这一轮做完了没有：最后一个 task_started 之后有没有 task_complete / turn_aborted
-pub fn turn_done(path: &Path) -> bool {
-    // 文件没变就用上次的结果（往前多读一次可能要读几十 MB）
-    static MEMO: Mutex<Option<HashMap<PathBuf, (u64, bool)>>> = Mutex::new(None);
-    let len = std::fs::metadata(path).map_or(0, |m| m.len());
-    if let Some(&(l, d)) = MEMO.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
-        if l == len {
-            return d;
-        }
-    }
-    let d = turn_done_read(path);
-    MEMO.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, d));
-    d
+/// 这一轮走到哪了
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Phase {
+    Done,
+    /// 刚开始、还什么都没写（什么时候开始的）
+    Opening(i64),
+    Working,
 }
 
-fn turn_done_read(path: &Path) -> bool {
+/// 开始了这么久还什么都没写：是在压缩上下文，不是在干活（真来了话，几秒内就会写进来）
+const OPENING_MS: i64 = 8_000;
+
+/// 这一轮做完了没有：最后一个 task_started 之后有没有 task_complete / turn_aborted
+pub fn turn_done(path: &Path) -> bool {
+    // 往前多读一次可能要读几十 MB
+    static SEEN: crate::transcript::ByLen<Phase> = Mutex::new(None);
+    match crate::transcript::by_len(&SEEN, path, phase_read) {
+        Phase::Done => true,
+        Phase::Opening(at) => crate::now_ms() - at > OPENING_MS,
+        Phase::Working => false,
+    }
+}
+
+fn phase_read(path: &Path) -> Phase {
     // 末尾一段里一个开始 / 结束都没有（这一轮工具输出特别多，把结束那行挤到前面去了）：往前多读，别当成「还在干」
     for bytes in [200_000, 5_000_000, 40_000_000] {
-        let mut done = None;
+        let mut phase = None;
         for line in tail_lines(path, bytes) {
             if line.contains("\"task_started\"") {
-                done = Some(false);
+                let at = serde_json::from_str::<Value>(&line).ok().and_then(|v| v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms));
+                phase = Some(at.map_or(Phase::Working, Phase::Opening));
             } else if line.contains("\"task_complete\"") || line.contains("\"turn_aborted\"") {
-                done = Some(true);
+                phase = Some(Phase::Done);
+            } else if matches!(phase, Some(Phase::Opening(_))) && line.contains("\"response_item\"") {
+                phase = Some(Phase::Working);
             }
         }
-        if let Some(d) = done {
-            return d || resting(path).is_some();
+        if let Some(p) = phase {
+            return if resting(path).is_some() { Phase::Done } else { p };
         }
         if std::fs::metadata(path).is_ok_and(|m| m.len() <= bytes) {
             break;
         }
     }
-    false
+    Phase::Working
 }
 
 /// 最后一句用户的话之后：几点开始、做过的步骤（每步带开始时间）
@@ -542,14 +553,17 @@ fn resting(path: &Path) -> Option<i64> {
 fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
     let mut turn = crate::model::Turn::default();
     let mut ids: std::collections::HashMap<String, usize> = Default::default();
+    let mut opened = false;
     for line in tail_lines(path, bytes) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
         let Some(p) = v.get("payload") else { continue };
-        // 一轮的开始、结束
+        // 一轮的开始、结束（压缩上下文也写开始、结束，中间没有别的：要等写了东西才算又干起来了）
         if v.get("type").and_then(Value::as_str) == Some("event_msg") {
             match p.get("type").and_then(Value::as_str) {
-                Some("task_started") => turn.ended = None,
+                Some("task_started") => opened = true,
+                // 开始之后什么都没写就结束了：压缩完了，上一轮的结束时间不动
+                Some("task_complete") | Some("turn_aborted") if std::mem::take(&mut opened) && turn.ended.is_some() => {}
                 Some("task_complete") | Some("turn_aborted") => turn.ended = Some(at),
                 _ => {}
             }
@@ -557,6 +571,9 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
         }
         if v.get("type").and_then(Value::as_str) != Some("response_item") {
             continue;
+        }
+        if std::mem::take(&mut opened) {
+            turn.resume(at);
         }
         match p.get("type").and_then(Value::as_str) {
             Some("message") if p.get("role").and_then(Value::as_str) == Some("user") => {
@@ -597,7 +614,7 @@ mod tests {
         let handed = out(&format!("{}结束这一轮", super::HANDED));
         let done = |l: &[&str]| {
             std::fs::write(&f, l.join("\n")).unwrap();
-            (super::turn_done_read(&f), super::steps_since_prompt(&f).ended.is_some())
+            (super::phase_read(&f) == super::Phase::Done, super::steps_since_prompt(&f).ended.is_some())
         };
         assert_eq!(done(&[start, user, &handed, wait]), (true, true));
         assert_eq!(done(&[start, user, &handed, wait, over, wait]), (true, true), "等完接着等");
@@ -608,6 +625,33 @@ mod tests {
         assert_eq!(done(&[start, user, &handed, wait, user]), (false, false), "来了新话");
         assert_eq!(done(&[start, user, &handed, wait, user, wait]), (false, false), "新活还没交回");
         std::fs::remove_file(&f).ok();
+    }
+
+    #[test]
+    fn compacting_is_not_working() {
+        let f = std::env::temp_dir().join(format!("yade-codex-compact-{}.jsonl", std::process::id()));
+        let line = |at: &str, kind: &str, payload: &str| format!(r#"{{"timestamp":"2026-12-15T{at}Z","type":"{kind}","payload":{{{payload}}}}}"#);
+        let start = |at: &str| line(at, "event_msg", r#""type":"task_started""#);
+        let end = |at: &str| line(at, "event_msg", r#""type":"task_complete""#);
+        let user = line("09:00:00", "response_item", r#""type":"message","role":"user","content":[{"type":"input_text","text":"看一下这段"}]"#);
+        let see = |l: &[String]| {
+            std::fs::write(&f, l.join("\n")).unwrap();
+            (super::turn_done(&f), super::steps_since_prompt(&f))
+        };
+        let used = |t: &crate::model::Turn| t.ended.unwrap() - t.started.unwrap();
+        let mut log = vec![start("09:00:00"), user, end("09:00:10"), start("09:50:00")];
+        // 只有一个「开始」、好一会儿没下文：在压缩，上一轮的用时不变
+        let (done, turn) = see(&log);
+        assert!(done && used(&turn) == 10_000);
+        log.extend([line("09:50:40", "compacted", ""), end("09:50:40")]);
+        assert!(see(&log).0);
+        // 被叫醒接着干：在干活，中间停着的不算
+        log.extend([start("10:00:00"), line("10:00:01", "response_item", r#""type":"reasoning""#)]);
+        let (done, turn) = see(&log);
+        assert!(!done && turn.ended.is_none());
+        log.push(end("10:00:05"));
+        assert_eq!(used(&see(&log).1), 14_000);
+        std::fs::remove_file(&f).unwrap();
     }
 
     #[test]

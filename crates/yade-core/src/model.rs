@@ -262,6 +262,15 @@ pub struct Turn {
     pub steps: Vec<Step>,
 }
 
+impl Turn {
+    /// 做完停了一阵，又自己接着干（后台命令跑完把它叫醒）：中间停着的不算在用时里，开始时间往后挪这么多
+    pub(crate) fn resume(&mut self, at: i64) {
+        if let Some(e) = self.ended.take() {
+            self.started = self.started.map(|s| s + (at - e).max(0));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Activity {
     /// 最近一次工具调用，如「运行 npm test」

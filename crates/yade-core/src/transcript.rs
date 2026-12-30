@@ -116,11 +116,11 @@ pub(crate) fn grow_read(cache: &Grown, path: &Path, limit: usize, read: fn(&Path
 }
 
 /// 上下文压缩那一处，页面上画成一条分隔线
-/// auto：CLI 自己压的（上下文满了）/ 你或 ADE 叫它压的（/compact）/ 不知道
+/// auto：CLI 自己压的（上下文满了，或者闲了快一小时）/ 你或 ADE 叫它压的（/compact）/ 不知道
 pub(crate) fn compact_note(at: i64, before: Option<u64>, auto: Option<bool>) -> Message {
     let n = before.map(|t| format!("（压缩前 {}k）", t / 1000)).unwrap_or_default();
     let why = match auto {
-        Some(true) => "上下文满了，自动压缩了一次",
+        Some(true) => "自动压缩了一次上下文",
         Some(false) => "按 /compact 压缩了一次",
         None => "压缩了一次上下文",
     };
@@ -414,7 +414,9 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
                 turn = crate::model::Turn { started: Some(at), ..Default::default() };
                 ids.clear();
             }
-            Some("assistant") => {
+            Some("user") if interrupted(&v) => turn.ended = Some(at),
+            Some("assistant") if !synthetic(&v) => {
+                turn.resume(at);
                 let content = v.pointer("/message/content").and_then(Value::as_array);
                 for block in content.into_iter().flatten() {
                     if block.get("type").and_then(Value::as_str) == Some("tool_use") {
@@ -422,7 +424,6 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
                             ids.insert(id.to_string(), turn.steps.len());
                         }
                         turn.steps.push(step_of(block, at));
-                        turn.ended = None;
                     }
                 }
             }
@@ -432,6 +433,57 @@ fn turn_in(path: &Path, bytes: u64) -> crate::model::Turn {
         }
     }
     turn
+}
+
+/// Claude Code 自己补的占位（报错、「No response requested.」），不是模型说的
+fn synthetic(v: &Value) -> bool {
+    v.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>")
+}
+
+fn interrupted(v: &Value) -> bool {
+    user_text(v).is_some_and(|t| t.starts_with("[Request interrupted"))
+}
+
+/// 上一轮已经结束、之后没人说话、它也没接着做。Claude Code 这时说自己在忙，忙的是压缩上下文
+/// （闲了快一小时自动压，或者 /compact），不是在干活
+pub(crate) fn at_rest(path: &Path) -> bool {
+    static SEEN: ByLen<bool> = std::sync::Mutex::new(None);
+    // 在干活的，最后一两行就看得出来；压缩完补的摘要、附件很长，看不出来才多读
+    by_len(&SEEN, path, |p| [64_000, 400_000].into_iter().find_map(|n| tail_lines(p, n).iter().rev().find_map(|l| rest_mark(l))).unwrap_or(false))
+}
+
+/// 从记录里算出来的一个小结果，文件没变就用上次的（页面一秒要问好几次）
+pub(crate) type ByLen<T> = std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, (u64, T)>>>;
+
+pub(crate) fn by_len<T: Copy>(cache: &ByLen<T>, path: &Path, read: impl FnOnce(&Path) -> T) -> T {
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    let known = cache.lock().unwrap().as_ref().and_then(|m| m.get(path)).filter(|(l, _)| *l == len).map(|(_, v)| *v);
+    known.unwrap_or_else(|| {
+        let v = read(path);
+        cache.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), (len, v));
+        v
+    })
+}
+
+/// 这一行说明它停着（true）、在干活（false），还是看不出来
+fn rest_mark(line: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let yes = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    if yes("isSidechain") {
+        return None;
+    }
+    match v.get("type").and_then(Value::as_str)? {
+        "system" => (v.get("subtype").and_then(Value::as_str) == Some("turn_duration")).then_some(true),
+        "assistant" => (!synthetic(&v)).then_some(false),
+        "queue-operation" => Some(false),
+        "user" if interrupted(&v) => Some(true),
+        // 压缩后的摘要、本地命令（/compact、/model）的记录：不是交给它的活
+        "user" => {
+            let local = user_text(&v).is_some_and(|t| ["<command-name>", "<local-command-", "Caveat:"].iter().any(|p| t.starts_with(p)));
+            (!local && !yes("isCompactSummary")).then_some(false)
+        }
+        _ => None,
+    }
 }
 
 /// Claude 的记录里最后一次真有动静的时间：你的话、它的话、排队的话。
@@ -967,6 +1019,71 @@ mod tests {
         add("{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/model</command-name>\"}}\n");
         assert_eq!(to(), None, "自己选了型号");
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn compacting_while_idle_is_not_working() {
+        let p = std::env::temp_dir().join(format!("yade-rest-{}.jsonl", std::process::id()));
+        let line = |at: &str, rest: &str| format!(r#"{{"timestamp":"2026-12-16T{at}Z",{rest}}}"#);
+        let mut log = vec![
+            line("10:00:00", r#""type":"user","message":{"content":"把文案改好"}"#),
+            line("10:00:05", r#""type":"assistant","message":{"model":"claude-x","content":[{"type":"text","text":"改好了"}]}"#),
+        ];
+        let see = |log: &[String]| {
+            std::fs::write(&p, log.join("\n") + "\n").unwrap();
+            (at_rest(&p), steps_since_prompt(&p))
+        };
+        assert!(!see(&log).0, "这一轮还没结束");
+        log.push(line("10:00:10", r#""type":"system","subtype":"turn_duration""#));
+        log.push(r#"{"type":"last-prompt"}"#.into());
+        assert!(see(&log).0);
+        // 闲了快一小时自己压缩：压的时候、压完补摘要的时候都不算在干活，上一轮的用时不变
+        log.push(line("10:55:00", r#""type":"system","subtype":"compact_boundary""#));
+        log.push(line("10:55:00", r#""type":"user","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation"}"#));
+        log.push(line("10:55:00", r#""type":"user","message":{"content":"<command-name>/compact</command-name>"}"#));
+        let (rest, turn) = see(&log);
+        let secs = |t: &crate::model::Turn, end: i64| (end - t.started.unwrap()) / 1000;
+        assert!(rest && secs(&turn, turn.ended.unwrap()) == 10);
+        // 压缩时你发的话先排着：要算在干活
+        let mut queued = log.clone();
+        queued.push(line("10:55:01", r#""type":"queue-operation","operation":"enqueue","content":"再短一点""#));
+        assert!(!see(&queued).0);
+        // 后台命令跑完把它叫醒：在干活，用时接着上次的 10 秒往上加，不从一小时前算起
+        log.push(line("11:00:00", r#""type":"user","message":{"content":"<task-notification>done</task-notification>"}"#));
+        assert!(!see(&log).0);
+        log.push(line("11:00:02", r#""type":"assistant","message":{"model":"claude-x","content":[{"type":"text","text":"跑完了"}]}"#));
+        let (rest, turn) = see(&log);
+        assert!(!rest && turn.ended.is_none());
+        assert_eq!(secs(&turn, parse_rfc3339_ms("2026-12-16T11:00:05Z").unwrap()), 13);
+        // 打断：停着
+        log.push(line("11:00:06", r#""type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}"#));
+        let (rest, turn) = see(&log);
+        assert!(rest && turn.ended.is_some());
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn unchanged_file_is_read_once() {
+        static SEEN: ByLen<usize> = std::sync::Mutex::new(None);
+        let p = std::env::temp_dir().join(format!("yade-bylen-{}", std::process::id()));
+        std::fs::write(&p, "a").unwrap();
+        let reads = std::cell::Cell::new(0);
+        let get = || by_len(&SEEN, &p, |_| { reads.set(reads.get() + 1); reads.get() });
+        assert_eq!((get(), get(), get()), (1, 1, 1));
+        std::fs::write(&p, "ab").unwrap();
+        assert_eq!((get(), get()), (2, 2));
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    /// 真实记录：YADE_F=<jsonl> cargo test … -- --ignored --nocapture real_rest
+    #[test]
+    #[ignore]
+    fn real_rest() {
+        let p = std::path::PathBuf::from(std::env::var("YADE_F").unwrap());
+        let t0 = std::time::Instant::now();
+        let r = at_rest(&p);
+        let t = steps_since_prompt(&p);
+        println!("停着={r} {:?} 用时={:?}秒 结束={:?}", t0.elapsed(), t.ended.zip(t.started).map(|(e, s)| (e - s) / 1000), t.ended);
     }
 
     #[test]

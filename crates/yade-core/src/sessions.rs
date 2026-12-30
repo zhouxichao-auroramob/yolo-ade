@@ -19,6 +19,15 @@ const RECENT_DAYS: i64 = 7;
 struct Live {
     name: Option<String>,
     status: String,
+    /// 最近一次收到话的时间
+    prompted: i64,
+}
+
+impl Live {
+    /// 真在干活：闲着时压缩上下文也写 busy，不算。刚收到话的那一会儿还没写进记录（要先跑 hook），照它说的算
+    fn working(&self, record: Option<&Path>) -> bool {
+        self.status == "busy" && (now_ms() - self.prompted < 20_000 || !record.is_some_and(transcript::at_rest))
+    }
 }
 
 /// 会话发现器：持有记录开头的缓存，供界面反复刷新。
@@ -65,6 +74,7 @@ fn live_sessions() -> HashMap<String, Live> {
             Live {
                 name: v.get("name").and_then(Value::as_str).map(str::to_string),
                 status: v.get("status").and_then(Value::as_str).unwrap_or("idle").to_string(),
+                prompted: v.get("promptedAt").and_then(Value::as_i64).unwrap_or(0),
             },
         );
     }
@@ -162,7 +172,7 @@ impl Scanner {
                 let file = files.get(&t.id);
                 let head = file.map(|(p, m)| self.head(p, *m)).unwrap_or_default();
                 let status = match lv {
-                    Some(l) if l.status == "busy" => "busy",
+                    Some(l) if l.working(file.map(|(p, _)| p.as_path())) => "busy",
                     Some(_) => "idle",
                     None => "ended",
                 };

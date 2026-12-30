@@ -2412,7 +2412,7 @@ function personHead(c, parent, d) {
   const role = c.role || _t('子任务');
   const g = boss ? all.filter(x => x.parent === boss.id) : kidsOf(main.id).filter(k => (k.role || _t('子任务')) === role);
   const f = mateFacts(c), L = S.live[c.id];
-  const now = f.busy && L?.started ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
+  const now = f.busy && clockOf(L) ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
   const others = g.filter(k => k.id !== c.id);
   const busyOthers = others.filter(k => working(k) || k.report?.kind === 'ask');
   // 交回过：真交回了（done）的；其余（停在半路、要你处理…）跟在干的放一起，不混进「交回过」
@@ -4334,7 +4334,7 @@ function roleLine(role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
   const busy = g.filter(k => working(k)).length;
-  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   const hs = helpersOf(g), fold = hs.length && helpersFolded(g);
   const hbtn = hs.length ? `<span class="hfold" data-hfold="${g[0].id}" data-tip="${fold ? _t('展开帮手') : _t('收起帮手')}">${icon(fold ? 'right' : 'chevron')}${hs.length} ${_t('个帮手')}</span>` : '';
   // 接待：写最近一条是谁说的什么；闲着时「在等消息」前面的图标已经说了，把地方让给消息
@@ -4360,7 +4360,7 @@ function helperLines(g) {
   const fresh = hs.filter(h => !staleKid(h)), old = hs.length - fresh.length;
   const line = h => {
     const f = mateFacts(h), L = S.live[h.id];
-    const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(h.report?.at || h.last_at)}</time>`;
+    const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(h.report?.at || h.last_at)}</time>`;
     return `<button class="rline helper ${S.sel === h.id ? 'on' : ''} ${roleHot(h) ? '' : 'quiet'}" data-open="${h.id}">${stIcon(shownStatus(h, all))}<b>${_t('帮手')}</b><span class="kst ${f.cls}">${f.state}</span>${probBadge(h.id)}<span class="t">· ${esc(h.title.replace(/^[^：:]{1,8}[：:]\s*/, ''))}</span>${time}</button>`;
   };
   return (showAll ? hs : fresh).map(line).join('')
@@ -4371,7 +4371,7 @@ function roleRow(main, role, g) {
   const busy = g.filter(k => working(k)).length;
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
   const L = S.live[cur.id];
-  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
     <div class="l1">${stIconOf(cur, shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
     <div class="l2"><span class="t">${esc(cur.brief || subTitle(cur))}</span></div>
@@ -4472,7 +4472,7 @@ function mateHtml(k) {
     const body = long ? `<details class="tlong"><summary>${esc(it.text.replace(/\s+/g, ' ').slice(0, 200))}…<span class="more">${_t(`展开`)}</span></summary><div class="tx">${md(it.text)}</div></details>` : `<div class="tx">${md(it.text)}</div>`;
     return `<div class="ti ${it.who} k-${it.kind}"><div class="tw"><b>${whoSaid(it)}</b><time data-at="${it.at}">${when(it.at)}</time></div>${body}</div>`;
   }).join('') || _t('<div class="sub">还没有来往记录</div>');
-  const now = f.busy ? `<div class="ti now"><div class="tw"><b>${_t(`正在干活`)}</b>${L?.started ? `<time data-tick="${L.started}${_t(`">这一轮`)} ${dur(Date.now() - L.started)}</time>` : ''}</div>
+  const now = f.busy ? `<div class="ti now"><div class="tw"><b>${_t(`正在干活`)}</b>${clockOf(L) ? `<time data-tick="${L.started}${_t(`">这一轮`)} ${dur(Date.now() - L.started)}</time>` : ''}</div>
     <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || _t('在想…')}</div></div>` : '';
   const all = S.overview?.conversations ?? [];
   const helpers = all.filter(x => x.parent === k.id);
@@ -4554,6 +4554,8 @@ document.addEventListener('click', e => {
   drawFeed(d.of); peekJob(pid);
 });
 
+// 正在计时的这一轮几点开始的：上一轮已经结束、新的还没开始记的那一会儿不写用时，不然会从很早以前那句话算起
+const clockOf = L => L?.ended ? 0 : L?.started;
 // 进展面板：固定三行高（状态一行 + 最近两步），在干活、做完了、出错都在这三行里换内容，高度不变
 function feedHtml(c) {
   const L = S.live[c.id];
@@ -4594,7 +4596,7 @@ function feedHtml(c) {
   if (L?.problem) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
-    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
+    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${clockOf(L) ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
