@@ -8,33 +8,38 @@ use std::time::Duration;
 enum Pick {
     /// 剩得最多的那家，最便宜的一档
     Roomiest,
-    /// 你给语音选的那个（见 helper::for_voice）
+    /// 你给语音选的那个，没选就跟主 agent（见 helper::for_voice）
     Voice,
     Cheapest(&'static str),
     Middle(&'static str),
 }
 
+/// 对话越长越慢、越费：平常问满这么多句换个新的
+const MOST: u32 = 30;
+
 pub struct Quick {
     pub job: Job<'static>,
     pick: Pick,
     held: Mutex<Option<(i64, Fixer)>>,
+    most: u32,
 }
 
 impl Quick {
-    const fn with(pick: Pick, job: Job<'static>) -> Self {
-        Quick { job, pick, held: Mutex::new(None) }
+    const fn with(pick: Pick, most: u32, job: Job<'static>) -> Self {
+        Quick { job, pick, held: Mutex::new(None), most }
     }
     pub const fn new(job: Job<'static>) -> Self {
-        Self::with(Pick::Roomiest, job)
+        Self::with(Pick::Roomiest, MOST, job)
     }
+    /// 语音助手：每句都带一整屏画面，攒得快，勤换新的
     pub const fn voice(job: Job<'static>) -> Self {
-        Self::with(Pick::Voice, job)
+        Self::with(Pick::Voice, 6, job)
     }
     pub const fn of(cli: &'static str, job: Job<'static>) -> Self {
-        Self::with(Pick::Cheapest(cli), job)
+        Self::with(Pick::Cheapest(cli), MOST, job)
     }
     pub const fn middle(cli: &'static str, job: Job<'static>) -> Self {
-        Self::with(Pick::Middle(cli), job)
+        Self::with(Pick::Middle(cli), MOST, job)
     }
 
     fn start(&self, app: &Shared) -> Option<Fixer> {
@@ -57,7 +62,8 @@ impl Quick {
     pub fn see<T>(&self, app: &Shared, text: &str, img: Option<&std::path::Path>, wait: Duration, ok: impl Fn(&str) -> Option<T>) -> Result<T, String> {
         let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..2 {
-            if !h.as_mut().is_some_and(|(_, f)| f.turns < 30 && f.alive()) {
+            // 旁边那个还没起好（见 renew）：先多用几句，不让人等
+            if !h.as_mut().is_some_and(|(_, f)| f.turns < self.most.max(12) && f.alive()) {
                 *h = None;
                 *h = Some((0, self.start(app).ok_or("没有能用的模型（Claude、Codex、Gemini 要登录一个）")?));
             }
@@ -71,6 +77,11 @@ impl Quick {
         Err("模型没答上来，再试一次".into())
     }
 
+    /// 这会儿没在答别的
+    pub fn free(&self) -> bool {
+        self.held.try_lock().is_ok()
+    }
+
     /// 先起好，用的时候不等
     pub fn warm(&'static self, app: &Shared) {
         let app = app.clone();
@@ -79,6 +90,22 @@ impl Quick {
             if !h.as_mut().is_some_and(|(_, f)| f.alive()) {
                 *h = None;
                 *h = self.start(&app).map(|f| (yade_core::now_ms(), f));
+            }
+        });
+    }
+
+    /// 问得多了：旁边先起好一个新的再换上，下一句不用等
+    pub fn renew(&'static self, app: &Shared) {
+        static ONE: Mutex<()> = Mutex::new(());
+        if !self.held.try_lock().is_ok_and(|h| h.as_ref().is_some_and(|(_, f)| f.turns >= self.most)) {
+            return;
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let Ok(_one) = ONE.try_lock() else { return };
+            if let Some(f) = self.start(&app) {
+                let old = self.held.lock().unwrap_or_else(|e| e.into_inner()).replace((yade_core::now_ms(), f));
+                drop(old); // 放了锁再关旧的，不挡下一句
             }
         });
     }

@@ -21,7 +21,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   class Ear extends VoiceCore { tick() {} finish() {} }
 
   let on = false, ear = null, state = 'off', plan = null, fresh = true, lastHeard = 0, resume = false, seq = 0, note = '', did = [], refs = new Map(), job = 0;
-  let loud = keep('pilot-quiet') !== '1', talking = '', openTill = 0, talkEnd = 0, held = '', tries = 0;
+  let loud = keep('pilot-quiet') !== '1', talking = '', openTill = 0, talkEnd = 0, held = '', tries = 0, barge = '', plain = false;
   const away = () => !document.hasFocus();
   const bar = () => $('#pilot');
   const listening = () => state !== 'off' && state !== 'muted';
@@ -31,18 +31,19 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   // ---- 给模型看的：眼前是什么、有哪些任务、能点什么 ----
   function screen() {
     const c = cur(), all = (S.overview?.conversations ?? []).filter(x => !x.parent && !x.archived)
-      .sort((a, b) => (b.id === c?.id) - (a.id === c?.id) || working(b) - working(a) || b.last_at - a.last_at).slice(0, 30);
+      .sort((a, b) => (b.id === c?.id) - (a.id === c?.id) || working(b) - working(a) || b.last_at - a.last_at).slice(0, 20);
     refs = new Map(all.map((x, i) => ['T' + (i + 1), x.id]));
     const st = x => working(x) ? '在干活' : x.attention ? '停着，等用户处理' : '停着';
-    const now = c?.parent ? convOf(c.parent) : c, no = [...refs].find(([, id]) => id === now?.id)?.[0];
+    const now = c?.parent ? convOf(c.parent) : c, kid = c?.parent ? c.role || name(c) : '', no = [...refs].find(([, id]) => id === now?.id)?.[0];
     return [
-      `页面：${now ? `任务 ${no ?? ''}「${name(now)}」，${st(now)}` : `没打开任务${projectOf(S.project) ? `，在项目「${projectOf(S.project).name}」` : ''}`}${S.pop ? `；开着面板 ${S.pop.kind}` : ''}`,
+      `页面：${now ? `任务 ${no ?? ''}「${name(now)}」${kid ? `的「${kid}」页，不是任务本身（说「回任务」「去任务里」就是 open ${no}）` : ''}，${st(now)}` : `没打开任务${projectOf(S.project) ? `，在项目「${projectOf(S.project).name}」` : ''}`}${S.pop ? `；开着面板 ${S.pop.kind}` : ''}`,
       `任务：\n${[...refs].map(([k, id]) => { const x = convOf(id); return `${k} ${name(x)}（${projectOf(x.project)?.name ?? ''}，${st(x)}）${x.doing ? '：' + x.doing : ''}`; }).join('\n') || '无'}`,
       `项目：${(S.overview?.projects ?? []).map(p => p.name).join('、')}`,
       `终端：${$('#drawer').hidden ? '没开' : '开着'}`,
       `能给同事发消息：${S.bridge ? '是' : '否'}`,
-      away() ? '用户没在看屏幕，只听得到：结果用 tell 说一句' : '',
-      `刚做过的：${did.slice(-3).join('；') || '无'}`,
+      away() ? '用户没在看屏幕，只听得到：结果用 tell 说一句' : '用户在看屏幕',
+      `刚才的来回：\n${did.slice(-6).join('\n') || '无'}`,
+      barge ? `用户打断了你正在念的「${barge}」。这句开头可能混进了你自己的声音，那几个字不算` : '',
       plan?.stage === 'confirm' && plan.v.do === 'person' ? `正等用户确认：发给「${plan.v.name}」：${plan.v.text}。这句如果是在改这条消息，用 person 写出改好的整条${plan.v.options?.length ? `。还没定是哪一位：${plan.v.options.join('、')}` : ''}` : '',
       Hands.look(),
     ].filter(Boolean).join('\n');
@@ -73,6 +74,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     }
     if (said && !(plan?.stage && plan.key === ear.key)) h += `<div class="psaid">${esc(said)}</div>`;
     if (!h && note) h = `<div class="pnote">${esc(note)}</div>`;
+    if (!h && plain && loud) h = `<div class="pplan"><span class="pt">${_t('现在用的是系统基础嗓音，比较生硬。打开设置后点「系统声音」旁的 ⓘ，在中文里下载一个「高音质」的，下次打开语音模式就会用它')}</span><button class="icon-btn go" data-pilot="tone" data-tip="${_t('打开系统设置')}">${icon('gear')}</button><button class="icon-btn" data-pilot="plain" data-tip="${_t('不再提示')}">${icon('x')}</button></div>`;
     out.hidden = !h; setHtml(out, h);
   }
   const wave = v => bar()?.querySelectorAll('.pwave i').forEach((b, i) => { b.style.height = Math.round(4 + v * 16 * [.5, .8, 1, .8, .5][i] * (.6 + Math.random() * .4)) + 'px'; });
@@ -82,7 +84,9 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     say: `${_t('发给')}「${target(v)}」`, new: `${_t('新任务')}${v.id ? `「${v.id}」` : ''}`, click: _t('点'), point: _t('点'), type: _t('填'), terminal: _t('在终端里跑'),
     stop: `${_t('打断')}「${target(v)}」`, person: v.options?.length ? _t('发给哪一位？') : `${_t('发给')} ${v.name}`,
   })[v.do] ?? '';
-  const what = v => v.el ? (v.do === 'type' ? v.text : `「${Hands.name(v.el)}」`) : v.text || '';
+  const what = v => v.el ? (v.do === 'type' ? v.text : `「${Hands.brief(v.el)}」`) : v.text || '';
+  // 要你点头的，念短的：字就在屏幕上，不用念；你没看屏幕才把要发的话念出来
+  const asks = v => v.options?.length ? `${_t('发给哪一位？')}${v.options.join('、')}` : `${v.el && v.do !== 'type' ? Hands.brief(v.el) : verb(v)}${away() && v.text ? '：' + v.text.slice(0, 60) : ''}，${_t('确定吗？')}`;
 
   // ---- 听 ----
   const newEar = () => { ear = new Ear({show() {}, ring() {}, status() {}}); };
@@ -92,12 +96,13 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     try { await invoke('pilot_start', {id: cur()?.id ?? ''}); if (!on) invoke('asr_cancel').catch(() => {}); }
     catch (e) { state = 'muted'; note = String(e); paint(); }
   }
-  // 说出来。说的时候只认「停」：麦克风也听得到它自己的声音
+  // 说出来。说的时候只认「停」和你插的话（见 heard）：麦克风也听得到它自己的声音
   function speak(t) {
-    t = String(t ?? '').replace(/```[\s\S]*?```/g, '').replace(/https?:\/\/\S+/g, _t('链接')).replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    t = String(t ?? '').replace(/```[\s\S]*?```/g, '').replace(/https?:\/\/\S+/g, _t('链接')).replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!on || !loud || !t || held || !listening() || S.vox?.busy()) return;
     talking = (talking ? talking + ' ' : '') + t; talkEnd = Date.now() + 4000 + talking.length * 350; invoke('pilot_say', {text: t}).catch(() => { talking = ''; }); paint();
   }
+  const hush = () => { talking = ''; invoke('pilot_hush').catch(() => {}); };
   // 听到了、做完了：响一声就够
   let ac = null;
   function chime(up = true) {
@@ -115,29 +120,47 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     seq++; newEar(); state = 'muted'; note = why; wave(0); paint();
   }
   // 这句处理完了：从头听下一句
-  function again(say) {
+  function again(say, keep) {
     if (say != null) note = say;
     if (listening()) state = 'listen';
-    next(); paint();
+    next(keep); paint();
   }
-  function next() { seq++; newEar(); if (listening()) { fresh = false; invoke('pilot_next').catch(() => {}); } }
+  // keep：想和做的这一会儿你可能已经在说下一句了，从你开口那里算，开头几个字不丢
+  function next(keep = false) {
+    const speaking = ear?.on; seq++; newEar(); barge = ''; if (speaking) { ear.voice(true); ear.human = true; }   // 麦克风那边一直是「在说」，不会再报一次
+    if (listening()) { fresh = false; invoke('pilot_next', {keep}).catch(() => {}); }
+  }
   T.event.listen('asr', ({payload: p}) => {
     if (!on || !listening() || S.vox?.busy()) return;
     if (p.error) { mute(p.error); return; }
     // 自己断了：接上；连着三次起不来才停
     if (p.end) { talking = ''; if (++tries <= 3) setTimeout(() => { if (on && listening()) listen(); }, 800); else mute(_t('麦克风停了，点一下接着听')); return; }
     if (p.paused != null) { held = p.paused; talking = ''; if (held) { if (plan?.stage !== 'confirm') drop(); newEar(); wave(0); } else next(); paint(); return; }
-    if (p.saying === false) { talking = ''; openTill = Date.now() + OPEN; lastHeard = Date.now(); next(); paint(); return; }
+    if (p.saying === false) { if (barge) return; talking = ''; openTill = Date.now() + OPEN; lastHeard = Date.now(); next(); paint(); return; }
     if (p.fresh) { fresh = true; return; }
+    if (p.plain) { plain = keep('pilot-plain') !== '1'; paint(); return; }
     if (p.ready && state === 'starting') { state = 'listen'; paint(); }
     if (p.level != null) { wave(p.level); tick(); }              // 窗口被挡住时网页的定时器会变慢，跟着麦克风走
-    if (p.voice != null) ear.voice(p.voice);
+    if (p.voice != null) { ear.voice(p.voice); if (p.voice) ear.human = true; }
     if (p.partial != null && fresh) { tries = 0; heard(p.partial); }
   });
+  // 听到的里面有几个字不是它自己在念的（麦克风也收得到它的声音）
+  function mineIn(k, own) {
+    let n = 0;
+    for (let i = 0; i < k.length; i++) if (!own.includes(k.slice(i, i + 2)) && !(i && own.includes(k.slice(i - 1, i + 1)))) n++;
+    return n;
+  }
   function heard(t) {
+    // 一直没听到人声，却认出了几个字：是杂音，不算
+    if (!ear.human && norm(t).length < 8) return;
     const was = ear.key; ear.text(t);
     if (ear.key === was) return;
-    if (talking) { if (/(停|停下|别说了|好了好了)$/.test(ear.key) && !/停/.test(talking)) { talking = ''; invoke('pilot_hush').catch(() => {}); } return; }
+    if (talking) {
+      if (/(停|停下|别说了|好了好了)$/.test(ear.key) && !/停/.test(talking)) return hush();
+      // 它念着的时候你开口了：马上闭嘴听你说
+      if (mineIn(ear.key, norm(talking)) < 3) return;
+      barge = talking; hush(); openTill = Date.now() + OPEN;
+    }
     lastHeard = Date.now(); note = '';
     // 还没做就又开口了：并进去重新听懂（等确认的那条留着，看这句是不是「发」）
     if (plan?.stage === 'grace') drop();
@@ -171,10 +194,13 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
       if (YES.test(norm(words)) && !plan.v.options?.length) return yes();
       const who = pickWho(norm(words)); if (who) { plan.v.name = who; delete plan.v.options; return yes(); }
     }
-    if (state !== 'think' && ear.key !== ear.readKey && ear.fails < 2 && quiet >= 600 && t - ear.textAt >= 300) return think(words, ear.key);
+    // 一停就先想着，不耽误；想的时候你又接着说，这次就不算（见 think）
+    if (ear.key !== ear.readKey && ear.fails < 2 && quiet >= 450 && t - ear.textAt >= 250) return think(words, ear.key);
+    // 它说你没说完，你却停下来了：不干等，让它按画面和前几句猜着做，猜不出就问一句短的
+    if (state !== 'think' && ear.half === ear.key && ear.pushed !== ear.key && quiet >= 1600) { ear.pushed = ear.key; return think(words, ear.key, false, true); }
     if (ear.fails >= 2 && quiet > 1500) { $('#pilot-in').value = ear.raw; return again(_t('没听懂，字放进框里了，改一下按回车')); }
     // 只说了半句就停了：字放进框里，不丢
-    if (ear.half === ear.key && quiet > 6000) { if (!$('#pilot-in').value) $('#pilot-in').value = ear.raw; again(_t('这句没说完，字放进框里了')); }
+    if (ear.half === ear.key && ear.pushed === ear.key && state !== 'think' && quiet > 6000) { if (!$('#pilot-in').value) $('#pilot-in').value = ear.raw; again(_t('这句没说完，字放进框里了')); }
   }
   // 几个同名的里选：说名字，或者「第二个」
   function pickWho(k) {
@@ -183,13 +209,15 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   }
 
   // ---- 听懂 ----
-  const ask = (raw, typed, log = [], look = false) => invoke('pilot_read', {id: cur()?.id ?? '', screen: screen(), said: raw, typed: !!typed, did: log.join('\n').slice(-6000), look});
-  async function think(raw, key, typed) {
+  const ask = (raw, typed, log = [], look = false, end = false) => invoke('pilot_read', {id: cur()?.id ?? '', screen: screen(), said: raw, typed: !!typed, did: log.join('\n').slice(-6000), look, end});
+  async function think(raw, key, typed = false, end = false) {
     const me = ++seq, e = ear;
     state = typed && !listening() ? state : 'think'; if (!typed) e.readKey = key;
     paint();
     let v = null, bad = '';
-    try { v = await ask(raw, typed); } catch (x) { bad = String(x); }
+    try { v = await ask(raw, typed, [], false, end); } catch (x) { bad = String(x); }
+    // 刚又出声了：等等看是不是接着说
+    while (!typed && me === seq && e.maybe()) await new Promise(r => setTimeout(r, 100));
     if (me !== seq || !on) return;
     if (state === 'think') state = 'listen';
     if (!v) { if (typed) { $('#pilot-in').value = raw; note = bad; } else { e.fails++; e.readKey = null; } return paint(); }
@@ -197,8 +225,9 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     if (!e.key.startsWith(key)) { e.readKey = null; return paint(); }
     if (e.key !== key) return paint();          // 想的时候又接着说了：停下来再想一次
     e.fails = 0;
-    if (!v.done) { e.half = key; return paint(); }
-    if (v.mine === false || !v.acts.length) return again('');
+    if (!v.done && !end) { e.half = key; return paint(); }
+    if (v.mine === false) return again('', true);
+    if (!v.acts.length) return again(end ? _t('没听清要做什么，再说一次') : '', true);
     go(v, raw, key, false);
   }
 
@@ -209,7 +238,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
       case 'person': return 'confirm';
       case 'say': case 'new': case 'stop': return 'grace';
       case 'terminal': return !a.text ? 'now' : PEEK.test(a.text.trim()) ? 'grace' : 'confirm';
-      case 'click': case 'point': return Hands.level(a.el);
+      case 'click': case 'point': { const l = Hands.level(a.el); return l !== 'pick' ? l : away() ? 'confirm' : 'grace'; }
       // 填好直接回车：弹窗里跟着红按钮的、发给同事的，先问
       case 'type': return a.name !== 'enter' ? 'now' : a.el.closest('#modal')?.querySelector('.danger') || a.el.id === 'rc-say' ? 'confirm' : 'grace';
     }
@@ -219,14 +248,13 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   const grace = () => Math.max(900, GRACE + 600 - (ear.key ? Math.min(ear.silence(), 60_000) : 0));
   const drop = () => { const p = plan; plan = null; job++; p?.answer(false); };
   const yes = () => { const p = plan; plan = null; p?.answer(true); };
-  function no() { const had = plan || ear.key || state === 'work'; drop(); if (state === 'work') state = 'listen'; again(had ? _t('没做') : ''); }
+  function no() { const had = plan || ear.key || state === 'work'; drop(); if (state === 'work') state = 'listen'; if (ear.key) did.push(`用户：${ear.raw.slice(0, 80)}\n你：（没做）`); again(had ? _t('没做') : ''); }
   function wait(a, stage, key) {
     if (state === 'work') state = 'listen';
     return new Promise(answer => { plan = {v: a, key, stage, until: performance.now() + (stage === 'grace' ? grace() : CONFIRM), answer};
       if (stage !== 'confirm') return paint();
-      again('');
-      const l = a.options ?? [];
-      speak(l.length ? `${_t('发给哪一位？')}${l.join('、')}` : `${verb(a)}${what(a)}。${_t('确定吗？')}`);
+      again('', true); did.push(`你：${verb(a)}${what(a).slice(0, 80)}，确定吗？`);
+      speak(asks(a));
     });
   }
   async function go(v, raw, key, typed) {
@@ -236,7 +264,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     const opened = () => [$('#modal'), document.querySelector('.menu')].map(x => x && !x.hidden ? x.innerText : '').join('\n').trim();
     const begin = () => {
       // 先换一段再做：做的这几秒里你说的，算下一句，不会丢
-      if (first) { first = false; next(); }
+      if (first) { first = false; next(true); }
       if (listening()) state = 'work';
       paint();
     };
@@ -282,9 +310,9 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
       if (!v.acts.length) break;
     }
     const last = log.at(-1)?.replace(/^\d+\. /, '').split('\n')[0] ?? '';
-    if (log.length) did.push(`「${raw.slice(0, 40)}」→ ${last}`);
+    if (log.length || said) did.push(`用户：${raw.slice(0, 80)}\n你：${[last && `（${last.slice(0, 80)}）`, said.slice(0, 120)].filter(Boolean).join('')}`);
     if (state === 'work') state = 'listen';
-    if (first) next();
+    if (first) next(true);
     if (!ear.key) note = said || last;
     lastHeard = Date.now(); paint();
     if (typed) return;
@@ -302,8 +330,8 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     const out = [];
     for (const [id, m] of mind) {
       const c = convOf(id); if (!c || c.archived) { mind.delete(id); continue; }
-      const need = c.attention ?? attnOf(c)[0]?.attention;
-      if (need) { if (m.told !== attnKind(need)) { m.told = attnKind(need); out.push(`「${name(c)}」${need}`); } continue; }
+      const who = name(c).slice(0, 14), need = c.attention ?? attnOf(c)[0]?.attention;
+      if (need) { if (m.told !== attnKind(need)) { m.told = attnKind(need); out.push(`${who}${need}`); } continue; }
       m.told = '';
       if (working(c)) { m.busy = true; m.stopAt = 0; m.was = c.doing ?? ''; continue; }
       if (!m.busy) { if (Date.now() - m.sentAt > 30 * 60_000) mind.delete(id); continue; }
@@ -311,9 +339,9 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
       const gone = Date.now() - m.stopAt;
       // 停稳了再说；列表里那行结果是停下后重写的，等它换好
       if (gone < 5000 || ((c.doing ?? '') === m.was && gone < 20_000)) continue;
-      mind.delete(id); out.push(`「${name(c)}」${_t('做完了')}${c.doing ? '：' + c.doing : ''}`);
+      mind.delete(id); out.push(`${who}${_t('做完了')}${away() && c.doing ? '，' + c.doing.split(/[。；;，,]/)[0].slice(0, 24) : ''}`);
     }
-    if (out.length) { note = out.join('\n'); speak(out.slice(0, 3).join('。') + (out.length > 3 ? `。${_t('还有')} ${out.length - 3} ${_t('个')}` : '')); }
+    if (out.length) { did.push(`你：${out.join('；')}`); note = out.join('\n'); speak(out.slice(0, 3).join('。') + (out.length > 3 ? `。${_t('还有')} ${out.length - 3} ${_t('个')}` : '')); }
   }
   const need = (x, msg) => { if (!x) throw new Error(msg); return x; };
   async function act(v) {
@@ -397,7 +425,8 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     e.stopImmediatePropagation();
     if (!b) return;
     if (b.dataset.pilotWho && plan) { plan.v.name = plan.v.options[+b.dataset.pilotWho]; delete plan.v.options; return yes(); }   // 名字是你点的，话也看见了：直接发
-    ({open: toggle, close: toggle, mute: mic, yes, no, loud: () => { loud = !loud; keep('pilot-quiet', loud ? '' : '1'); if (!loud && talking) { talking = ''; invoke('pilot_hush').catch(() => {}); next(); } paint(); }})[b.dataset.pilot]?.();
+    const dismiss = () => { plain = false; keep('pilot-plain', '1'); paint(); };
+    ({open: toggle, close: toggle, mute: mic, yes, no, plain: dismiss, tone: () => { invoke('pilot_tone').catch(() => {}); dismiss(); }, loud: () => { loud = !loud; keep('pilot-quiet', loud ? '' : '1'); if (!loud && talking) { hush(); next(); } paint(); }})[b.dataset.pilot]?.();
   }, true);
   document.addEventListener('keydown', e => {
     if (!on) return;

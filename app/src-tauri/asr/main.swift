@@ -3,7 +3,7 @@
 //   partial / final / also 都带着 runs：[["字", 从第几秒, 到第几秒], …]，还有 {"pcm":"…"} 同一条时间线上的声音（16k 单声道 16 位，base64）：
 //   主程序认出哪几秒不是你在说，把那几秒的字去掉
 //   {"also":"…"} 另一个引擎听到的全文：它收得到提示词，人名、产品名、术语更准，别的字不如主的。给改错字的模型对照用
-//   一直听的还有：{"saying":true} 在念  {"paused":"call"|"lock"|""} 别的 App 在用麦克风 / 锁屏了 / 接着听
+//   一直听的还有：{"plain":true} 只装了基础嗓音  {"saying":true} 在念  {"paused":"call"|"lock"|""} 别的 App 在用麦克风 / 锁屏了 / 接着听
 // 标准输入读到 "stop" 或者关掉：停止录音，等最后结果出来再退出；读到 "cancel"：直接退出
 import AVFoundation
 import CoreAudio
@@ -36,7 +36,7 @@ struct Stitcher {
     }
 }
 
-/// 在不在说话：底噪跟着环境走（安静马上降、变吵慢慢升），比底噪高出一截才算人声。写死一条线的话，屋里吵就永远「在说」，声音小就永远「没说」
+/// 在不在说话（听的是只剩人声的那份，见 Isolate）。真录音里说话在 -30 以上，宠物跑轮子最响 -62。底噪跟着环境走（安静马上降、变吵慢慢升），比底噪高出一截才算人声。写死一条线的话，屋里吵就永远「在说」，声音小就永远「没说」
 struct VoiceGate {
     var floor: Float = -50, on = false
     var loud: Double = 0, quiet: Double = 0
@@ -45,7 +45,7 @@ struct VoiceGate {
         let above = db - floor
         if above < 0 { floor += above * Float(min(1, dt / 0.08)) } else { floor += Float(dt) * (on ? 1.5 : 4) }
         floor = max(-75, min(-22, floor))
-        if above > (on ? 6 : 10) && db > -58 { loud += dt; quiet = 0 } else { quiet += dt; if quiet > 0.05 { loud = 0 } }
+        if above > (on ? 6 : 10) && db > -52 { loud += dt; quiet = 0 } else { quiet += dt; if quiet > 0.05 { loud = 0 } }
         if !on && loud >= 0.14 { on = true; return true }
         if on && quiet >= 0.3 { on = false; return false }
         return nil
@@ -223,13 +223,14 @@ final class NewEngine {
         heardPcm?(o)
         more.yield(AnalyzerInput(buffer: o))
     }
-    /// 另起一段：刚过去的 0.4 秒算新的，开口的头一个字不丢
-    func next() {
-        better?.next()
-        reqLock.lock(); let now = Double(frames) / format.sampleRate; reqLock.unlock()
-        cut = max(cut, now - 0.4); said = []; cur = []
-        let at = CMTime(seconds: cut, preferredTimescale: 16000), a = analyzer
-        Task.detached { try? await a.finalize(through: at) }
+    /// 听到第几秒了
+    var now: Double { reqLock.lock(); defer { reqLock.unlock() }; return Double(frames) / format.sampleRate }
+    /// 另起一段：从 at 秒起算新的
+    func next(_ at: Double) {
+        better?.next(at)
+        cut = max(cut, at); said = []; cur = []
+        let to = CMTime(seconds: cut, preferredTimescale: 16000), a = analyzer
+        Task.detached { try? await a.finalize(through: to) }
     }
     /// 停下来了：让它把听到的马上写全，不等后面的声音
     func flush() {
@@ -246,6 +247,39 @@ final class NewEngine {
     }
 }
 let reqLock = NSLock()
+
+// ---------- 只留人声：键盘、风扇、宠物跑轮子都不算「在说」。系统自带的人声隔离，多 60 毫秒 ----------
+// 只用来判断在不在说；认字还是用原来的声音（量过：隔离后认得更差）
+final class Isolate {
+    private let engine = AVAudioEngine(), out: AVAudioPCMBuffer
+    private var next: AVAudioPCMBuffer?
+    init?(_ fmt: AVAudioFormat) {
+        let kind = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_AUSoundIsolation, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        guard AudioComponentFindNext(nil, [kind]) != nil, let mono = AVAudioFormat(standardFormatWithSampleRate: fmt.sampleRate, channels: 1), let b = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 8192) else { return nil }
+        out = b
+        let unit = AVAudioUnitEffect(audioComponentDescription: kind)
+        engine.attach(unit)
+        do {
+            try engine.enableManualRenderingMode(.offline, format: mono, maximumFrameCount: 8192)
+            guard engine.inputNode.setManualRenderingInputPCMFormat(mono, inputBlock: { [unowned self] _ in UnsafePointer(self.next?.mutableAudioBufferList) }) else { return nil }
+            engine.connect(engine.inputNode, to: unit, format: mono); engine.connect(unit, to: engine.mainMixerNode, format: mono)
+            AudioUnitSetParameter(unit.audioUnit, kAUSoundIsolationParam_WetDryMixPercent, kAudioUnitScope_Global, 0, 100, 0)
+            try engine.start()
+        } catch { return nil }
+    }
+    /// 这一小段里人声有多响；算不了就按原来的声音
+    func voice(_ b: AVAudioPCMBuffer) -> Float {
+        guard b.frameLength <= 8192, let from = b.floatChannelData, let one = AVAudioPCMBuffer(pcmFormat: out.format, frameCapacity: b.frameLength) else { return decibels(b) }
+        one.frameLength = b.frameLength; one.floatChannelData![0].update(from: from[0], count: Int(b.frameLength)); next = one
+        guard (try? engine.renderOffline(b.frameLength, to: out)) == .success else { return decibels(b) }
+        return decibels(out)
+    }
+}
+var isolate: (AVAudioFormat, Isolate?)?
+func voiceLevel(_ b: AVAudioPCMBuffer) -> Float {
+    if isolate?.0 != b.format { isolate = (b.format, Isolate(b.format)) }     // 换了麦克风，格式会变
+    return isolate?.1?.voice(b) ?? decibels(b)
+}
 /// 一整个音频文件从头认到尾
 @available(macOS 26, *)
 func whole(_ path: String, _ l: Locale, also: Bool) async throws -> [Run] {
@@ -339,9 +373,12 @@ func copyOf(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
     return c
 }
 
+// 你这一次是从第几秒开口的（在说的时候才有）
+var spokeAt: Double?
 // 音量（给页面画波形，每 60 毫秒一次 0~1）和「开始说 / 停了」（马上报）
 var lastLevel = Date.distantPast
 var gate = VoiceGate()
+var settled = true
 // 新引擎的那个；老系统是空的。YADE_ASR_OLD=1 强制用老的（测试对比用）
 var newer: AnyObject?
 // 对照的那个引擎；一直听的语音模式不用
@@ -363,14 +400,19 @@ func feed(_ buf: AVAudioPCMBuffer, _ rate: Double) {
         reqLock.unlock()
     }
     keep(buf)
-    let db = decibels(buf)
-    if let v = gate.feed(db: db, dt: Double(buf.frameLength) / rate) {
+    if let v = gate.feed(db: voiceLevel(buf), dt: Double(buf.frameLength) / rate) {
         emit("voice", v)
-        if !v, #available(macOS 26, *), let n = newer as? NewEngine { n.flush(); (second as? NewEngine)?.flush() }
+        if #available(macOS 26, *), let n = newer as? NewEngine { let at = v ? n.now - 0.4 : nil; DispatchQueue.main.async { spokeAt = at } }
+        settled = false
+    }
+    // 停稳了才让识别器定稿：换口气就定稿的话，句子会被切碎、认错
+    if !settled, !gate.on, gate.quiet >= 0.5 {
+        settled = true
+        if #available(macOS 26, *), let n = newer as? NewEngine { n.flush(); (second as? NewEngine)?.flush() }
     }
     guard Date().timeIntervalSince(lastLevel) > 0.06 else { return }
     lastLevel = Date()
-    emit("level", Double(max(0, min(1, (db + 55) / 45))))
+    emit("level", Double(max(0, min(1, (decibels(buf) + 55) / 45))))
 }
 let engine = AVAudioEngine()
 var stopInput: () -> Void = {}
@@ -428,6 +470,8 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     override init() { super.init(); synth.delegate = self }
     // 装了更自然的嗓音就用好的
     lazy var best: AVSpeechSynthesisVoice? = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == locale && !$0.voiceTraits.contains(.isNoveltyVoice) }.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: locale)
+    /// 只有系统自带的基础嗓音，念出来生硬
+    var plain: Bool { best?.quality ?? .default == .default }
     func say(_ t: String) {
         let u = AVSpeechUtterance(string: t)
         u.voice = best; u.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.08)
@@ -439,12 +483,13 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { over() }
 }
 let voice = Voice()
+func ready() { emit("ready", true); if long, voice.plain { emit("plain", true) } }
 if let f = replayFile {
     guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: f)) else { fail("录音打不开") }
     let rate = file.processingFormat.sampleRate, n = AVAudioFrameCount(rate * 0.021)
     var stopped = false
     stopInput = { stopped = true }
-    emit("ready", true)
+    ready()
     DispatchQueue.global().async {
         while !stopped, let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: n), (try? file.read(into: b, frameCount: n)) != nil, b.frameLength > 0 {
             feed(b, rate); usleep(21000)
@@ -455,7 +500,7 @@ if let f = replayFile {
 } else {
     if let e = openMic() { fail(e) }
     stopInput = closeMic
-    emit("ready", true)
+    ready()
     // 换了耳机、拔了麦克风：引擎会自己停，重新接上现在的那个
     NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
         guard paused.isEmpty else { return }
@@ -514,9 +559,11 @@ DispatchQueue.global().async {
     while let line = readLine() {
         let t = line.trimmingCharacters(in: .whitespaces)
         if t == "cancel" { task?.cancel(); quit() }
-        if t == "next" {
+        if t.hasPrefix("next") {
+            let keep = t.hasSuffix("keep")
             DispatchQueue.main.async {
-                if #available(macOS 26, *), let n = newer as? NewEngine { n.next(); emit("fresh", true); return }
+                // 刚过去的 0.4 秒算新的，开口的头一个字不丢；已经又在说了的，从开口那里算
+                if #available(macOS 26, *), let n = newer as? NewEngine { let a = n.now - 0.4; n.next(keep ? min(a, spokeAt ?? a) : a); emit("fresh", true); return }
                 let old = task
                 part += 1; heard = Stitcher(); swap(); old?.cancel()
                 emit("fresh", true); listen()

@@ -145,9 +145,9 @@ fn tell(line: &str) {
     }
 }
 
-/// 语音模式：这句处理完了，另起一段接着听
-pub fn next() {
-    tell("next");
+/// 语音模式：这句处理完了，另起一段接着听。keep：这会儿你要是已经又开口了，从你开口那一刻算起
+pub fn next(keep: bool) {
+    tell(if keep { "next keep" } else { "next" });
 }
 
 /// 念一句 / 别念了（小工具开着时才有声音）
@@ -166,11 +166,17 @@ pub fn talk_tail(app: &Shared, id: &str, n: usize) -> String {
 // ---------- 最近 20 次语音留在本机：录音、给模型的上下文、它怎么答的。认错字时能回头查 ----------
 static KEEP: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
-fn keep_new() -> Option<std::path::PathBuf> {
+/// 放听写录音和语音记录的地方，只有你自己能看
+pub(crate) fn voice_dir() -> Option<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let dir = yade_core::store::workspace_root().join("run/voice");
     std::fs::create_dir_all(&dir).ok()?;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    Some(dir)
+}
+
+fn keep_new() -> Option<std::path::PathBuf> {
+    let dir = voice_dir()?;
     let p = dir.join(format!("{}.m4a", yade_core::now_ms()));
     *KEEP.lock().unwrap() = Some(p.clone());
     let mut old: Vec<_> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "m4a" || x == "jsonl")).filter_map(|f| f.file_stem()?.to_str()?.parse::<i64>().ok()).collect();
@@ -777,7 +783,7 @@ pub fn session_end(app: &Shared) {
     std::thread::spawn(move || {
         let Ok(_one) = SWAP.try_lock() else { return };
         let id = FIXER.lock().unwrap().as_ref().map(|f| f.bg_id.clone()).unwrap_or_default();
-        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 15 && !f.stand_in && !lagging(f)) {
+        if FIXER.lock().unwrap().as_ref().is_some_and(|f| f.turns < 8 && !f.stand_in && !lagging(f)) {
             return;
         }
         if let Some(n) = spawn_fixer(&app, &id, None) {

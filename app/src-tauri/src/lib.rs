@@ -5455,12 +5455,16 @@ fn voiced(id: String, text: String) {
     voiced::add(&id, &text);
 }
 #[tauri::command]
-fn pilot_next() {
-    asr::next()
+fn pilot_next(keep: bool) {
+    asr::next(keep)
 }
 #[tauri::command]
 fn pilot_say(text: String) {
     asr::say(&text)
+}
+#[tauri::command]
+fn pilot_tone() {
+    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent").status();
 }
 #[tauri::command]
 fn pilot_hush() {
@@ -5480,11 +5484,11 @@ fn pilot_warm(app: State<'_, Shared>) {
     pilot::warm(&app);
 }
 #[tauri::command]
-async fn pilot_read(window: tauri::WebviewWindow, app: State<'_, Shared>, id: String, screen: String, said: String, typed: bool, did: String, look: bool) -> Result<serde_json::Value, String> {
+async fn pilot_read(window: tauri::WebviewWindow, app: State<'_, Shared>, id: String, screen: String, said: String, typed: bool, did: String, look: bool, end: bool) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
     blocking(move || {
         let shot = if look { Some(shot::take(&window, 720.0)?) } else { None };
-        pilot::read(&app, &id, &screen, &said, typed, &did, shot.as_ref().map(|s| s.0.as_path()))
+        pilot::read(&app, &id, &screen, &said, typed, &did, shot.as_ref().map(|s| s.0.as_path()), end)
     })
     .await?
 }
@@ -6012,7 +6016,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_read, asr_start, asr_read,
+            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_tone, pilot_read, asr_start, asr_read,
             asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,

@@ -1226,4 +1226,6 @@ Object.assign(EN, {
   [`gh 还没登录：在终端运行 gh auth login，登录后这里会显示`]: `gh is not signed in: run gh auth login in a terminal and this fills in`,
   [`这次没读到，稍后会再试：`]: `Could not read this time, will retry: `, [`第一次要读最近 30 天的，大约一分钟`]: `The first read covers the last 30 days and takes about a minute`,
   [`粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。`]: `A rough count for your GitHub account: the 20 most recently updated branches of each repository, without merge commits; generated files count as lines too.`,
+  [`没听清要做什么，再说一次`]: `I didn't catch what to do. Say it again`, [`打开系统设置`]: `Open System Settings`, [`不再提示`]: `Don't show again`,
+  [`现在用的是系统基础嗓音，比较生硬。打开设置后点「系统声音」旁的 ⓘ，在中文里下载一个「高音质」的，下次打开语音模式就会用它`]: `This is the basic system voice and sounds stiff. In the settings, click ⓘ next to System Voice and download a Premium voice for your language; voice mode uses it the next time you turn it on`,
 });

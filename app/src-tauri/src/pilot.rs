@@ -10,13 +10,15 @@ use std::time::Duration;
 const SYS: &str = include_str!("pilot_prompt.txt");
 const HELLO: &str = "<screen>\n页面：没打开任务\n</screen>\n<said via=\"voice\">打开用量</said>";
 
-static BRAIN: Quick = Quick::voice(Job { what: "voice", sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具（有截图时只看那张图）", ok: |r| r.contains("\"acts\""), model: None, effort: None });
+/// 两个轮着用：你接着往下说时，前一句不等它答完，另一个马上接手
+static BRAINS: [Quick; 2] = [Quick::voice(JOB), Quick::voice(JOB)];
+const JOB: Job = Job { what: "voice", sys: SYS, hello: HELLO, note: "按上面的格式只输出 JSON，不用任何工具（有截图时只看那张图）", ok: |r| r.contains("\"acts\""), model: None, effort: None };
 
 pub fn warm(app: &Shared) {
-    BRAIN.warm(app);
+    BRAINS.iter().for_each(|b| b.warm(app));
 }
 pub fn close_idle() {
-    BRAIN.close_idle();
+    BRAINS.iter().for_each(Quick::close_idle);
 }
 
 /// 每样动作少了哪几格就没法做
@@ -25,17 +27,22 @@ const DOS: &[(&str, &[&str])] = &[
     ("type", &["id"]), ("key", &["id"]), ("scroll", &["text"]), ("read", &["id"]), ("look", &[]), ("point", &["text"]), ("close", &[]), ("stop", &[]), ("person", &["name", "text"]), ("tell", &["text"]),
 ];
 
-/// screen：页面写好的眼前的画面；id：眼前的任务；typed：打字来的；did：为这句已经做过的；img：截图
-pub fn read(app: &Shared, id: &str, screen: &str, said: &str, typed: bool, did: &str, img: Option<&Path>) -> Result<Value, String> {
+/// screen：页面写好的眼前的画面；id：眼前的任务；typed：打字来的；end：他已经停下来不说了，不能再等；did：为这句已经做过的；img：截图
+pub fn read(app: &Shared, id: &str, screen: &str, said: &str, typed: bool, did: &str, img: Option<&Path>, end: bool) -> Result<Value, String> {
     let said = said.trim();
     if said.is_empty() {
         return Err("没有内容".into());
     }
-    let talk = if id.is_empty() { String::new() } else { crate::asr::talk_tail(app, id, if did.is_empty() { 3000 } else { 1200 }) };
+    let talk = if id.is_empty() { String::new() } else { crate::asr::talk_tail(app, id, if did.is_empty() { 1500 } else { 600 }) };
     let did = if did.is_empty() { String::new() } else { format!("\n<did>\n{did}\n</did>") };
-    let q = format!("<screen>\n{screen}\n</screen>\n<conversation>\n{talk}\n</conversation>\n<said via=\"{}\">{said}</said>{did}", if typed { "keyboard" } else { "voice" });
+    let q = format!("<screen>\n{screen}\n</screen>\n<conversation>\n{talk}\n</conversation>\n<said via=\"{}\"{}>{said}</said>{did}", if typed { "keyboard" } else { "voice" }, if end { " end=\"true\"" } else { "" });
     let wait = Duration::from_secs(if img.is_some() { 40 } else { 20 });
-    let mut v = BRAIN.see(app, &q, img, wait, |r| json_in(r).filter(good))?;
+    let brain = BRAINS.iter().find(|b| b.free()).unwrap_or(&BRAINS[0]);
+    let from = yade_core::now_ms();
+    let r = brain.see(app, &q, img, wait, |r| json_in(r).filter(good));
+    note(screen.lines().next().unwrap_or_default(), said, end, yade_core::now_ms() - from, &r);
+    let mut v = r?;
+    brain.renew(app);
     for a in v["acts"].as_array_mut().into_iter().flatten() {
         // 「!」「/」开头的会被当成命令：只有你自己打的才算
         if !typed && matches!(a["do"].as_str(), Some("say" | "new" | "type")) {
@@ -55,6 +62,19 @@ pub fn read(app: &Shared, id: &str, screen: &str, said: &str, typed: bool, did: 
         }
     }
     Ok(v)
+}
+
+/// 最近 200 句：听到什么、答了什么、用了多久。只存在本机，出了问题能回头看
+fn note(page: &str, said: &str, end: bool, ms: i64, r: &Result<Value, String>) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(p) = crate::asr::voice_dir().map(|d| d.join("pilot.jsonl")) else { return };
+    let line = serde_json::json!({ "at": yade_core::now_ms(), "page": page, "said": said, "end": end, "ms": ms, "answer": r.as_ref().map_or_else(|e| Value::from(e.as_str()), |v| v["acts"].clone()) }).to_string();
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let l: Vec<&str> = old.lines().chain([line.as_str()]).collect();
+    if let Err(e) = std::fs::write(&p, l[l.len().saturating_sub(200)..].join("\n") + "\n") {
+        eprintln!("语音记录没写进去：{e}");
+    }
 }
 
 fn good(v: &Value) -> bool {
@@ -94,11 +114,11 @@ mod tests {
             let v: Value = serde_json::from_str(&l).unwrap();
             let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
             let img = v["img"].as_str().map(Path::new);
-            let r = read(&app, "", &s("screen"), &s("said"), v["typed"] == true, &s("did"), img).unwrap_or_else(|e| json!({ "error": e }));
+            let r = read(&app, "", &s("screen"), &s("said"), v["typed"] == true, &s("did"), img, v["end"] == true).unwrap_or_else(|e| json!({ "error": e }));
             let mut o = std::io::stdout();
             writeln!(o, "@@{r}").unwrap();
             o.flush().unwrap();
         }
-        BRAIN.close();
+        BRAINS.iter().for_each(Quick::close);
     }
 }
