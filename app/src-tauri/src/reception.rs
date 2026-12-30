@@ -518,15 +518,24 @@ pub fn send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, S
     send_as(app, &task.parent.clone().unwrap_or_else(|| task.id.clone()), to, text)
 }
 
+/// 同上，但话是 agent 自己要发的：桥据此决定哪些对象不能替你说（如给机器人的话算你本人说的）
+pub fn agent_send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, String> {
+    post(app, task.parent.as_deref().unwrap_or(&task.id), to, text, "agent")
+}
+
 /// main 是主任务的 id：它接了机器人就用那个，没有就用默认的
 pub fn send_as(app: &Shared, main: &str, to: &str, text: &str) -> Result<String, String> {
+    post(app, main, to, text, "")
+}
+
+fn post(app: &Shared, main: &str, to: &str, text: &str, by: &str) -> Result<String, String> {
     info().ok_or("没有装消息桥")?;
     let bot = match of_main(app, main) {
         Some(c) => c.bot,
         None => bots().into_iter().next().ok_or("没有能用的机器人")?,
     };
     let sub = of_main(app, main).map(|c| c.sub).unwrap_or_default();
-    call(&["send", &bot, to, text, &sub])?;
+    call(&["send", &bot, to, text, &sub, by])?;
     Ok(format!("已发给 {to}"))
 }
 

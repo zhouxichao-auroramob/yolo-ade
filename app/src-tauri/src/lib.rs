@@ -3965,7 +3965,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
         if path == "msg" {
             let to = get("to").ok_or("要写发给谁")?;
             let text = get("text").ok_or("要写说什么")?;
-            return reception::send(&app, me, &to, &text);
+            return reception::agent_send(&app, me, &to, &text);
         }
         // 阶段进展：不用停下，记下来顺手告诉主 agent（它不用回）
         if path == "progress" {

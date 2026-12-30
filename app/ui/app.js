@@ -5058,7 +5058,7 @@ async function withMentions(text, cur) {
     const b = box(), r = st.ta.getBoundingClientRect();
     if (st.person) {
       const hd = !st.q ? (st.list.length ? _t('常联系的，也可以输入名字搜') : _t('输入名字搜人')) : st.searching ? _t('在搜…') : st.bad ? `${_t('搜不了：')}${esc(st.bad)}` : st.list.length ? _t('选一个人（↑↓ 选，回车）') : `${_t('没找到「')}${esc(st.q)}${_t('」')}`;
-      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${rcAv(p.name, p.avatar)}<b>${esc(p.name)}</b></button>`).join('');
+      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${rcAv(p.name, p.avatar)}<b>${esc(p.name)}</b>${p.note ? `<span class="ap-note">${esc(p.note)}</span>` : ''}${p.tag ? `<span class="ap-proj">${esc(p.tag)}</span>` : ''}</button>`).join('');
       b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
       return;
     }
@@ -5092,7 +5092,7 @@ async function withMentions(text, cur) {
     const ta = e.target; if (!['reply', 'prompt', 'rc-say', 'sub-say'].includes(ta?.id)) return;
     // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
     const before = ta.value.slice(0, ta.selectionStart);
-    const pm = S.bridge && ta.id !== 'sub-say' && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
+    const pm = S.bridge && ta.id !== 'sub-say' && before.match(/(^|\s)@@([^\s@「」]{0,40})$/);
     if (pm) {
       const q = pm[2], keep = st?.person && st.q === q ? st.list : q ? [] : S.people ?? [];
       st = {ta, from: before.length - pm[2].length - 2, q, i: 0, list: keep, person: true, searching: !!q};
