@@ -766,7 +766,7 @@ Object.assign(EN, {
   [`等你定`]: `Needs your decision`,
   [`都不合适就自己写一句，⌘↩ 发送`]: `Or write your own answer, ⌘↩ to send`,
   [`写你的决定，⌘↩ 发送`]: `Write your decision, ⌘↩ to send`,
-  [`已经回给对方了`]: `Sent to them`,
+  [`已经回给对方了`]: `Sent to them`, [`选好了，正在回给对方`]: `Got it, sending it to them`, [`正在回给对方`]: `sending it to them`, [`已选`]: `Picked `, [`没发出去，再点一次：`]: ` was not sent, pick again: `,
   [`记下了`]: `Noted`,
   [`好`]: `OK`,
   "展开全文": "Show all",

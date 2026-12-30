@@ -6932,7 +6932,7 @@ function rcChats(feed, asks, on, sub) {
     const x = byId.get(a.from), who = a.who && !/^(主人|用户|你|同事)$/.test(a.who) ? a.who : '';
     const h = x ? of(x) : who ? chats.get('p:' + who) ?? [...chats.values()].find(g => g.who.has(who)) ?? get('p:' + who, who) : get('me', _t('你和接待'));
     h.asks.push(a);
-    if (a.state !== 'done') { if (a.todo) { const j = rcJob(a, sub); if (!h.job || !rcStuck(h.job)) h.job = j; } else if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.topic || a.text); } else if (!h.text) seen(h, a.at, a.text);
+    if (a.state !== 'done') { if (a.todo) { const j = rcJob(a, sub); if (!h.job || !rcStuck(h.job)) h.job = j; } else if (a.state !== 'fyi' && a.state !== 'going') h.wait++; seen(h, a.at, a.topic || a.text); } else if (!h.text) seen(h, a.at, a.text);
   }
   for (const h of chats.values()) if (title[h.key]) h.name = title[h.key]; else if (h.group && !h.name && !h.who.size) h.name = _t('群聊'); else if (h.group && h.who.size) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
   return [...chats.values()].sort((a, b) => b.at - a.at);
@@ -7025,7 +7025,9 @@ function rcPaint(c) {
   // 刚点过的先收起，不等渠道那边传回来
   for (const x of feed) { x.approvals = rcGroup(x.approvals).filter(a => !rcGone.has(a.id)); for (const a of x.approvals) rcAps.set(a.id, a); }
   // 停在最底下就跟着最新的走；往上翻着看，就让眼前那条留在原地
-  const chats = rcChats(feed, info.asks ?? [], on, c.id);
+  // 刚点过、手上的还是点之前读的：也照点过的画
+  const asks = (info.asks ?? []).flatMap(a => { const p = rcPicked.get(a.id); return !p || a.state === 'done' || a.err || Date.now() - p.at > 6000 ? [a] : p.pick ? [{...a, state: 'going', pick: p.pick}] : []; });
+  const chats = rcChats(feed, asks, on, c.id);
   rcChatList.set(c.id, chats);
   // 没挑过：先看等你处理的，没有就看最新的
   if (!chats.some(h => h.key === rcChat.get(c.id)) && chats.length) { rcChat.set(c.id, (chats.find(h => h.wait) ?? chats.find(h => h.key !== 'me') ?? chats[0]).key); const ta = $('#rc-say'); if (ta && !ta.value) ta.value = rcSay[rcKey(c.id)] ?? ''; rcAim(c.id); rcJump = true; }
@@ -7113,6 +7115,9 @@ async function rcDecide(id, approve) {
 }
 function rcAsk(a, sub, who) {
   if (a.state === 'fyi') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('告诉你一声')}</div><div class="rc-tx">${esc(a.text)}</div><div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div></div>`;
+  // 点过了，正在后台发：马上看得出点上了，也不能再点
+  if (a.state === 'going') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('你定了')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-tx cut">${esc(a.topic || a.text)}</div><div class="rc-now busy"><span class="spin"></span><span>${a.todo ? '' : `${_t('已选')}${_t('「')}${esc(a.pick)}${_t('」')}${_t('，')}`}${a.from ? _t('正在回给对方') : _t('正在提交…')}</span></div></div>`;
+  const bad = a.err ? `<div class="rc-now attn">${icon('alert')}<span>${a.pick ? `${_t('「')}${esc(a.pick)}${_t('」')}` : ''}${_t('没发出去，再点一次：')}${esc(a.err)}</span></div>` : '';
   // 你定完要动手的事：主任务在办，办完自动回，不用你点
   if (a.todo) {
     const j = rcJob(a, sub), key = 'job' + a.id, open = rcOpen.has(key), back = a.from && j.main ? `${_t('办完自动回给')} ${esc(who || _t('对方'))}` : '';
@@ -7126,7 +7131,7 @@ function rcAsk(a, sub, who) {
     return `<div class="rc-ask fyi"><div class="rc-ah">${rcTag(j)}${who ? esc(who) : ''}<time>${when(a.at)}</time><button class="mcopy" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}" aria-label="${_t('不用办了')}" data-tip="${_t('不用办了')}" data-tip-sub="${_t('让它停下，也不回对方')}">${icon('x')}</button></div>
       ${a.topic ? `<div class="rc-tx">${esc(a.topic)}</div><div class="rc-why">${esc(a.why)}</div>` : `<div class="rc-tx cut">${esc(a.text)}</div>`}
       <div class="rc-now ${j.st}">${j.st === 'busy' ? '<span class="spin"></span>' : icon(j.st === 'wait' ? 'clock' : 'alert')}<span>${esc(j.text)}</span>${j.st === 'busy' ? `<time data-tick="${a.at}">${dur(Date.now() - a.at)}</time>` : ''}</div>
-      ${note ? `<div class="rc-why">${note}</div>` : ''}
+      ${note ? `<div class="rc-why">${note}</div>` : ''}${bad}
       <div class="rc-ab">${push}${go}<button class="rc-more" data-rc-more="${esc(key)}">${open ? _t('收起') : _t('具体要办什么')}</button></div>
       ${open ? `<div class="rc-why">${esc(a.text)}</div>${j.main ? `<div class="rc-ab">${write}<span>${_t('你自己办完了，写一句直接回给对方')}</span></div>` : ''}` : ''}</div>`;
   }
@@ -7134,7 +7139,7 @@ function rcAsk(a, sub, who) {
   const tip = there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
   return `<div class="rc-ask"><div class="rc-ah">${_t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
     ${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}
-    ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}
+    ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}${bad}
     ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
     <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${_t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
 }
@@ -7215,15 +7220,19 @@ async function rcSend(sub, force) {
   btn.disabled = false; rcDrawTo();
   const c = convOf(sub); if (c && S.sel === sub) { rcJump = true; renderReception(c); }
 }
-async function rcAnswer(sub, id, answer, btn) {
-  btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  try { toast(_tb(await invoke('reception_answer', {sub, id, answer}))); }
-  catch (e) { toast(String(e)); btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
-  const c = convOf(sub); if (c && S.sel === sub) renderReception(c);
+// 点了马上变样；真正发出去在后台，没发成会把按钮放回来并写上原因
+const rcPicked = new Map();
+async function rcAnswer(sub, id, answer) {
+  const again = () => { const c = convOf(sub); if (c && S.sel === sub) renderReception(c); };
+  rcPicked.set(id, {pick: answer, at: Date.now()}); const old = rcInfos.get(sub)?.asks?.find(a => a.id === id); if (old) old.err = '';
+  again();
+  try { await invoke('reception_answer', {sub, id, answer}); }
+  catch (e) { rcPicked.delete(id); toast(String(e)); }
+  again();
 }
 document.addEventListener('click', e => {
   const q = s => e.target.closest?.(s); let t;
-  if (t = q('[data-rc-ans]')) return rcAnswer(t.dataset.sub, t.dataset.ask, t.dataset.rcAns, t);
+  if (t = q('[data-rc-ans]')) return rcAnswer(t.dataset.sub, t.dataset.ask, t.dataset.rcAns);
   if (t = q('[data-rc-ok]')) return rcDecide(t.dataset.rcOk, true);
   if (t = q('[data-rc-no]')) return rcDecide(t.dataset.rcNo, false);
   if (t = q('[data-rc-more]')) { const k = t.dataset.rcMore; rcOpen.has(k) ? rcOpen.delete(k) : rcOpen.add(k); const c = convOf(S.sel); if (c) renderReception(c); return; }

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use yade_core::store::Task;
 
 pub const ROLE: &str = "接待";
@@ -620,6 +620,14 @@ pub struct Ask {
     pub wait: String,
     #[serde(default)]
     pub wait_at: i64,
+    /// 你在 ADE 里点了、还没发出去的：选的是什么、什么时候点的（0 = 没有）。点了先记在这里，联网的几步在后台做
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pick: String,
+    #[serde(default)]
+    pub picked: i64,
+    /// 点过、一直没发出去的原因：按钮放开，让你再点
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub err: String,
     /// 用户当初定的是哪件事（text 是写给 agent 的办事说明）：只在给页面看时填上，不存
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub topic: String,
@@ -799,16 +807,25 @@ pub fn push(handle: &tauri::AppHandle, app: &Shared, sub: &str, id: &str) -> Res
 pub fn asks_shown(app: &crate::App, sub: &str) -> Vec<Ask> {
     let of = |c: &Conf| {
         let list = asks(app, &c.sub);
-        list.iter().map(|a| Ask { main: c.main.clone(), topic: topic_of(&list, a).unwrap_or_default().into(), ..a.clone() }).collect::<Vec<_>>()
+        list.iter().filter_map(|a| Some(Ask { main: c.main.clone(), topic: topic_of(&list, a).unwrap_or_default().into(), ..as_shown(a)? })).collect::<Vec<_>>()
     };
     let confs = all(app);
     let others: Vec<Ask> = confs.iter().filter(|c| c.sub != sub).flat_map(of).filter(|a| !a.from.is_empty()).collect();
-    let own = confs.iter().find(|c| c.sub == sub).map(of).unwrap_or_else(|| asks(app, sub));
+    let own = confs.iter().find(|c| c.sub == sub).map(of).unwrap_or_else(|| asks(app, sub).iter().filter_map(as_shown).collect());
     if others.is_empty() {
         return own;
     }
     let known = LAST_FEED.lock().unwrap().as_ref().and_then(|m| m.get(sub).cloned());
     with_moved(own, others, &known.unwrap_or_else(|| ids_of(&feed(app, sub))))
+}
+
+/// 点过、正在发的：页面上不再让你点（going）；点的是「不用管」就直接收起
+fn as_shown(a: &Ask) -> Option<Ask> {
+    match (a.picked > 0 && a.state != "done", a.pick.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(Ask { state: "going".into(), ..a.clone() }),
+        _ => Some(a.clone()),
+    }
 }
 
 fn with_moved(mut own: Vec<Ask>, others: Vec<Ask>, here: &[String]) -> Vec<Ask> {
@@ -857,8 +874,38 @@ fn whole_reply(list: &[Ask], from: &str) -> Option<String> {
 
 /// 在 ADE 里放多久没人答就转到消息渠道
 const ASK_WAIT: i64 = 10 * 60_000;
-/// 读 → 改 → 写要一口气做完：你点答案和「到点转走」撞上时，不能两边都发
+/// 读 → 改 → 写要一口气做完。只在读写存档的一瞬间占着，联网时不占：不然点一下要等别的接待收发完
 static ASKS: Mutex<()> = Mutex::new(());
+
+/// 一个接待的问题同一时间只由一处去联网（收卡片、转走、回给对方）：你点答案和「到点转走」撞上时，不能两边都发
+fn turn(sub: &str) -> Arc<Mutex<()>> {
+    static TURNS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+    TURNS.lock().unwrap().get_or_insert_with(HashMap::new).entry(sub.to_string()).or_default().clone()
+}
+
+/// 联网的几步做完，把这一趟改动过的写回去：期间你点了别的、又来了新的事，都还在
+fn merge_asks(app: &crate::App, sub: &str, before: &[Ask], after: &[Ask]) -> Result<(), String> {
+    let _g = ASKS.lock().unwrap();
+    save_asks(app, sub, &merged(asks(app, sub), before, after))
+}
+
+fn merged(mut now: Vec<Ask>, before: &[Ask], after: &[Ask]) -> Vec<Ask> {
+    for a in after {
+        let old = before.iter().find(|b| b.id == a.id);
+        if old == Some(a) {
+            continue;
+        }
+        match now.iter_mut().find(|x| x.id == a.id) {
+            Some(x) => {
+                let mine = Ask { pick: x.pick.clone(), picked: x.picked, err: x.err.clone(), ..a.clone() };
+                *x = if a.state == "done" { Ask { picked: 0, err: String::new(), ..mine } } else { mine };
+            }
+            None if old.is_none() => now.push(a.clone()),
+            None => {}
+        }
+    }
+    now
+}
 
 /// 「同事」「提问人」这类不是名字
 fn no_name(who: &str) -> bool {
@@ -934,19 +981,25 @@ pub fn ask(app: &Shared, sub: &str, text: &str, options: &str, why: &str, from: 
         return Err("里面有选完还要动手的事：在对应选项的说明末尾写「要办：<具体做什么、办到什么算完>」，办完才回给对方。都不用动手的，换个说法别写「需要你……」".into());
     }
     let who = if no_name(who) { "" } else { who };
-    let _g = ASKS.lock().unwrap();
-    let mut list = asks(app, sub);
     // 同一件事重试了一遍：不重复显示
-    if !list.iter().any(|a| a.text == text && a.from == from && a.state != "done") {
+    let new = {
+        let _g = ASKS.lock().unwrap();
+        let mut list = asks(app, sub);
+        if list.iter().any(|a| a.text == text && a.from == from && a.state != "done") {
+            return Ok("已交给主人（在 ADE 里显示），不用再发到别处".into());
+        }
         list.push(Ask { id: uuid::Uuid::new_v4().to_string(), at: yade_core::now_ms(), text, options, effects, why, from: from.into(), who: who.into(), reply: reply.replace("\\n", "\n").trim().into(), state: if fyi { "fyi" } else { "open" }.into(), ..Default::default() });
         save_asks(app, sub, &list)?;
-        let c = get(app, sub).unwrap_or_default();
-        if let Some(a) = list.last_mut().filter(|a| a.state == "open" && !a.options.is_empty() && can_sync(sub)) {
-            // 发不出去也没关系：ADE 里照样能答，过一会儿还会再转
-            if let Ok((id, own)) = send_card(&c, a) {
-                (a.card, a.own) = (id, own);
-                save_asks(app, sub, &list)?;
-            }
+        list.pop().ok_or("没记下来")?
+    };
+    let t = turn(sub);
+    let _t = t.lock().unwrap();
+    // 排队这会儿你可能已经点了：不用再往那边发
+    let list = asks(app, sub);
+    if let Some(a) = list.iter().find(|a| a.id == new.id && a.state == "open" && a.card.is_empty() && a.picked == 0 && !a.options.is_empty()).filter(|_| can_sync(sub)) {
+        // 发不出去也没关系：ADE 里照样能答，过一会儿还会再转
+        if let Ok((card, own)) = send_card(&get(app, sub).unwrap_or_default(), a) {
+            merge_asks(app, sub, &list, &[Ask { card, own, ..a.clone() }])?;
         }
     }
     Ok("已交给主人（在 ADE 里显示），不用再发到别处".into())
@@ -971,8 +1024,68 @@ fn send_card(c: &Conf, a: &Ask) -> Result<(String, bool), String> {
 }
 
 /// 你在 ADE 里定了：把决定回给提问的人，再告诉主 agent（要接着做事的由它做）。返回给你看的一句话
+/// 点了马上记下就返回：收卡片、回给对方都要联网，慢了、没成都由后台接着办，不让你等、也不用你再点
 pub fn answer(app: &Shared, sub: &str, id: &str, text: &str) -> Result<String, String> {
-    settle(app, &holder(app, sub, id), id, text, true)
+    let sub = holder(app, sub, id);
+    get(app, &sub).ok_or("找不到这个接待")?;
+    let has_from = {
+        let _g = ASKS.lock().unwrap();
+        let mut list = asks(app, &sub);
+        let a = list.iter_mut().find(|a| a.id == id).ok_or("找不到这件事")?;
+        can_pick(a, text.trim())?;
+        (a.pick, a.picked, a.err) = (text.trim().into(), yade_core::now_ms(), String::new());
+        let has_from = !a.from.is_empty();
+        save_asks(app, &sub, &list)?;
+        has_from
+    };
+    finish(app, &sub, id);
+    Ok(match (text.trim().is_empty(), has_from) { (true, _) => "好", (_, true) => "选好了，正在回给对方", _ => "记下了" }.into())
+}
+
+fn can_pick(a: &Ask, text: &str) -> Result<(), String> {
+    if a.state == "done" || a.picked > 0 {
+        return Err("这件事已经定过了".into());
+    }
+    // 没有选项的转过去只是一句话，那边没有按钮可点：在这边照样能答；「不用管」也随时能收起
+    if a.state == "sent" && !text.is_empty() && !a.options.is_empty() {
+        return Err("已经转到消息渠道了，在那边答".into());
+    }
+    Ok(())
+}
+
+/// 隔多久再试（秒）：渠道按分钟限流，最后几次要跨过一分钟
+const AGAIN: [u64; 5] = [0, 3, 10, 30, 60];
+
+/// 后台把你点的发出去；一直不成才放开按钮，写上原因
+fn finish(app: &Shared, sub: &str, id: &str) {
+    let (app, sub, id) = (app.clone(), sub.to_string(), id.to_string());
+    std::thread::spawn(move || {
+        let mut why = String::new();
+        for wait in AGAIN {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            // 上一次发成了，或者期间在渠道那边定了
+            let Some(a) = asks(&app, &sub).into_iter().find(|a| a.id == id && a.state != "done" && a.picked > 0) else { return };
+            match settle(&app, &sub, &id, &a.pick, true) {
+                // 没报错但还没定：那边先选了，等那边的选择传过来，下一次循环会看到
+                Ok(e) | Err(e) => why = e,
+            }
+        }
+        let _g = ASKS.lock().unwrap();
+        let mut list = asks(&app, &sub);
+        if let Some(a) = list.iter_mut().find(|a| a.id == id && a.state != "done") {
+            (a.picked, a.err) = (0, why);
+            let _ = save_asks(&app, &sub, &list);
+        }
+    });
+}
+
+/// 上次退出时还没发完的：接着发
+fn resume_picks(app: &Shared) {
+    for c in all(app) {
+        for a in asks(app, &c.sub).iter().filter(|a| a.picked > 0 && a.state != "done") {
+            finish(app, &c.sub, &a.id);
+        }
+    }
 }
 
 /// 主任务里问了同一件事、你在那边答了：主 agent 把你的决定交回来，这边的框、渠道里的卡片一起收，对方也收到回复。
@@ -981,6 +1094,9 @@ pub fn decided(app: &Shared, main: &str, id: &str, text: &str, quote: &str) -> R
     let (sub, a) = by_id(app, main, id)?;
     if a.state == "done" {
         return Ok(format!("这件事已经定了：「{}」，不用再交", a.answer));
+    }
+    if a.picked > 0 {
+        return Ok(format!("这件事用户刚定了：「{}」，不用再交", a.pick));
     }
     let text = pick(&a.options, text)?.replace("\\n", "\n");
     if a.todo {
@@ -1052,7 +1168,7 @@ fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
     let key = format!("reception-asks-told:{}", c.sub);
     let mut told: Vec<String> = app.store.setting(&key).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
     // 刚问的等一分钟，和「处理了消息」那条并成一次说，免得主 agent 被叫起来两回
-    let new: Vec<Ask> = asks(app, &c.sub).into_iter().filter(|a| a.state == "open" && !a.todo && !told.contains(&a.id) && (urgent || now - a.at > 60_000)).collect();
+    let new: Vec<Ask> = asks(app, &c.sub).into_iter().filter(|a| a.state == "open" && a.picked == 0 && !a.todo && !told.contains(&a.id) && (urgent || now - a.at > 60_000)).collect();
     if new.is_empty() {
         return None;
     }
@@ -1074,8 +1190,10 @@ fn open_note(app: &Shared, c: &Conf, now: i64, urgent: bool) -> Option<String> {
 fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<String, String> {
     let c = get(app, sub).ok_or("找不到这个接待")?;
     let text = text.trim();
-    let _g = ASKS.lock().unwrap();
-    let mut list = asks(app, sub);
+    let t = turn(sub);
+    let _t = t.lock().unwrap();
+    let mut before = asks(app, sub);
+    let mut list = before.clone();
     let i = list.iter().position(|a| a.id == id).ok_or("找不到这件事")?;
     if list[i].todo && !list[i].card.is_empty() {
         let _ = call(&["close-card", sub, &list[i].card, if text.is_empty() { "不用管" } else { text }]);
@@ -1083,7 +1201,8 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
         // 先记下自己的答案再去收卡片：收完了、回复没发出去时，再点一次知道是自己收的，接着回
         let mine = list[i].answer == text;
         list[i].answer = text.into();
-        save_asks(app, sub, &list)?;
+        merge_asks(app, sub, &before, &list)?;
+        before = list.clone();
         let r: serde_json::Value = serde_json::from_str(&call(&["close-card", sub, &list[i].card, text])?).unwrap_or_default();
         if r["changed"] != true && !(mine && r["answer"] == text) {
             // 消息渠道那边先答了：以那边的为准，处理方会照它办
@@ -1096,17 +1215,12 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
             a.answer = theirs.clone();
             a.done_at = yade_core::now_ms();
             a.told = true;
-            save_asks(app, sub, &list)?;
+            merge_asks(app, sub, &before, &list)?;
             return Ok(format!("那边已经选过「{theirs}」，按那个办"));
         }
     }
     let a = &mut list[i];
-    match a.state.as_str() {
-        "done" => return Err("这件事已经定过了".into()),
-        // 没有选项的转过去只是一句话，那边没有按钮可点：在这边照样能答；「不用管」也随时能收起
-        "sent" if !text.is_empty() && !a.options.is_empty() => return Err("已经转到消息渠道了，在那边答".into()),
-        _ => {}
-    }
+    can_pick(&Ask { picked: 0, ..a.clone() }, text)?;
     a.state = "done".into();
     a.answer = text.into();
     a.done_at = yade_core::now_ms();
@@ -1127,7 +1241,7 @@ fn settle(app: &Shared, sub: &str, id: &str, text: &str, tell: bool) -> Result<S
     if let Some((id, _)) = job.as_ref().filter(|_| !tell) {
         claim(id, yade_core::now_ms(), false);
     }
-    save_asks(app, sub, &list)?;
+    merge_asks(app, sub, &before, &list)?;
     if let Some((_, note)) = job {
         if tell {
             hand_jobs(app, &c);
@@ -1167,7 +1281,9 @@ fn to_reply(list: &[Ask], before: &[Ask]) -> std::collections::BTreeSet<String> 
 
 /// 放久了没答的转到消息渠道；已经转过去、在那边答了的，这边收起
 fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
-    let _g = ASKS.lock().unwrap();
+    let t = turn(&c.sub);
+    // 正在发你点的那件：这一轮先不管，几秒后再看
+    let Ok(_t) = t.try_lock() else { return };
     let mut list = asks(app, &c.sub);
     let before = list.clone();
     // 卡片上没点按钮、直接回复了一句话：也是答了
@@ -1194,7 +1310,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
                     tell.push(format!("用户在接待里定了一件事：「{}」→「{}」，会回给对方（需要接着做什么就由你来做；只是知会的不用回复）", a.text, a.answer));
                 }
             }
-        } else if a.state == "open" && now - a.at > ASK_WAIT {
+        } else if a.state == "open" && a.picked == 0 && now - a.at > ASK_WAIT {
             if let Ok((id, own)) = send_card(c, a) {
                 a.own = own;
                 if !id.is_empty() && can_sync(&c.sub) {
@@ -1227,7 +1343,7 @@ fn settle_asks(app: &crate::App, c: &Conf, feed: &serde_json::Value, now: i64) {
         list.iter_mut().filter(|x| x.from == from && x.state == "done").for_each(|x| x.told = true);
     }
     if list != before {
-        let _ = save_asks(app, &c.sub, &list);
+        let _ = merge_asks(app, &c.sub, &before, &list);
     }
     for t in tell {
         crate::progress::tell_now(&c.main, t);
@@ -1527,7 +1643,7 @@ pub fn now_of(app: &crate::App, sub: &str) -> (String, String, bool) {
 
 /// 从每批的经过看眼下：太久没动静的不算（处理它的进程可能中途没了，不能一直转圈）
 fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String, bool) {
-    if let Some(a) = asks.iter().rev().find(|a| a.state == "open" && !a.todo) {
+    if let Some(a) = asks.iter().rev().find(|a| a.state == "open" && a.picked == 0 && !a.todo) {
         let q: String = a.text.lines().next().unwrap_or_default().chars().take(40).collect();
         return ("listen".into(), if a.who.is_empty() { format!("要你定：{q}") } else { format!("{}的事要你定：{q}", a.who) }, true);
     }
@@ -1608,6 +1724,7 @@ fn last_in(feed: &serde_json::Value) -> i64 {
 
 /// 每 4 秒看一眼各个接待在忙什么，变了就让页面刷新
 pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
+    resume_picks(&app);
     std::thread::spawn(move || loop {
         if bridge().is_some() {
             // 停着的接待不会再有新动静：读一次就够
@@ -1649,7 +1766,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{decide_there, to_reply, add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
+    use super::{as_shown, can_pick, merged, decide_there, to_reply, add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1873,6 +1990,33 @@ mod tests {
         // 停下来没交结果：十分钟就提醒，还在干的不打扰；提醒过一次就回到一小时一次
         assert!(super::due(Some((1, 0)), 600_001, true) && !super::due(Some((1, 0)), 600_001, false) && !super::due(Some((2, 0)), 600_001, true));
         assert_eq!((super::claim("job-x", 9, false), super::claim("job-x", 9, false), super::claim("job-x", 3_600_010, false)), (Some(0), None, Some(1)), "同时来问只说一次");
+    }
+
+    #[test]
+    fn a_click_is_kept_while_the_network_is_busy() {
+        let ask = |id: &str| Ask { id: id.into(), state: "open".into(), options: vec!["改".into()], ..Default::default() };
+        let before = vec![ask("a"), ask("b")];
+        // 联网期间：你点了 a，又来了一件 c
+        let mut now = before.clone();
+        (now[0].pick, now[0].picked) = ("改".into(), 5);
+        now.push(ask("c"));
+        // 联网做完：b 定了，a 拿到了卡片编号，多出一件 d
+        let mut after = before.clone();
+        after[0].card = "card".into();
+        after[1].state = "done".into();
+        after.push(ask("d"));
+        let l = merged(now, &before, &after);
+        assert_eq!(l.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+        assert_eq!((l[0].picked, l[0].pick.as_str(), l[0].card.as_str(), l[1].state.as_str()), (5, "改", "card", "done"));
+        // 点过的：页面上不能再点，也不算等你；再点一次说已经定了
+        assert_eq!(as_shown(&l[0]).unwrap().state, "going");
+        assert!(can_pick(&l[0], "改").is_err());
+        assert!(as_shown(&Ask { pick: String::new(), ..l[0].clone() }).is_none());
+        assert!(!state_of(&json!([]), &l[..1], 9).2);
+        // 定了就不再算「正在发」；没发出去的放开，能再点
+        let done = merged(l.clone(), &l, &[Ask { state: "done".into(), ..l[0].clone() }]);
+        assert_eq!((done[0].picked, as_shown(&done[0]).unwrap().state.as_str()), (0, "done"));
+        assert!(can_pick(&Ask { picked: 0, err: "连不上".into(), ..l[0].clone() }, "改").is_ok());
     }
 
     #[test]
