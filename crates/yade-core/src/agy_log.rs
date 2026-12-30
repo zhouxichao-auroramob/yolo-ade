@@ -564,7 +564,8 @@ pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf
     let had = known(task);
     if let Some(p) = &had {
         // 以前只按时间认，会认到别的项目的会话上：每次启动核对一遍目录，不对的重新找
-        if !CHECKED.lock().unwrap().insert(task.to_string()) || in_dir(p, cwd) {
+        if CHECKED.lock().unwrap().contains(task) || in_dir(p, cwd) {
+            CHECKED.lock().unwrap().insert(task.to_string());
             return had;
         }
     }
@@ -582,6 +583,10 @@ pub fn find(task: &str, cwd: &str, since_ms: i64, title: &str) -> Option<PathBuf
     let taken: std::collections::HashSet<PathBuf> = FOUND.lock().unwrap().iter().flat_map(|m| m.values().cloned()).collect();
     // 只是核对的，看那会儿新建的几份就够，不为它把几千个会话都打开一遍
     let mut cands = candidates(task, cwd, since_ms, title, had.is_some());
+    // 找完才算核对过：先记的话，同时来问的（刚启动、正要接回终端）会拿到还没改过来的那份
+    if had.is_some() {
+        CHECKED.lock().unwrap().insert(task.to_string());
+    }
     cands.retain(|c| !taken.contains(&c.2));
     // 标题对不上、又有好几份挨得近的（同一个目录前后脚开两个 Gemini）：先不认，免得看到别的任务的对话；过一会儿它的第一句写进去了再认
     if cands.first().is_some_and(|c| c.0) && cands.len() > 1 && crate::now_ms() - since_ms < 120_000 {
