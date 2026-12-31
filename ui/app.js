@@ -796,7 +796,7 @@ async function goAttention(id) {
   if (S.sel !== id) await open(id);
   menuSig = null; await pollMenu(id);
   // 先找能直接点的：输密码的卡、确认 / 提问卡，再是「要你做的」卡；都没有（登录、认不出的确认）才打开它的终端
-  const card = [$('#secretcard .scard'), $('#menucard'), $('#todocard')].find(x => x && !x.hidden);
+  const card = [$('#secretcard .scard'), $('#apcards .rc-ask'), $('#menucard'), $('#todocard')].find(x => x && !x.hidden);
   card?.querySelector('form input')?.focus();
   if (card) { card.scrollIntoView({block: 'center'}); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
   else if (convOf(id)?.terminal) await toggleDrawer(true, false, true);  // 要去它自己的窗口里点
@@ -827,7 +827,9 @@ function attnBanner(c) {
   const justPicked = x => S.menuPicked?.[x.id] && Date.now() - S.menuPicked[x.id] < 8000;
   // 要输密码的卡片就摆在上面（自己的、派出去的都在），或者刚输完还没刷新：横条不再说一遍
   const typed = x => /^要你输一下|^Needs your input/.test(x.attention) && (!!$('#secretcard .scard') || Date.now() - (S.secretAt ?? 0) < 8000);
-  const list = attnOf(c).filter(x => !typed(x) && !(x.id === c.id && STUCK.test(x.attention)) && !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
+  // 接待里等你同意的，卡片就摆在上面；刚点过的，后台过几秒才更新
+  const approved = x => x.role === RECEPT_ROLE && /等你[批同]/.test(x.attention) && (!!$('#apcards .rc-ask') || Date.now() - (S.apAt ?? 0) < 8000);
+  const list = attnOf(c).filter(x => !typed(x) && !approved(x) && !(x.id === c.id && STUCK.test(x.attention)) && !((x.id === carded || justPicked(x)) && /^在等你确认|^在问你|^Waiting for|^Asking you/.test(x.attention)) && !(DECIDE.test(x.attention) && (x.id === todoed || x.id === c.id || answered(x)))); if (!list.length) return '';
   return `<div class="attnbar">${icon('st-attn')}<div class="at"><b>${_t(`要你处理`)}</b>${list.map(x => `<div class="ar"><span>${x.id === c.id ? '' : `「${esc(x.role || _t('子任务'))}」${esc(subTitle(x))}：`}${esc(x.attention)}</span><button class="primary sm" data-attn-go="${x.id}${_t(`">去处理`)}</button></div>`).join('')}</div></div>`;
 }
 // 状态图标：在干活转圈，等子任务、等你回复、没在跑、交回了、在问各一个图标
@@ -1071,7 +1073,7 @@ async function refreshOverview() {
     S.overview = ov;
     noticeAttention(ov.conversations);
     // 「要你处理」横条跟着总览刷：处理完了马上消失，不等页面重画
-    const sc = S.sel && convOf(S.sel); if (sc) renderAttn(sc);
+    const sc = S.sel && convOf(S.sel); if (sc) { renderAttn(sc); loadApprovals(sc.id); }
     // 远程交接的进展、Git 信息跟着总览刷（本机对话没变时也要更新：远程那边做完了，这里不能一直写「正在做」）
     const scp = sc && projectOf(sc.project)?.path;
     if (scp && !sc.host) { loadGit(scp).then(ch => { if (ch) renderBody(); }); if (S.git[scp]) pollHandoff(scp); }
@@ -2355,7 +2357,7 @@ function renderBody() {
   if (!c.host) {
     if (resume.dataset.key !== c.id) {
       resume.dataset.key = c.id; resume.className = 'replying'; menuSig = null;
-      resume.innerHTML = `<div class="rbox"><div id="secretcard"></div><div id="attnnear"></div><div id="swapbar"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
+      resume.innerHTML = `<div class="rbox"><div id="secretcard"></div><div id="apcards"></div><div id="attnnear"></div><div id="swapbar"></div><div id="feedbox"></div><div id="menucard" hidden></div><div id="todocard" hidden></div><div class="composer"><div id="qprompts" class="qprompts"></div><div class="atts" hidden></div><textarea id="reply" rows="3" placeholder="${_t(`接着跟它说…（回车发送，Shift+回车换行）`)}"></textarea>
         <div class="bar"><span class="lp"><span id="tpick">${pill(taskSpec(c), 'task:' + c.id)}</span><span id="ppick">${permPill(c.id, c.cli)}</span>${c.parent ? '' : `<span id="tgtpick">${tgtPill(c.id)}</span><span id="kpick">${kidPill(c.id)}</span><span id="rvpick">${revPill(c.id)}</span><span id="trpill">${trPill(c.id)}</span><span id="rcpill">${taskReceptPill(c)}</span><span id="schedpick">${schedPill(c.id)}</span>`}</span><span class="rp">${c.parent ? '' : awayBtn(c.id)}<span id="ctxhud"></span><span id="stashpick">${stashBtn(c.id)}</span>${expertBtn('reply')}<button class="micbtn" id="micbtn" data-mic data-tip="${_t('语音输入')}" data-tip-sub="${_t('按住右 ⌘ 说话')}">${icon('mic')}</button><button class="sendbtn stop" id="stopbtn" data-task-act="interrupt" data-id="${c.id}" data-tip="${_t('打断它手上这一步')}" hidden>${icon('stop')}</button><button class="sendbtn" id="sendbtn" data-send="${c.id}${_t(`" data-tip="发送" data-tip-sub="回车">`)}${icon('up')}</button></span></div></div></div>`;
       renderQuick();
       // 没发出去的草稿：换回这个任务时原样放回去
@@ -2365,6 +2367,7 @@ function renderBody() {
     }
     loadTaskOpts(c);
     loadSecrets(c.id);
+    loadApprovals(c.id);
     // 开没开、有几个，随时会在别处变（开了接待、派了子任务、建了定时）：每次都照现在的样子画，没变就不动
     for (const [at, html] of [['#tgtpick', tgtPill], ['#kpick', kidPill], ['#rcpill', () => taskReceptPill(c)], ['#schedpick', schedPill]]) if ($(at)) setHtml($(at), html(c.id));
     // 进展面板钉在输入框上面、高度固定：步骤一条条来、这一轮做完、出错，对话区都不动
@@ -6939,7 +6942,7 @@ const rcText = (key, t, cls = '') => {
 };
 // 真被截断的才给「展开全文」；只多出一两行的直接全露出来，不用多点一下
 function rcFit() {
-  const els = [...document.querySelectorAll('#rc-feed .rc-tx:not(.full)')].filter(el => el.offsetParent);
+  const els = [...document.querySelectorAll('#rc-feed .rc-tx:not(.full), #apcards .rc-tx:not(.full)')].filter(el => el.offsetParent);
   for (const el of els) el.classList.add('cut');
   const all = els.map(el => [el, el.scrollHeight - el.clientHeight, parseFloat(getComputedStyle(el).lineHeight) || 22]);
   for (const [el, over, line] of all) {
@@ -6997,7 +7000,7 @@ function rcChats(feed, asks, on, sub) {
   const seen = (h, at, text) => { if (at >= h.at) { h.at = at; if (text) h.text = text; } };
   for (const x of feed) {
     const h = of(x); h.feed.push(x);
-    seen(h, x.at, x.choice ? `${_t('你定了')}：${x.choice.answer}` : x.texts.map(pastNotice).join(' ').trim());
+    seen(h, x.at, x.choice ? `${_t('你定了')}：${x.choice.answer}` : x.texts.map(pastNotice).join(' ').trim() || (x.to && x.approvals.length ? _t('等你同意后发出') : ''));
     for (const y of x.replies) seen(h, y.at || x.at, y.text);
     h.wait += x.approvals.filter(a => !a.stale).length;
     if (!x.from_owner && rcDoing(x, on)) h.busy = true;
@@ -7175,17 +7178,30 @@ function rcGroup(l) {
   return r;
 }
 function rcApproval(a, who) {
-  const busy = rcBusy.has(a.id);
-  return `<div class="rc-ask"><div class="rc-ah">${_t('要你批')}${who ? ` · ${esc(who)}` : ''}</div><div class="rc-aq">${_t('处理这条消息时有一步要你同意才能做')}${a.level ? `${_t('：')}${esc(a.level)}` : ''}</div>${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}${rcText('ap' + a.id, a.text, 'mono')}
-    ${a.stale ? `<div class="rc-why">${_t('这条消息已经回完了，不批也不影响。')}</div>` : ''}<div class="rc-ab">${a.decide ? `<button class="primary sm" data-rc-ok="${esc(a.id)}" ${busy ? 'disabled' : ''}>${busy ? _t('正在提交…') : _t('同意')}</button><button class="ghost sm" data-rc-no="${esc(a.id)}" ${busy ? 'disabled' : ''}>${_t('不同意')}</button>` : `<span>${_t('到消息里那张卡片上点同意或拒绝。')}</span>`}</div></div>`;
+  const busy = rcBusy.has(a.id), to = a.send_to;
+  const head = to ? `${_t('发给')} ${esc(to)}` : who ? esc(who) : '';
+  const what = to ? `${_t('消息里可能有不该外发的内容：')}${esc(a.level)}${_t('。同意后马上发出')}` : `${_t('处理这条消息时有一步要你同意才能做')}${a.level ? `${_t('：')}${esc(a.level)}` : ''}`;
+  return `<div class="rc-ask"><div class="rc-ah">${_t('要你批')}${head ? ` · ${head}` : ''}</div><div class="rc-aq">${what}</div>${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}${rcText('ap' + a.id, a.text, to ? '' : 'mono')}
+    ${a.stale ? `<div class="rc-why">${_t('这条消息已经回完了，不批也不影响。')}</div>` : ''}<div class="rc-ab">${a.decide ? `<button class="primary sm" data-rc-ok="${esc(a.id)}" ${busy ? 'disabled' : ''}>${busy ? _t('正在提交…') : _t('同意')}</button><button class="ghost sm" data-rc-no="${esc(a.id)}" ${busy ? 'disabled' : ''}>${to ? _t('不发') : _t('不同意')}</button>` : `<span>${_t('到消息里那张卡片上点同意或拒绝。')}</span>`}</div></div>`;
 }
+// 任务页：它的接待里等你同意的几步直接摆在输入框上面，不用先点进接待
+async function loadApprovals(id) {
+  const rc = (S.overview?.conversations ?? []).find(x => x.parent === id && x.role === RECEPT_ROLE && !x.archived);
+  const got = rc?.attention ? await invoke('reception_approvals', {main: id}).catch(() => []) : [], box = $('#apcards');
+  if (!box || S.sel !== id) return;
+  const list = rcGroup(got ?? []).filter(a => !rcGone.has(a.id));
+  for (const a of list) rcAps.set(a.id, a);
+  setHtml(box, list.map(a => rcApproval(a, a.who)).join('')); rcFit();
+  if (S.detail?.conversation?.id === id) renderAttn(S.detail.conversation);
+}
+function rcRedraw(id) { const c = convOf(id); if (c && S.sel === id) c.role === RECEPT_ROLE ? renderReception(c) : loadApprovals(id); }
 async function rcDecide(id, approve) {
-  const a = rcAps.get(id), sel = S.sel, again = () => { const c = convOf(sel); if (c && S.sel === sel) renderReception(c); };
+  const a = rcAps.get(id), sel = S.sel;
   if (!a || rcBusy.has(id)) return;
-  rcBusy.add(id); again();
-  try { await invoke('decide_approval', {how: a.decide, approve}); rcGone.add(id); toast(approve ? _t('同意了，接着做') : _t('没同意，这步不做')); }
+  rcBusy.add(id); rcRedraw(sel);
+  try { await invoke('decide_approval', {how: a.decide, approve}); rcGone.add(id); S.apAt = Date.now(); toast(a.send_to ? (approve ? _t('同意了，正在发出') : _t('没同意，这条不发')) : approve ? _t('同意了，接着做') : _t('没同意，这步不做')); }
   catch (e) { toast(String(e)); }
-  rcBusy.delete(id); again();
+  rcBusy.delete(id); rcRedraw(sel);
 }
 function rcAsk(a, sub, who) {
   if (a.state === 'fyi') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('告诉你一声')}</div><div class="rc-tx">${esc(a.text)}</div><div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div></div>`;
@@ -7309,7 +7325,7 @@ document.addEventListener('click', e => {
   if (t = q('[data-rc-ans]')) return rcAnswer(t.dataset.sub, t.dataset.ask, t.dataset.rcAns);
   if (t = q('[data-rc-ok]')) return rcDecide(t.dataset.rcOk, true);
   if (t = q('[data-rc-no]')) return rcDecide(t.dataset.rcNo, false);
-  if (t = q('[data-rc-more]')) { const k = t.dataset.rcMore; rcOpen.has(k) ? rcOpen.delete(k) : rcOpen.add(k); const c = convOf(S.sel); if (c) renderReception(c); return; }
+  if (t = q('[data-rc-more]')) { const k = t.dataset.rcMore; rcOpen.has(k) ? rcOpen.delete(k) : rcOpen.add(k); rcRedraw(S.sel); return; }
   if (t = q('[data-rc-to-msg],[data-rc-to-ask]')) { rcTarget = {kind: t.dataset.rcToAsk ? 'ask' : 'msg', id: t.dataset.rcToAsk || t.dataset.rcToMsg, name: t.dataset.name}; rcDrawTo(); $('#rc-say')?.focus(); return; }
   if (t = q('[data-rc-to-x]')) { if (rcTarget) rcTarget = null; else rcTo = rcTo.filter(n => n !== t.dataset.rcToX); rcDrawTo(); return; }
   if (t = q('[data-rc-move]')) return rcMove(t, t.dataset.sub, t.dataset.rcMove);

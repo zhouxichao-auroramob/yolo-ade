@@ -1578,7 +1578,10 @@ body.dock-r #drawer .dvgrip{width:auto;height:5px;cursor:row-resize;border-left:
 .composer .bar #stopbtn{margin-left:0}
 #stopbtn:not([hidden]) + #sendbtn{margin-left:6px}
 /* 「要你处理」放在输入框上面 */
-#attnnear:empty{display:none}
+#attnnear:empty,#apcards:empty{display:none}
+#apcards{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+#apcards .rc-ask{background:var(--side)}
+#apcards .rc-tx.full{max-height:40vh;overflow:auto}
 #attnnear .attnbar{margin:0 0 8px}
 
 /* 交叉评审弹层：审什么、改了什么、对照哪些要求 */
