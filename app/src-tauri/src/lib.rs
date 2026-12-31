@@ -24,6 +24,7 @@ mod rcsay;
 mod askhelp;
 mod translate;
 mod uiblocks;
+mod said;
 mod suggest;
 mod rules_review;
 mod skill_review;

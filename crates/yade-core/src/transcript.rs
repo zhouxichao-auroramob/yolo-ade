@@ -211,8 +211,36 @@ pub fn context_of(path: &Path, settings_model: Option<&str>, task_model: Option<
     None
 }
 
+/// 从第 from 个字节往后，用户说过的话（什么时候、原话）和读到了哪里。记录有几百 MB 的，一行一行过，只解析用户说话的那些
+pub fn said_from(path: &Path, from: u64) -> (Vec<(i64, String)>, u64) {
+    use std::io::BufRead;
+    let Ok(mut f) = File::open(path) else { return (vec![], from) };
+    // 比上次还短：文件换过了，从头读
+    let mut to = if f.metadata().is_ok_and(|m| m.len() < from) { 0 } else { from };
+    if f.seek(SeekFrom::Start(to)).is_err() {
+        return (vec![], from);
+    }
+    let (mut r, mut buf, mut lines) = (std::io::BufReader::with_capacity(1 << 20, f), vec![], vec![]);
+    // 最后一行还没写完的留到下次
+    while r.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) && buf.ends_with(b"\n") {
+        to += buf.len() as u64;
+        if let Ok(l) = std::str::from_utf8(&buf) {
+            let mine = l.contains("\"type\":\"user\"") && !l.contains("\"tool_use_id\"") || l.contains("\"type\":\"queued_command\"") || l.contains("\"scheduled_task_fire\"");
+            if mine {
+                lines.push(if l.len() > 262_144 { strip_image_data(l) } else { l.to_string() });
+            }
+        }
+        buf.clear();
+    }
+    let said = parse(path, &lines, usize::MAX).0.into_iter().filter(|m| m.role == "user").map(|m| (m.at, m.text)).collect();
+    (said, to)
+}
+
 fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activity, Option<String>) {
-    let lines = tail_lines(path, window);
+    parse(path, &tail_lines(path, window), limit)
+}
+
+fn parse(path: &Path, lines: &[String], limit: usize) -> (Vec<Message>, Activity, Option<String>) {
     let mut messages = Vec::new();
     let mut tools = crate::model::Ran::default();
     let mut said: Option<String> = None;
@@ -221,7 +249,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
     let mut last_img: Option<String> = None;
     // 刚有一个定时到点：紧跟着的隐藏消息就是它要做的事
     let mut fired = false;
-    for line in &lines {
+    for line in lines {
         // 几百 KB 以上的一行多半是带图的：工具结果里的截图，或者用户贴的图。先把图片数据去掉再看，
         // 用户贴图那条消息不能因为大就丢了（以前整行跳过，用户的话就没了）
         let small;
@@ -1260,6 +1288,11 @@ mod tests {
             ("relayed", "ADE 自动发的\n\n（ADE 刚重启，接着做）"),
             ("user", "看这段：\n\n[ADE · 这句来自另一个任务「甲」（id 1），回它用 ade send 1 \"…\"]\n为什么会显示出来？"),
         ]);
+        // 只读新增的：没写完的那行留到下次
+        let (said, to) = said_from(&p, 0);
+        assert_eq!(said.len(), 1, "最后一行没有换行，先不读");
+        std::fs::OpenOptions::new().append(true).open(&p).and_then(|mut f| std::io::Write::write_all(&mut f, b"\n")).unwrap();
+        assert!(said_from(&p, to).0[0].1.starts_with("看这段"));
         assert_eq!(m.iter().map(|m| m.from.as_deref()).collect::<Vec<_>>(), [None, None, Some("session"), None, Some("3608-ab"), Some("ade"), None]);
         let _ = std::fs::remove_dir_all(&dir);
     }
