@@ -90,6 +90,11 @@ fn curl(route: &(&str, Option<String>), url: &str, to: &Path, secs: u32) -> Opti
     c.args(args).arg(secs.to_string()).arg("-o").arg(to).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
 }
 
+/// 下一个小文件：几条线路挨个试
+pub(crate) fn small_file(url: &str, to: &Path, secs: u32) -> bool {
+    routes().iter().any(|r| curl(r, url, to, secs).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success()))
+}
+
 fn check() -> Result<(), String> {
     let key = base64::engine::general_purpose::STANDARD.decode(PUBKEY).map_err(|e| e.to_string())?;
     let tmp = dir().join("latest.json.part");

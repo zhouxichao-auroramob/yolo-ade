@@ -1688,7 +1688,7 @@ function popHtml(kind) {
     if (S.guideHtml == null) { S.guideHtml = ''; fetch('guide.html').then(r => r.text()).then(t => { S.guideHtml = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.guideHtml = null; }); }
     if (S.relNotes == null) { S.relNotes = []; fetch('notes.json').then(r => r.json()).then(t => { S.relNotes = t; if (S.pop?.kind === 'guide') renderPop(); }).catch(() => { S.relNotes = null; }); }
     const tabs = `<div class="seg2 gd-tabs">${[['new', _t('更新内容')], ['how', _t('怎么用')]].map(([k, l]) => `<button class="${(k === 'how') === how ? 'on' : ''}" data-gd-tab="${k}">${l}</button>`).join('')}</div>`;
-    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span>${S.upd?.next && !how ? '' : updBtn()}</div><div class="pop-body guide">${tabs}${how ? `${S.bridge?.setup || !S.bridge ? `<button class="gd-rc" ${S.bridge ? 'data-rc-guide' : 'data-rc-setup=""'}>${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>` : ''}${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}` : relHistory()}</div>`;
+    return `<div class="pop-title">${_t('使用说明')}<span class="hint">v${esc(S.upd?.now ?? '')}</span>${S.upd?.next && !how ? '' : updBtn()}</div><div class="pop-body guide">${tabs}${how ? `<button class="gd-rc" data-rc-setup="">${icon('users')}<span><b>${esc(rcDefault())}</b><small>${_t('别人发给机器人的消息，由你的任务查完替你回。点开看怎么申请机器人、配权限、开接待')}</small></span></button>${S.guideHtml || `<div class="empty">${_t('正在打开…')}</div>`}` : relHistory()}</div>`;
   }
   if (kind === 'review') return reviewHtml();
   if (kind === 'handoff') {
@@ -6749,56 +6749,74 @@ const loadBridge = () => invoke('bridge_info').then(v => {
 }).catch(() => {});
 loadBridge();
 addEventListener('focus', () => { if (!S.bridge) loadBridge(); });   // 刚在终端装好消息桥，切回来就有，不用重开
-// 还没装消息桥：图标照样在，点开说清楚是什么、怎么接；装好了自动进下一步
+// 还没装消息桥：图标照样在，点开就是安装和完整说明
 function rcSetupPill(id) { return !S.bridgeSeen ? '' : `<button class="mpill kid" data-rc-setup="${id}" data-tip="${_t('接待：别人发给机器人的消息，由这个任务查完替你回复。这台电脑还没接上，点开看怎么接')}">${icon('headset')}<span class="pre">${_t('接待：')}</span><span class="val">${_t('还没接上')}</span></button>`; }
+const RC_INSTALL = 'curl -fsSL https://uno.iauroramob.com/bot-relay/install.sh | sh', RC_LOGIN = '~/.local/bin/uno-relay login';
+// 上面是这台电脑的安装（命令直接在这里运行），下面是 Uno 上那份完整说明
 function rcSetup(main) {
-  const step = (n, t, body) => `<li id="rcs-${n}"><i>${n}</i><div><b>${t}</b>${body}</div></li>`;
-  modal(`<h3>${_t('先把机器人接到这台电脑')}</h3>
-    <div class="pop-note">${_t('接待：别人发给机器人的消息，由你的任务查完代码、日志后替你回复。每台电脑只要装一次。')}</div>
-    <ol class="rcs">${step(1, _t('拿到安装命令'), `<p>${_t('一行以 curl 开头的命令，找搭机器人的同事要')}</p><button class="ghost sm" id="rcs-ask">${icon('copy')}${_t('复制一句话去问')}</button>`)}
-    ${step(2, _t('粘贴命令，点运行'), `<div class="rcs-run"><input id="rcs-cmd" placeholder="curl -fsSL https://…/install.sh | sh" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="primary sm" id="rcs-go" disabled>${icon('play')}${_t('运行')}</button></div><div id="rcs-term" hidden></div><p id="rcs-key" hidden>${_t('终端停下来要你粘贴 Key 时：按它写的地方生成一个，粘贴后回车（粘贴时屏幕上不显示，是正常的）')}</p>`)}
-    ${step(3, _t('选机器人，开始接待'), `<p id="rcs-st">${_t('装好并登录后自动进这一步')}</p>`)}</ol>
+  modal(`<h3>${_t('接入飞书机器人')}</h3>
+    <div class="rcs"><p id="rcs-st">${_t('正在检查这台电脑…')}</p>
+      <div class="rcs-cmd" hidden><code id="rcs-cmd"></code><button class="icon-btn" id="rcs-copy" data-tip="${_t('复制')}">${icon('copy')}</button><button class="primary sm" id="rcs-go">${icon('play')}${_t('运行')}</button></div>
+      <div id="rcs-term" hidden></div></div>
+    <div class="rcs-page"><div class="empty">${_t('正在打开说明…')}</div></div>
     <div class="foot"><button class="ghost" data-close-modal>${_t('关闭')}</button><button class="primary" id="rcs-next" disabled>${_t('下一步')}</button></div>`);
-  $('#modal .dialog').classList.add('wide');
-  let sid = null;
-  const cmd = $('#rcs-cmd'), go = $('#rcs-go'), list = $('#modal .rcs'), mark = (n, on) => $('#rcs-' + n)?.classList.toggle('done', on);
-  $('#rcs-ask').onclick = () => copy(_t('我想在 YOLO ADE 里开接待，麻烦把连接工具的安装命令发我一下（curl 开头的那一行）'));
-  cmd.oninput = () => { go.disabled = !cmd.value.trim(); mark(1, !!cmd.value.trim()); };
-  cmd.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); go.click(); } };
+  const box = $('#modal .rcs'), row = box.querySelector('.rcs-cmd'), page = $('#modal .rcs-page'), go = $('#rcs-go'), here = () => box.isConnected;
+  let sid = null, cmd = RC_INSTALL;
+  const guide = () => invoke('bridge_guide').then(p => {
+    if (here()) page.innerHTML = `<iframe class="htmlframe" sandbox="allow-scripts allow-popups allow-modals" src="${esc(`adefile://localhost${encodeURI(p)}#setup`)}"></iframe>`;
+  }).catch(err => {
+    if (!here()) return;
+    page.innerHTML = `<div class="empty">${esc(String(err))}<button class="ghost sm">${_t('重试')}</button></div>`;
+    page.querySelector('button').onclick = guide;
+  });
+  guide();
+  $('#rcs-copy').onclick = () => copy(cmd);
   go.onclick = async () => {
-    const line = cmd.value.trim().replace(/^[$%]\s+/, '');
-    if (line.includes('\n')) return toast(_t('只要那一行命令'), true);
     go.disabled = true;
     try {
       const first = !sid;
       sid = await invoke('open_shell', {project: S.home, n: 99});
-      if (!list.isConnected) return invoke('close_shell', {id: sid}).catch(() => {});
-      $('#rcs-term').hidden = $('#rcs-key').hidden = false; $('#modal .rcs').classList.add('ran');
+      if (!here()) return invoke('close_shell', {id: sid}).catch(() => {});
+      $('#rcs-term').hidden = false;
       if (first) mountTerm(sid, $('#rcs-term'));
       // 终端刚开要等它准备好再输
-      setTimeout(() => invoke('pty_write', {id: sid, data: line + '\r'}).catch(err => toast(String(err), true)), first ? 1200 : 0);
+      setTimeout(() => invoke('pty_write', {id: sid, data: cmd + '\r'}).catch(err => toast(String(err), true)), first ? 1200 : 0);
     } catch (err) { toast(_t('打不开终端：') + err, true); }
     setTimeout(() => { go.disabled = false; }, 3000);   // 没成可以再跑一次
   };
-  const next = () => { if (main && convOf(main)) return receptDialog(main, false); closeModal(); if ($('#rcpick')) receptDialog('', true); else toast(_t('接上了：打开一个任务，点输入框下面的耳机图标开始接待')); };
-  $('#rcs-next').onclick = next;
-  const look = async () => {
-    if (list.isConnected) await loadBridge();
-    // 工具装好了还要登录：查得到机器人才算接上；没有机器人的，点「下一步」看怎么申请
-    const bots = list.isConnected && S.bridge ? await invoke('reception_bots').catch(() => []) : [];
-    if (list.isConnected && bots.length) { rcBots = bots; next(); }
-    if (!list.isConnected) { if (sid) { terms.get(sid)?.term.dispose(); terms.delete(sid); invoke('close_shell', {id: sid}).catch(() => {}); } return; }
-    if (S.bridge) { $('#rcs-next').disabled = false; $('#rcs-st').textContent = _t('工具装好了。登录完会自动进这一步；登录过但还没有机器人，点「下一步」看怎么申请'); }
-    setTimeout(look, 2500);
+  $('#rcs-next').onclick = () => { if (main && convOf(main)) return receptDialog(main, false); closeModal(); if ($('#rcpick')) receptDialog('', true); else toast(_t('接上了：打开一个任务，点输入框下面的耳机图标开始接待')); };
+  // 装没装、登没登录、有没有机器人：隔几秒看一次，屏幕跟着变
+  const show = (text, run, bad = false) => {
+    $('#rcs-st').textContent = text; $('#rcs-st').classList.toggle('bad', bad);
+    row.hidden = !run; if (run) $('#rcs-cmd').textContent = cmd = run;
+    $('#rcs-next').disabled = !!run || !rcBots?.length;
   };
-  look(); cmd.focus();
+  const look = async () => {
+    if (here()) await loadBridge();
+    const bots = here() && S.bridge ? await invoke('reception_bots').catch(() => []) : [];
+    // 没查到机器人：问一句找人，能分清是没登录好还是真没有
+    const why = here() && S.bridge && !bots.length ? await invoke('bridge_people', {q: 'a'}).then(() => '', String) : '';
+    if (!here()) { if (sid) { terms.get(sid)?.term.dispose(); terms.delete(sid); invoke('close_shell', {id: sid}).catch(() => {}); } return; }
+    if (S.bridge) rcBots = bots;
+    if (!S.bridge) show(_t('这台电脑还没有安装接入工具（说明的第 4 步）。点击「运行」即可安装，终端提示粘贴 Key 时，粘贴后按回车，屏幕上不显示内容是正常的。'), RC_INSTALL);
+    else if (why) show(_t('接入工具已安装，但没有连上：') + why + _t('。如果是 Key 的问题，点击「运行」重新登录。'), RC_LOGIN, true);
+    else if (!bots.length) show(_t('接入工具已安装并登录，你名下还没有机器人。按下面第 1 至 3 步申请，完成后这里会自动更新。'));
+    else show(_t('这台电脑已接好，可用的机器人：') + bots.join('、') + _t('。点击「下一步」开始接待。'));
+    setTimeout(look, bots.length ? 15_000 : S.bridge ? 8000 : 4000);
+  };
+  look();
 }
+// 嵌在页面里的 HTML（报告、说明）点了网页链接：用浏览器打开
+addEventListener('message', e => {
+  if (e.data?.ade !== 'open' || !/^https?:\/\//.test(e.data.url)) return;
+  if ([...document.querySelectorAll('iframe.htmlframe')].some(f => f.contentWindow === e.source)) invoke('open_link', {url: e.data.url}).catch(err => toast(String(err), true));
+});
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-rc-setup]'); if (!b) return;
   document.querySelector('.menu')?.remove(); closePop(); rcSetup(b.dataset.rcSetup);
 });
 // 消息桥自带的说明页：怎么申请机器人、配权限
-const rcGuide = () => S.bridge?.setup ? `<button class="link rc-guide" data-rc-guide>${_t('怎么申请机器人、配权限')}</button>` : '';
+const rcGuide = main => `<button class="link rc-guide" data-rc-setup="${esc(main ?? '')}">${_t('怎么申请机器人、配权限')}</button>`;
 // 每一项是什么意思：桥可以给更具体的（tips），没给就用通用的
 const rcTip = k => (LANG !== 'en' && S.bridge?.tips?.[k]) || {
   name: _t('给你自己看的，显示在任务列表里。不改也行'),
@@ -6824,7 +6842,7 @@ async function receptDialog(main, forNew) {
     <label class="fl"><span class="flh">${_t('名字')}${qm(rcTip('name'))}</span><input id="rc-name" value="${esc((forNew ? S.newRecept.name : '') || rcDefault())}"></label>
     <label class="fl"><span class="flh">${_t('机器人')}${qm(rcTip('bot'))}</span><select id="rc-bot">${rcBotOpts(forNew ? S.newRecept.bot : '')}</select></label>
     <div class="rc-nobot" id="rc-nobot">${rcNoBot()}</div>
-    ${rcGuide()}
+    ${rcGuide(main)}
     ${forNew ? '' : `<label class="fl"><span class="flh">${_t('负责什么（按这个分派消息）')}${qm(rcTip('duty'))}</span><input id="rc-duty" value="${esc(c?.title ?? '')}"></label>`}
     <div class="foot">${forNew ? `<button class="ghost" data-rc-off>${_t('不开')}</button>` : ''}<button class="ghost" data-close-modal>${_t('取消')}</button><button class="primary" data-rc-ok>${forNew ? _t('好') : _t('开始接待')}</button></div>`);
   const sel = $('#rc-bot'), had = JSON.stringify(rcBots);
@@ -6842,7 +6860,6 @@ async function receptDialog(main, forNew) {
 document.addEventListener('click', e => {
   const a = e.target.closest?.('[data-recept-add]');
   if (a) { document.querySelector('.menu')?.remove(); receptDialog(a.dataset.receptAdd, false); return; }
-  if (e.target.closest?.('[data-rc-guide]')) { closeModal(); closePop(); openHtml(S.bridge.setup); return; }
   if (e.target.closest?.('[data-recept-new]')) { receptDialog(null, true); }
 });
 

@@ -867,6 +867,11 @@ struct TextFile {
     text: String,
 }
 
+/// iframe 里的网页链接 WebKit 不会自己打开：点了告诉外面的 ADE，用浏览器打开
+const FRAME_LINKS: &str = r#"
+<script>addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(a&&/^https?:$/.test(a.protocol)&&!e.defaultPrevented&&parent!==window){e.preventDefault();parent.postMessage({ade:'open',url:a.href},'*')}})</script>
+"#;
+
 /// 本机文件给页面里的 iframe 用（adefile://localhost/<路径>）：HTML 汇报原样打开，里面的脚本、图片、相对路径都能用。
 /// 只给家目录下的文件
 fn serve_local_file(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
@@ -934,7 +939,12 @@ fn serve_local_file(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respons
             .unwrap();
     }
     match std::fs::read(&real) {
-        Ok(body) => tauri::http::Response::builder().status(200).header("Content-Type", mime).header("Accept-Ranges", "bytes").body(body).unwrap(),
+        Ok(mut body) => {
+            if mime.starts_with("text/html") {
+                body.extend_from_slice(FRAME_LINKS.as_bytes());
+            }
+            tauri::http::Response::builder().status(200).header("Content-Type", mime).header("Accept-Ranges", "bytes").body(body).unwrap()
+        }
         Err(_) => resp(404, "text/plain; charset=utf-8", "读不了这个文件".as_bytes().to_vec()),
     }
 }
@@ -5557,6 +5567,11 @@ async fn skill_update_do(op: String, name: String, version: Option<i64>) -> Resu
 async fn bridge_info() -> Result<Option<serde_json::Value>, String> {
     blocking(reception::info).await
 }
+/// 接待的说明页（Uno 上的那一份）：装过接入工具就在本机，没装过现取
+#[tauri::command]
+async fn bridge_guide() -> Result<String, String> {
+    blocking(reception::guide).await?
+}
 /// 输入框里 @@「某人」：替你把这句话发给他（不经过 agent）
 #[tauri::command]
 async fn bridge_send(app: State<'_, Shared>, task: String, to: String, text: String) -> Result<String, String> {
@@ -6029,7 +6044,7 @@ pub fn run() {
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, voice_out, voice_out_choose, voice_out_get, pilot_read, asr_start, asr_read,
-            asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
+            asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_guide, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,

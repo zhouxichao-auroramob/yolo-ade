@@ -2041,6 +2041,24 @@ mod tests {
 }
 
 /// 能用的机器人（默认的排第一）
+const GUIDE_URL: &str = "https://uno.iauroramob.com/bot-relay/ade-bridge-setup.html";
+
+pub fn guide() -> Result<String, String> {
+    let root = yade_core::store::workspace_root();
+    let ours = root.join("bridge-setup.html"); // 接入工具装的，跟着它一起更新
+    if ours.is_file() {
+        return Ok(ours.to_string_lossy().into_owned());
+    }
+    let (page, part) = (root.join("run/bridge-guide.html"), root.join("run/bridge-guide.part"));
+    let _ = std::fs::create_dir_all(root.join("run"));
+    // 断在一半的、被登录页顶替的都不要
+    let whole = |t: String| t.contains("bot-relay/install.sh") && t.trim_end().ends_with("</html>");
+    if crate::selfup::small_file(GUIDE_URL, &part, 10) && std::fs::read_to_string(&part).is_ok_and(whole) {
+        std::fs::rename(&part, &page).map_err(|e| e.to_string())?;
+    }
+    if page.is_file() { Ok(page.to_string_lossy().into_owned()) } else { Err("没取到说明，检查网络后重试".into()) }
+}
+
 pub fn bots() -> Vec<String> {
     call_json(&["bots"]).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
