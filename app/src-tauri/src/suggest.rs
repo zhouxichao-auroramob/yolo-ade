@@ -321,11 +321,12 @@ li b{{font-weight:500}} li span{{display:block;color:var(--muted);font-size:12.5
 .chip{{display:inline-flex;gap:6px;align-items:center;margin:0 6px 8px 0;padding:3px 10px;border-radius:12px;background:var(--card);font-size:13px}} .chip em{{font-style:normal;color:var(--muted);font-size:11.5px}}
 .red li b{{color:var(--warn)}}
 </style></head><body><main>
-<h1>我的习惯</h1><div class="sub">最近 7 天你在 ADE 里说的 {n} 句话 · {cli} 总结</div>
+<h1>我的习惯</h1><div class="sub">{day} 更新 · 最近 7 天你在 ADE 里说的 {n} 句话 · {cli} 总结</div>
 {lead}<div class="kpis">{kpis}</div>
 <section><h2>什么时候说话最多</h2><div class="hours">{bars}</div><div class="hx"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div></section>
 {phr}{a}{b}{c}<div class="red">{d}</div>{e}
 </main></body></html>"#,
+        day = { let t = crate::local(yade_core::now_ms()); format!("{} 月 {} 日 {:02}:{:02}", t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min) },
         lead = v["summary"].as_str().map(|t| format!("<div class=\"lead\">{}</div>", esc(t))).unwrap_or_default(),
         phr = if chips.is_empty() { String::new() } else { format!("<section><h2>常说的话</h2>{chips}</section>") },
         a = sec("怎么交代活", "workflow"),
@@ -347,12 +348,44 @@ fn said_since(app: &Shared, since: i64, limit: usize) -> Vec<(i64, String)> {
     let ov = app.scanner.overview(&app.store);
     let mut said: Vec<(i64, String)> = vec![];
     for c in ov.conversations.iter().filter(|c| c.last_at > since && c.host.is_none() && c.parent.is_none()) {
-        if let Some(d) = app.scanner.detail_n(&app.store, &c.id, limit) {
+        if let Some(mut d) = app.scanner.detail_n(&app.store, &c.id, limit) {
+            crate::translate::put(app, &mut d); // 开了转翻译的，记录里是英文：换回你的原话
             said.extend(d.messages.iter().filter(|m| m.role == "user" && m.at > since).map(|m| (m.at, own(&m.text))).filter(|(_, t)| !t.is_empty()));
         }
     }
     said.sort_by_key(|x| x.0);
     said
+}
+
+/// 说过的短句和次数，多的在前，一样多的新的在前。回答选项的（1A、「2B 先不上」）不算。said 是旧→新
+fn short_said(said: &[(i64, String)]) -> Vec<(String, usize)> {
+    let picked = |t: &str| t.strip_prefix(|c: char| c.is_ascii_digit()).is_some_and(|r| r.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(|c: char| c.is_ascii_uppercase()));
+    let mut n: HashMap<&str, (usize, i64)> = HashMap::new();
+    for (at, t) in said.iter().filter(|x| !is_option_answer(&x.1) && !picked(x.1.trim())) {
+        let k = t.trim().trim_end_matches(['。', '！', '？', '?', '!', '.', '，']);
+        if k.chars().count() <= 16 && !k.contains(['\n', '/']) {
+            let x = n.entry(k).or_default();
+            *x = (x.0 + 1, *at);
+        }
+    }
+    let mut l: Vec<(&str, (usize, i64))> = n.into_iter().collect();
+    l.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    l.into_iter().take(200).map(|(k, x)| (k.to_string(), x.0)).collect()
+}
+
+/// 常说的话：意思一样的由模型归成一句（给的是编号），次数自己加；没归出来就用一字不差的
+fn phrases_of(v: &serde_json::Value, short: &[(String, usize)]) -> Vec<(String, usize)> {
+    let mut used = std::collections::HashSet::new();
+    let mut l: Vec<(String, usize)> = v["phrases"].as_array().into_iter().flatten().filter_map(|p| {
+        let n = p["ids"].as_array()?.iter().filter_map(|i| i.as_u64()).filter(|i| used.insert(*i)).filter_map(|i| short.get((i as usize).checked_sub(1)?)).map(|x| x.1).sum();
+        Some((p["text"].as_str()?.trim().to_string(), n))
+    }).filter(|x| !x.0.is_empty()).collect();
+    if l.is_empty() {
+        l = short.to_vec();
+    }
+    l.retain(|x| x.1 >= 2);
+    l.sort_by_key(|x| std::cmp::Reverse(x.1));
+    l
 }
 
 /// 从整段时间里均匀挑 n 条（新→旧），不只看最近两天的
@@ -376,22 +409,13 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
     if said.len() < 10 {
         return false;
     }
-    // 自己算的：多少句、哪几个钟点、常说的短句（≤12 字、出现 ≥2 次）、平均多长
+    // 自己算的：多少句、哪几个钟点、平均多长
     let tz = 8 * 3_600_000i64;
     let mut hours = [0usize; 24];
-    let mut short: HashMap<String, usize> = HashMap::new();
-    for (at, t) in &said {
+    for (at, _) in &said {
         hours[(((at + tz) / 3_600_000) % 24) as usize] += 1;
-        if is_option_answer(t) {
-            continue;
-        }
-        let k = t.trim().trim_end_matches(['。', '！', '？', '?', '!', '.']).to_string();
-        if k.chars().count() <= 12 {
-            *short.entry(k).or_default() += 1;
-        }
     }
-    let mut phrases: Vec<(String, usize)> = short.into_iter().filter(|x| x.1 >= 2).collect();
-    phrases.sort_by(|a, b| b.1.cmp(&a.1));
+    let short = short_said(&said);
     let days = said.iter().map(|x| (x.0 + tz) / 86_400_000).collect::<std::collections::HashSet<_>>().len().max(1);
     // 取中间那句的长度：偶尔贴一大段日志，平均数会被带得很高
     let mut lens: Vec<usize> = said.iter().map(|x| x.1.chars().count()).collect();
@@ -421,13 +445,15 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
          output：数组，他要的产出长什么样（格式、详略、语言风格），同上格式，2–4 项；\n\
          prefs：数组，偏好（工具、模型、速度、提醒方式等），同上格式，2–5 项；\n\
          redlines：数组，他明确不让做的事，同上格式，2–6 项；\n\
-         next_hints：数组，3–6 条「什么情况下他下一句通常会说什么」，每项 {{\"text\":\"情况 → 他常说的话\"}}。\n\
-         不要把回答选项（1A、2B、是/否）当习惯；用他的原话做依据，不要编。\n\n- {body}"
+         next_hints：数组，3–6 条「什么情况下他下一句通常会说什么」，每项 {{\"text\":\"情况 → 他常说的话\"}}；\n\
+         phrases：数组，他常说的短句，最多 14 项，每项 {{\"text\":\"他最常用的那种说法\",\"ids\":[编号]}}。从最后「短句」那一段里归：换着说意思完全不变的才合成一项（比如「发」「发吧」「都发」）；只是话题相同的不合（「交叉评审卡住了吧」和「先过交叉评审」是两回事），带具体对象的（某个人、某个功能）不要；合起来不到 2 次的不要，宁少勿错。\n\
+         不要把回答选项（1A、2B、是/否）当习惯；用他的原话做依据，不要编。\n\n- {body}\n\n短句（编号 说法 ×次数）：\n{}",
+        short.iter().enumerate().map(|(i, (t, c))| format!("{} {t} ×{c}", i + 1)).collect::<Vec<_>>().join("\n")
     );
     let Some(out) = run(cmd, &prompt, std::time::Duration::from_secs(300)) else { return false };
     let j = out.find('{').and_then(|a| out.rfind('}').map(|b| &out[a..=b])).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
     let Some(v) = j else { return false };
-    let html = render_html(&v, &stats, &hours, &phrases, said.len(), &cli);
+    let html = render_html(&v, &stats, &hours, &phrases_of(&v, &short), said.len(), &cli);
     let hp = habits_html_path();
     let _ = std::fs::create_dir_all(hp.parent().unwrap_or(std::path::Path::new(".")));
     let _ = std::fs::write(&hp, html);
@@ -446,6 +472,26 @@ pub fn habits_run(app: &Shared, force: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn same_meaning_counts_as_one_phrase() {
+        let said: Vec<(i64, String)> = ["发", "发吧。", "发", "都发", "继续", "1A", "2B 先不上", "2B 先不上", "这句话特别特别特别特别长不算短句"].iter().map(|t| (0, t.to_string())).collect();
+        let short = super::short_said(&said);
+        assert_eq!(short[0], ("发".into(), 2));
+        let id = |t: &str| short.iter().position(|x| x.0 == t).unwrap() + 1;
+        let v = serde_json::json!({"phrases": [{"text": "发吧", "ids": [id("发"), id("发吧"), id("都发"), 99, 0]}, {"text": "再来", "ids": [id("发"), id("继续")]}]});
+        assert_eq!(super::phrases_of(&v, &short), [("发吧".to_string(), 4)], "一句只算一次，编号不对的不算");
+        assert_eq!(super::phrases_of(&serde_json::json!({}), &short), [("发".to_string(), 2)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_phrases() {
+        let store = yade_core::store::Store::open(yade_core::store::default_path()).unwrap();
+        let app: crate::Shared = std::sync::Arc::new(crate::App { store, scanner: Default::default(), terminals: Default::default() });
+        let short = super::short_said(&super::said_since(&app, yade_core::now_ms() - 7 * 86_400_000, 5000));
+        short.iter().enumerate().for_each(|(i, (t, c))| println!("{} {t} ×{c}", i + 1));
+    }
+
     #[test]
     fn next_one_when_first_fails() {
         let c: Vec<(String, String)> = ["agy", "claude"].iter().map(|x| (x.to_string(), x.to_string())).collect();
