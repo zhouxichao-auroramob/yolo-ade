@@ -636,7 +636,7 @@ const EN_RE = [
   [/^命令「(.+)」跑了 (\d+) 分钟还没完，可能卡住了$/, 'Command “$1” has run for $2 min without finishing — may be stuck'],
   [/^已经想了 (\d+) 分钟还没有新步骤，可能卡住了$/, 'Thinking for $1 min with no new step — may be stuck'],
   [/^已经 (\d+) 分钟没动静了/, 'No progress for $1 min'], [/，屏幕停在「(.*)」$/, '; screen stuck at “$1”'],
-  [/^上下文满了，自动压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was full and got compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
+  [/^自动压缩了一次上下文(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was compacted automatically${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^按 \/compact 压缩了一次(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Compacted with /compact${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^压缩了一次上下文(（压缩前 (\d+)k）)?：之前的细节它只记得摘要$/, (m, a, k) => `Context was compacted${k ? ` (was ${k}k)` : ''}: earlier details are only kept as a summary`],
   [/^运行 /, 'Run '], [/^读取 /, 'Read '], [/^读 /, 'Read '], [/^修改 /, 'Edit '], [/^改 /, 'Edit '], [/^写入 /, 'Write '],
@@ -766,7 +766,7 @@ Object.assign(EN, {
   [`等你定`]: `Needs your decision`,
   [`都不合适就自己写一句，⌘↩ 发送`]: `Or write your own answer, ⌘↩ to send`,
   [`写你的决定，⌘↩ 发送`]: `Write your decision, ⌘↩ to send`,
-  [`已经回给对方了`]: `Sent to them`,
+  [`已经回给对方了`]: `Sent to them`, [`选好了，正在回给对方`]: `Got it, sending it to them`, [`正在回给对方`]: `sending it to them`, [`已选`]: `Picked `, [`没发出去，再点一次：`]: ` was not sent, pick again: `,
   [`记下了`]: `Noted`,
   [`好`]: `OK`,
   "展开全文": "Show all",
@@ -1219,5 +1219,25 @@ EN["主任务有事要你处理，处理完它接着办"] ??= "The main task nee
 EN["让它接着办"] ??= "Tell it to go on";
 EN["已经让主任务接着办"] ??= "Told the main task to go on";
 EN["下面有更新的一份，在那边选"] ??= "There is a newer one below, answer there";
-for (const [k, v] of Object.entries({"写成专业 prompt": "Write a professional prompt", "「{0}」提了 {1} 次，还没说清要改成什么样": "You have raised “{0}” {1} times without saying what it should become", "换个问法：{0}": "Ask it this way: {0}", "点一下，用专业的说法写成 prompt": "Click to turn it into a prompt that uses the right term", "原来没说清：{0}": "Was unclear: {0}", "都说清楚了，没有要改的": "It is already clear, nothing to change", "没有要提醒的": "Nothing to point out", "看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文": "Reads the recent conversation, points out what is unclear and writes a professional prompt for you. Click again to restore your text", "重新写一份": "Write another one", "填进去以后还能改，再点一下图标恢复原文": "You can still edit it. Click the icon again to restore your text", "先写一句你想要的，再点这里": "Write what you want first, then click here", "语音输入": "Voice input", "任务进展": "Task progress", "接待": "Reception", "翻译": "Translation", "后台小模型": "Background models", "语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换": "Models used for small jobs such as fixing misheard words and writing task progress. Voice follows the task's main agent by default; click the model name to change it. Prompts and progress follow the main agent too; change translation in the task's translation settings", "语音输入用": "Voice input uses", "改回跟主 agent": "Follow the main agent again", "跟主 agent 用同一家": "Follows the main agent", "今天": "Today", "近 14 天": "Last 14 days"})) EN[k] ??= v;
+for (const [k, v] of Object.entries({"写成专业 prompt": "Write a professional prompt", "「{0}」提了 {1} 次，还没说清要改成什么样": "You have raised “{0}” {1} times without saying what it should become", "换个问法：{0}": "Ask it this way: {0}", "点一下，用专业的说法写成 prompt": "Click to turn it into a prompt that uses the right term", "原来没说清：{0}": "Was unclear: {0}", "{0} 秒": "{0}s", "已经说清楚了，不用改": "Already clear, nothing to change", "专业 prompt": "Professional prompt", "正在重写…": "Rewriting…", "正在看最近的对话，把你写的改写成专业 prompt…": "Reading the recent conversation and turning what you wrote into a professional prompt…", "正在看你最近说的几句，挑没说清的改写…": "Looking for something unclear in what you said recently…", "最近说的都清楚，不用改写。想改哪句，写在输入框里再点": "What you said recently is clear, nothing to rewrite. To rewrite something, type it here and click again", "根据你最近说的：": "Based on what you said: ", "看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文": "Reads the recent conversation, points out what is unclear and writes a professional prompt for you. Click again to restore your text", "重新写一份": "Write another one", "填进去以后还能改，再点一下图标恢复原文": "You can still edit it. Click the icon again to restore your text", "先写一句你想要的，再点这里": "Write what you want first, then click here", "语音输入": "Voice input", "任务进展": "Task progress", "接待": "Reception", "翻译": "Translation", "后台小模型": "Background models", "语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换": "Models used for small jobs such as fixing misheard words and writing task progress. Voice follows the task's main agent by default; click the model name to change it. Prompts and progress follow the main agent too; change translation in the task's translation settings", "语音输入用": "Voice input uses", "改回跟主 agent": "Follow the main agent again", "跟主 agent 用同一家": "Follows the main agent", "今天": "Today", "近 14 天": "Last 14 days"})) EN[k] ??= v;
 EN_RE.push([/^子代理(「.*」)?交回了$/, (_, n) => `Subagent ${n ?? ''} reported back`.replace('  ', ' ')], [/^子代理(「.*」)?发来消息$/, (_, n) => `Message from subagent ${n ?? ''}`.trim()], [/^会话(「.*」)?发来消息$/, (_, n) => `Message from session ${n ?? ''}`.trim()]);
+Object.assign(EN, {
+  [`GitHub 提交`]: `GitHub commits`, [`最近 30 天`]: `Last 30 days`, [`正在读取`]: `Reading`, [`读取`]: ``, [`次提交`]: `commits`, [`行`]: `lines`, [`个仓库`]: `repositories`, [`另外`]: `Another`,
+  [`gh 还没登录：在终端运行 gh auth login，登录后这里会显示`]: `gh is not signed in: run gh auth login in a terminal and this fills in`,
+  [`这次没读到，稍后会再试：`]: `Could not read this time, will retry: `, [`第一次要读最近 30 天的，大约一分钟`]: `The first read covers the last 30 days and takes about a minute`,
+  [`粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。`]: `A rough count for your GitHub account: the 20 most recently updated branches of each repository, without merge commits; generated files count as lines too.`,
+  [`没听清要做什么，再说一次`]: `I didn't catch what to do. Say it again`, [`不再提示`]: `Don't show again`,
+  [`现在用系统声音念，比较生硬。可以下载更自然的声音，约 2 GB`]: `Answers are read in the system voice, which sounds stiff. A more natural voice is available, about 2 GB`,
+  [`朗读声音`]: `Reading voice`, [`语音模式把结果念给你听时用的声音`]: `The voice that reads results to you in voice mode`,
+  [`男声，年轻，带一点北京口音`]: `Male, young, slight Beijing accent`, [`女声，温和`]: `Female, soft`, [`女声，明亮`]: `Female, bright`, [`男声，低沉`]: `Male, deep`,
+  [`系统声音`]: `System voice`, [`不用下载，念得比较生硬`]: `No download, sounds stiffer`, [`试听`]: `Listen`, [`下载`]: `Download`, [`停止`]: `Stop`, [`继续下载`]: `Resume download`,
+  [`模型没下载完，检查一下网络，再点一次会接着下`]: `The download did not finish. Check your network; the next try resumes it`, [`没下载完，再点一次会接着下`]: `The download did not finish; the next try resumes it`,
+  [`下载的模型不完整，再点一次重新下载`]: `The downloaded model is damaged. Download it again`, [`磁盘空间不够，要留出 6 GB`]: `Not enough disk space: 6 GB is needed`,
+  [`运行环境没下载下来，检查一下网络`]: `Could not download the runtime. Check your network`, [`运行环境没装好，检查一下网络`]: `Could not install the runtime. Check your network`,
+  [`下载好了，但在这台电脑上运行不起来，先用系统声音`]: `Downloaded, but it does not run on this Mac. The system voice stays in use`,
+  [`语音下载好了，语音模式下一句就会用它`]: `The voices are ready. Voice mode uses yours from the next sentence`,
+  [`，可以先做别的；下好之前用系统声音`]: `. You can keep working; the system voice is used until it finishes`,
+  [`这台电脑只能用系统声音：其他声音需要 Apple 芯片和 macOS 15 或更高版本。`]: `Only the system voice works on this Mac: the others need Apple silicon and macOS 15 or later.`,
+  [`声音在这台电脑上生成，不联网。语音模式打开时约占 2 GB 内存，10 分钟没用到会自动释放。`]: `Speech is generated on this Mac, offline. It uses about 2 GB of memory in voice mode and frees it after 10 idle minutes.`,
+  [`除系统声音外，其他声音要先下载，约 2 GB，四个一起下载；下好之前用系统声音。`]: `The other four voices come in one download of about 2 GB. The system voice is used until it finishes.`,
+});

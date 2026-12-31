@@ -8,7 +8,7 @@ const Hands = (() => {
   const AREAS = [
     ['弹窗', '#modal'], ['菜单', '.menu'], ['选择器', '#pick'], ['面板', '#pop'], ['右边打开的文件', '#fileview', 40, true],
     ['要你处理的', '#menucard'], ['要你处理的', '#todocard'], ['右上角和标签栏', '#tabs'], ['输入框和它下面一排', '#resume'], ['终端栏', '#drawer .dbar', 20],
-    ['左栏', '#rail'], ['任务列表', '#items', 60, true], ['对话', '#body', 70, true], ['别处', 'body', 30, true],
+    ['左栏', '#rail'], ['任务列表', '#items', 24, true], ['对话', '#body', 40, true], ['别处', 'body', 30, true],
   ];
   let refs = new Map();
   const shown = el => { const r = el.getBoundingClientRect(); return r.width > 3 && r.height > 3 && getComputedStyle(el).visibility !== 'hidden'; };
@@ -160,10 +160,14 @@ const Hands = (() => {
     // CLI 在问要不要批准：一定先问
     if (b.closest('#menucard') && shownMenu) return 'confirm';
     if (b.matches(GOES)) return 'now';
+    // 你点名选的就是答案，不再追问「确定吗」：留一会儿能喊停就行
+    if (b.matches('.rc-opt')) return 'pick';
     // 有字的看字；只有图标的才看说明（说明里常写「点开能停、能删」，那不是它要做的事）
     const own = clean(b.textContent), words = own.length > 1 ? own.slice(0, 40) : [b.dataset.tip, b.getAttribute('aria-label'), b.title].join(' ');
     if (b.matches('.danger') || RISK.test(words) || [...b.attributes].some(a => RISKY.test(a.name))) return 'confirm';
     return b.matches(SENDS) ? 'grace' : 'now';
   }
-  return {look, get, click, menu, fill, scroll, point, read, settle, level, name};
+  // 念给人听、写在小条里的短名字：按钮里带着一大段说明的，只取标题
+  const brief = el => { const b = el.closest?.(CTRL) ?? el; return cut(clean(b.querySelector('b,strong,.t,.name')?.textContent) || clean(b.innerText?.split('\n')[0]) || name(b), 18); };
+  return {look, get, brief, click, menu, fill, scroll, point, read, settle, level, name};
 })();

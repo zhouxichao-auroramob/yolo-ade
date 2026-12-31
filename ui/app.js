@@ -320,7 +320,10 @@ const fillIn = (v, n) => {
 // 选了、但该写的还没写：不算答完
 const todoDone = (picks, notes) => new Set([...Object.keys(picks).filter(k => !needNote(picks[k]) || notes[k]?.trim()), ...Object.keys(notes).filter(k => notes[k].trim())]);
 // ---------- 卡片上选了、写了还没发的：按任务记着（存在本机，重开也在）。它又出了新回复、问题换了一版，就搬到新卡片里对应的那一条 ----------
-const todoKept = (() => { try { return JSON.parse(localStorage.getItem('todo-kept') || '{}'); } catch { return {}; } })();
+// 存在本机的一份「名字 → 值」。读坏了、或者是老版本留下的别的写法（比如一个 0），当作空的：往 0 里记东西不报错，也记不进去
+const savedMap = key => { try { const m = JSON.parse(localStorage.getItem(key)); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch { return {}; } };
+const saveMap = (key, m) => { try { localStorage.setItem(key, JSON.stringify(m)); } catch {} };
+const todoKept = savedMap('todo-kept');
 function saveKept() {
   const l = Object.entries(todoKept).filter(([, x]) => Date.now() - x.t < 7 * 864e5).sort((a, b) => b[1].t - a[1].t).slice(0, 50);
   try { localStorage.setItem('todo-kept', JSON.stringify(Object.fromEntries(l))); } catch {}
@@ -769,7 +772,7 @@ function jobsHtml(c) {
 }
 // 要你处理的：新冒出来的弹一下（同一件事只弹一次）。记在本机（ADE 重启不再弹一遍）；
 // 它干活时这一条会暂时没了，又回来的不算新事（消失 30 分钟以后再冒出来才算）；正开着的那个任务不弹（输入框上面已经有横条）
-const attnSeen = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem('attn-seen') || '{}'))); } catch { return new Map(); } })();
+const attnSeen = new Map(Object.entries(savedMap('attn-seen')));
 const attnKind = a => String(a).replace(/\d+/g, '#');
 function noticeAttention(convs) {
   let first = null;
@@ -1020,6 +1023,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 function toggleFocus(on = !document.body.classList.contains('focus')) {
   document.body.classList.toggle('focus', on);
+  try { localStorage.setItem('focus', on ? '1' : ''); } catch {}
   renderTabs();
 }
 
@@ -1212,6 +1216,7 @@ const THEMES = [['light', _t('浅灰'), 'light'], ['mist', _t('雾灰'), 'light'
   ['dark', _t('深灰'), 'dark'], ['night', _t('夜蓝'), 'dark'], ['coffee', _t('咖啡'), 'dark'], ['black', _t('纯黑'), 'dark'],
   ['dracula', _t('德古拉'), 'dark'], ['nord', 'Nord', 'dark'], ['tokyo', 'Tokyo Night', 'dark'], ['gruvbox', 'Gruvbox', 'dark'], ['system', _t('跟随系统')]];
 
+const RARE_SETS = ['mobile', 'habits', 'voice', 'theme', 'guide'];   // 不常用的，收进「更多」
 function settingsList() {
   const c = S.catalog;
   const up = S.upd, rows = [
@@ -1220,29 +1225,31 @@ function settingsList() {
     // 不再派角色（12-20 起一个任务一个 agent loop，专业经验放进技能）：角色入口不放了
     // 右边只写个数，可清理的写成「N 可清理」（字多了会把「技能」两个字挤没）
     ['skills', 'blocks', _t('技能'), c ? (upWait().length ? `${upWait().length} ${_t('个有新版本')}` : skillCandidates().length ? `${skillCandidates().length} ${_t('个可清理')}` : `${mergedSkills(c).length} ${_t(`个`)}`) : ''],
-    ['stats', 'chart', _t('用量'), S.stats ? `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}` : ''],
+    // 两个数都是今天的：地方窄，「今天」只在悬停说明里写
+    ['stats', 'chart', _t('用量'), !S.stats ? '' : S.stats.github?.at ? `<i hidden>${_t(`今天`)} </i>${tok(tokSum(S.stats.total.today))} · ${S.stats.github.total.today.commits} ${_t('次提交')}` : `${_t(`今天`)} ${tok(tokSum(S.stats.total.today))}`],
     // 手机联动和两台电脑同步都是「多设备」的事：并成一行，点开上面是手机、下面是另一台电脑
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
+    ['voice', 'sound-on', _t('朗读声音'), VoiceOut.sum()],
     ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')}</i>` : up?.now ? 'v' + up.now : ''],
   ];
   // 不常用的收进「更多」：记住你展开没有；正开着其中一项、或同步出错时不藏
-  const rare = ['mobile', 'habits', 'theme', 'guide'], bad = S.sync?.peer && S.sync.status && !S.sync.status.ok;
+  const rare = RARE_SETS, bad = S.sync?.peer && S.sync.status && !S.sync.status.ok;
   let more = false; try { more = localStorage.getItem('setMore') === '1'; } catch {}
   const show = more || rare.includes(S.pop?.kind);
   const main = rows.filter(r => !rare.includes(r[0])), rest = rows.filter(r => rare.includes(r[0]));
   // 收着的也画出来只是不显示：语音说「打开外观」照样找得到
   const hid = k => rare.includes(k) && !show && !(bad && k === 'mobile');
-  const fold = `<button class="row set setmore" data-set-more="${show ? 0 : 1}" aria-expanded="${show}" data-tip-min="${show ? _t('收起') : _t('更多')}" data-tip-sub="${show ? '' : [_t('多设备'), _t('我的习惯'), _t('外观'), _t('使用说明')].join(' · ')}"><span class="ic">${icon(show ? 'chevron' : 'right')}</span><span class="name">${show ? _t('收起') : _t('更多')}</span></button>`;
+  const fold = `<button class="row set setmore" data-set-more="${show ? 0 : 1}" aria-expanded="${show}" data-tip-min="${show ? _t('收起') : _t('更多')}" data-tip-sub="${show ? '' : [_t('多设备'), _t('我的习惯'), _t('朗读声音'), _t('外观'), _t('使用说明')].join(' · ')}"><span class="ic">${icon(show ? 'chevron' : 'right')}</span><span class="name">${show ? _t('收起') : _t('更多')}</span></button>`;
   return [...main, ...rest].map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" ${hid(k) ? 'hidden' : ''} data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('') + fold;
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-set-more]'); if (!b) return;
   try { localStorage.setItem('setMore', b.dataset.setMore); } catch {}
-  if (b.dataset.setMore === '0' && ['mobile', 'habits', 'theme', 'guide'].includes(S.pop?.kind)) closePop();
+  if (b.dataset.setMore === '0' && RARE_SETS.includes(S.pop?.kind)) closePop();
   renderSettings();
 });
 // ---------- ADE 自己的新版：左栏最上面多一行，点开看改了什么、点一下就更新 ----------
@@ -1673,6 +1680,7 @@ function popHtml(kind) {
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
   if (kind === 'twomac') return twomacHtml();
   if (kind === 'habits') return habitsHtml();
+  if (kind === 'voice') return VoiceOut.html();
   if (kind === 'update') return updateHtml();
 
   if (kind === 'guide') {
@@ -2059,7 +2067,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['sched', 'models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits'];
+const DRAWERS = ['sched', 'models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits', 'voice'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
@@ -2099,7 +2107,7 @@ function fillPop() {
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
 
-function closePop() { if (themeTry.on) tryTheme(null);
+function closePop() { if (themeTry.on) tryTheme(null); if (S.pop?.kind === 'voice') VoiceOut.quiet();
   S.mobileQr = null;
   if (!S.pop) return;
   if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }
@@ -2305,6 +2313,7 @@ function renderBody() {
   }
   if (S.sel === 'new') {
     noTask();
+    restoreDrawer();
     if (b.dataset.key !== 'new') { b.dataset.key = 'new'; b.innerHTML = composePage(); $('#prompt')?.focus(); }
     return;
   }
@@ -2312,7 +2321,7 @@ function renderBody() {
   // 没开任务：右边就是输入框，直接打字开新任务（每个项目一份，轮询刷新时不重画、打的字不丢）
   if (!S.sel) {
     const k = 'home:' + S.project;
-    noTask();
+    noTask(); restoreDrawer();
     if (b.dataset.key !== k) { b.dataset.key = k; b.innerHTML = composePage(); $('#prompt')?.focus(); }
     return;
   }
@@ -2412,7 +2421,7 @@ function personHead(c, parent, d) {
   const role = c.role || _t('子任务');
   const g = boss ? all.filter(x => x.parent === boss.id) : kidsOf(main.id).filter(k => (k.role || _t('子任务')) === role);
   const f = mateFacts(c), L = S.live[c.id];
-  const now = f.busy && L?.started ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
+  const now = f.busy && clockOf(L) ? `　${_t(`本轮 <time data-tick="`)}${L.started}">${dur(Date.now() - L.started)}</time>` : '';
   const others = g.filter(k => k.id !== c.id);
   const busyOthers = others.filter(k => working(k) || k.report?.kind === 'ask');
   // 交回过：真交回了（done）的；其余（停在半路、要你处理…）跟在干的放一起，不混进「交回过」
@@ -2597,7 +2606,7 @@ function tgtPill(id) {
   return `<button class="mpill kid ${k ? 'on' : ''}" data-tgt-menu="${id}" data-tip="${_t('输入框里的话发给谁：直接发给正在做这件事的人，主 agent 不用再转一遍')}">${icon('at-sign')}<span class="pre">${_t('发给：')}</span><span class="val">${k ? esc(k.role || _t('子任务')) : _t('主 agent')}</span></button>`;
 }
 // 暂存：写了一半的话先放一边（⌘S 或点「暂存」），输入框空出来说别的；之后点「暂存」挑一条取回。每个任务各存各的，存在本机，重开 ADE 也在
-const stashAll = () => { try { return JSON.parse(localStorage.getItem('stash') || '{}'); } catch { return {}; } };
+const stashAll = () => savedMap('stash');
 const stashList = id => stashAll()[id] ?? [];
 function setStash(id, list) {
   const all = stashAll();
@@ -3009,6 +3018,20 @@ function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
   return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 14 天`)} ${tok(tokSum(a.total.d14))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
+// GitHub 上提交了几次、改了多少行。没装 gh 就不显示；没登录、没读成时说清楚
+function githubHtml(g, r) {
+  if (!g) return '';
+  const t = g.total[r], when0 = r === 'all' ? _t('最近 30 天') : '', n = v => v.toLocaleString('en-US');
+  const why = g.err === 'login' ? _t('gh 还没登录：在终端运行 gh auth login，登录后这里会显示') : g.err ? `${_t('这次没读到，稍后会再试：')}${g.err}` : '';
+  const title = `<div class="ctitle">${_t('GitHub 提交')}${when0 ? `<span class="sub">${when0}</span>` : ''}<span class="cmax">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : g.at ? `${esc(g.login)} · ${when(g.at)}${_t('读取')}` : ''}</span></div>`;
+  if (!g.at) return `<div class="card gh">${title}<div class="empty sm">${why ? esc(why) : _t('第一次要读最近 30 天的，大约一分钟')}</div></div>`;
+  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits), top = rows.slice(0, 6), rest = rows.slice(6);
+  const line = (name, v) => `<div class="ghr"><span class="sn">${name}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></div>`;
+  return `<div class="card gh">${title}
+    <div class="ghs"><span><b>${n(t.commits)}</b>${_t('次提交')}</span><span><b class="add">+${n(t.add)}</b>${_t('行')}</span><span><b class="del">−${n(t.del)}</b>${_t('行')}</span><span class="sub">${rows.length} ${_t('个仓库')}</span></div>
+    ${top.map(([k, v]) => line(esc(k), v)).join('')}${rest.length ? line(`${_t('另外')} ${rest.length} ${_t('个仓库')}`, rest.reduce((a, [, v]) => ({commits: a.commits + v.commits, add: a.add + v.add, del: a.del + v.del}), {commits: 0, add: 0, del: 0})) : ''}
+    <div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div></div>`;
+}
 // 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
 const RANGES = [['today', _t('今天')], ['d14', _t('近 14 天')], ['all', _t('全部')]];
 function statsRange() { try { const k = localStorage.getItem('statsRange'); return k === 'week' ? 'd14' : k || 'today'; } catch { return 'today'; } }
@@ -3099,7 +3122,7 @@ function statsHtml() {
         return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　${_t(`派出去`)} ${m.kids.length} ${_t(`人，自己`)} ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
       }).join('')}</details>`).join('') || _t('<div class="empty sm">这段时间没有任务用过</div>')}</div>`;
   const note = `<div class="sub snote">${_t(`只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。`)}${a.missing ? `${_t(`另有`)} ${a.missing} ${_t(`个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。`)}` : ''}</div>`;
-  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
+  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${githubHtml(a.github, r)}${byModel}${grid}${table}${note}</div>`;
 }
 function usagePop() {
   const list = S.usage ?? [];
@@ -3169,7 +3192,12 @@ async function refreshUsage() {
   S.usage = await invoke('usage').catch(() => S.usage);
   S.stats = await invoke('ade_stats', {tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => S.stats);
   renderSettings();
-  if (S.pop?.kind === 'stats') renderPop();
+  if (S.pop?.kind === 'stats') {
+    renderPop();
+    // GitHub 那边还在读：开着面板时隔几秒看一眼
+    clearTimeout(refreshUsage.again);
+    if (S.stats?.github?.busy) refreshUsage.again = setTimeout(refreshUsage, 5000);
+  }
   renderTabs(); if (S.pop?.kind === 'usage') renderPop();
 }
 
@@ -3480,30 +3508,29 @@ document.addEventListener('click', e => {
 try { const w = localStorage.getItem('drawer-w'); if (w) document.documentElement.style.setProperty('--drawerw', w + 'px'); } catch {}
 // 终端开没开：每个任务（没开任务时每个项目）各记各的，切回来照原样；默认不开
 const drawerKey = () => S.sel && S.sel !== 'new' ? 't:' + S.sel : 'p:' + S.project;
-const drawerMap = () => { try { return JSON.parse(localStorage.getItem('drawer-open') || '{}'); } catch { return {}; } };
-function saveDrawerOpen(on) {
-  const m = drawerMap(), k = drawerKey();
+function saveDrawerOpen(on, k = drawerKey()) {
+  const m = savedMap('drawer-open');
   if (on) m[k] = 1; else delete m[k];
-  try { localStorage.setItem('drawer-open', JSON.stringify(m)); } catch {}
+  saveMap('drawer-open', m);
 }
 let drawerFor = null;
 // 换了任务 / 项目：照它上次的样子开或关；没换就只让开着的抽屉跟着内容走
 function restoreDrawer() {
   const k = drawerKey(), dr = $('#drawer'); if (!dr) return;
   if (k === drawerFor) { if (!dr.hidden) followDrawer(); return; }
+  const want = !!savedMap('drawer-open')[k], p = projectOf(S.project);
+  if (want && (!p || (p.host && !drawerTask()))) { dr.hidden = true; return; }   // 现在还开不了（项目没读到、远程的任务还没连上）：先收着，能开了再照上次的开
   drawerFor = k;
-  const want = !!drawerMap()[k], p = projectOf(S.project);
-  if (want && p && (!p.host || drawerTask())) { if (dr.hidden) toggleDrawer(true, true); else followDrawer(); }
+  if (want) { if (dr.hidden) toggleDrawer(true, true); else followDrawer(); }
   else if (!want && !dr.hidden) { dr.hidden = true; renderTabs(); }
   else if (!dr.hidden) followDrawer();
 }
 // 打开终端总是只有项目目录的 shell；任务自己的 AI CLI 窗口点「Claude Code」之类的按钮才在旁边打开，只管这一个任务、开着的这一次
 // （远程项目开不了 shell，就直接是任务的窗口）
-const cliShownMap = () => { try { return JSON.parse(localStorage.getItem('cli-shown') || '{}'); } catch { return {}; } };
-const cliShown = id => !!cliShownMap()[id];
+const cliShown = id => !!savedMap('cli-shown')[id];
 function setCliShown(id, on) {
-  const m = cliShownMap(); if (on) m[id] = 1; else delete m[id];
-  try { localStorage.setItem('cli-shown', JSON.stringify(m)); } catch {}
+  const m = savedMap('cli-shown'); if (on) m[id] = 1; else delete m[id];
+  saveMap('cli-shown', m);
 }
 const showShellPane = p => !p.host;
 const showCliPane = (p, c) => !!c && (!!p.host || cliShown(c.id));
@@ -3520,14 +3547,16 @@ async function toggleDrawer(show = $('#drawer').hidden, restoring, cli = false) 
 // 底部分两半：左边是当前任务自己的 CLI 窗口（任务在 ADE 里跑才有），右边是项目目录的 shell（可以开好几个，用标签切）
 const shellId = (path, n) => n ? `shell:${path}#${n}` : `shell:${path}`;
 function shellTabs(path) {
-  S.shellTabs ??= (() => { try { return JSON.parse(localStorage.getItem('shell-tabs') || '{}'); } catch { return {}; } })();
+  S.shellTabs ??= savedMap('shell-tabs');
   return S.shellTabs[path]?.length ? S.shellTabs[path] : [0];
 }
 function saveShellTabs(path, list) {
   S.shellTabs[path] = list;
-  try { localStorage.setItem('shell-tabs', JSON.stringify(S.shellTabs)); } catch {}
+  saveMap('shell-tabs', S.shellTabs);
 }
-S.drawerOn = {};
+// 每个项目看的是第几个 shell，重开 ADE 也记得
+S.drawerOn = savedMap('shell-on');
+function pickShell(path, n) { S.drawerOn[path] = n; saveMap('shell-on', S.drawerOn); }
 const shellPick = p => { const tabs = shellTabs(p.path), on = S.drawerOn[p.path]; return tabs.includes(on) ? on : tabs[0]; };
 let drawerA = null, drawerS = null;
 function renderDtabs(p, c, on) {
@@ -3561,7 +3590,7 @@ async function mountDrawer(p, fresh, focusShell) {
 function followDrawer() {
   const p = projectOf(S.project), c = drawerTask();
   if ($('#drawer').hidden || !p) return;
-  if (p.host && !c) { $('#drawer').hidden = true; return; }
+  if (p.host && !c) { $('#drawer').hidden = true; drawerFor = null; return; }   // 远程的断了一下：连回来再照原样打开
   const on = showShellPane(p) ? shellPick(p) : null;
   if (drawerA !== (showCliPane(p, c) ? c.id : null) || drawerS !== (on == null ? null : shellId(p.path, on))) mountDrawer(p); else renderDtabs(p, c, on);
 }
@@ -3586,16 +3615,16 @@ document.addEventListener('click', e => {
     terms.get(id)?.term.dispose(); terms.delete(id); invoke('close_shell', {id}).catch(() => {});
     const i = list.indexOf(n), rest = list.filter(k => k !== n);
     saveShellTabs(p.path, rest);
-    if (S.drawerOn[p.path] === n) S.drawerOn[p.path] = rest[Math.max(0, i - 1)];
+    if (S.drawerOn[p.path] === n) pickShell(p.path, rest[Math.max(0, i - 1)]);
     return mountDrawer(p);
   }
   if (e.target.closest?.('[data-dtab-new]')) {
     const list = shellTabs(p.path), n = Math.max(...list) + 1;
-    saveShellTabs(p.path, [...list, n]); S.drawerOn[p.path] = n;
+    saveShellTabs(p.path, [...list, n]); pickShell(p.path, n);
     return mountDrawer(p, false, true);
   }
   const b = e.target.closest?.('[data-dtab]'); if (!b) return;
-  S.drawerOn[p.path] = +b.dataset.dtab;
+  pickShell(p.path, +b.dataset.dtab);
   mountDrawer(p, false, true);
 });
 // 拖上边沿调高度
@@ -3790,7 +3819,7 @@ function goTask(id) {
   open(id);
 }
 // 每个项目最后选中的任务：换回这个项目时打开它（存在本机，重开 ADE 也记得）
-function projSel() { try { return JSON.parse(localStorage.getItem('proj-sel') || '{}'); } catch { return {}; } }
+function projSel() { return savedMap('proj-sel'); }
 function rememberSel(id) {
   const p = convOf(id)?.project; if (!p) return;
   const all = projSel(); all[p] = id; localStorage.setItem('proj-sel', JSON.stringify(all));
@@ -3824,6 +3853,7 @@ async function start(prompt) {
     if (S.bridge && S.newRecept?.on) invoke('reception_create', {main: id, name: S.newRecept.name || '', bot: S.newRecept.bot || '', duty: ''}).then(() => refreshOverview()).catch(e => toast(_t('接待没开成：') + e));
     closePop();
     const t = ensureTerm(id);
+    if (!$('#drawer').hidden) saveDrawerOpen(true, 't:' + id);   // 新任务页上开着的终端，开成任务后接着开着
     S.tabs = S.tabs.filter(x => x !== 'new');
     lastOverview = '';
     await refreshOverview();
@@ -4334,7 +4364,7 @@ function roleLine(role, g) {
   const all = S.overview?.conversations ?? [], cur = currentOf(g), f = mateFacts(cur), L = S.live[cur.id];
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
   const busy = g.filter(k => working(k)).length;
-  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   const hs = helpersOf(g), fold = hs.length && helpersFolded(g);
   const hbtn = hs.length ? `<span class="hfold" data-hfold="${g[0].id}" data-tip="${fold ? _t('展开帮手') : _t('收起帮手')}">${icon(fold ? 'right' : 'chevron')}${hs.length} ${_t('个帮手')}</span>` : '';
   // 接待：写最近一条是谁说的什么；闲着时「在等消息」前面的图标已经说了，把地方让给消息
@@ -4348,7 +4378,7 @@ const helpersOf = g => (S.overview?.conversations ?? []).filter(x => !x.archived
 // 帮手收没收起来：点过的记住；没点过的，有帮手在干活 / 在问就展开，否则收起
 function helpersFolded(g) {
   const key = g[0].id;
-  let m = {}; try { m = JSON.parse(localStorage.getItem('helper-fold') || '{}'); } catch {}
+  const m = savedMap('helper-fold');
   if (key in m) return m[key];
   return !helpersOf(g).some(h => working(h) || h.status === 'attn' || h.report?.kind === 'ask');
 }
@@ -4360,7 +4390,7 @@ function helperLines(g) {
   const fresh = hs.filter(h => !staleKid(h)), old = hs.length - fresh.length;
   const line = h => {
     const f = mateFacts(h), L = S.live[h.id];
-    const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(h.report?.at || h.last_at)}</time>`;
+    const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(h.report?.at || h.last_at)}</time>`;
     return `<button class="rline helper ${S.sel === h.id ? 'on' : ''} ${roleHot(h) ? '' : 'quiet'}" data-open="${h.id}">${stIcon(shownStatus(h, all))}<b>${_t('帮手')}</b><span class="kst ${f.cls}">${f.state}</span>${probBadge(h.id)}<span class="t">· ${esc(h.title.replace(/^[^：:]{1,8}[：:]\s*/, ''))}</span>${time}</button>`;
   };
   return (showAll ? hs : fresh).map(line).join('')
@@ -4371,7 +4401,7 @@ function roleRow(main, role, g) {
   const busy = g.filter(k => working(k)).length;
   const ids = new Set(g.flatMap(k => [k.id, ...all.filter(x => x.parent === k.id).map(x => x.id)]));
   const L = S.live[cur.id];
-  const time = f.busy && L?.started ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
+  const time = f.busy && clockOf(L) ? `<time data-tick="${L.started}">${dur(Date.now() - L.started)}</time>` : `<time>${when(cur.report?.at || cur.last_at)}</time>`;
   return `<button class="item child kid role ${ids.has(S.sel) ? 'on' : ''}" data-open="${cur.id}">
     <div class="l1">${stIconOf(cur, shownStatus(cur, all))}<b class="rn">${esc(role)}</b><span class="kst ${f.cls}">${f.state}</span>${busy > 1 ? `<span class="kmore" data-tip="这个角色同时在做 ${busy} ${_t(`件">+`)}${busy - 1}</span>` : ''}${probBadge(cur.id)}${time}</div>
     <div class="l2"><span class="t">${esc(cur.brief || subTitle(cur))}</span></div>
@@ -4472,7 +4502,7 @@ function mateHtml(k) {
     const body = long ? `<details class="tlong"><summary>${esc(it.text.replace(/\s+/g, ' ').slice(0, 200))}…<span class="more">${_t(`展开`)}</span></summary><div class="tx">${md(it.text)}</div></details>` : `<div class="tx">${md(it.text)}</div>`;
     return `<div class="ti ${it.who} k-${it.kind}"><div class="tw"><b>${whoSaid(it)}</b><time data-at="${it.at}">${when(it.at)}</time></div>${body}</div>`;
   }).join('') || _t('<div class="sub">还没有来往记录</div>');
-  const now = f.busy ? `<div class="ti now"><div class="tw"><b>${_t(`正在干活`)}</b>${L?.started ? `<time data-tick="${L.started}${_t(`">这一轮`)} ${dur(Date.now() - L.started)}</time>` : ''}</div>
+  const now = f.busy ? `<div class="ti now"><div class="tw"><b>${_t(`正在干活`)}</b>${clockOf(L) ? `<time data-tick="${L.started}${_t(`">这一轮`)} ${dur(Date.now() - L.started)}</time>` : ''}</div>
     <div class="tx">${(L?.steps ?? []).slice(-3).map(x => `<div class="step"><i></i><span>${esc(x.text)}</span></div>`).join('') || _t('在想…')}</div></div>` : '';
   const all = S.overview?.conversations ?? [];
   const helpers = all.filter(x => x.parent === k.id);
@@ -4554,6 +4584,8 @@ document.addEventListener('click', e => {
   drawFeed(d.of); peekJob(pid);
 });
 
+// 正在计时的这一轮几点开始的：上一轮已经结束、新的还没开始记的那一会儿不写用时，不然会从很早以前那句话算起
+const clockOf = L => L?.ended ? 0 : L?.started;
 // 进展面板：固定三行高（状态一行 + 最近两步），在干活、做完了、出错都在这三行里换内容，高度不变
 function feedHtml(c) {
   const L = S.live[c.id];
@@ -4594,7 +4626,7 @@ function feedHtml(c) {
   if (L?.problem) {
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
-    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${L?.started ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
+    head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${clockOf(L) ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
     // 它说「我接着做 / 剩下的我来」，可这一轮已经结束了：其实没人在做。不替你发，给个按钮一点就让它接着做
     head = `<div class="dhead bad">${icon('alert')}<span class="dt">${_t(`它说要接着做，但这一轮已经停了，现在没人在做`)}</span><button class="stopbtn go" data-go-on="${c.id}">${icon('right')}${_t(`让它接着做`)}</button></div>`;
@@ -4756,7 +4788,7 @@ function renderQuick() {
     + S.quick.map(q => `<button data-quick="${esc(q)}${_t(`" data-tip="点一下就发出去">`)}${esc(q)}</button>`).join('');
 }
 // 每个任务没发出去的草稿（存在本机，重开 ADE 也在）
-function drafts() { try { return JSON.parse(localStorage.getItem('drafts') || '{}'); } catch { return {}; } }
+function drafts() { return savedMap('drafts'); }
 function saveDraft(id, text) {
   const all = drafts();
   if (text.trim()) all[id] = text; else delete all[id];
@@ -5056,7 +5088,7 @@ async function withMentions(text, cur) {
     const b = box(), r = st.ta.getBoundingClientRect();
     if (st.person) {
       const hd = !st.q ? (st.list.length ? _t('常联系的，也可以输入名字搜') : _t('输入名字搜人')) : st.searching ? _t('在搜…') : st.bad ? `${_t('搜不了：')}${esc(st.bad)}` : st.list.length ? _t('选一个人（↑↓ 选，回车）') : `${_t('没找到「')}${esc(st.q)}${_t('」')}`;
-      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${rcAv(p.name, p.avatar)}<b>${esc(p.name)}</b></button>`).join('');
+      b.innerHTML = `<div class="ap-h">${_t('找人（')}${esc(S.bridge?.name ?? '')}${_t('）：')}${hd}</div>` + st.list.map((p, i) => `<button class="ap-row ${i === st.i ? 'on' : ''}" data-ap="${i}">${rcAv(p.name, p.avatar)}<b>${esc(p.name)}</b>${p.note ? `<span class="ap-note">${esc(p.note)}</span>` : ''}${p.tag ? `<span class="ap-proj">${esc(p.tag)}</span>` : ''}</button>`).join('');
       b.style.left = r.left + 'px'; b.style.width = Math.min(520, r.width) + 'px'; b.style.bottom = (innerHeight - r.top + 6) + 'px';
       return;
     }
@@ -5090,7 +5122,7 @@ async function withMentions(text, cur) {
     const ta = e.target; if (!['reply', 'prompt', 'rc-say', 'sub-say'].includes(ta?.id)) return;
     // 只在行首或空格后面的 @ 才弹（邮箱、@types/node 这种不弹）
     const before = ta.value.slice(0, ta.selectionStart);
-    const pm = S.bridge && ta.id !== 'sub-say' && before.match(/(^|\s)@@([^\s@「」]{0,20})$/);
+    const pm = S.bridge && ta.id !== 'sub-say' && before.match(/(^|\s)@@([^\s@「」]{0,40})$/);
     if (pm) {
       const q = pm[2], keep = st?.person && st.q === q ? st.list : q ? [] : S.people ?? [];
       st = {ta, from: before.length - pm[2].length - 2, q, i: 0, list: keep, person: true, searching: !!q};
@@ -5782,7 +5814,7 @@ document.addEventListener('click', async e => {
   if (hf) {
     e.stopPropagation(); e.preventDefault();
     const g = [...roleGroupsAll()].find(x => x[0].id === hf.dataset.hfold) ?? [{id: hf.dataset.hfold}];
-    let m = {}; try { m = JSON.parse(localStorage.getItem('helper-fold') || '{}'); } catch {}
+    const m = savedMap('helper-fold');
     m[hf.dataset.hfold] = !helpersFolded(g);
     try { localStorage.setItem('helper-fold', JSON.stringify(m)); } catch {}
     return renderItems();
@@ -6300,6 +6332,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshOverview(); refreshDetail(); } });
 
 document.body.classList.toggle('rail-min', railMin());
+try { document.body.classList.toggle('focus', localStorage.getItem('focus') === '1'); } catch {}
 try { drawerHeight(+localStorage.getItem('drawer-h') || 0); } catch {}
 document.addEventListener('scroll', e => {
   const el = e.target;
@@ -6930,7 +6963,7 @@ function rcChats(feed, asks, on, sub) {
     const x = byId.get(a.from), who = a.who && !/^(主人|用户|你|同事)$/.test(a.who) ? a.who : '';
     const h = x ? of(x) : who ? chats.get('p:' + who) ?? [...chats.values()].find(g => g.who.has(who)) ?? get('p:' + who, who) : get('me', _t('你和接待'));
     h.asks.push(a);
-    if (a.state !== 'done') { if (a.todo) { const j = rcJob(a, sub); if (!h.job || !rcStuck(h.job)) h.job = j; } else if (a.state !== 'fyi') h.wait++; seen(h, a.at, a.topic || a.text); } else if (!h.text) seen(h, a.at, a.text);
+    if (a.state !== 'done') { if (a.todo) { const j = rcJob(a, sub); if (!h.job || !rcStuck(h.job)) h.job = j; } else if (a.state !== 'fyi' && a.state !== 'going') h.wait++; seen(h, a.at, a.topic || a.text); } else if (!h.text) seen(h, a.at, a.text);
   }
   for (const h of chats.values()) if (title[h.key]) h.name = title[h.key]; else if (h.group && !h.name && !h.who.size) h.name = _t('群聊'); else if (h.group && h.who.size) h.name = [...h.who].slice(0, 3).join('、') + (h.who.size > 3 ? '…' : '');
   return [...chats.values()].sort((a, b) => b.at - a.at);
@@ -7023,7 +7056,9 @@ function rcPaint(c) {
   // 刚点过的先收起，不等渠道那边传回来
   for (const x of feed) { x.approvals = rcGroup(x.approvals).filter(a => !rcGone.has(a.id)); for (const a of x.approvals) rcAps.set(a.id, a); }
   // 停在最底下就跟着最新的走；往上翻着看，就让眼前那条留在原地
-  const chats = rcChats(feed, info.asks ?? [], on, c.id);
+  // 刚点过、手上的还是点之前读的：也照点过的画
+  const asks = (info.asks ?? []).flatMap(a => { const p = rcPicked.get(a.id); return !p || a.state === 'done' || a.err || Date.now() - p.at > 6000 ? [a] : p.pick ? [{...a, state: 'going', pick: p.pick}] : []; });
+  const chats = rcChats(feed, asks, on, c.id);
   rcChatList.set(c.id, chats);
   // 没挑过：先看等你处理的，没有就看最新的
   if (!chats.some(h => h.key === rcChat.get(c.id)) && chats.length) { rcChat.set(c.id, (chats.find(h => h.wait) ?? chats.find(h => h.key !== 'me') ?? chats[0]).key); const ta = $('#rc-say'); if (ta && !ta.value) ta.value = rcSay[rcKey(c.id)] ?? ''; rcAim(c.id); rcJump = true; }
@@ -7111,6 +7146,9 @@ async function rcDecide(id, approve) {
 }
 function rcAsk(a, sub, who) {
   if (a.state === 'fyi') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('告诉你一声')}</div><div class="rc-tx">${esc(a.text)}</div><div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('知道了')}</button></div></div>`;
+  // 点过了，正在后台发：马上看得出点上了，也不能再点
+  if (a.state === 'going') return `<div class="rc-ask fyi"><div class="rc-ah">${_t('你定了')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-tx cut">${esc(a.topic || a.text)}</div><div class="rc-now busy"><span class="spin"></span><span>${a.todo ? '' : `${_t('已选')}${_t('「')}${esc(a.pick)}${_t('」')}${_t('，')}`}${a.from ? _t('正在回给对方') : _t('正在提交…')}</span></div></div>`;
+  const bad = a.err ? `<div class="rc-now attn">${icon('alert')}<span>${a.pick ? `${_t('「')}${esc(a.pick)}${_t('」')}` : ''}${_t('没发出去，再点一次：')}${esc(a.err)}</span></div>` : '';
   // 你定完要动手的事：主任务在办，办完自动回，不用你点
   if (a.todo) {
     const j = rcJob(a, sub), key = 'job' + a.id, open = rcOpen.has(key), back = a.from && j.main ? `${_t('办完自动回给')} ${esc(who || _t('对方'))}` : '';
@@ -7124,7 +7162,7 @@ function rcAsk(a, sub, who) {
     return `<div class="rc-ask fyi"><div class="rc-ah">${rcTag(j)}${who ? esc(who) : ''}<time>${when(a.at)}</time><button class="mcopy" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}" aria-label="${_t('不用办了')}" data-tip="${_t('不用办了')}" data-tip-sub="${_t('让它停下，也不回对方')}">${icon('x')}</button></div>
       ${a.topic ? `<div class="rc-tx">${esc(a.topic)}</div><div class="rc-why">${esc(a.why)}</div>` : `<div class="rc-tx cut">${esc(a.text)}</div>`}
       <div class="rc-now ${j.st}">${j.st === 'busy' ? '<span class="spin"></span>' : icon(j.st === 'wait' ? 'clock' : 'alert')}<span>${esc(j.text)}</span>${j.st === 'busy' ? `<time data-tick="${a.at}">${dur(Date.now() - a.at)}</time>` : ''}</div>
-      ${note ? `<div class="rc-why">${note}</div>` : ''}
+      ${note ? `<div class="rc-why">${note}</div>` : ''}${bad}
       <div class="rc-ab">${push}${go}<button class="rc-more" data-rc-more="${esc(key)}">${open ? _t('收起') : _t('具体要办什么')}</button></div>
       ${open ? `<div class="rc-why">${esc(a.text)}</div>${j.main ? `<div class="rc-ab">${write}<span>${_t('你自己办完了，写一句直接回给对方')}</span></div>` : ''}` : ''}</div>`;
   }
@@ -7132,7 +7170,7 @@ function rcAsk(a, sub, who) {
   const tip = there ? _t('已经转到消息里了，去那边选，选完这里会收起。') : a.from ? _t('点了就把决定回给对方。') + (a.card ? _t('消息里也有这张卡片，在哪边选都行。') : '') : _t('点了会转告主任务。');
   return `<div class="rc-ask"><div class="rc-ah">${_t('要你定')}${who ? ` · ${esc(who)}` : ''}<time>${when(a.at)}</time></div><div class="rc-aq">${esc(a.text)}</div>
     ${a.why ? `<div class="rc-why">${esc(a.why)}</div>` : ''}
-    ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}
+    ${a.reply && !there ? `<div class="rc-why">${_t('定完会一起回给对方')}${_t('：')}${esc(a.reply)}</div>` : ''}${bad}
     ${there ? '' : `<div class="rc-opts">${a.options.map((o, i) => `<button class="rc-opt" data-rc-ans="${esc(o)}" data-ask="${a.id}" data-sub="${sub}"><b>${esc(o)}</b>${!i && a.effects?.length ? `<i>${_t('推荐')}</i>` : ''}${a.effects?.[i] ? `<span>${esc(a.effects[i])}</span>` : ''}</button>`).join('')}</div>
     <div class="rc-ab"><button class="ghost sm" data-rc-to-ask="${a.id}" data-name="${esc(a.text.split('\n')[0].slice(0, 24))}">${_t('自己写')}</button><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>`}${there ? `<div class="rc-ab"><button class="ghost sm" data-rc-ans="" data-ask="${a.id}" data-sub="${sub}">${_t('不用管')}</button><span>${tip}</span></div>` : ''}</div>`;
 }
@@ -7213,15 +7251,19 @@ async function rcSend(sub, force) {
   btn.disabled = false; rcDrawTo();
   const c = convOf(sub); if (c && S.sel === sub) { rcJump = true; renderReception(c); }
 }
-async function rcAnswer(sub, id, answer, btn) {
-  btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  try { toast(_tb(await invoke('reception_answer', {sub, id, answer}))); }
-  catch (e) { toast(String(e)); btn?.closest('.rc-ask')?.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
-  const c = convOf(sub); if (c && S.sel === sub) renderReception(c);
+// 点了马上变样；真正发出去在后台，没发成会把按钮放回来并写上原因
+const rcPicked = new Map();
+async function rcAnswer(sub, id, answer) {
+  const again = () => { const c = convOf(sub); if (c && S.sel === sub) renderReception(c); };
+  rcPicked.set(id, {pick: answer, at: Date.now()}); const old = rcInfos.get(sub)?.asks?.find(a => a.id === id); if (old) old.err = '';
+  again();
+  try { await invoke('reception_answer', {sub, id, answer}); }
+  catch (e) { rcPicked.delete(id); toast(String(e)); }
+  again();
 }
 document.addEventListener('click', e => {
   const q = s => e.target.closest?.(s); let t;
-  if (t = q('[data-rc-ans]')) return rcAnswer(t.dataset.sub, t.dataset.ask, t.dataset.rcAns, t);
+  if (t = q('[data-rc-ans]')) return rcAnswer(t.dataset.sub, t.dataset.ask, t.dataset.rcAns);
   if (t = q('[data-rc-ok]')) return rcDecide(t.dataset.rcOk, true);
   if (t = q('[data-rc-no]')) return rcDecide(t.dataset.rcNo, false);
   if (t = q('[data-rc-more]')) { const k = t.dataset.rcMore; rcOpen.has(k) ? rcOpen.delete(k) : rcOpen.add(k); const c = convOf(S.sel); if (c) renderReception(c); return; }

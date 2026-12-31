@@ -780,6 +780,14 @@ svg.vlogo{width:14px;height:14px;flex:none;display:block}
 .stats2 .kpi .kl{font-size:12px;color:var(--muted)}
 .stats2 .kpi b{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
 .stats2 .kpi.main b{font-size:30px;color:var(--blue-ink)}
+.gh .ctitle .spin{width:11px;height:11px;margin-right:5px}
+.ghs{display:flex;align-items:baseline;gap:22px;margin:2px 0 8px;font-size:12px;color:var(--weak)}
+.ghs b{font-size:22px;font-weight:600;margin-right:4px;color:var(--ink);font-variant-numeric:tabular-nums}
+.ghs .sub{margin-left:auto}
+.ghr{display:grid;grid-template-columns:minmax(0,1fr) 80px 96px 96px;align-items:center;padding:5px 0;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.ghr .sn{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghr b{font-weight:500}.ghr i{font-style:normal;font-size:12px}
+.gh .add{color:var(--green)}.gh .del{color:var(--red)}
 .stats2 .kpi .ks{font-size:11.5px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats2 .mix{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--line)}
 .stats2 .mix i{display:block;height:100%}
@@ -1855,6 +1863,7 @@ body.dock-r #drawer .dvgrip::after{width:28px;height:3px;margin:-1.5px 0 0 -14px
 #atpop .ap-row.on,#atpop .ap-row:hover{background:var(--hover)}
 #atpop .ap-row b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 #atpop .ap-row .sub{flex:1;min-width:0;font-size:12px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#atpop .ap-row .ap-note{flex:none;font-size:12px;color:var(--weak)}
 #atpop .ap-row time{flex:none;font-size:11.5px;color:var(--weak)}
 /* 猜你下一句：快捷短语最前面，浅蓝底，跟固定的短语区分开 */
 .qprompts button.sugchip{display:inline-flex;align-items:center;gap:5px;color:var(--blue);border-color:color-mix(in srgb,var(--blue) 40%,transparent);background:color-mix(in srgb,var(--blue) 9%,var(--bg))}
@@ -3168,19 +3177,27 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .swapbar>span{flex:1;min-width:0}
 .mpill.swapped::before{content:"";flex:none;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--amber)}
 
-/* 写成专业 prompt：长在输入框里、文字上面，和输入框是一整块。写的时候不展开，图标转圈 */
-#askpane{margin:-12px -12px 10px;display:flex;flex-direction:column;max-height:min(46vh,460px);border-bottom:1px solid var(--line);font-size:13px;line-height:20px;transition:opacity .15s ease-out}
-#askpane.busy{opacity:.45;pointer-events:none}
+/* 写成专业 prompt：长在输入框里、文字上面。底色和输入框分开，一眼认出是哪块 */
+#askpane{margin:-12px -12px 10px;display:flex;flex-direction:column;max-height:min(46vh,460px);border-radius:calc(var(--r-input) - 1px) calc(var(--r-input) - 1px) 0 0;border-bottom:1px solid color-mix(in srgb,var(--blue) 35%,transparent);background:color-mix(in srgb,var(--wash) 60%,var(--surface));font-size:13px;line-height:20px}
+#askpane.busy :is(.ax-b,footer){opacity:.45;pointer-events:none}
 .composer:has(#askpane) .qprompts{display:none}
-.composer.asking .exbtn svg,.composer.asking .exbtn span,.composer.asking .exbtn::after{display:none}
-.composer.asking .exbtn{pointer-events:auto;opacity:1}
-.composer.asking .exbtn::before{content:"";width:14px;height:14px;box-sizing:border-box;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
-#askpane header{display:flex;align-items:center;gap:4px;padding:10px 10px 4px 16px}
-#askpane header b{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.composer:has(#askpane) .exbtn{pointer-events:auto;opacity:1;color:var(--blue)}
+.composer:has(#askpane) .exbtn::after{display:none}
+#askpane header{display:flex;align-items:flex-start;gap:8px;padding:8px 8px 8px 16px}
+#askpane header>:not(.ibtn){padding:4px 0}
+#askpane header i{flex:none;display:grid;place-items:center;width:16px;height:28px;color:var(--blue)}
+#askpane header i svg{width:16px;height:16px}
+#askpane header i u{width:14px;height:14px;box-sizing:border-box;border:2px solid var(--line-strong);border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
+#askpane header b{flex:none;font-weight:600;color:var(--blue)}
+#askpane header span{flex:1;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+#askpane header time{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+#askpane header.bad i,#askpane header.bad span{color:var(--amber)}
 #askpane header .ibtn{flex:none;width:28px;height:28px;display:grid;place-items:center;border-radius:8px;color:var(--muted)}
 #askpane header .ibtn:hover{background:var(--hover);color:var(--ink)}
 #askpane header .ibtn svg{width:15px;height:15px}
 #askpane .ax-b{overflow:auto;min-height:0;padding:0 16px 10px}
+#askpane .ax-from{margin:0 0 10px;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+#askpane .ax-from q{quotes:"「" "」"}
 #askpane .ax-names{margin:0 0 10px;display:flex;flex-direction:column;gap:2px}
 #askpane .ax-names div{display:flex;flex-wrap:wrap;gap:0 12px}
 #askpane .ax-names dt{color:var(--blue);font-weight:500}
@@ -3198,7 +3215,7 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 #askpane .ax-o .look{border-style:dashed}
 #askpane .ax-o button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #askpane footer{display:flex;align-items:center;gap:12px;padding:4px 12px 12px 16px}
-#askpane footer span{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--weak)}
+#askpane footer span{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--muted)}
 
 /* 模型里的「后台小模型」：哪个用处、用哪个、用了多少 */
 .helps{padding:4px 0 8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
@@ -3209,3 +3226,19 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .hrow .ht{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .hrow.head .ht{color:var(--weak)}
 .hrow.head > span:first-child{display:flex;align-items:center;gap:4px}
+/* 朗读声音 */
+.pop-voice>.pop-note{padding-left:0}
+.vo-list{display:flex;flex-direction:column;max-width:460px;margin:0 4px 12px;border:1px solid var(--line);border-radius:var(--r-card)}
+.vo-row{display:flex;align-items:center;gap:8px;padding-right:10px}
+.vo-row+.vo-row{border-top:1px solid var(--line)}
+.vo-pick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:11px 14px;text-align:left}
+.vo-pick>i{flex:none;width:16px;height:16px;border:1.5px solid var(--weak);border-radius:50%}
+.vo-row.on .vo-pick>i{border:5px solid var(--blue)}
+.vo-pick b{display:block;font-size:13px;font-weight:500}
+.vo-pick em{display:block;font-style:normal;font-size:12px;color:var(--weak)}
+.vo-pick:disabled{opacity:.45;cursor:default}
+.vo-get{max-width:460px;margin:0 4px}
+.vo-get .pop-note{padding:0 0 10px}
+.vo-get .hint{margin:8px 0 0;font-size:12px;color:var(--weak)}
+.vo-get .primary{display:inline-flex;align-items:center;gap:6px}
+.vo-get .primary svg{width:14px;height:14px}
