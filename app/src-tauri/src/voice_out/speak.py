@@ -53,6 +53,35 @@ def enough(have, spent, about):
     return have > 0 and (about - have) * spent / have <= about * .85
 
 
+def lean(path):
+    """只装念的时候用得到的，内存从 2.2 GB 降到 1.2 GB：学别人声音的那部分不要；字表留在硬盘上，用到哪行读哪行；合成声音那步用半精度，听不出差别"""
+    import mlx.core as mx, mlx.nn as nn, numpy as np
+    from mlx_audio.tts.models.qwen3_tts.qwen3_tts import Qwen3TTSSpeechTokenizer as Codec
+    from mlx_audio.tts.utils import load
+    init, clean = Codec.__init__, Codec.sanitize
+
+    def decoder_only(self, config):
+        config.encoder_config = None
+        init(self, config)
+    Codec.__init__ = decoder_only
+    Codec.sanitize = staticmethod(lambda w: {k: v.astype(mx.float16) if v.dtype == mx.float32 else v for k, v in clean({k: v for k, v in w.items() if k.startswith("decoder.")}).items()})
+
+    class Words(nn.Module):
+        def __init__(self, file, name):
+            super().__init__()
+            with open(file, "rb") as f:
+                size = int.from_bytes(f.read(8), "little")
+                at = json.loads(f.read(size))[name]
+            assert at["dtype"] == "BF16"
+            self._rows = np.memmap(file, np.uint16, "r", 8 + size + at["data_offsets"][0], tuple(at["shape"]))
+
+        def __call__(self, ids): return mx.array(self._rows[np.array(ids)]).view(mx.bfloat16)
+    model = load(path, lazy=True)
+    model.talker.model.text_embedding = Words(path + "/model.safetensors", "talker.model.text_embedding.weight")
+    mx.eval(model.parameters())
+    return model
+
+
 def main():
     out, jobs, now = sys.stdout, queue.Queue(), [0]
     sys.stdout = sys.stderr   # 库里打印的东西别混进来
@@ -68,8 +97,7 @@ def main():
     if sys.argv[2:] != ["try"]: threading.Thread(target=read, daemon=True).start()
 
     import numpy as np
-    from mlx_audio.tts.utils import load
-    model = load(sys.argv[1])
+    model = lean(sys.argv[1])
 
     def make(text, voice):
         zh = re.search(r"[\u4e00-\u9fff]", text)

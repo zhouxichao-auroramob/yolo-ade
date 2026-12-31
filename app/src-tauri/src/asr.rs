@@ -62,7 +62,7 @@ fn run(handle: tauri::AppHandle, args: Vec<String>) -> Result<(), String> {
         for v in lines_of(out) {
             // 你一开口就把念话的备好，等你说完正好用上
             if long && v["voice"] == true {
-                crate::voice_out::warm(handle.state::<Shared>().inner());
+                crate::voice_out::warm();
             }
             for v in only.pass(v) {
                 if mine() {

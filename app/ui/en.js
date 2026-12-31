@@ -1227,17 +1227,17 @@ Object.assign(EN, {
   [`没听清要做什么，再说一次`]: `I didn't catch what to do. Say it again`, [`不再提示`]: `Don't show again`,
   [`现在用系统声音念，比较生硬。可以下载更自然的声音，约 2 GB`]: `Answers are read in the system voice, which sounds stiff. A more natural voice is available, about 2 GB`,
   [`朗读声音`]: `Reading voice`, [`语音模式把结果念给你听时用的声音`]: `The voice that reads results to you in voice mode`,
-  [`男声，年轻，带一点北京口音`]: `Male, young, slight Beijing accent`, [`女声，温和`]: `Female, soft`, [`女声，明亮`]: `Female, bright`, [`男声，低沉`]: `Male, deep`,
-  [`系统声音`]: `System voice`, [`不用下载，念得比较生硬`]: `No download, sounds stiffer`, [`试听`]: `Listen`, [`下载`]: `Download`, [`停止`]: `Stop`, [`继续下载`]: `Resume download`,
+  [`男声，年轻，带一点北京口音`]: `Male, young, slight Beijing accent`, [`女声，温和`]: `Female, soft`,
+  [`系统声音`]: `System voice`, [`试听`]: `Listen`, [`下载`]: `Download`, [`停止`]: `Stop`, [`继续下载`]: `Resume download`,
   [`模型没下载完，检查一下网络，再点一次会接着下`]: `The download did not finish. Check your network; the next try resumes it`, [`没下载完，再点一次会接着下`]: `The download did not finish; the next try resumes it`,
   [`下载的模型不完整，再点一次重新下载`]: `The downloaded model is damaged. Download it again`, [`磁盘空间不够，要留出 6 GB`]: `Not enough disk space: 6 GB is needed`,
   [`运行环境没下载下来，检查一下网络`]: `Could not download the runtime. Check your network`, [`运行环境没装好，检查一下网络`]: `Could not install the runtime. Check your network`,
   [`下载好了，但在这台电脑上运行不起来，先用系统声音`]: `Downloaded, but it does not run on this Mac. The system voice stays in use`,
   [`语音下载好了，语音模式下一句就会用它`]: `The voices are ready. Voice mode uses yours from the next sentence`,
   [`，可以先做别的；下好之前用系统声音`]: `. You can keep working; the system voice is used until it finishes`,
-  [`这台电脑只能用系统声音：其他声音需要 Apple 芯片和 macOS 15 或更高版本。`]: `Only the system voice works on this Mac: the others need Apple silicon and macOS 15 or later.`,
-  [`声音在这台电脑上生成，不联网。语音模式打开时约占 2 GB 内存，10 分钟没用到会自动释放。`]: `Speech is generated on this Mac, offline. It uses about 2 GB of memory in voice mode and frees it after 10 idle minutes.`,
-  [`除系统声音外，其他声音要先下载，约 2 GB，四个一起下载；下好之前用系统声音。`]: `The other four voices come in one download of about 2 GB. The system voice is used until it finishes.`,
+  [`这台电脑只能用系统自带的声音朗读：以上声音需要 Apple 芯片和 macOS 15 或更高版本。`]: `Only the built-in system voice works on this Mac: these voices need Apple silicon and macOS 15 or later.`,
+  [`声音在这台电脑上生成，不联网。语音模式打开时约占 1.2 GB 内存，10 分钟没用到会自动释放。`]: `Speech is generated on this Mac, offline. It uses about 1.2 GB of memory in voice mode and frees it after 10 idle minutes.`,
+  [`声音不包含在安装包里，需要单独下载，约 2 GB，两个一起下载；下好之前用系统自带的声音朗读。`]: `The voices are not part of the app. Both come in one separate download of about 2 GB. The built-in system voice is used until it finishes.`,
 });
 EN["Token 用量"] ??= "Token usage";
 EN["GitHub 代码量"] ??= "GitHub code";

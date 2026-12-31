@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 const KEY: &str = "voice_out";
-const SYSTEM: &str = "system";
-const VOICES: [&str; 5] = ["dylan", "serena", "vivian", "uncle_fu", SYSTEM];
+const VOICES: [&str; 2] = ["dylan", "serena"];
 /// 这么久没开口就用系统嗓音：平时 0.2 秒；刚起来要先读模型，多等一会儿
 const LATE: Duration = Duration::from_millis(3000);
 const LOADING: Duration = Duration::from_secs(6);
@@ -64,9 +63,7 @@ pub fn choose(app: &Shared, voice: &str) -> Result<(), String> {
     if !VOICES.contains(&voice) {
         return Err("没有这个声音".into());
     }
-    app.store.set_setting(KEY, voice).map_err(|e| e.to_string())?;
-    if voice == SYSTEM { close(|_| true) }
-    Ok(())
+    app.store.set_setting(KEY, voice).map_err(|e| e.to_string())
 }
 /// 开始下载；已经在下就不管。进度走事件 voice-out
 pub fn get(handle: tauri::AppHandle, app: Shared) {
@@ -138,13 +135,13 @@ fn tell_engine(v: Value) {
     }
 }
 
-/// 先备着：语音模式打开时、你一开口时。没下载、选了系统嗓音的不用
-pub fn warm(app: &Shared) {
+/// 先备着：语音模式打开时、你一开口时。没下载的不用
+pub fn warm() {
     if let Some(e) = ENGINE.lock().unwrap().as_mut() {
         e.used = Instant::now();
         return;
     }
-    if !fits() || chosen(app) == SYSTEM || !have() || write_files().is_err() {
+    if !fits() || !have() || write_files().is_err() {
         return;
     }
     let mut engine = ENGINE.lock().unwrap();
@@ -185,14 +182,13 @@ fn heard(v: &Value) {
 }
 
 pub fn say(app: &Shared, text: &str) {
-    let voice = chosen(app);
-    if voice != SYSTEM { warm(app) }
-    say_as(&voice, text)
+    warm();
+    say_as(&chosen(app), text)
 }
 fn say_as(voice: &str, text: &str) {
     let mut l = LINE.lock().unwrap();
     let now = Instant::now();
-    if voice == SYSTEM || l.system_till.is_some_and(|t| t > now) || ENGINE.lock().unwrap().is_none() {
+    if l.system_till.is_some_and(|t| t > now) || ENGINE.lock().unwrap().is_none() {
         return asr::say(text);
     }
     if l.all.is_empty() {

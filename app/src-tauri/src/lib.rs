@@ -5464,7 +5464,7 @@ fn asr_session_end(app: State<'_, Shared>) {
 #[tauri::command(async)]
 fn pilot_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     pilot::warm(&app);
-    voice_out::warm(&app);
+    voice_out::warm();
     asr::start_long(handle, app.inner(), &id)
 }
 /// 刚发的这句是语音说的
