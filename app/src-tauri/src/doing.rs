@@ -172,6 +172,7 @@ pub fn start(app: Shared, changed: impl Fn() + Send + 'static) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(8));
         MODELS.iter().chain([&OTHER]).for_each(Quick::close_idle);
+        crate::voice_out::close_idle();
         let todo = look(&app);
         if todo.is_empty() {
             continue;

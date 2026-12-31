@@ -3226,3 +3226,19 @@ body:has(#pop:not([hidden])) .toast{top:auto;bottom:24px}
 .hrow .ht{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .hrow.head .ht{color:var(--weak)}
 .hrow.head > span:first-child{display:flex;align-items:center;gap:4px}
+/* 朗读声音 */
+.pop-voice>.pop-note{padding-left:0}
+.vo-list{display:flex;flex-direction:column;max-width:460px;margin:0 4px 12px;border:1px solid var(--line);border-radius:var(--r-card)}
+.vo-row{display:flex;align-items:center;gap:8px;padding-right:10px}
+.vo-row+.vo-row{border-top:1px solid var(--line)}
+.vo-pick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:11px 14px;text-align:left}
+.vo-pick>i{flex:none;width:16px;height:16px;border:1.5px solid var(--weak);border-radius:50%}
+.vo-row.on .vo-pick>i{border:5px solid var(--blue)}
+.vo-pick b{display:block;font-size:13px;font-weight:500}
+.vo-pick em{display:block;font-style:normal;font-size:12px;color:var(--weak)}
+.vo-pick:disabled{opacity:.45;cursor:default}
+.vo-get{max-width:460px;margin:0 4px}
+.vo-get .pop-note{padding:0 0 10px}
+.vo-get .hint{margin:8px 0 0;font-size:12px;color:var(--weak)}
+.vo-get .primary{display:inline-flex;align-items:center;gap:6px}
+.vo-get .primary svg{width:14px;height:14px}

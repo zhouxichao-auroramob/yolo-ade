@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src adefile: http://adefile.localhost; img-src 'self' data: adefile: http://adefile.localhost; media-src adefile: http://adefile.localhost"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src adefile: http://adefile.localhost; img-src 'self' data: adefile: http://adefile.localhost; media-src 'self' adefile: http://adefile.localhost"
     }
   },
   "bundle": {

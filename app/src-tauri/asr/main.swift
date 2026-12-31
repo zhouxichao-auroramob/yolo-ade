@@ -3,8 +3,9 @@
 //   partial / final / also 都带着 runs：[["字", 从第几秒, 到第几秒], …]，还有 {"pcm":"…"} 同一条时间线上的声音（16k 单声道 16 位，base64）：
 //   主程序认出哪几秒不是你在说，把那几秒的字去掉
 //   {"also":"…"} 另一个引擎听到的全文：它收得到提示词，人名、产品名、术语更准，别的字不如主的。给改错字的模型对照用
-//   一直听的还有：{"plain":true} 只装了基础嗓音  {"saying":true} 在念  {"paused":"call"|"lock"|""} 别的 App 在用麦克风 / 锁屏了 / 接着听
+//   一直听的还有：{"saying":true} 在念  {"paused":"call"|"lock"|""} 别的 App 在用麦克风 / 锁屏了 / 接着听
 // 标准输入读到 "stop" 或者关掉：停止录音，等最后结果出来再退出；读到 "cancel"：直接退出
+// 一直听的还认："say 一句话" 用系统嗓音念；"pcmbegin" 有别处生成的声音要来，"pcm …" 送来一段（24k 单声道 16 位，base64），"pcmend" 没有了；"hush" 别念了
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -465,25 +466,81 @@ func othersUseMic() -> Bool {
 }
 
 // ---------- 念出来 ----------
+/// 系统嗓音和别处送来的声音轮着出，不叠在一起
 final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     let synth = AVSpeechSynthesizer()
-    override init() { super.init(); synth.delegate = self }
     // 装了更自然的嗓音就用好的
     lazy var best: AVSpeechSynthesisVoice? = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == locale && !$0.voiceTraits.contains(.isNoveltyVoice) }.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: locale)
-    /// 只有系统自带的基础嗓音，念出来生硬
-    var plain: Bool { best?.quality ?? .default == .default }
+    /// 系统嗓音还没轮到的、正在念的
+    var waiting: [AVSpeechUtterance] = [], speaking: [AVSpeechUtterance] = []
+    let out = AVAudioEngine(), player = AVAudioPlayerNode(), form = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
+    /// 送来的：left 还有几段没放完，more 后面还有没有，turn 停一次加一：停掉的那些段的回调不算
+    var left = 0, more = false, turn = 0
+    var busy: Bool { more || left > 0 || !waiting.isEmpty || !speaking.isEmpty }
+    override init() {
+        super.init(); synth.delegate = self
+        // 换了耳机，引擎会自己停，排着的那几段不会再放：不等了，后面送来的接着放。引擎发通知时不能当场停它，会卡死
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: out, queue: .main) { _ in
+            DispatchQueue.main.async { if self.more || self.left > 0 { self.drop() } }
+        }
+    }
     func say(_ t: String) {
         let u = AVSpeechUtterance(string: t)
         u.voice = best; u.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.08)
-        emit("saying", true); synth.speak(u)
+        if !busy { emit("saying", true) }
+        waiting.append(u); advance()
     }
-    func hush() { if synth.isSpeaking { synth.stopSpeaking(at: .immediate) } }
-    private func over() { DispatchQueue.main.async { if !self.synth.isSpeaking { emit("saying", false) } } }
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { over() }
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { over() }
+    func begin() {
+        if !busy { emit("saying", true) }
+        more = true
+    }
+    func play(_ d: Data) {
+        let n = d.count / 2
+        guard more, n > 0, let b = AVAudioPCMBuffer(pcmFormat: form, frameCapacity: AVAudioFrameCount(n)) else { return }
+        b.frameLength = AVAudioFrameCount(n)
+        d.withUnsafeBytes { p in for i in 0..<n { b.floatChannelData![0][i] = Float(p.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768 } }
+        if player.engine == nil { out.attach(player); out.connect(player, to: out.mainMixerNode, format: form) }
+        if !out.isRunning { do { try out.start() } catch { return } }
+        left += 1
+        let mine = turn
+        player.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in DispatchQueue.main.async { if mine == self.turn { self.left -= 1; self.advance() } } }
+        advance()
+    }
+    func end() { if more { more = false; advance() } }
+    func hush() {
+        if !busy { return }
+        synth.stopSpeaking(at: .immediate)
+        waiting = []; speaking = []; more = false
+        drop()
+    }
+    /// 送来还没放完的都不要了
+    private func drop() {
+        turn += 1; left = 0
+        if player.engine != nil { player.stop() }
+        advance()
+    }
+    /// 该谁出声就让谁出声，都念完了就报
+    private func advance() {
+        if !speaking.isEmpty { return }
+        if left > 0 { if !player.isPlaying { player.play() }; return }
+        if more { return }
+        if player.engine != nil { player.stop(); out.stop() }
+        if waiting.isEmpty { emit("saying", false); return }
+        speaking = waiting; waiting = []
+        speaking.forEach(synth.speak)
+    }
+    /// 喊停的那几句已经不在 speaking 里，迟到的回调不算
+    private func spoken(_ u: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            guard let i = self.speaking.firstIndex(of: u) else { return }
+            self.speaking.remove(at: i); self.advance()
+        }
+    }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { spoken(u) }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { spoken(u) }
 }
 let voice = Voice()
-func ready() { emit("ready", true); if long, voice.plain { emit("plain", true) } }
+func ready() { emit("ready", true) }
 if let f = replayFile {
     guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: f)) else { fail("录音打不开") }
     let rate = file.processingFormat.sampleRate, n = AVAudioFrameCount(rate * 0.021)
@@ -570,6 +627,9 @@ DispatchQueue.global().async {
             }
         }
         if t.hasPrefix("say ") { DispatchQueue.main.async { if paused.isEmpty { voice.say(String(t.dropFirst(4))) } } }
+        if t == "pcmbegin" { DispatchQueue.main.async { if paused.isEmpty { voice.begin() } } }
+        if t.hasPrefix("pcm "), let d = Data(base64Encoded: String(t.dropFirst(4))) { DispatchQueue.main.async { voice.play(d) } }
+        if t == "pcmend" { DispatchQueue.main.async { voice.end() } }
         if t == "hush" { DispatchQueue.main.async { voice.hush() } }
         if t == "stop" { break }
     }

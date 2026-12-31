@@ -2,8 +2,6 @@
 // 说一句，它看着屏幕一步步做完，做完接着听；要紧的念出来（问你的、你问的、你交代的活做完了）。也能在小条里打字 ----------
 // 想下一步在 pilot.rs（小模型）；看画面、动手在 hands.js；这里管：什么时候算说完、做之前留不留反悔的时间、一步步做到完
 ICONS['audio-lines'] ??= ICONS.mic;
-ICONS['sound-on'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.6 7.6 0 0 1 0 11"/>';
-ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>';
 (() => {
   const norm = VoiceCore.norm;
   // 这几句不问模型，马上算数
@@ -21,7 +19,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   class Ear extends VoiceCore { tick() {} finish() {} }
 
   let on = false, ear = null, state = 'off', plan = null, fresh = true, lastHeard = 0, resume = false, seq = 0, note = '', did = [], refs = new Map(), job = 0;
-  let loud = keep('pilot-quiet') !== '1', talking = '', openTill = 0, talkEnd = 0, held = '', tries = 0, barge = '', plain = false;
+  let loud = keep('pilot-quiet') !== '1', talking = '', openTill = 0, talkEnd = 0, held = '', tries = 0, barge = '';
   const away = () => !document.hasFocus();
   const bar = () => $('#pilot');
   const listening = () => state !== 'off' && state !== 'muted';
@@ -74,7 +72,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     }
     if (said && !(plan?.stage && plan.key === ear.key)) h += `<div class="psaid">${esc(said)}</div>`;
     if (!h && note) h = `<div class="pnote">${esc(note)}</div>`;
-    if (!h && plain && loud) h = `<div class="pplan"><span class="pt">${_t('现在用的是系统基础嗓音，比较生硬。打开设置后点「系统声音」旁的 ⓘ，在中文里下载一个「高音质」的，下次打开语音模式就会用它')}</span><button class="icon-btn go" data-pilot="tone" data-tip="${_t('打开系统设置')}">${icon('gear')}</button><button class="icon-btn" data-pilot="plain" data-tip="${_t('不再提示')}">${icon('x')}</button></div>`;
+    if (!h && loud && VoiceOut.missing() && keep('pilot-tone') !== '1') h = `<div class="pplan"><span class="pt">${_t('现在用系统声音念，比较生硬。可以下载更自然的声音，约 2 GB')}</span><button class="icon-btn go" data-pilot="tone" data-tip="${_t('下载')}">${icon('download')}</button><button class="icon-btn" data-pilot="plain" data-tip="${_t('不再提示')}">${icon('x')}</button></div>`;
     out.hidden = !h; setHtml(out, h);
   }
   const wave = v => bar()?.querySelectorAll('.pwave i').forEach((b, i) => { b.style.height = Math.round(4 + v * 16 * [.5, .8, 1, .8, .5][i] * (.6 + Math.random() * .4)) + 'px'; });
@@ -100,9 +98,12 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   function speak(t) {
     t = String(t ?? '').replace(/```[\s\S]*?```/g, '').replace(/https?:\/\/\S+/g, _t('链接')).replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!on || !loud || !t || held || !listening() || S.vox?.busy()) return;
-    talking = (talking ? talking + ' ' : '') + t; talkEnd = Date.now() + 4000 + talking.length * 350; invoke('pilot_say', {text: t}).catch(() => { talking = ''; }); paint();
+    talking = (talking ? talking + ' ' : '') + t; talkEnd = Date.now() + 10000 + talking.length * 350; send('pilot_say', {text: t}); paint();   // 10 秒：念话的刚起来，要等一会儿才出声
   }
-  const hush = () => { talking = ''; invoke('pilot_hush').catch(() => {}); };
+  const hush = () => { talking = ''; send('pilot_hush'); };
+  // 排着队送：同时送去，后说的可能先念、喊停之后可能又念
+  let sent = Promise.resolve();
+  const send = (cmd, args) => { sent = sent.then(() => invoke(cmd, args)).catch(() => { talking = ''; }); };
   // 听到了、做完了：响一声就够
   let ac = null;
   function chime(up = true) {
@@ -135,10 +136,9 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     if (p.error) { mute(p.error); return; }
     // 自己断了：接上；连着三次起不来才停
     if (p.end) { talking = ''; if (++tries <= 3) setTimeout(() => { if (on && listening()) listen(); }, 800); else mute(_t('麦克风停了，点一下接着听')); return; }
-    if (p.paused != null) { held = p.paused; talking = ''; if (held) { if (plan?.stage !== 'confirm') drop(); newEar(); wave(0); } else next(); paint(); return; }
+    if (p.paused != null) { held = p.paused; hush(); if (held) { if (plan?.stage !== 'confirm') drop(); newEar(); wave(0); } else next(); paint(); return; }
     if (p.saying === false) { if (barge) return; talking = ''; openTill = Date.now() + OPEN; lastHeard = Date.now(); next(); paint(); return; }
     if (p.fresh) { fresh = true; return; }
-    if (p.plain) { plain = keep('pilot-plain') !== '1'; paint(); return; }
     if (p.ready && state === 'starting') { state = 'listen'; paint(); }
     if (p.level != null) { wave(p.level); tick(); }              // 窗口被挡住时网页的定时器会变慢，跟着麦克风走
     if (p.voice != null) { ear.voice(p.voice); if (p.voice) ear.human = true; }
@@ -416,7 +416,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
   }
   const mark = () => $('[data-pilot="open"]')?.classList.toggle('on', on);
   const mic = () => { tries = 0; listening() ? mute() : listen(); };
-  S.pilot = {toggle, on: () => on, get state() { return state; }};
+  S.pilot = {toggle, paint, on: () => on, get state() { return state; }};
 
   // 点小条不能把开着的菜单、面板带关了（正等着确认的就是里面的东西）：在最前面接住，不往下传
   addEventListener('click', e => {
@@ -425,8 +425,7 @@ ICONS['sound-off'] ??= '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m1
     e.stopImmediatePropagation();
     if (!b) return;
     if (b.dataset.pilotWho && plan) { plan.v.name = plan.v.options[+b.dataset.pilotWho]; delete plan.v.options; return yes(); }   // 名字是你点的，话也看见了：直接发
-    const dismiss = () => { plain = false; keep('pilot-plain', '1'); paint(); };
-    ({open: toggle, close: toggle, mute: mic, yes, no, plain: dismiss, tone: () => { invoke('pilot_tone').catch(() => {}); dismiss(); }, loud: () => { loud = !loud; keep('pilot-quiet', loud ? '' : '1'); if (!loud && talking) { hush(); next(); } paint(); }})[b.dataset.pilot]?.();
+    ({open: toggle, close: toggle, mute: mic, yes, no, plain: () => { keep('pilot-tone', '1'); paint(); }, tone: VoiceOut.get, loud: () => { loud = !loud; keep('pilot-quiet', loud ? '' : '1'); if (!loud && talking) { hush(); next(); } paint(); }})[b.dataset.pilot]?.();
   }, true);
   document.addEventListener('keydown', e => {
     if (!on) return;

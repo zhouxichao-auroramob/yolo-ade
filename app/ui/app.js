@@ -1216,6 +1216,7 @@ const THEMES = [['light', _t('浅灰'), 'light'], ['mist', _t('雾灰'), 'light'
   ['dark', _t('深灰'), 'dark'], ['night', _t('夜蓝'), 'dark'], ['coffee', _t('咖啡'), 'dark'], ['black', _t('纯黑'), 'dark'],
   ['dracula', _t('德古拉'), 'dark'], ['nord', 'Nord', 'dark'], ['tokyo', 'Tokyo Night', 'dark'], ['gruvbox', 'Gruvbox', 'dark'], ['system', _t('跟随系统')]];
 
+const RARE_SETS = ['mobile', 'habits', 'voice', 'theme', 'guide'];   // 不常用的，收进「更多」
 function settingsList() {
   const c = S.catalog;
   const up = S.upd, rows = [
@@ -1230,24 +1231,25 @@ function settingsList() {
     ['mobile', 'devices', _t('多设备'), [S.mobile?.online ? _t('手机在线') : S.mobile?.enabled ? _t('连接中') : '', syncSum()].filter(Boolean).join(' · ')],
     ['sched', 'clock', _t('定时任务'), S.scheds?.some(s => s.task) ? `${S.scheds.filter(s => s.on && s.task).length} ${_t('个')}` : ''],
     ['habits', 'sliders', _t('我的习惯'), ''],
+    ['voice', 'sound-on', _t('朗读声音'), VoiceOut.sum()],
     ['theme', {light: 'sun', dark: 'moon'}[THEMES.find(t => t[0] === S.theme)?.[2]] ?? 'system', _t('外观'), THEMES.find(t => t[0] === S.theme)?.[1] ?? ''],
     ['guide', 'help', _t('使用说明'), up?.next ? `<i class="newver">${_t('有新版')}</i>` : up?.now ? 'v' + up.now : ''],
   ];
   // 不常用的收进「更多」：记住你展开没有；正开着其中一项、或同步出错时不藏
-  const rare = ['mobile', 'habits', 'theme', 'guide'], bad = S.sync?.peer && S.sync.status && !S.sync.status.ok;
+  const rare = RARE_SETS, bad = S.sync?.peer && S.sync.status && !S.sync.status.ok;
   let more = false; try { more = localStorage.getItem('setMore') === '1'; } catch {}
   const show = more || rare.includes(S.pop?.kind);
   const main = rows.filter(r => !rare.includes(r[0])), rest = rows.filter(r => rare.includes(r[0]));
   // 收着的也画出来只是不显示：语音说「打开外观」照样找得到
   const hid = k => rare.includes(k) && !show && !(bad && k === 'mobile');
-  const fold = `<button class="row set setmore" data-set-more="${show ? 0 : 1}" aria-expanded="${show}" data-tip-min="${show ? _t('收起') : _t('更多')}" data-tip-sub="${show ? '' : [_t('多设备'), _t('我的习惯'), _t('外观'), _t('使用说明')].join(' · ')}"><span class="ic">${icon(show ? 'chevron' : 'right')}</span><span class="name">${show ? _t('收起') : _t('更多')}</span></button>`;
+  const fold = `<button class="row set setmore" data-set-more="${show ? 0 : 1}" aria-expanded="${show}" data-tip-min="${show ? _t('收起') : _t('更多')}" data-tip-sub="${show ? '' : [_t('多设备'), _t('我的习惯'), _t('朗读声音'), _t('外观'), _t('使用说明')].join(' · ')}"><span class="ic">${icon(show ? 'chevron' : 'right')}</span><span class="name">${show ? _t('收起') : _t('更多')}</span></button>`;
   return [...main, ...rest].map(([k, ic, label, sum]) =>
     `<button class="row set ${S.pop?.kind === k ? 'on' : ''}" data-pop="${k}" ${hid(k) ? 'hidden' : ''} data-tip-min="${label}" data-tip-sub="${sum.replace(/<[^>]*>/g, '')}"><span class="ic">${icon(ic)}</span><span class="name">${label}</span><span class="sum">${sum}</span></button>`).join('') + fold;
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-set-more]'); if (!b) return;
   try { localStorage.setItem('setMore', b.dataset.setMore); } catch {}
-  if (b.dataset.setMore === '0' && ['mobile', 'habits', 'theme', 'guide'].includes(S.pop?.kind)) closePop();
+  if (b.dataset.setMore === '0' && RARE_SETS.includes(S.pop?.kind)) closePop();
   renderSettings();
 });
 // ---------- ADE 自己的新版：左栏最上面多一行，点开看改了什么、点一下就更新 ----------
@@ -1678,6 +1680,7 @@ function popHtml(kind) {
   // 使用说明：设计思路和使用建议（app/ui/guide.html），放进抽屉，颜色跟着主题
   if (kind === 'twomac') return twomacHtml();
   if (kind === 'habits') return habitsHtml();
+  if (kind === 'voice') return VoiceOut.html();
   if (kind === 'update') return updateHtml();
 
   if (kind === 'guide') {
@@ -2064,7 +2067,7 @@ function popAnchor() {
 }
 
 // 设置里的东西（模型、角色、技能、外观）开成紧靠左栏的抽屉，占一半宽；其他小面板还是在点的地方旁边弹出
-const DRAWERS = ['sched', 'models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits'];
+const DRAWERS = ['sched', 'models', 'roles', 'skills', 'stats', 'theme', 'guide', 'twomac', 'mobile', 'habits', 'voice'];
 
 function placePop(anchor = popAnchor()) {
   const pop = $('#pop');
@@ -2104,7 +2107,7 @@ function fillPop() {
 function renderPop() { if (!S.pop) return; fillPop(); placePop(); if (pk && !$(`[data-pick="${pk.key}"]`)) closePick(); }
 // 抽屉右上角的关闭按钮
 
-function closePop() { if (themeTry.on) tryTheme(null);
+function closePop() { if (themeTry.on) tryTheme(null); if (S.pop?.kind === 'voice') VoiceOut.quiet();
   S.mobileQr = null;
   if (!S.pop) return;
   if (S.pop.kind === 'skills' && $('#fileview')?.classList.contains('skill')) { S.skillOpen = null; closeFile(); }

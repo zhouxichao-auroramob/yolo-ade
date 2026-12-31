@@ -6,7 +6,7 @@ use yade_core::model::ModelSpec;
 use crate::myvoice::{Ear, Run};
 use std::io::{BufRead, Write};
 use std::sync::Mutex;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// 正在录的那个和它的号：旧的退出时认得出自己已经被换掉，不会把新的收走
 static CHILD: Mutex<Option<(u64, std::process::Child)>> = Mutex::new(None);
@@ -51,12 +51,19 @@ fn run(handle: tauri::AppHandle, args: Vec<String>) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("语音识别起不来：{e}"))?;
     let out = child.stdout.take().ok_or("语音识别没有输出")?;
+    let long = args.first().is_some_and(|a| a == "--long");
     let no = NO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *CHILD.lock().unwrap() = Some((no, child));
+    // 上一个小工具没念完的不带过来：不然切去听写也会接着出声
+    crate::voice_out::hush();
     std::thread::spawn(move || {
         let mine = || CHILD.lock().unwrap().as_ref().is_some_and(|c| c.0 == no);
         let mut only = OnlyMe::new();
         for v in lines_of(out) {
+            // 你一开口就把念话的备好，等你说完正好用上
+            if long && v["voice"] == true {
+                crate::voice_out::warm(handle.state::<Shared>().inner());
+            }
             for v in only.pass(v) {
                 if mine() {
                     let _ = handle.emit("asr", v);
@@ -74,7 +81,7 @@ fn run(handle: tauri::AppHandle, args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-fn lines_of(out: impl std::io::Read) -> impl Iterator<Item = serde_json::Value> {
+pub(crate) fn lines_of(out: impl std::io::Read) -> impl Iterator<Item = serde_json::Value> {
     std::io::BufReader::new(out).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok())
 }
 
@@ -137,11 +144,20 @@ impl OnlyMe {
     }
 }
 
-fn tell(line: &str) {
+pub(crate) fn tell(line: &str) {
     if let Some((_, c)) = CHILD.lock().unwrap().as_mut() {
         if let Some(i) = c.stdin.as_mut() {
             let _ = writeln!(i, "{line}");
         }
+    }
+}
+
+/// 测试用：换成一个假的小工具
+#[cfg(test)]
+pub(crate) fn fake(c: Option<std::process::Child>) {
+    if let Some((_, mut c)) = std::mem::replace(&mut *CHILD.lock().unwrap(), c.map(|c| (0, c))) {
+        let _ = c.kill();
+        let _ = c.wait();
     }
 }
 
@@ -150,7 +166,7 @@ pub fn next(keep: bool) {
     tell(if keep { "next keep" } else { "next" });
 }
 
-/// 念一句 / 别念了（小工具开着时才有声音）
+/// 用系统嗓音念一句 / 别念了（小工具开着时才有声音）。平时走 voice_out，它不行才到这里
 pub fn say(text: &str) {
     tell(&format!("say {}", text.split_whitespace().collect::<Vec<_>>().join(" ")));
 }

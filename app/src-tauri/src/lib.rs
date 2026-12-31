@@ -18,6 +18,7 @@ mod doing;
 mod quick;
 mod pilot;
 mod shot;
+mod voice_out;
 mod voiced;
 mod rcsay;
 mod askhelp;
@@ -5447,6 +5448,7 @@ fn asr_session_end(app: State<'_, Shared>) {
 #[tauri::command(async)]
 fn pilot_start(handle: tauri::AppHandle, app: State<'_, Shared>, id: String) -> Result<(), String> {
     pilot::warm(&app);
+    voice_out::warm(&app);
     asr::start_long(handle, app.inner(), &id)
 }
 /// 刚发的这句是语音说的
@@ -5458,17 +5460,27 @@ fn voiced(id: String, text: String) {
 fn pilot_next(keep: bool) {
     asr::next(keep)
 }
-#[tauri::command]
-fn pilot_say(text: String) {
-    asr::say(&text)
+/// 念一句 / 别念了
+#[tauri::command(async)]
+fn pilot_say(app: State<'_, Shared>, text: String) {
+    voice_out::say(&app, &text)
 }
-#[tauri::command]
-fn pilot_tone() {
-    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent").status();
-}
-#[tauri::command]
+#[tauri::command(async)]
 fn pilot_hush() {
-    asr::hush()
+    voice_out::hush()
+}
+/// 念话用哪个声音：看、选、下载
+#[tauri::command(async)]
+fn voice_out(app: State<'_, Shared>) -> serde_json::Value {
+    voice_out::info(&app)
+}
+#[tauri::command(async)]
+fn voice_out_choose(app: State<'_, Shared>, voice: String) -> Result<(), String> {
+    voice_out::choose(&app, &voice)
+}
+#[tauri::command(async)]
+fn voice_out_get(handle: tauri::AppHandle, app: State<'_, Shared>) {
+    voice_out::get(handle, app.inner().clone())
 }
 #[tauri::command]
 fn ask_help_warm(app: State<'_, Shared>, id: String) {
@@ -6016,7 +6028,7 @@ pub fn run() {
             set_cli_autoupdate,
             set_compact_at,
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
-            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, pilot_tone, pilot_read, asr_start, asr_read,
+            stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, voice_out, voice_out_choose, voice_out_get, pilot_read, asr_start, asr_read,
             asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_people, bridge_send, reception_bots,
             reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
