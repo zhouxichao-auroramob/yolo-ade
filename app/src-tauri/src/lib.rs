@@ -763,6 +763,12 @@ async fn ade_stats(app: State<'_, Shared>, tz_ms: i64) -> Result<AdeStats, Strin
     blocking(move || stats_of(&app, tz_ms)).await
 }
 
+/// 用量里点开一个仓库：最近几天的每次提交
+#[tauri::command]
+async fn github_commits(repo: String, days: i64, tz_ms: i64) -> Result<serde_json::Value, String> {
+    blocking(move || github::commits(&repo, days, tz_ms)).await
+}
+
 /// 用量统计（电脑上的面板和手机都用这一份）
 pub(crate) fn stats_of(app: &App, tz_ms: i64) -> AdeStats {
     use yade_core::tokens::{day_of, hour_of, Usage};
@@ -6049,7 +6055,7 @@ pub fn run() {
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,
-            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, prefs::model_swap_back, secret::secret_cards, secret::secret_answer, secret::secret_cancel, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, local_catalog, create_project, workspace_root, remove_project, rename_project,
+            habits_set, pins, set_pin, team_threads, set_task_perm, task_perm, set_task_ultra, prefs::task_prefs, prefs::model_swap_back, secret::secret_cards, secret::secret_answer, secret::secret_cancel, set_kid_spec, get_kid_spec, open_link, read_text_file, ade_stats, github_commits, local_catalog, create_project, workspace_root, remove_project, rename_project,
             mobile::mobile_login, mobile::mobile_access, pick_folders, term_menu, choose_menu, term_screen, term_key, send_to_task, pending_question, answer_question, set_task_model, task_action, set_tags, get_theme, set_theme, ui_ready, start_conversation, resume_conversation, import_models, local_models, hosts, add_host, set_host_target, remove_host, fix_host_in_terminal, save_role, delete_role, get_coordinator, set_coordinator, usage, git_info, handoff, prepare_remote, set_project_dirs, home_dir, open_shell, close_shell, pty_write, pty_resize, pty_snapshot
         ])
         .build(tauri::generate_context!())

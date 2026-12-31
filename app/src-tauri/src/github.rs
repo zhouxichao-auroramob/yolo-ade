@@ -24,6 +24,9 @@ struct Commit {
     repo: String,
     /// 改了多少行；还没问到是 None
     lines: Option<(i64, i64)>,
+    /// 提交说明的第一行；老记录里没有
+    #[serde(default)]
+    title: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -33,6 +36,9 @@ struct Book {
     at: i64,
     /// 仓库 → 读到哪次推送为止
     seen: HashMap<String, String>,
+    /// 提交说明补过没有：老记录没存，要把各仓库再读一遍
+    #[serde(default)]
+    titled: bool,
     commits: HashMap<String, Commit>,
 }
 
@@ -83,17 +89,27 @@ struct Sum {
     del: i64,
 }
 
+/// 同一次改动搬到了别的分支：编号变了，写的时间和行数不变，只留一个
+fn once<'a>(l: impl Iterator<Item = (&'a String, &'a Commit)>) -> impl Iterator<Item = (&'a String, &'a Commit)> {
+    let mut same = HashSet::new();
+    l.filter(move |(_, c)| c.lines.is_none_or(|n| same.insert((&c.repo, c.at, n))))
+}
+
+/// 某个仓库最近几天的每次提交，新的在前
+pub fn commits(repo: &str, days: i64, tz_ms: i64) -> Value {
+    let b = load();
+    let from = day_of(now_ms(), tz_ms) - days;
+    let mut l: Vec<_> = b.commits.iter().filter(|(_, c)| c.repo == repo && day_of(c.at, tz_ms) > from).collect();
+    l.sort_by_key(|(oid, c)| (-c.at, *oid));
+    once(l.into_iter()).map(|(oid, c)| json!({"oid": oid, "at": c.at, "title": c.title, "lines": c.lines})).collect()
+}
+
 fn summary(b: &Book, now: i64, tz_ms: i64) -> Value {
     let today = day_of(now, tz_ms);
     let mut total = [Sum::default(); 3];
     let mut repos: HashMap<&str, [Sum; 3]> = HashMap::new();
-    let mut same = HashSet::new();
-    for c in b.commits.values() {
+    for (_, c) in once(b.commits.iter()) {
         let (add, del) = c.lines.unwrap_or_default();
-        // 同一次改动搬到了别的分支：编号变了，写的时间和行数不变
-        if c.lines.is_some() && !same.insert((&c.repo, c.at, add, del)) {
-            continue;
-        }
         let day = day_of(c.at, tz_ms);
         for (i, days) in [1, 14, 30].into_iter().enumerate() {
             if day > today - days {
@@ -194,6 +210,9 @@ fn refresh(gh: &str) -> Result<(), String> {
         b = Book { id: me.0, login: me.1, ..Default::default() };
     }
     b.commits.retain(|_, c| c.at >= from);
+    if !b.titled {
+        b.seen.clear();
+    }
     let new: Vec<Repo> = repos.into_iter().filter(|r| b.seen.get(&r.id) != Some(&r.pushed)).collect();
     let groups: Vec<&[Repo]> = new.chunks(REPOS).collect();
     let mut bad = None;
@@ -201,7 +220,8 @@ fn refresh(gh: &str) -> Result<(), String> {
         match r {
             Ok(l) => {
                 for (oid, c) in l {
-                    b.commits.entry(oid).or_insert(c);
+                    let title = c.title.clone();
+                    b.commits.entry(oid).or_insert(c).title = title;
                 }
                 b.seen.extend(group.iter().map(|r| (r.id.clone(), r.pushed.clone())));
             }
@@ -230,6 +250,7 @@ fn refresh(gh: &str) -> Result<(), String> {
         b.seen.remove(&r.id);
     }
     b.at = now_ms();
+    b.titled |= bad.is_none();
     save(&b);
     bad.map_or(Ok(()), Err)
 }
@@ -257,7 +278,7 @@ fn pushed_since(gh: &str, from: i64) -> Result<((String, String), Vec<Repo>), St
 
 /// 这几个仓库各分支上你的提交（不带行数，问得快）
 fn commits_of(gh: &str, repos: &[Repo], me: &str, from: i64) -> Result<Vec<(String, Commit)>, String> {
-    let hist = |after: &str| format!("history(first:100{after},author:{{id:{}}},since:{}){{pageInfo{{hasNextPage endCursor}} nodes{{oid authoredDate parents{{totalCount}}}}}}", json!(me), json!(yade_core::usage::ms_iso(from)));
+    let hist = |after: &str| format!("history(first:100{after},author:{{id:{}}},since:{}){{pageInfo{{hasNextPage endCursor}} nodes{{oid messageHeadline authoredDate parents{{totalCount}}}}}}", json!(me), json!(yade_core::usage::ms_iso(from)));
     let ids: Vec<&str> = repos.iter().map(|r| r.id.as_str()).collect();
     let v = ask(gh, &format!("query{{nodes(ids:{}){{... on Repository{{id refs(refPrefix:\"refs/heads/\",first:20,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{target{{... on Commit{{id {}}}}}}}}}}}}}}}", json!(ids), hist("")))?;
     let mut out = HashMap::new();
@@ -283,7 +304,7 @@ fn commits_of(gh: &str, repos: &[Repo], me: &str, from: i64) -> Result<Vec<(Stri
 /// 合并提交不算：那些行是别处已经算过的
 fn parse<'a>(h: &'a Value, repo: &'a str) -> impl Iterator<Item = (String, Commit)> + 'a {
     h["nodes"].as_array().into_iter().flatten().filter(|c| c["parents"]["totalCount"].as_i64().unwrap_or(0) < 2)
-        .filter_map(move |c| Some((c["oid"].as_str()?.to_string(), Commit { at: ms(&c["authoredDate"]), repo: repo.into(), lines: None })))
+        .filter_map(move |c| Some((c["oid"].as_str()?.to_string(), Commit { at: ms(&c["authoredDate"]), repo: repo.into(), lines: None, title: c["messageHeadline"].as_str().map(Into::into) })))
 }
 
 /// 每次提交改了几行。一次问太多会超时：分两半再问
@@ -307,12 +328,20 @@ mod tests {
     #[test]
     fn counts_each_change_once_by_your_own_day() {
         let now = 1_700_000_000_000;
-        let c = |at: i64, repo: &str, add| Commit { at, repo: repo.into(), lines: Some((add, 1)) };
+        let c = |at: i64, repo: &str, add| Commit { at, repo: repo.into(), lines: Some((add, 1)), title: None };
         let b = Book { commits: [("a", c(now, "x/a", 10)), ("a2", c(now, "x/a", 10)), ("b", c(now - 13 * DAY, "x/b", 5)), ("c", c(now - 14 * DAY, "x/b", 7)), ("d", c(now - 40 * DAY, "x/b", 9)),
-            ("e", Commit { at: now - 5, repo: "x/a".into(), lines: None }), ("e2", Commit { at: now - 5, repo: "x/a".into(), lines: None })].into_iter().map(|(k, v)| (k.to_string(), v)).collect(), ..Default::default() };
+            ("e", Commit { at: now - 5, repo: "x/a".into(), ..Default::default() }), ("e2", Commit { at: now - 5, repo: "x/a".into(), ..Default::default() })].into_iter().map(|(k, v)| (k.to_string(), v)).collect(), ..Default::default() };
         let v = summary(&b, now, 0);
         assert_eq!(v["total"], json!({"today": {"commits": 3, "add": 10, "del": 1}, "d14": {"commits": 4, "add": 15, "del": 2}, "all": {"commits": 5, "add": 22, "del": 3}}));
         assert_eq!(v["repos"][0][0], "x/a");
+    }
+
+    #[test]
+    fn old_records_still_open_and_ask_for_titles() {
+        let b: Book = serde_json::from_value(json!({"id": "1", "login": "x", "at": 1, "seen": {"r": "t"}, "commits": {"a": {"at": 1, "repo": "x/a", "lines": [1, 2]}}})).unwrap();
+        assert!(!b.titled && b.commits["a"].title.is_none());
+        let h = json!({"nodes": [{"oid": "1", "messageHeadline": "Fix <b>", "authoredDate": "2026-01-02T03:04:05Z", "parents": {"totalCount": 1}}]});
+        assert_eq!(parse(&h, "x/a").next().unwrap().1.title.as_deref(), Some("Fix <b>"));
     }
 
     #[test]
