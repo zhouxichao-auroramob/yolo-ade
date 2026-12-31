@@ -3025,12 +3025,25 @@ function githubHtml(g, r) {
   const why = g.err === 'login' ? _t('gh 还没登录：在终端运行 gh auth login，登录后这里会显示') : g.err ? `${_t('这次没读到，稍后会再试：')}${g.err}` : '';
   const title = `<div class="ctitle">${_t('GitHub 提交')}${when0 ? `<span class="sub">${when0}</span>` : ''}<span class="cmax">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : g.at ? `${esc(g.login)} · ${when(g.at)}${_t('读取')}` : ''}</span></div>`;
   if (!g.at) return `<div class="card gh">${title}<div class="empty sm">${why ? esc(why) : _t('第一次要读最近 30 天的，大约一分钟')}</div></div>`;
-  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits), top = rows.slice(0, 6), rest = rows.slice(6);
-  const line = (name, v) => `<div class="ghr"><span class="sn">${name}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></div>`;
+  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits);
+  const repo = ([k, v]) => { const key = 'g:' + k, open = S.statsOpen.get(key); return `<details class="ghrepo" data-key="${esc(key)}"${open ? ' open' : ''}><summary class="ghr"><span class="sn">${icon('right')}${esc(k)}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></summary>${open ? ghCommitsHtml(k, r, g.at) : ''}</details>`; };
   return `<div class="card gh">${title}
     <div class="ghs"><span><b>${n(t.commits)}</b>${_t('次提交')}</span><span><b class="add">+${n(t.add)}</b>${_t('行')}</span><span><b class="del">−${n(t.del)}</b>${_t('行')}</span><span class="sub">${rows.length} ${_t('个仓库')}</span></div>
-    ${top.map(([k, v]) => line(esc(k), v)).join('')}${rest.length ? line(`${_t('另外')} ${rest.length} ${_t('个仓库')}`, rest.reduce((a, [, v]) => ({commits: a.commits + v.commits, add: a.add + v.add, del: a.del + v.del}), {commits: 0, add: 0, del: 0})) : ''}
+    ${rows.map(repo).join('') || `<div class="empty sm">${_t('这段时间没有提交')}</div>`}
     <div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div></div>`;
+}
+// 展开一个仓库：每次提交的说明、时间、行数，点了在浏览器里看改动。GitHub 重新读过、换了时间范围就再取
+const ghCommits = new Map();
+function ghCommitsHtml(repo, r, at) {
+  const key = repo + '|' + r, had = ghCommits.get(key), l = had?.list;
+  if (had?.at !== at) {
+    const shown = had?.shown ?? 100;   // 一个月上千次的仓库，一次全画出来会卡
+    ghCommits.set(key, {at, list: l, shown});   // 新的取到之前先显示旧的
+    invoke('github_commits', {repo, days: {today: 1, d14: 14, all: 30}[r], tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => l ?? []).then(list => { ghCommits.set(key, {at, list, shown: ghCommits.get(key).shown}); if (S.pop?.kind === 'stats') renderPop(); });
+  }
+  if (!l) return `<div class="ghcs"><div class="empty sm"><i class="spin"></i></div></div>`;
+  const num = v => v.toLocaleString('en-US'), more = l.length - had.shown;
+  return `<div class="ghcs">${l.slice(0, had.shown).map(c => `<button class="ghr ghc" data-gh-commit="${esc(`${repo}/commit/${c.oid}`)}" data-tip="${esc(c.title ?? '')}" data-tip-sub="${_t('点击在浏览器中查看改动')}"><span class="sn">${esc(c.title ?? c.oid.slice(0, 7))}</span><span class="sub">${esc(when(c.at))}</span><i class="add">${c.lines ? '+' + num(c.lines[0]) : ''}</i><i class="del">${c.lines ? '−' + num(c.lines[1]) : ''}</i></button>`).join('')}${more > 0 ? `<button class="ghost sm" data-gh-more="${esc(key)}">${_t('显示更多（还有 {0} 次）', num(more))}</button>` : ''}</div>`;
 }
 // 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
 const RANGES = [['today', _t('今天')], ['d14', _t('近 14 天')], ['all', _t('全部')]];
@@ -3040,6 +3053,10 @@ function statsHtml() {
   const a = S.stats, r = statsRange();
   const seg = `<div class="seg">${RANGES.map(([k, l]) => `<button class="${r === k ? 'on' : ''}" data-stats-range="${k}">${l}</button>`).join('')}</div>`;
   if (!a) return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body"><div class="empty"><i class="spin"></i>${_t(`在算…`)}</div></div>`;
+  // 没装 gh 就没有第二个标签
+  const code = a.github && localStorage.getItem('statsTab') === 'code';
+  const tabs = a.github ? `<div class="seg2 gd-tabs">${[['token', _t('Token 用量')], ['code', _t('GitHub 代码量')]].map(([k, l]) => `<button class="${(k === 'code') === !!code ? 'on' : ''}" data-stats-tab="${k}">${l}</button>`).join('')}</div>` : '';
+  if (code) return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${tabs}${githubHtml(a.github, r)}</div>`;
   const T = a.total[r], all = tokSum(T) || 1, pct = v => Math.round(v / all * 100);
   const fresh = T.input + T.output + T.cache_write;
   const kpis = `<div class="kpis4">
@@ -3122,7 +3139,7 @@ function statsHtml() {
         return `<details class="mgrp" data-key="m:${m.main.id}"${S.statsOpen.get('m:' + m.main.id) ? ' open' : ''}><summary class="trow mainrow"><span class="tn"><span class="t">${icon('right')}<a class="tlink" data-open="${m.main.id}">${esc(m.main.title)}</a></span><span class="sub">${brand(m.main.cli)}${esc(modelName(m.main.cli))}　${_t(`派出去`)} ${m.kids.length} ${_t(`人，自己`)} ${tok(tokSum(m.main[r]))}</span></span>${cells(m.u)}</summary>${kids}</details>`;
       }).join('')}</details>`).join('') || _t('<div class="empty sm">这段时间没有任务用过</div>')}</div>`;
   const note = `<div class="sub snote">${_t(`只算在 YOLO ADE 里开的本机 Claude Code、Codex、Gemini 任务，数字来自它们自己的对话记录；「今天」按这台电脑的时区算。读缓存是每一步把上下文重新读一遍，量大但一般按输入价的十分之一算。`)}${a.missing ? `${_t(`另有`)} ${a.missing} ${_t(`个任务没算进来（远程机器上的、还没开始就关掉的，或 Kimi、Cursor 这类还读不到记录的）。`)}` : ''}</div>`;
-  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${kpis}${mix}${trend}${githubHtml(a.github, r)}${byModel}${grid}${table}${note}</div>`;
+  return `<div class="pop-title">${_t(`用量统计`)}${seg}</div><div class="pop-body stats2">${tabs}${kpis}${mix}${trend}${byModel}${grid}${table}${note}</div>`;
 }
 function usagePop() {
   const list = S.usage ?? [];
@@ -3132,12 +3149,13 @@ function usagePop() {
 }
 // 用量表里各组展开 / 收起：记住，定时重画时不变
 S.statsOpen = new Map();
-document.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('details.pgrp,details.mgrp') && d.dataset.key) S.statsOpen.set(d.dataset.key, d.open); }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('details.pgrp,details.mgrp,details.ghrepo') && d.dataset.key) S.statsOpen.set(d.dataset.key, d.open); }, true);
 // 点的那一下就把新状态记下：抽屉里别的点击会重画，等浏览器自己切换时元素已经被换掉了，状态会丢（点了合不上）
 document.addEventListener('click', e => {
-  const sm = e.target.closest('details.pgrp > summary, details.mgrp > summary');
+  const sm = e.target.closest('details.pgrp > summary, details.mgrp > summary, details.ghrepo > summary');
   if (!sm || e.target.closest('[data-open]')) return;
   const d = sm.parentElement; if (d.dataset.key) S.statsOpen.set(d.dataset.key, !d.open);
+  if (d.matches('.ghrepo')) { e.preventDefault(); e.stopPropagation(); d.open = !d.open; renderPop(); }   // 里面的提交展开时才去取，要马上重画；重画后不往下传，免得被当成点了外面
 }, true);
 // Codex 送的免费重置：有就列出来，点「重置」先确认再用
 function resetsHtml() {
@@ -5883,6 +5901,12 @@ document.addEventListener('click', async e => {
   if (edc) { e.preventDefault(); return openEdit(edc.dataset.edit, edc.dataset.steps.split(',')); }
   const link = e.target.closest('a[data-url]');
   if (link) { e.preventDefault(); return invoke('open_link', {url: link.dataset.url}).catch(err => toast(String(err))); }
+  const stb = e.target.closest('[data-stats-tab]');
+  if (stb) { try { localStorage.setItem('statsTab', stb.dataset.statsTab); } catch {} return renderPop(); }
+  const ghm = e.target.closest('[data-gh-more]');
+  if (ghm) { ghCommits.get(ghm.dataset.ghMore).shown += 100; return renderPop(); }
+  const ghc = e.target.closest('[data-gh-commit]');
+  if (ghc) return invoke('open_link', {url: 'https://github.com/' + ghc.dataset.ghCommit}).catch(err => toast(String(err), true));
   const sr = e.target.closest('[data-stats-range]');
   if (sr) { try { localStorage.setItem('statsRange', sr.dataset.statsRange); } catch {} return renderPop(); }
   const ad = e.target.closest('[data-att-del]');

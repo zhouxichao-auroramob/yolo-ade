@@ -1239,3 +1239,8 @@ Object.assign(EN, {
   [`声音在这台电脑上生成，不联网。语音模式打开时约占 2 GB 内存，10 分钟没用到会自动释放。`]: `Speech is generated on this Mac, offline. It uses about 2 GB of memory in voice mode and frees it after 10 idle minutes.`,
   [`除系统声音外，其他声音要先下载，约 2 GB，四个一起下载；下好之前用系统声音。`]: `The other four voices come in one download of about 2 GB. The system voice is used until it finishes.`,
 });
+EN["Token 用量"] ??= "Token usage";
+EN["GitHub 代码量"] ??= "GitHub code";
+EN["这段时间没有提交"] ??= "No commits in this period";
+EN["点击在浏览器中查看改动"] ??= "Click to see the changes in your browser";
+EN["显示更多（还有 {0} 次）"] ??= "Show more ({0} left)";
