@@ -1370,6 +1370,11 @@ button.ctxhud:hover{color:var(--ink)}
 .msg.brief .who svg{width:13px;height:13px}
 .msg.brief .bubble{border:1px solid var(--line);border-radius:10px;padding:12px 16px;background:color-mix(in srgb,var(--wash) 45%,transparent);font-size:13.5px;line-height:1.7}
 .msg.brief .bubble p{margin:4px 0}
+.msg.peer{align-items:flex-start}
+.msg.peer .ran{align-self:stretch}
+.msg.peer .who svg{color:var(--blue)}
+.msg.peer .who .link{font-size:12px}
+.msg.peer .bubble{max-width:85%;border-left:3px solid color-mix(in srgb,var(--blue) 55%,transparent)}
 .msg.brief blockquote{margin:6px 0 10px;padding:8px 12px;border-left:3px solid color-mix(in srgb,var(--blue) 55%,transparent);background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:0 6px 6px 0;color:var(--muted)}
 /* 它看过的图 */
 #msgs .msg.imgs,.msg.imgs{display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;margin:8px 0}
