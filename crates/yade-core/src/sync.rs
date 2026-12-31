@@ -20,7 +20,7 @@ pub const VERSION: u32 = 3;
 const TASK_SETTINGS: &[&str] = &[
     "perm", "thread", "report", "lead", "reviewed", "brief-ver", "review-rounds", "ask", "reviewer",
     "review-spec", "review-off", "retitled", "moved-to", "moved-from", "carry", "mode", "pin", "pinp", "named",
-    "kid-spec", "translate", "ultra",
+    "kid-spec", "translate", "ultra", "nudge-mark",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

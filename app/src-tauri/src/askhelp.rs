@@ -93,7 +93,8 @@ pub fn ask(app: &Shared, id: &str, text: &str, not: &[String]) -> Result<Value, 
     if text.is_empty() && mine.is_empty() {
         return Ok(fine());
     }
-    let stuck = nudges(|m| m.get(id).cloned()).filter(|x| mine.last().is_none_or(|l| l.at == x.0)).and_then(|x| x.1);
+    let stuck = nudges(|m| m.get(id).cloned()).filter(|x| mine.last().is_none_or(|l| l.at == x.at)).and_then(|x| x.nudge);
+    used(app, id);
     let chat = if id.is_empty() { String::new() } else { crate::asr::talk_tail(app, id, 9000) };
     let stuck = stuck.map(|n| format!("\n<stuck>{}</stuck>", no_tags(&format!("{}：{}，{}", n.about, n.term, n.what)))).unwrap_or_default();
     let said = if mine.is_empty() { format!("<said>{}</said>", no_tags(&text)) } else { recent_q(&mine) };
@@ -177,10 +178,9 @@ fn said_all(ms: &[Message]) -> Vec<Said> {
     l
 }
 
-/// 你最近几次说的话，每次后面带上 agent 回的结尾。不到 3 次、或者最后只是答了个选项，就不用看
-fn said(ms: &[Message]) -> Option<(i64, String)> {
-    let l = said_all(ms);
-    let l = &l[l.len().saturating_sub(SAID)..];
+/// 你最近几次说的话（只看 after 之后的），每次后面带上 agent 回的结尾。不到 3 次、或者最后只是答了个选项，就不用看
+fn said(l: &[Said], after: i64) -> Option<String> {
+    let l = &l[l.partition_point(|x| x.at <= after).max(l.len().saturating_sub(SAID))..];
     if l.len() < 3 || crate::suggest::is_option_answer(&l.last()?.text) {
         return None;
     }
@@ -189,7 +189,7 @@ fn said(ms: &[Message]) -> Option<(i64, String)> {
         let end: String = end[end.len().saturating_sub(200)..].iter().collect();
         format!("<said n=\"{}\">{}</said>\n<agent>{}</agent>", i + 1, no_tags(&x.text.chars().take(300).collect::<String>()), no_tags(&end))
     });
-    Some((l.last()?.at, text.collect::<Vec<_>>().join("\n")))
+    Some(text.collect::<Vec<_>>().join("\n"))
 }
 
 /// 判断的结果：要提醒就是 Some(Some)，不用提醒是 Some(None)，答得不成样是 None
@@ -201,17 +201,46 @@ fn read_stuck(out: &str) -> Option<Option<Nudge>> {
     Some((on && n.times >= 3 && !n.about.is_empty() && !n.term.is_empty()).then_some(n))
 }
 
-/// 任务 → 你几点说的那句、要不要提醒（还在看、没看成都是不提醒）。一句话在后台只看一次
-type Seen = HashMap<String, (i64, Option<Nudge>)>;
+/// 看过的那句：你几点说的、要不要提醒（还在看、没看成都是不提醒）、提醒了是不是已经用过
+#[derive(Clone)]
+struct Look {
+    at: i64,
+    nudge: Option<Nudge>,
+    used: bool,
+}
+/// 任务 → 最近看过的那句。一句话在后台只看一次
+type Seen = HashMap<String, Look>;
 static NUDGE: Mutex<Option<Seen>> = Mutex::new(None);
 fn nudges<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
     f(NUDGE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
 }
 
-/// 用最便宜的那档看一遍，要提醒就记下。看的时候你又说了新的：不记
+/// 提醒过、或者你已经用它写过 prompt：到这时为止说的都算数了，之后再判断只看新说的，不拿旧话反复提醒
+fn mark_key(id: &str) -> String {
+    format!("nudge-mark:{id}")
+}
+fn mark(app: &Shared, id: &str) -> i64 {
+    app.store.setting(&mark_key(id)).and_then(|t| t.parse().ok()).unwrap_or(0)
+}
+fn set_mark(app: &Shared, id: &str, at: i64) {
+    let _ = app.store.set_setting(&mark_key(id), &at.to_string());
+}
+/// 点开写过了（电脑、手机都算）：两边的提醒一起收起
+fn used(app: &Shared, id: &str) {
+    if !id.is_empty() {
+        set_mark(app, id, yade_core::now_ms());
+        nudges(|m| if let Some(x) = m.get_mut(id) { x.used = true });
+    }
+}
+
+/// 用最便宜的那档看一遍，要提醒就记下。看的时候你又说了新的、或者已经点开写了：不记
 fn judge(app: &Shared, id: &str, at: i64, q: &str) -> bool {
     let Some(Some(n)) = order_in(&STUCK_MODELS, app, id).into_iter().take(2).find_map(|m| m.ask(app, q, Duration::from_secs(25), read_stuck).ok()) else { return false };
-    nudges(|m| m.get_mut(id).filter(|x| x.0 == at).map(|x| x.1 = Some(Nudge { at, ..n }))).is_some()
+    let on = nudges(|m| m.get_mut(id).filter(|x| x.at == at && !x.used).map(|x| x.nudge = Some(Nudge { at, ..n }))).is_some();
+    if on {
+        set_mark(app, id, at);
+    }
+    on
 }
 
 /// 要提醒的放进去。你说了新的话就在后台看一遍，要提醒再让页面来取
@@ -220,11 +249,12 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
     if c.parent.is_some() || c.host.is_some() {
         return;
     }
-    let Some((at, q)) = said(&d.messages).filter(|x| yade_core::now_ms() - x.0 < 6 * 3_600_000) else { return };
+    let l = said_all(&d.messages);
+    let Some(at) = l.last().map(|x| x.at).filter(|t| yade_core::now_ms() - t < 6 * 3_600_000) else { return };
     let seen = nudges(|m| match m.get(&c.id) {
-        Some((k, n)) if *k == at => Some(n.clone()),
+        Some(x) if x.at == at => Some(x.nudge.clone().filter(|_| !x.used)),
         _ => {
-            m.insert(c.id.clone(), (at, None));
+            m.insert(c.id.clone(), Look { at, nudge: None, used: false });
             None
         }
     });
@@ -232,6 +262,7 @@ pub fn attach(app: &Shared, handle: &tauri::AppHandle, d: &mut ConversationDetai
         d.nudge = n;
         return;
     }
+    let Some(q) = said(&l, mark(app, &c.id)) else { return };
     let (app, handle, id) = (app.clone(), handle.clone(), c.id.clone());
     std::thread::spawn(move || {
         if judge(&app, &id, at, &q) {
@@ -263,12 +294,18 @@ mod tests {
     #[test]
     fn looks_only_after_saying_it_a_few_times() {
         let mut ms = vec![msg("user", "跳坑不流畅", 1), msg("assistant", "调了速度", 2), msg("user", "[ADE · 任务] 自动发的", 3), msg("user", "还是不流畅", 4)];
-        assert!(said(&ms).is_none(), "才说了两次");
+        let look = |ms: &[Message], after| said(&said_all(ms), after);
+        assert!(look(&ms, 0).is_none(), "才说了两次");
         ms.push(msg("user", "不好，再改", 5));
-        let (at, q) = said(&ms).unwrap();
-        assert!(at == 5 && q.contains("<said n=\"1\">跳坑不流畅</said>\n<agent>调了速度</agent>") && !q.contains("自动发的"));
-        ms.push(msg("user", "1A", 6));
-        assert!(said(&ms).is_none(), "只是在选");
+        let q = look(&ms, 0).unwrap();
+        assert!(q.contains("<said n=\"1\">跳坑不流畅</said>\n<agent>调了速度</agent>") && !q.contains("自动发的"));
+        // 提醒过、用过之后：旧话不再算，新说满三次才再看
+        ms.extend([msg("user", "用专业说法写的那段", 7), msg("user", "手机我先拿走", 8)]);
+        assert!(look(&ms, 5).is_none(), "之后才说了两句");
+        ms.push(msg("user", "图标还是丑", 9));
+        assert!(look(&ms, 5).is_some_and(|q| !q.contains("跳坑")));
+        ms.push(msg("user", "1A", 10));
+        assert!(look(&ms, 0).is_none(), "只是在选");
     }
 
     #[test]
@@ -342,7 +379,8 @@ mod tests {
         for t in app.store.tasks().into_iter().filter(|t| t.parent.is_none() && t.host.is_none()) {
             let Some(d) = app.scanner.detail_n(&app.store, &t.id, 4000) else { continue };
             for (i, m) in d.messages.iter().enumerate().filter(|(_, m)| m.role == "user") {
-                if let Some((at, q)) = said(&d.messages[..=i]).filter(|x| x.0 == m.at) { all.push((at, t.title.clone(), q)); }
+                let l = said_all(&d.messages[..=i]);
+                if let Some(q) = said(&l, 0).filter(|_| l.last().is_some_and(|x| x.at == m.at)) { all.push((m.at, t.title.clone(), q)); }
             }
         }
         all.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -409,7 +447,7 @@ mod tests {
         let mut wrong = 0;
         for (want, says) in l {
             let ms: Vec<_> = says.iter().enumerate().flat_map(|(i, t)| [msg("user", t, i as i64 * 2 + 1), msg("assistant", "改好了，你再看看。", i as i64 * 2 + 2)]).collect();
-            let r = m.ask(&app, &said(&ms).unwrap().1, Duration::from_secs(40), read_stuck);
+            let r = m.ask(&app, &said(&said_all(&ms), 0).unwrap(), Duration::from_secs(40), read_stuck);
             let got = matches!(&r, Ok(Some(_)));
             wrong += usize::from(got != want);
             println!("{} {:?} → {r:?}", if got == want { "✓" } else { "✗" }, says.last().unwrap());
