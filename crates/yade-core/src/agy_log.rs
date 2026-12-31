@@ -393,7 +393,7 @@ fn read_now(db: &Path, limit: usize) -> (Vec<Message>, Activity, Option<String>)
                     steps.new_turn(&mut messages, r.at());
                 } else if !t.is_empty() {
                     steps.new_turn(&mut messages, r.at());
-                    messages.push(Message { role: "user".into(), text: t, at: r.at(), ..Default::default() });
+                    messages.push(crate::transcript::input(t, r.at()));
                 }
             }
             15 => {

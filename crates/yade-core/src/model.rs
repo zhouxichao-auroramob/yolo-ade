@@ -108,6 +108,9 @@ pub struct Message {
     pub role: String,
     pub text: String,
     pub at: i64,
+    /// 不是用户说的、是别处发进来的（role 是 relayed）：另一个 ADE 任务的 id；session = 别的会话；ade = ADE 自动发的
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// 说完这句以后做的步骤（运行了什么命令、读写了什么）：页面在这句下面收成一行，点开看
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ran: Vec<Step>,
@@ -123,6 +126,13 @@ pub struct Message {
     /// 回复里的组件（```ade 代码块），按出现的顺序
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ade: Vec<crate::blocks::Block>,
+}
+
+impl Message {
+    /// 发进输入框、让它开始干活的一句：用户说的，或者别处发来的
+    pub fn is_input(&self) -> bool {
+        self.role == "user" || self.from.is_some()
+    }
 }
 
 /// 这一轮里的一步：做了什么、几点开始（页面算每步用了多久）

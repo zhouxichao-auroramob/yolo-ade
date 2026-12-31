@@ -48,7 +48,7 @@ fn keep(found: Vec<(String, String)>) {
 /// 你说完、它没说话就先动手的那几步：并进它接下来那条回复里，不单独占一行
 fn hand_on(messages: &mut [Message]) {
     for i in 0..messages.len() {
-        if messages[i].role != "user" || messages[i].ran.is_empty() {
+        if !messages[i].is_input() || messages[i].ran.is_empty() {
             continue;
         }
         let Some(j) = (i + 1..messages.len()).find(|&j| messages[j].role != "user-image").filter(|&j| messages[j].role == "assistant") else { continue };

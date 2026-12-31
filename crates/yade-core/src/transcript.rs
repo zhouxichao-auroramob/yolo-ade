@@ -298,7 +298,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                         messages.push(Message { role: "command-out".into(), text: o, at, ..Default::default() });
                     }
                 } else if let Some(t) = user_text(&v).and_then(|t| relayed(&t, path)) {
-                    messages.push(Message { role: "relayed".into(), text: t, at, ..Default::default() });
+                    messages.push(Message { at, ..t });
                 } else if user_text(&v).is_some_and(|t| t.starts_with("[Request interrupted")) {
                     messages.push(Message { role: "command-out".into(), text: "你打断了它".into(), at, ..Default::default() });
                 // 用了某个技能：Claude Code 把技能全文当一条用户消息塞进来。不是用户说的话，页面上只显示技能名，点开看全文
@@ -307,7 +307,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 } else if let Some(t) = user_text(&v).filter(|t| is_real_prompt(t)) {
                     last_img = None;
                     tools.new_turn(&mut messages, at);
-                    messages.push(Message { role: "user".into(), text: t, at, ..Default::default() });
+                    messages.push(input(t, at));
                     said = None;
                 }
             }
@@ -326,7 +326,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                 let imgs: Vec<String> = v.pointer("/attachment/inlinedImagePaths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
                 let n = v.pointer("/attachment/prompt").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count());
                 if let Some(t) = relayed(&text, path) {
-                    messages.push(Message { role: "relayed".into(), text: t, at, ..Default::default() });
+                    messages.push(Message { at, ..t });
                     continue;
                 }
                 let mut text = strip_image_tags(&unwrap_pasted(&text));
@@ -334,7 +334,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     text = format!("（贴了{}张图）", if n == 1 { "一".to_string() } else { n.to_string() });
                 }
                 if !text.is_empty() || !imgs.is_empty() {
-                    messages.push(Message { role: "user".into(), text, at, ..Default::default() });
+                    messages.push(input(text, at));
                     messages.extend(imgs.into_iter().map(|p| Message { role: "user-image".into(), text: p, at, ..Default::default() }));
                 }
             }
@@ -647,6 +647,27 @@ pub fn own_words(t: &str) -> String {
     t.to_string()
 }
 
+const PEER: &str = "\n\n[ADE · 这句来自另一个任务「";
+
+/// 发给另一个任务的话：后面附上是谁发的、怎么回
+pub fn to_peer(text: &str, title: &str, id: &str) -> String {
+    format!("{text}{PEER}{title}」（id {id}），回它用 ade send {id} \"…\"]")
+}
+
+/// 对话里收到的一句：另一个任务发来的、ADE 自动发的，跟用户说的分开
+pub(crate) fn input(t: String, at: i64) -> Message {
+    let from_task = || {
+        let (body, tail) = t.trim_end().strip_suffix(']')?.rsplit_once(PEER)?;
+        let (title, id) = tail.split_once("），回它用 ade send ")?.0.rsplit_once("」（id ")?;
+        Some((id, format!("任务「{title}」发来消息\n\n{}", body.trim())))
+    };
+    let from_ade = || ["（ADE ", "（用户在 ADE 里"].iter().any(|p| t.starts_with(p)).then(|| ("ade", format!("ADE 自动发的\n\n{t}")));
+    match from_task().or_else(from_ade) {
+        Some((from, text)) => Message { role: "relayed".into(), from: Some(from.into()), text, at, ..Default::default() },
+        None => Message { role: "user".into(), text: t, at, ..Default::default() },
+    }
+}
+
 /// 行里夹着的「[Image #7]」去掉
 fn strip_image_tags(l: &str) -> String {
     let mut out = l.to_string();
@@ -750,7 +771,7 @@ pub(crate) fn claude_injected(t: &str) -> bool {
 
 /// 别的 agent 发来的，不是用户说的话：子代理交回的报告（<agent-message>）、别的会话发来的消息（<cross-session-message>）。
 /// 返回：第一行是谁发来的，空一行，下面是正文（报告前面 CLI 加的英文说明、每行加的缩进都去掉）
-fn relayed(t: &str, session: &Path) -> Option<String> {
+fn relayed(t: &str, session: &Path) -> Option<Message> {
     let (head, rest) = t.trim_start().strip_prefix('<')?.split_once('>')?;
     let tag = head.split_whitespace().next()?;
     let body = rest.trim_end().strip_suffix(&format!("</{tag}>")).unwrap_or(rest).trim_matches('\n');
@@ -770,7 +791,8 @@ fn relayed(t: &str, session: &Path) -> Option<String> {
         "cross-session-message" => (format!("{}发来消息", named("会话", attr("from-name"))), body.to_string()),
         _ => return None,
     };
-    Some(format!("{title}\n\n{}", body.trim()))
+    let from = (tag == "cross-session-message").then(|| "session".to_string());
+    Some(Message { role: "relayed".into(), text: format!("{title}\n\n{}", body.trim()), from, ..Default::default() })
 }
 
 fn is_real_prompt(t: &str) -> bool {
@@ -1224,6 +1246,9 @@ mod tests {
             queued("<agent-message from=\"zz\">\n改好了\n</agent-message>"),
             queued("<cross-session-message from=\"uds:/tmp/1.sock\" from-name=\"发版\" from-mode=\"prompting\">\n能一起上吗？\n</cross-session-message>"),
             queued("<div class=\"a\">这块改成蓝色</div>"),
+            queued(&to_peer("接口改好了", "后台「订单」", "3608-ab")),
+            queued("（ADE 刚重启，接着做）"),
+            queued("看这段：\n\n[ADE · 这句来自另一个任务「甲」（id 1），回它用 ade send 1 \"…\"]\n为什么会显示出来？"),
         ].join("\n")).unwrap();
         let (m, _, _) = read_window(&p, 1 << 20, 100);
         assert_eq!(m.iter().map(|m| (m.role.as_str(), m.text.as_str())).collect::<Vec<_>>(), [
@@ -1231,7 +1256,11 @@ mod tests {
             ("relayed", "子代理发来消息\n\n改好了"),
             ("relayed", "会话「发版」发来消息\n\n能一起上吗？"),
             ("user", "<div class=\"a\">这块改成蓝色</div>"),
+            ("relayed", "任务「后台「订单」」发来消息\n\n接口改好了"),
+            ("relayed", "ADE 自动发的\n\n（ADE 刚重启，接着做）"),
+            ("user", "看这段：\n\n[ADE · 这句来自另一个任务「甲」（id 1），回它用 ade send 1 \"…\"]\n为什么会显示出来？"),
         ]);
+        assert_eq!(m.iter().map(|m| m.from.as_deref()).collect::<Vec<_>>(), [None, None, Some("session"), None, Some("3608-ab"), Some("ade"), None]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -100,10 +100,10 @@ fn facts(title: &str, ms: &[Message]) -> String {
         if c.len() <= n { c.iter().collect::<String>() } else { c[..n / 3].iter().chain(['…'].iter()).chain(c[c.len() - n * 2 / 3..].iter()).collect() }
     };
     let mut l = vec![];
-    let talk: Vec<&Message> = ms.iter().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant").collect();
+    let talk: Vec<&Message> = ms.iter().filter(|m| (m.role == "user" && !m.text.starts_with("[ADE · ")) || m.role == "assistant" || m.from.as_deref().is_some_and(|f| f != "ade")).collect();
     for m in &talk[talk.len().saturating_sub(5)..] {
         if !m.text.trim().is_empty() {
-            l.push(if m.role == "user" { format!("用户说：{}", short(&m.text, 300)) } else { format!("agent：{}", short(&yade_core::blocks::plain(&m.text), 700)) });
+            l.push(if m.role == "user" { format!("用户说：{}", short(&m.text, 300)) } else if m.is_input() { short(&m.text, 300) } else { format!("agent：{}", short(&yade_core::blocks::plain(&m.text), 700)) });
         }
     }
     let steps: Vec<_> = ms.iter().rev().take(4).rev().flat_map(|m| m.ran.iter()).collect();
@@ -141,7 +141,7 @@ fn look(app: &Shared) -> Vec<Todo> {
         let busy = c.status == "busy";
         let old = with(|l| l.get(&c.id).cloned());
         let Some(d) = app.scanner.detail(&app.store, &c.id) else { continue };
-        let said = d.messages.iter().rev().find(|m| m.role == "user").map_or(0, |m| m.at);
+        let said = d.messages.iter().rev().find(|m| m.is_input()).map_or(0, |m| m.at);
         let mark = mark_of(&d.messages);
         if d.messages.is_empty() || !due(old.as_ref(), &mark, said, busy, now) {
             continue;

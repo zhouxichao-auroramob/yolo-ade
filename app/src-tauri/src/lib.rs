@@ -2197,7 +2197,7 @@ pub(crate) fn stop_reason(app: &App, t: &Task) -> String {
     }
     // 只看这一轮（最后一条派给它的话之后）它说的，别拿上一轮的话当理由
     let last = app.scanner.detail(&app.store, &t.id).and_then(|d| {
-        let from = d.messages.iter().rposition(|m| m.role == "user").map_or(0, |i| i + 1);
+        let from = d.messages.iter().rposition(|m| m.is_input()).map_or(0, |i| i + 1);
         d.messages[from..].iter().rev().find(|m| m.role == "assistant").map(|m| yade_core::blocks::plain(&m.text))
     });
     match last {
@@ -2559,7 +2559,7 @@ fn rearm_cut_off(app: &App) {
 /// 这句话已经进了它的对话记录（at 之后）
 fn prompt_landed(app: &App, id: &str, prompt: &str, at: i64) -> bool {
     let key: String = prompt.split_whitespace().collect::<String>().chars().take(30).collect();
-    app.scanner.detail(&app.store, id).is_some_and(|d| d.messages.iter().any(|m| m.role == "user" && m.at >= at - 5000 && m.text.split_whitespace().collect::<String>().contains(&key)))
+    app.scanner.detail(&app.store, id).is_some_and(|d| d.messages.iter().any(|m| m.is_input() && m.at >= at - 5000 && m.text.split_whitespace().collect::<String>().contains(&key)))
 }
 
 /// ADE 上次关的时候还有带着你的话、没接上的终端（半天内的）：这次启动接着送
@@ -4151,7 +4151,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 if let (Err(_), Some(t)) = (child(get("id")), peer(get("id"))) {
                     let d = app.scanner.detail(&app.store, &t.id).filter(|d| !d.messages.is_empty());
                     if let Some(d) = d {
-                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.role == "user" { "用户说" } else { "它说" }, m.text)).collect();
+                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.role == "user" { "用户说" } else if m.is_input() { "收到" } else { "它说" }, m.text)).collect();
                         return Ok(format!("任务「{}」最近的对话：\n\n{}", t.title, msgs.join("\n\n")));
                     }
                     let n: usize = get("lines").and_then(|v| v.parse().ok()).unwrap_or(40).clamp(5, 400);
@@ -4162,7 +4162,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 // Claude 的子任务读对话记录，比终端画面干净；其他的读终端
                 if t.cli == "claude" {
                     if let Some(d) = app.scanner.detail(&app.store, &t.id).filter(|d| !d.messages.is_empty()) {
-                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.role == "user" { "收到" } else { "它说" }, m.text)).collect();
+                        let msgs: Vec<String> = d.messages.iter().rev().take(6).rev().map(|m| format!("【{}】{}", if m.is_input() { "收到" } else { "它说" }, m.text)).collect();
                         return Ok(msgs.join("\n\n"));
                     }
                 }
@@ -4217,7 +4217,7 @@ fn api_handler(handle: tauri::AppHandle, app: Shared) -> Box<dyn Fn(&str, &std::
                 if let (Err(_), Some(t)) = (child(get("id")), peer(get("id"))) {
                     let text = get("text").ok_or("要写说什么")?;
                     let from = tasks.iter().find(|x| x.id == me.id).map(|x| x.title.clone()).unwrap_or_default();
-                    let msg = format!("{text}\n\n[ADE · 这句来自另一个任务「{from}」（id {}），回它用 ade send {} \"…\"]", me.id, me.id);
+                    let msg = yade_core::transcript::to_peer(&text, &from, &me.id);
                     if !app.terminals.activity(&t.id).is_some_and(|(alive, _)| alive) {
                         let cwd = t.cwd.clone().or_else(|| app.store.project(&t.project).map(|p| p.path)).ok_or("找不到它的目录")?;
                         resume_task(&handle, &app, &t.id, cwd, Some(msg), false)?;
@@ -4546,12 +4546,11 @@ fn restore_running(handle: &tauri::AppHandle, app: &Shared) {
         // 只对关的时候在干活的这么做：做完了的、在等你回复的，接回来停在输入框就行，不要再让它干活。
         // 「最后一条是用户的话」也只认人说的，ADE 自己发的进展通知不算（以前把通知当成没回的话，做完的任务又被拉起来干活）
         let was_busy = busy.contains(&id);
-        let unanswered = was_busy
-            && app.scanner.detail(&app.store, &id).is_some_and(|d| d.messages.last().is_some_and(|m| m.role == "user" && !m.text.starts_with("[ADE ·")));
+        let last = was_busy.then(|| app.scanner.detail(&app.store, &id).and_then(|d| d.messages.last().cloned())).flatten().filter(|m| m.is_input() && m.from.as_deref() != Some("ade") && !m.text.starts_with("[ADE ·"));
         // 子任务：做完了要交回，不然主 agent 一直等、页面上一直是「停下了」（以前写「做完了就不用管」，它真就不交了）
         let kid = t.parent.is_some();
-        let go = if unanswered {
-            Some(format!("（ADE 刚重启，打断了你上一轮，{}上面那句话你还没回。先回答它，再接着做没做完的{}）", if kid { "" } else { "用户" }, if kid { "；做完了用 ade done 交回" } else { "" }))
+        let go = if let Some(m) = last {
+            Some(format!("（ADE 刚重启，打断了你上一轮，{}上面那句话你还没回。先回答它，再接着做没做完的{}）", if kid || m.from.is_some() { "" } else { "用户" }, if kid { "；做完了用 ade done 交回" } else { "" }))
         } else if was_busy {
             Some(if kid {
                 "（ADE 刚重启，打断了你上一轮，后台跑着的命令也断了。没跑完的命令重新跑，接着做没做完的；做完了用 ade done 交回，已经都做完了就直接 ade done 交回）".to_string()

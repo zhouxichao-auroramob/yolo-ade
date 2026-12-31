@@ -407,7 +407,7 @@ fn read_window(path: &Path, window: u64, limit: usize) -> (Vec<Message>, Activit
                     "user" => {
                         if let Some(t) = user_words(&text) {
                             steps.new_turn(&mut messages, at);
-                            messages.push(Message { role: "user".into(), text: t, at, ..Default::default() });
+                            messages.push(crate::transcript::input(t, at));
                         }
                     }
                     "assistant" if !text.trim().is_empty() => messages.push(Message { role: "assistant".into(), text: text.trim().to_string(), at, ..Default::default() }),

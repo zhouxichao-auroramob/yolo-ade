@@ -741,7 +741,7 @@ function ctxMenu(el) {
 // 你最后说的那句后面什么都没有、过了 20 秒它也没在干活
 function unanswered(c, now) {
   const m = S.detail?.conversation?.id === c.id ? S.detail.messages?.at(-1) : null;
-  return m?.role === 'user' && !m.text.trimStart().startsWith('（ADE') && m.at > 0 && now - m.at > 20_000 && !c.jobs?.length;
+  return (m?.role === 'user' || m?.from && m.from !== 'ade') && m.at > 0 && now - m.at > 20_000 && !c.jobs?.length;
 }
 function saidWillGoOn(c) {
   if (working(c) || c.status === 'bgrun' || c.status === 'wait' || c.jobs?.length) return false;
@@ -4144,8 +4144,10 @@ function renderMsgs(d, c, fresh) {
     const fold = (ic, head, one, body) => `<div class="msg fired"><details data-fired="${esc(g.key)}"><summary>${icon(ic)}<span>${esc(head)}</span><b>${esc(one)}</b>${icon('right')}</summary><div class="firedbody">${md(body)}</div></details></div>`;
     // 子代理交回的报告、别的会话发来的消息：第一行是谁，下面是正文
     if (g.role === 'relayed') {
-      const [head, ...rest] = g.parts[0].text.split('\n'), body = rest.join('\n').trim();
-      return fold('users', _tb(head), body.split('\n').map(l => l.replace(/[#*`>|]+/g, ' ').trim()).find(l => /[\p{L}\p{N}]/u.test(l)) ?? '', body);
+      const [head, ...rest] = g.parts[0].text.split('\n'), body = rest.join('\n').trim(), from = g.parts[0].from;
+      // 别的任务、别的会话发来的：跟你说的分开，放左边，整段摆出来
+      if (from && from !== 'ade') return `<div class="msg brief peer"><div class="who">${icon('users')}${convOf(from) ? `<button class="link" data-open="${esc(from)}" data-tip="${_t('打开这个任务')}">${esc(_tb(head))}</button>` : `<span>${esc(_tb(head))}</span>`}<time data-at="${g.at}">${when(g.at)}</time><button class="mcopy" data-msg-copy="${esc(body)}" aria-label="${_t('复制')}" data-tip="${_t('复制这条')}">${icon('copy')}</button></div><div class="bubble">${md(body)}</div></div>`;
+      return fold(from ? 'reset' : 'users', _tb(head), body.split('\n').map(l => l.replace(/[#*`>|]+/g, ' ').trim()).find(l => /[\p{L}\p{N}]/u.test(l)) ?? '', body);
     }
     // 定时任务到点：点开看它要做的事
     if (g.role === 'command' && g.parts[0].text.startsWith('定时到点：')) {

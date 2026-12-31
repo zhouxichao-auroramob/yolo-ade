@@ -6,7 +6,7 @@ use yade_core::model::ModelSpec;
 use crate::myvoice::{Ear, Run};
 use std::io::{BufRead, Write};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 /// 正在录的那个和它的号：旧的退出时认得出自己已经被换掉，不会把新的收走
 static CHILD: Mutex<Option<(u64, std::process::Child)>> = Mutex::new(None);
