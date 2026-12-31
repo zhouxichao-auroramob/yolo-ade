@@ -520,14 +520,14 @@ fn merge_terminals(app: &App, ov: &mut Overview) {
     for c in ov.conversations.iter_mut().filter(|c| c.role.as_deref() == Some(reception::ROLE)) {
         let (status, note, approve) = reception::now_of(app, &c.id);
         c.status = status;
-        if let Some(at) = reception::last_of(&c.id) {
-            c.last_at = c.last_at.max(at);
+        if let Some((at, text)) = reception::newest_of(&c.id) {
+            c.last_at = at;
+            c.brief = Some(text);
         }
         if approve {
             c.attention = Some(note.clone());
         }
         c.note = Some(note);
-        c.brief = reception::brief_of(&c.id);
     }
     // 派出去却起不来的：直接写为什么，别只显示「没在跑」
     for (id, why) in app.store.settings_with_prefix("cant-start:") {
@@ -5792,6 +5792,10 @@ async fn reception_start(app: State<'_, Shared>, sub: String) -> Result<String, 
     blocking(move || reception::open(&app, &sub)).await?
 }
 #[tauri::command]
+async fn reception_approvals(app: State<'_, Shared>, main: String) -> Result<Vec<serde_json::Value>, String> {
+    Ok(reception::approvals(app.inner(), &main))
+}
+#[tauri::command]
 async fn reception_feed(handle: tauri::AppHandle, app: State<'_, Shared>, sub: String) -> Result<serde_json::Value, String> {
     let app = app.inner().clone();
     blocking(move || {
@@ -6051,7 +6055,7 @@ pub fn run() {
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, voice_out, voice_out_choose, voice_out_get, pilot_read, asr_start, asr_read,
             asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_guide, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_approvals, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

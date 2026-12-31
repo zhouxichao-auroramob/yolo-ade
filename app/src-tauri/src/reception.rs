@@ -518,9 +518,43 @@ pub fn send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, S
     send_as(app, &task.parent.clone().unwrap_or_else(|| task.id.clone()), to, text)
 }
 
-/// 同上，但话是 agent 自己要发的：桥据此决定哪些对象不能替你说（如给机器人的话算你本人说的）
+/// 同上，但话是 agent 自己要发的：桥据此决定哪些对象不能替你说（如给机器人的话算你本人说的）。
+/// 要你同意才能发的会等很久：先让 agent 回去，有了结果再告诉它
 pub fn agent_send(app: &Shared, task: &Task, to: &str, text: &str) -> Result<String, String> {
-    post(app, task.parent.as_deref().unwrap_or(&task.id), to, text, "agent")
+    let main = task.parent.clone().unwrap_or_else(|| task.id.clone());
+    let name = to.strip_prefix("group:").unwrap_or(to).to_string();
+    // (发的结果, agent 已经先回去了)
+    let sent = Arc::new(Mutex::new((None::<Result<String, String>>, false)));
+    {
+        let (app, main, me, to, text, name, sent) = (app.clone(), main.clone(), task.id.clone(), to.to_string(), text.to_string(), name.clone(), sent.clone());
+        std::thread::spawn(move || {
+            let r = post(&app, &main, &to, &text, "agent");
+            let mut s = sent.lock().unwrap();
+            if s.1 {
+                crate::progress::tell_now(&me, match r {
+                    Ok(_) => format!("刚才给「{name}」的消息已经发出去了"),
+                    Err(e) => format!("刚才给「{name}」的消息没发出去：{e}"),
+                });
+            } else {
+                s.0 = Some(r);
+            }
+        });
+    }
+    let sub = of_main(app, &main).map(|c| c.sub).unwrap_or_default();
+    let began = std::time::Instant::now();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let mut s = sent.lock().unwrap();
+        if let Some(r) = s.0.take() {
+            return r;
+        }
+        let held = waits_of(&sub).iter().any(|a| a["send_to"] == name.as_str());
+        if held || began.elapsed().as_secs() >= 60 {
+            s.1 = true;
+            let why = if held { "消息里有要用户确认的内容，ADE 已经在这个任务页上给出「同意 / 不发」，用户点了同意就自动发出" } else { "渠道那边还没有回应" };
+            return Ok(format!("还没发出去：{why}。发出去或没发成，ADE 都会告诉你；不用等、不用盯，别重发，也不用让用户回一句「已同意」。"));
+        }
+    }
 }
 
 /// main 是主任务的 id：它接了机器人就用那个，没有就用默认的
@@ -1652,7 +1686,8 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
     let mine = |b: &serde_json::Value| b["from_owner"].as_bool().unwrap_or(false);
     let who = |b: &serde_json::Value| if mine(b) { "你".into() } else { b["sender"].as_str().filter(|s| !s.is_empty()).unwrap_or("同事").to_string() };
     if let Some(b) = list.iter().rev().find(|b| age(b) < 24 * 3_600_000 && b["approvals"].as_array().is_some_and(|a| a.iter().any(|x| x["stale"] != true))) {
-        return ("listen".into(), if mine(b) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
+        let to = b["to"].as_str().unwrap_or_default();
+        return ("listen".into(), if !to.is_empty() { format!("发给{to}的消息等你同意") } else if mine(b) { "有一步操作等你批".into() } else { format!("处理{}的消息，有一步等你批", who(b)) }, true);
     }
     if let Some(b) = list.iter().rev().find(|b| b["state"] != "done" && age(b) < 30 * 60_000) {
         return ("busy".into(), match b["choice"]["answer"].as_str() { Some(t) => format!("正在按你选的「{t}」接着办"), None => format!("正在处理{}的消息", who(b)) }, false);
@@ -1664,28 +1699,40 @@ fn state_of(feed: &serde_json::Value, asks: &[Ask], now: i64) -> (String, String
     ("listen".into(), "在等消息".into(), false)
 }
 
-/// 各个接待最近一次有动静的时间：它不开终端、没有自己的对话记录，不这样算就一直显示创建那天
-static LAST: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+/// 各个接待最近的一条：(什么时候, 「谁：说了什么」)。它不开终端、没有自己的对话记录，不这样算就一直显示创建那天
+static NEWEST: Mutex<Option<HashMap<String, (i64, String)>>> = Mutex::new(None);
 
-pub fn last_of(sub: &str) -> Option<i64> {
-    LAST.lock().unwrap().as_ref()?.get(sub).copied().filter(|t| *t > 0)
-}
-
-/// 各个接待最近收到的一条：「谁：说了什么」
-static BRIEF: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-
-pub fn brief_of(sub: &str) -> Option<String> {
-    BRIEF.lock().unwrap().as_ref()?.get(sub).cloned()
+pub fn newest_of(sub: &str) -> Option<(i64, String)> {
+    NEWEST.lock().unwrap().as_ref()?.get(sub).cloned().filter(|n| n.0 > 0)
 }
 
 /// 记下最近一条，返回变没变
-fn keep_brief(sub: &str, feed: &serde_json::Value) -> bool {
-    let mut g = BRIEF.lock().unwrap();
-    let m = g.get_or_insert_with(HashMap::new);
-    match latest(feed) {
-        Some(t) => m.insert(sub.to_string(), t.clone()) != Some(t),
-        None => false,
-    }
+fn keep_newest(sub: &str, feed: &serde_json::Value) -> bool {
+    let n = newest(feed).unwrap_or_default();
+    NEWEST.lock().unwrap().get_or_insert_with(HashMap::new).insert(sub.to_string(), n.clone()) != Some(n)
+}
+
+/// 各个接待眼前等你同意的几步
+static WAITS: Mutex<Option<HashMap<String, Vec<serde_json::Value>>>> = Mutex::new(None);
+
+/// 这个任务的接待在等你同意的：任务页上直接给出来，不用先点进接待
+pub fn approvals(app: &crate::App, main: &str) -> Vec<serde_json::Value> {
+    of_main(app, main).map(|c| waits_of(&c.sub)).unwrap_or_default()
+}
+
+fn waits_of(sub: &str) -> Vec<serde_json::Value> {
+    WAITS.lock().unwrap().as_ref().and_then(|m| m.get(sub).cloned()).unwrap_or_default()
+}
+
+fn waits_in(feed: &serde_json::Value) -> Vec<serde_json::Value> {
+    feed.as_array().into_iter().flatten().flat_map(|b| {
+        let who = if b["from_owner"] == true { "" } else { b["sender"].as_str().unwrap_or_default() };
+        b["approvals"].as_array().into_iter().flatten().filter(|a| a.is_object() && a["stale"] != true).map(move |a| {
+            let mut a = a.clone();
+            a["who"] = who.into();
+            a
+        })
+    }).collect()
 }
 
 /// 对方的 AI 代发的消息，开头都是同一句声明：列表里跳过它，露出正文，不然几条看着一模一样
@@ -1700,26 +1747,28 @@ fn past_notice(t: &str) -> &str {
     rest
 }
 
-/// 别人发来的优先；只有你自己跟它说过话，就写你那句
-fn latest(feed: &serde_json::Value) -> Option<String> {
+/// 最近的一条，收到的、回的、发出去的都算。名字和时间取自同一条，免得一个人的话配上另一个人的时间
+fn newest(feed: &serde_json::Value) -> Option<(i64, String)> {
     let list = feed.as_array()?;
-    let words = |b: &serde_json::Value| b["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).flat_map(|t| past_notice(t).split_whitespace()).collect::<Vec<_>>().join(" ");
-    let newest = |owner: bool| list.iter().filter(|b| b["from_owner"].as_bool().unwrap_or(false) == owner && !words(b).is_empty()).max_by_key(|b| b["at"].as_i64());
+    let flat = |t: &str| past_notice(t).split_whitespace().collect::<Vec<_>>().join(" ");
     let named = |b: &serde_json::Value| b["sender"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
-    let (b, who) = match newest(false) {
-        // 这条没带名字：同一个人别的消息里有就用
-        Some(b) => (b, named(b).or_else(|| list.iter().filter(|x| x["sender_id"].is_string() && x["sender_id"] == b["sender_id"]).find_map(named)).unwrap_or("同事".into())),
-        None => (newest(true)?, "你".into()),
-    };
-    Some(format!("{who}：{}", yade_core::transcript::shorten(&words(b), 80)))
-}
-
-/// 收到消息、回了话、处理完，哪个最晚算哪个
-fn last_in(feed: &serde_json::Value) -> i64 {
-    feed.as_array().into_iter().flatten().flat_map(|b| {
-        let said = b["replies"].as_array().into_iter().flatten().filter_map(|r| r["at"].as_i64());
-        [b["at"].as_i64(), b["done_at"].as_i64()].into_iter().flatten().chain(said).collect::<Vec<_>>()
-    }).max().unwrap_or(0)
+    // 这条没带名字：同一个人别的消息里有就用
+    let who = |b: &serde_json::Value| named(b).or_else(|| list.iter().filter(|x| x["sender_id"].is_string() && x["sender_id"] == b["sender_id"]).find_map(named)).unwrap_or("同事".into());
+    let all = list.iter().flat_map(|b| {
+        let (at, own) = (b["at"].as_i64().unwrap_or(0), b["from_owner"] == true);
+        let said = b["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(flat).collect::<Vec<_>>().join(" ");
+        let first = match (b["choice"]["answer"].as_str(), b["to"].as_str().filter(|t| !t.is_empty())) {
+            (Some(a), _) => (at, "你定了".to_string(), a.to_string()),
+            (_, Some(to)) => (at, format!("发给{to}"), said),
+            _ => (at, if own { "你".into() } else { who(b) }, said),
+        };
+        let replies = b["replies"].as_array().into_iter().flatten().map(move |r| {
+            (r["at"].as_i64().filter(|t| *t > 0).unwrap_or(at), if own { "回你".into() } else { format!("回{}", who(b)) }, flat(r["text"].as_str().unwrap_or_default()))
+        });
+        std::iter::once(first).chain(replies).collect::<Vec<_>>()
+    });
+    let (at, who, text) = all.filter(|x| !x.2.trim().is_empty()).max_by_key(|x| x.0)?;
+    Some((at, format!("{who}：{}", yade_core::transcript::shorten(&text, 80))))
 }
 
 /// 每 4 秒看一眼各个接待在忙什么，变了就让页面刷新
@@ -1729,25 +1778,23 @@ pub fn watch_now(app: Shared, changed: impl Fn() + Send + 'static) {
         if bridge().is_some() {
             // 停着的接待不会再有新动静：读一次就够
             for c in all(&app).into_iter().filter(|c| !(c.on && running(&c.sub))) {
-                if !LAST.lock().unwrap().get_or_insert_with(HashMap::new).contains_key(&c.sub) {
-                    let f = feed_all(&app, &c.sub);
-                    keep_brief(&c.sub, &f);
-                    let at = last_in(&f);
-                    LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub, at);
+                if !NEWEST.lock().unwrap().get_or_insert_with(HashMap::new).contains_key(&c.sub) {
+                    keep_newest(&c.sub, &feed_all(&app, &c.sub));
                 }
             }
             let mut moved = false;
+            let mut waits = HashMap::new();
             let next: HashMap<_, _> = all(&app).into_iter().filter(|c| c.on && running(&c.sub)).map(|c| {
                 let (f, now) = (feed(&app, &c.sub), yade_core::now_ms());
                 settle_asks(&app, &c, &f, now);
                 hand_jobs(&app, &c); // 在消息渠道那边定的：看到了马上交给主 agent 去办
                 let f = joined(f, main_feed(&app, &c));
-                let at = last_in(&f);
-                moved |= LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert(c.sub.clone(), at) != Some(at);
-                moved |= keep_brief(&c.sub, &f);
+                moved |= keep_newest(&c.sub, &f);
+                waits.insert(c.sub.clone(), waits_in(&f));
                 let s = state_of(&f, &asks(&app, &c.sub), now);
                 (c.sub, s)
             }).collect();
+            moved |= WAITS.lock().unwrap().replace(waits.clone()) != Some(waits);
             let mut g = NOW.lock().unwrap();
             if moved || g.as_ref() != Some(&next) {
                 *g = Some(next);
@@ -1766,7 +1813,7 @@ pub fn is_listener(cmd: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_shown, can_pick, merged, decide_there, to_reply, add_step, focus_text, steps_text, pick_model, with_moved, joined, latest, quoted, choice_for, from_ade, last_in, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
+    use super::{as_shown, can_pick, merged, decide_there, to_reply, add_step, focus_text, steps_text, pick_model, with_moved, joined, newest, waits_in, quoted, choice_for, from_ade, parse_ask, pick, reply_for, send_words, state_of, whole_reply, Ask};
     use serde_json::json;
 
     #[test]
@@ -1866,14 +1913,21 @@ mod tests {
     fn says_what_reception_is_doing() {
         let now = 100_000_000;
         assert_eq!(state_of(&json!([{"state": "done", "at": now, "approvals": []}]), &[], now).0, "listen");
-        assert_eq!(last_in(&json!([{"at": 10, "done_at": 40, "replies": [{"at": 30}]}, {"at": 20, "done_at": null, "replies": [{"at": 50}]}])), 50);
-        assert_eq!(last_in(&json!([])), 0);
-        // 最近一条是谁说的什么：没带名字的用同一个人别的消息里的名字；你自己跟它说的排在别人后面
-        let f = json!([{"at": 1, "sender": "小王", "sender_id": "a", "texts": ["早"]}, {"at": 5, "sender": "", "sender_id": "a", "texts": ["导出\n 又失败了", "看下"]}, {"at": 9, "from_owner": true, "texts": ["好"]}]);
-        assert_eq!(latest(&f).as_deref(), Some("小王：导出 又失败了 看下"));
-        assert_eq!(latest(&json!([{"at": 9, "from_owner": true, "texts": ["好"]}])).as_deref(), Some("你：好"));
-        assert_eq!(latest(&json!([{"at": 9, "texts": [""]}])), None);
-        assert_eq!(latest(&json!([{"at": 9, "sender": "小王", "texts": ["【AI 代发】本条由助手整理。\n关键数字建议人工复核。\n\n导出改好了\n请再看"]}])).as_deref(), Some("小王：导出改好了 请再看"));
+        // 最近一条是谁说的什么：没带名字的用同一个人别的消息里的名字
+        let f = json!([{"at": 1, "sender": "小王", "sender_id": "a", "texts": ["早"]}, {"at": 5, "sender": "", "sender_id": "a", "texts": ["导出\n 又失败了", "看下"]}]);
+        assert_eq!(newest(&f), Some((5, "小王：导出 又失败了 看下".into())));
+        assert_eq!(newest(&json!([{"at": 9, "from_owner": true, "texts": ["好"]}])), Some((9, "你：好".into())));
+        assert_eq!(newest(&json!([{"at": 9, "texts": [""]}])), None);
+        assert_eq!(newest(&json!([{"at": 9, "sender": "小王", "texts": ["【AI 代发】本条由助手整理。\n关键数字建议人工复核。\n\n导出改好了\n请再看"]}])).unwrap().1, "小王：导出改好了 请再看");
+        // 名字和时间是同一条的：小王早上问的、后来回的他，刚刚又给小高发了一条
+        let old = json!({"at": 10, "done_at": 40, "sender": "小王", "texts": ["导出好了吗"], "replies": [{"at": 30, "text": "好了"}]});
+        assert_eq!(newest(&json!([old])), Some((30, "回小王：好了".into())));
+        assert_eq!(newest(&json!([old, {"at": 50, "from_owner": true, "to": "小高", "texts": ["地址换了"]}])), Some((50, "发给小高：地址换了".into())));
+        assert_eq!(newest(&json!([old, {"at": 60, "from_owner": true, "texts": ["选择：同意（回答你的请示…"], "choice": {"answer": "同意"}}])), Some((60, "你定了：同意".into())));
+        // 发出去之前等你同意的
+        let held = json!([{"state": "done", "at": now, "from_owner": true, "to": "小高", "texts": [], "approvals": [{"id": "a", "send_to": "小高"}, {"id": "b", "stale": true}]}]);
+        assert_eq!(state_of(&held, &[], now), ("listen".into(), "发给小高的消息等你同意".into(), true));
+        assert_eq!(waits_in(&held).iter().map(|a| a["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a"]);
         let s = state_of(&json!([{"state": "handling", "at": now - 5000, "sender": "小王", "approvals": []}]), &[], now);
         assert_eq!((s.0.as_str(), s.1.as_str()), ("busy", "正在处理小王的消息"));
         // 你自己说的、你在卡片上选的：不写你的名字，免得看着像别人发来的

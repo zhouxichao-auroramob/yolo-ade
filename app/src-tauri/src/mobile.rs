@@ -977,6 +977,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "messages": messages,
             "menu": menu,
             "secrets": crate::secret::cards(app, id),
+            "approvals": crate::reception::approvals(app, id),
             "context": d.context,
             "swap": d.swap,
             "nudge": d.nudge,

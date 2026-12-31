@@ -809,6 +809,12 @@ Object.assign(EN, {
   [`同意了，接着做`]: `Approved, carrying on`,
   [`没同意，这步不做`]: `Declined, this step is skipped`,
   [`已经做了`]: `Done without asking`,
+  [`消息里可能有不该外发的内容：`]: `The message may contain something that should not go out: `,
+  [`。同意后马上发出`]: `. It goes out as soon as you approve`,
+  [`不发`]: `Don't send`,
+  [`同意了，正在发出`]: `Approved, sending`,
+  [`没同意，这条不发`]: `Declined, it won't be sent`,
+  [`等你同意后发出`]: `Goes out once you approve`,
 });
 // ADE 自己的新版
 Object.assign(EN, {
