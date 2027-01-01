@@ -630,6 +630,10 @@ const EN_RE = [
   [/^没起来：终端一开就关了$/, `Didn't start: the terminal closed right away`],
   [/^没起来：/, `Didn't start: `],
   [/^出错了：/, 'Error: '], [/^出错：/, 'Error: '],
+  [/^连接被拦下了，可能是代理没开或防火墙拦截/, 'Connection blocked — the proxy may be off, or a firewall is in the way'], [/^代理连不上/, `Can't reach the proxy`], [/^回复到一半断了/, 'The reply was cut off'], [/^模型那边太忙/, 'The model is overloaded'],
+  [/^请求太多，被限流了/, 'Rate limited'], [/^网络不通/, 'No network'], [/^模型服务出错/, 'Model service error'], [/，正在自动重试/, ' — retrying automatically'], [/（第 (\d+)\/(\d+) 次）/, ' ($1 of $2)'], [/（第 (\d+) 次）/, ' (try $1)'],
+  [/^被 Claude 的安全检查拦下了，没有执行$/, `Blocked by Claude's safety check; not run`], [/^自动权限检查没给出结果，没有执行$/, 'The automatic permission check gave no result; not run'],
+  [/^自动权限检查要它重新提交一次，没有执行$/, 'The automatic permission check asked for it to be resubmitted; not run'], [/^会话中途断了，这一步做没做完不清楚$/, 'The session was cut off; unclear whether this step finished'],
   [/（登录或额度的问题，ADE 不会自动重试，要你处理）/, ' (login or quota problem — ADE won\'t retry, needs you)'],
   [/（停下来了，ADE 过一会儿会自动让它接着做）/, ' (stopped — ADE will make it continue shortly)'],
   [/（停下来后 ADE 会自动重试）/, ' (ADE will retry once it stops)'],
@@ -994,9 +998,7 @@ EN["在想下一步"] ??= "Thinking";
 EN["刚接手，还没动手"] ??= "Just picked it up";
 EN["回复到一半断了"] ??= "The reply was cut off";
 EN["电脑睡着，回复断了"] ??= "The computer went to sleep mid-reply";
-EN["没连上网"] ??= "No connection";
 EN["模型那边太忙"] ??= "The model is overloaded";
-EN["马上自动接着做"] ??= "Continuing automatically";
 EN["上一版问的，你答了还没发"] ??= "Asked earlier; your answer isn't sent yet";
 EN["之前问的「"] ??= "Earlier question \"";
 EN["定完会一起回给对方"] ??= "Sent with your decision";
@@ -1226,7 +1228,7 @@ EN["下面有更新的一份，在那边选"] ??= "There is a newer one below, a
 for (const [k, v] of Object.entries({"写成专业 prompt": "Write a professional prompt", "「{0}」提了 {1} 次，还没说清要改成什么样": "You have raised “{0}” {1} times without saying what it should become", "换个问法：{0}": "Ask it this way: {0}", "点一下，用专业的说法写成 prompt": "Click to turn it into a prompt that uses the right term", "原来没说清：{0}": "Was unclear: {0}", "{0} 秒": "{0}s", "已经说清楚了，不用改": "Already clear, nothing to change", "专业 prompt": "Professional prompt", "正在重写…": "Rewriting…", "正在看最近的对话，把你写的改写成专业 prompt…": "Reading the recent conversation and turning what you wrote into a professional prompt…", "正在看你最近说的几句，挑没说清的改写…": "Looking for something unclear in what you said recently…", "最近说的都清楚，不用改写。想改哪句，写在输入框里再点": "What you said recently is clear, nothing to rewrite. To rewrite something, type it here and click again", "根据你最近说的：": "Based on what you said: ", "看最近的对话，找出哪里没说清，替你写成一段专业的 prompt。再点一下恢复原文": "Reads the recent conversation, points out what is unclear and writes a professional prompt for you. Click again to restore your text", "重新写一份": "Write another one", "填进去以后还能改，再点一下图标恢复原文": "You can still edit it. Click the icon again to restore your text", "先写一句你想要的，再点这里": "Write what you want first, then click here", "语音输入": "Voice input", "任务进展": "Task progress", "接待": "Reception", "翻译": "Translation", "后台小模型": "Background models", "语音改错字、写任务进展这些小事用的模型。语音默认跟任务的主 agent 用同一家，点模型名可以换；写 prompt、任务进展也跟主 agent，翻译在任务的「转翻译」里换": "Models used for small jobs such as fixing misheard words and writing task progress. Voice follows the task's main agent by default; click the model name to change it. Prompts and progress follow the main agent too; change translation in the task's translation settings", "语音输入用": "Voice input uses", "改回跟主 agent": "Follow the main agent again", "跟主 agent 用同一家": "Follows the main agent", "今天": "Today", "近 14 天": "Last 14 days"})) EN[k] ??= v;
 EN_RE.push([/^子代理(「.*」)?交回了$/, (_, n) => `Subagent ${n ?? ''} reported back`.replace('  ', ' ')], [/^子代理(「.*」)?发来消息$/, (_, n) => `Message from subagent ${n ?? ''}`.trim()], [/^任务(「.*」)发来消息$/, (_, n) => `Message from task ${n}`], [/^ADE 自动发的$/, () => 'Sent by ADE'], [/^会话(「.*」)?发来消息$/, (_, n) => `Message from session ${n ?? ''}`.trim()]);
 Object.assign(EN, {
-  [`GitHub 提交`]: `GitHub commits`, [`最近 30 天`]: `Last 30 days`, [`正在读取`]: `Reading`, [`读取`]: ``, [`次提交`]: `commits`, [`行`]: `lines`, [`个仓库`]: `repositories`, [`另外`]: `Another`,
+  [`正在读取`]: `Reading`, [`读取`]: ``, [`次提交`]: `commits`, [`行`]: `lines`, [`个仓库`]: `repositories`, [`另外`]: `Another`,
   [`gh 还没登录：在终端运行 gh auth login，登录后这里会显示`]: `gh is not signed in: run gh auth login in a terminal and this fills in`,
   [`这次没读到，稍后会再试：`]: `Could not read this time, will retry: `, [`第一次要读最近 30 天的，大约一分钟`]: `The first read covers the last 30 days and takes about a minute`,
   [`粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。`]: `A rough count for your GitHub account: the 20 most recently updated branches of each repository, without merge commits; generated files count as lines too.`,
@@ -1251,3 +1253,16 @@ EN["这段时间没有提交"] ??= "No commits in this period";
 EN["点击在浏览器中查看改动"] ??= "Click to see the changes in your browser";
 EN["显示更多（还有 {0} 次）"] ??= "Show more ({0} left)";
 Object.assign(EN, { [`打开这个任务`]: `Open this task` });
+Object.assign(EN, {
+  [`提交次数`]: `Commits`, [`新增行数`]: `Lines added`, [`删除行数`]: `Lines deleted`, [`提交过的仓库`]: `Repositories`, [`占`]: `·`,
+  [`昨天 {0} 次`]: `{0} yesterday`, [`平均每天 {0} 次`]: `{0} a day on average`, [`平均每次提交 {0} 行`]: `{0} lines per commit on average`, [`是新增的 {0}%`]: `{0}% of lines added`,
+  [`{0}：{1} 次提交`]: `{0}: {1} commits`, [`提交时段`]: `When you commit`, [`最多：{0}`]: `Busiest: {0}`,
+  [`按仓库`]: `By repository`, [`仓库`]: `Repository`, [`点开看每次提交`]: `Open one to see its commits`, [`显示其余 {0} 个仓库`]: `Show {0} more repositories`,
+});
+Object.assign(EN, {
+  [`撤回`]: `Take back`, [`放回输入框，改好再发`]: `Puts it back in the box so you can edit and resend`, [`Codex 会先停下手上这一步，这句放回输入框`]: `Codex stops its current step first; this goes back in the box`,
+  [`重连中`]: `Reconnecting`, [`会自动接着做，不用你操作`]: `Continues by itself — nothing to do`,
+  [`连接被拦下了，可能是代理没开或防火墙拦截`]: `Connection blocked — the proxy may be off, or a firewall is in the way`, [`代理连不上`]: `Can't reach the proxy`, [`网络不通`]: `No network`,
+  [`请求太多，被限流了`]: `Rate limited`, [`模型服务出错`]: `Model service error`,
+  [`它已经收到这句了，撤不回来`]: `It already has this message, so it can't be taken back`, [`没撤成，话还在它那边排着，可以打开终端自己改`]: `Couldn't take it back; it's still queued. Open the terminal to edit it`,
+});

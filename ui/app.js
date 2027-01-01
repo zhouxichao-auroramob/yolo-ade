@@ -762,9 +762,13 @@ function saidWillGoOn(c) {
   if (/暂停|先停|停在这|(叫|让|找|喊|通知)我(再)?(接着|继续)|随时(叫|找)我|\b(paused|on hold|let me know when|ping me when|waiting for)\b/i.test(m.text.slice(-400))) return false;
   return true;
 }
-// 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
-const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
-const probText = L => _tb(L.problem_kind === 'stall' ? L.problem : _t('出错了：') + L.problem);
+// 连不上模型时 CLI 报的英文，换成一句中文；认不出的照原样（跟 neterr.rs 的 why 一致）
+const NET_WHY = [[/firewall|ECONNREFUSED/i, '连接被拦下了，可能是代理没开或防火墙拦截'], [/mid-response|stopped arriving|connection lost/i, '回复到一半断了'], [/went to sleep/i, '电脑睡着，回复断了'], [/proxy/i, '代理连不上'],
+  [/overloaded|\b529\b/i, '模型那边太忙'], [/rate limit|too many requests|\b429\b/i, '请求太多，被限流了'], [/internet|network|ENET|ECONN|ETIMEDOUT|timed? ?out|connection (error|failed|dropped)/i, '网络不通'], [/internal server error|\b50[0234]\b/i, '模型服务出错']];
+const netWhy = t => { const hit = NET_WHY.find(([re]) => re.test(t)); return hit ? _t(hit[1]) : t.replace(/^API Error: /, ''); };
+// 出问题的三种：终端报错（「出错了」）、连不上正在自己重试（「重连中」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
+const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err${L.problem_kind === 'retry' ? ' wait' : ''}">${L.problem_kind === 'retry' ? _t('重连中') : L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
+const probText = L => _tb(L.problem_kind === 'error' ? _t('出错了：') + L.problem : L.problem);
 function jobsHtml(c) {
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   if (!jobs.length) return '';
@@ -839,6 +843,7 @@ const stIcon = (st, tip) => `<span class="st ${st}" data-tip="${tip ? esc(tip) :
 // 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
 // 学士帽：写成专业 prompt
 ICONS.expert = '<path d="M12 4 2.5 9 12 14l9.5-5L12 4z"/><path d="M6.5 11.3V16c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4v-4.7"/><path d="M21.5 9v5.5"/>';
+ICONS.recall = '<path d="M8.5 5 4 9.5 8.5 14"/><path d="M4.5 9.5h10a5 5 0 0 1 0 10H9"/>';
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
 
 // ---------- 时间 ----------
@@ -3021,19 +3026,63 @@ function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
   return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 14 天`)} ${tok(tokSum(a.total.d14))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
-// GitHub 上提交了几次、改了多少行。没装 gh 就不显示；没登录、没读成时说清楚
+// 折线、柱子的横轴写哪几格：钟点每 3 小时一个，30 天每 5 天一个，14 天每天一个
+function axisLabel(at, i, n, r) {
+  const d = new Date(at);
+  if (r === 'today') return d.getHours() % 3 ? '' : `${d.getHours()}${_t('点')}`;
+  return r === 'all' && i % 5 && i !== n - 1 ? '' : `${d.getMonth() + 1}-${d.getDate()}<em${d.getDay() % 6 ? '' : ' class="we"'}>${WD()[d.getDay()]}</em>`;
+}
+const slotName = (at, byHour) => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()} ${WD()[d.getDay()]}`; };
+ICONS.commit = '<circle cx="12" cy="12" r="3.6"/><path d="M2.5 12h5.9M15.6 12h5.9"/>';
+ICONS.minus = '<path d="M5 12h14"/>';
+const num = v => v.toLocaleString('en-US');
+// GitHub 上提交了几次、改了多少行：四个数、每天的柱子、一周里几点提交得多、各仓库。没装 gh 就不显示；没登录、没读成时说清楚
 function githubHtml(g, r) {
   if (!g) return '';
-  const t = g.total[r], when0 = r === 'all' ? _t('最近 30 天') : '', n = v => v.toLocaleString('en-US');
   const why = g.err === 'login' ? _t('gh 还没登录：在终端运行 gh auth login，登录后这里会显示') : g.err ? `${_t('这次没读到，稍后会再试：')}${g.err}` : '';
-  const title = `<div class="ctitle">${_t('GitHub 提交')}${when0 ? `<span class="sub">${when0}</span>` : ''}<span class="cmax">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : g.at ? `${esc(g.login)} · ${when(g.at)}${_t('读取')}` : ''}</span></div>`;
-  if (!g.at) return `<div class="card gh">${title}<div class="empty sm">${why ? esc(why) : _t('第一次要读最近 30 天的，大约一分钟')}</div></div>`;
-  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits);
-  const repo = ([k, v]) => { const key = 'g:' + k, open = S.statsOpen.get(key); return `<details class="ghrepo" data-key="${esc(key)}"${open ? ' open' : ''}><summary class="ghr"><span class="sn">${icon('right')}${esc(k)}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></summary>${open ? ghCommitsHtml(k, r, g.at) : ''}</details>`; };
-  return `<div class="card gh">${title}
-    <div class="ghs"><span><b>${n(t.commits)}</b>${_t('次提交')}</span><span><b class="add">+${n(t.add)}</b>${_t('行')}</span><span><b class="del">−${n(t.del)}</b>${_t('行')}</span><span class="sub">${rows.length} ${_t('个仓库')}</span></div>
-    ${rows.map(repo).join('') || `<div class="empty sm">${_t('这段时间没有提交')}</div>`}
-    <div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div></div>`;
+  if (!g.at) return `<div class="card"><div class="empty sm">${why ? esc(why) : `${g.busy ? '<i class="spin"></i>' : ''}${_t('第一次要读最近 30 天的，大约一分钟')}`}</div></div>`;
+  const t = g.total[r], rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits);
+  const state = `<div class="sub gh-at">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : `${esc(g.login)} · ${when(g.at)}${_t('读取')}`}</div>`;
+  const note = `<div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div>`;
+  const days = {today: 1, d14: 14, all: 30}[r], top = rows[0];
+  const tile = (ic, cls, name, v, sub) => `<div class="kpi ${cls}"><span class="kl"><i class="kic">${icon(ic)}</i>${name}</span><b>${v}</b><span class="ks">${sub}</span></div>`;
+  const tiles = `<div class="kpis4">${tile('commit', 'main', _t('提交次数'), num(t.commits), r === 'today' ? _t('昨天 {0} 次', num(g.days.at(-2)[1].commits)) : _t('平均每天 {0} 次', num(Math.round(t.commits / days))))}
+    ${tile('plus', 'add', _t('新增行数'), '+' + num(t.add), t.commits ? _t('平均每次提交 {0} 行', num(Math.round(t.add / t.commits))) : '')}
+    ${tile('minus', 'del', _t('删除行数'), '−' + num(t.del), t.add ? _t('是新增的 {0}%', Math.round(t.del / t.add * 100)) : '')}
+    ${tile('folder', '', _t('提交过的仓库'), num(rows.length), top ? esc(`${top[0].split('/').pop()} ${_t('占')} ${Math.round(top[1].commits / t.commits * 100)}%`) : '')}</div>`;
+  if (!rows.length) return `<div class="ghx">${tiles}<div class="card"><div class="empty sm">${_t('这段时间没有提交')}</div></div>${state}${note}</div>`;
+  return `<div class="ghx">${tiles}<div class="gh-two">${ghTrend(g, r)}${r === 'today' ? '' : ghPunch(g.punch[r])}</div>${ghRepos(rows, r, g.at)}${state}${note}</div>`;
+}
+// 个别日子搬进来几十万行生成的文件，会把别的日子压成一条线：高得太多的截断，数字写在柱子上
+function barTop(list) { const l = list.filter(Boolean).sort((a, b) => a - b), max = l.at(-1) ?? 1, p = l[Math.floor(l.length * .9)] ?? 1; return max > p * 2.5 ? p * 1.25 : max; }
+// 上面是提交次数，下面是行数：新增往上、删除往下，用同一个刻度
+function ghTrend(g, r) {
+  const byHour = r === 'today', series = byHour ? g.hours : g.days.slice(r === 'd14' ? -14 : 0), v = series.map(x => x[1]);
+  const most = Math.max(1, ...v.map(x => x.commits)), up = barTop(v.map(x => x.add)), down = barTop(v.map(x => x.del)), LINES = 130, px = LINES / (up + down);
+  const peak = v.findIndex(x => x.commits === most), high = Math.max(...v.map(x => x.add));
+  const bar = (k, n, h) => n ? `<i class="${k}" style="height:${h}"></i>` : '';
+  const cols = series.map(([at, x], i) => `<div class="gt-c" data-tip="${esc(_t('{0}：{1} 次提交', slotName(at, byHour), num(x.commits)))}" data-tip-sub="+${num(x.add)}　−${num(x.del)}">
+    <div class="gt-n">${i === peak ? `<em>${num(x.commits)}</em>` : ''}${bar('', x.commits, `${x.commits / most * 100}%`)}</div>
+    <div class="gt-l" style="height:${Math.round(up * px)}px">${x.add && (x.add > up || x.add === high) ? `<em>${tok(x.add)}</em>` : ''}${bar(x.add > up ? 'add cut' : 'add', x.add, `${Math.min(1, x.add / up) * 100}%`)}</div>
+    <div class="gt-l d" style="height:${Math.round(down * px)}px">${bar(x.del > down ? 'del cut' : 'del', x.del, `${Math.min(1, x.del / down) * 100}%`)}</div>
+    <span class="gt-x">${axisLabel(at, i, series.length, r)}</span></div>`).join('');
+  return `<div class="card"><div class="ctitle">${byHour ? _t('今天每小时') : r === 'd14' ? _t('最近 14 天（每天）') : _t('最近 30 天（每天）')}<span class="legend"><i class="n"></i>${_t('提交次数')}<i class="a"></i>${_t('新增行数')}<i class="d"></i>${_t('删除行数')}</span></div><div class="gt">${cols}</div></div>`;
+}
+// 一周里几点提交得多：颜色越深越多
+function ghPunch(p) {
+  const all = p.flat(), max = Math.max(1, ...all), at = all.indexOf(max), name = i => `${WD()[(Math.floor(i / 24) + 1) % 7]} ${i % 24} ${_t('点')}`;
+  return `<div class="card"><div class="ctitle">${_t('提交时段')}<span class="cmax">${_t('最多：{0}', name(at))}</span></div><div class="gp">${p.map((row, d) => `<span>${WD()[(d + 1) % 7]}</span>${row.map((n, h) => `<i data-tip="${esc(_t('{0}：{1} 次提交', name(d * 24 + h), num(n)))}"${n ? ` style="--v:${Math.round(14 + (n / max) ** .8 * 86)}%"` : ''}></i>`).join('')}`).join('')}<span></span>${[0, 6, 12, 18].map(h => `<span class="gp-x">${h}${_t('点')}</span>`).join('')}</div></div>`;
+}
+const GH_TOP = 8;
+function ghRepos(rows, r, at) {
+  const most = rows[0][1].commits, more = rows.length - GH_TOP;
+  const repo = ([k, v]) => {
+    const key = 'g:' + k, open = S.statsOpen.get(key), [owner, name] = k.split('/');
+    return `<details class="ghrepo" data-key="${esc(key)}"${open ? ' open' : ''}><summary class="ghr"><span class="sn">${icon('right')}<b>${esc(name)}</b><small>${esc(owner)}</small></span><span class="sbar"><i style="width:${(v.commits / most * 100).toFixed(1)}%"></i></span><b>${num(v.commits)}</b><i class="add">+${num(v.add)}</i><i class="del">−${num(v.del)}</i></summary>${open ? ghCommitsHtml(k, r, at) : ''}</details>`;
+  };
+  return `<div class="card gh"><div class="ctitle">${_t('按仓库')}<span class="cmax">${_t('点开看每次提交')}</span></div>
+    <div class="ghr thead"><span class="sn">${_t('仓库')}</span><span></span><span>${_t('提交次数')}</span><span>${_t('新增行数')}</span><span>${_t('删除行数')}</span></div>
+    ${rows.slice(0, S.ghAll ? undefined : GH_TOP).map(repo).join('')}${more > 0 ? `<button class="ghost sm gh-all" data-gh-all>${S.ghAll ? _t('收起') : _t('显示其余 {0} 个仓库', more)}</button>` : ''}</div>`;
 }
 // 展开一个仓库：每次提交的说明、时间、行数，点了在浏览器里看改动。GitHub 重新读过、换了时间范围就再取
 const ghCommits = new Map();
@@ -3045,7 +3094,7 @@ function ghCommitsHtml(repo, r, at) {
     invoke('github_commits', {repo, days: {today: 1, d14: 14, all: 30}[r], tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => l ?? []).then(list => { ghCommits.set(key, {at, list, shown: ghCommits.get(key).shown}); if (S.pop?.kind === 'stats') renderPop(); });
   }
   if (!l) return `<div class="ghcs"><div class="empty sm"><i class="spin"></i></div></div>`;
-  const num = v => v.toLocaleString('en-US'), more = l.length - had.shown;
+  const more = l.length - had.shown;
   return `<div class="ghcs">${l.slice(0, had.shown).map(c => `<button class="ghr ghc" data-gh-commit="${esc(`${repo}/commit/${c.oid}`)}" data-tip="${esc(c.title ?? '')}" data-tip-sub="${_t('点击在浏览器中查看改动')}"><span class="sn">${esc(c.title ?? c.oid.slice(0, 7))}</span><span class="sub">${esc(when(c.at))}</span><i class="add">${c.lines ? '+' + num(c.lines[0]) : ''}</i><i class="del">${c.lines ? '−' + num(c.lines[1]) : ''}</i></button>`).join('')}${more > 0 ? `<button class="ghost sm" data-gh-more="${esc(key)}">${_t('显示更多（还有 {0} 次）', num(more))}</button>` : ''}</div>`;
 }
 // 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
@@ -3075,7 +3124,7 @@ function statsHtml() {
   const byHour = r === 'today';
   const fr = t => t.input + t.output + t.cache_write;
   const max = Math.max(1, ...series.map(([, t]) => tokSum(t))), fmax = Math.max(1, ...series.map(([, t]) => fr(t)));
-  const label = at => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()} ${WD()[d.getDay()]}`; };
+  const label = at => slotName(at, byHour);
   const W = 1000, H = 200, n = series.length, x = i => n > 1 ? i / (n - 1) * W : W / 2;
   const ya = v => (H - v / max * (H - 8)).toFixed(1), yf = v => (H - v / fmax * (H - 8)).toFixed(1);
   const drawn = series.filter(([at]) => at <= Date.now()), lastX = x(drawn.length - 1).toFixed(1);
@@ -3084,11 +3133,7 @@ function statsHtml() {
   // 每个点画个圆点（svg 是拉伸的，圆点用 html 放上去才不会变扁）
   const dots = drawn.map(([, t], i) => [[ya(tokSum(t)), ''], [yf(fr(t)), ' f']].map(([y, c]) => `<i class="ld${c}" style="left:${(x(i) / W * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%"></i>`).join('')).join('');
   // 横轴：分隔线 + 钟点或日期
-  const ticks = [];
-  series.forEach(([at], i) => {
-    const d = new Date(at);
-    if (byHour ? d.getHours() % 3 === 0 : r === 'all' ? i % 5 === 0 || i === n - 1 : true) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}<em${d.getDay() % 6 ? '' : ' class="we"'}>${WD()[d.getDay()]}</em>`]);
-  });
+  const ticks = series.map(([at], i) => [i, axisLabel(at, i, n, r)]).filter(x => x[1]);
   const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
     + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
   const hits = drawn.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
@@ -4160,8 +4205,8 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     // 接口报错：不是它说的话，一行小字；停在这里的，ADE 会自己让它接着做
     if (g.role === 'apierr') {
-      const t = g.parts[0].text, why = /stopped arriving|connection lost/i.test(t) ? _t('回复到一半断了') : /went to sleep/i.test(t) ? _t('电脑睡着，回复断了') : /internet|ENET|ECONN/i.test(t) ? _t('没连上网') : /overloaded|529/i.test(t) ? _t('模型那边太忙') : t.replace(/^API Error: /, '');
-      return `<div class="msg apierr" data-tip="${esc(t)}">${icon('alert')}<span>${esc(why)}</span>${groups.at(-1) === g && c.terminal && !/40[13]|login|auth/i.test(t) ? `<em>${_t('马上自动接着做')}</em>` : ''}</div>`;
+      const t = g.parts[0].text;
+      return `<div class="msg apierr" data-tip="${esc(t)}">${icon('alert')}<span>${esc(netWhy(t))}</span>${groups.at(-1) === g && c.terminal && !/40[13]|login|auth/i.test(t) ? `<em>${_t('会自动接着做，不用你操作')}</em>` : ''}</div>`;
     }
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
     // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
@@ -4647,7 +4692,7 @@ function feedHtml(c) {
   const stillOn = askers ? `${_t('在等')} ${esc(askers)} ${_t('看完')}` : jobs.some(j => !j.service) ? _t('这一轮说完了，后台命令还在跑') : '';
   let head;
   if (L?.problem) {
-    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
+    head = `<div class="dhead bad${L.problem_kind === 'retry' ? ' wait' : ''}">${icon('alert')}<span class="dt"${L.raw ? ` data-tip="${esc(L.raw)}"` : ''}>${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
     head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${clockOf(L) ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
@@ -4748,7 +4793,10 @@ function pendHtml(id) {
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
     const now = !p.stuck && !p.pick && !p.running && !p.tr && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
       ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
-    return `<div class="msg user pending"><div class="who">${p.voice ? VMARK() : ''}${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
+    // 排着、它还没收到：能撤回来改
+    const cli = convOf(id)?.cli, back = busy && !p.stuck && !p.pick && !p.running && !p.tr && !isSlash(p.text)
+      ? `<button class="icon-btn pback" data-pend-recall="${i}" data-id="${esc(id)}" ${p.recalling ? 'disabled' : ''} aria-label="${_t('撤回')}" data-tip="${_t('撤回')}" data-tip-sub="${cli === 'codex' ? _t('Codex 会先停下手上这一步，这句放回输入框') : _t('放回输入框，改好再发')}">${icon('recall')}</button>` : '';
+    return `<div class="msg user pending"><div class="who">${p.voice ? VMARK() : ''}${_t(`你`)}　${st}${now}${back}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
 }
 T.event.listen('send-stuck', ({payload: p}) => {
@@ -4763,14 +4811,18 @@ T.event.listen('send-stuck', ({payload: p}) => {
 document.addEventListener('click', async e => {
   const pn = e.target.closest?.('[data-pend-now]');
   if (pn) { pn.disabled = true; const was = pn.textContent; pn.textContent = _t('正在发…'); const back = () => { pn.disabled = false; pn.textContent = was; }; invoke('flush_queued', {id: pn.dataset.pendNow}).then(() => setTimeout(back, 4000), err => { toast(String(err)); back(); }); return; }
-  const b = e.target.closest?.('[data-pend-back]'); if (!b) return;
-  const id = b.dataset.id, p = pending[id]?.[+b.dataset.pendBack]; if (!p) return;
-  await invoke('cancel_relaunch', {id}).catch(() => {});
-  pending[id] = pending[id].filter(x => x !== p); if (!pending[id].length) delete pending[id];
+  const b = e.target.closest?.('[data-pend-back],[data-pend-recall]'); if (!b) return;
+  const id = b.dataset.id, p = pending[id]?.[+(b.dataset.pendBack ?? b.dataset.pendRecall)]; if (!p || p.recalling) return;
+  if (b.dataset.pendRecall) {
+    p.recalling = true; showPending(id);
+    try { await invoke('recall_queued', {id, text: p.sent ?? p.text}); }
+    catch (err) { p.recalling = false; showPending(id); lastDetail = ''; refreshDetail(); return toast(String(err)); }
+  } else await invoke('cancel_relaunch', {id}).catch(() => {});
+  pending[id] = (pending[id] ?? []).filter(x => x !== p); if (!pending[id].length) delete pending[id];
   showPending(id);
   const ta = $('#reply');
   if (ta && S.sel === id) { ta.value = ta.value ? ta.value + '\n' + p.text : p.text; saveDraft(id, ta.value); autoGrow(ta); syncSendBtn(); syncQuick(); ta.focus(); }
-  else saveDraft(id, p.text);
+  else saveDraft(id, [drafts()[id], p.text].filter(Boolean).join('\n'));
 });
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
@@ -4865,7 +4917,7 @@ async function sendReply(id, fixed, viaTarget, voice) {
   try {
     mine.tr = true; showPending(id);
     const say = await trSend(id, text);
-    mine.tr = false; showPending(id);
+    mine.tr = false; mine.sent = say; showPending(id);
     if (c?.terminal) { await invoke('send_to_task', {id, text: say}); if (mine.running) { mine.running = false; showPending(id); } }
     else {
       // 停了：接上之前的对话，这句话作为第一句
@@ -5491,13 +5543,18 @@ function stepHtml(st, cur, end) {
   return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em>${!st.cmd && /^(运行|Run) /.test(st.text) ? stepCopy(st) : ''}${st.denied && !ask ? `<button class="runbang" data-deny="${esc(st.id)}" data-tip="${_t('自己跑这条命令')}" data-tip-sub="${_t('先看全文，再确定')}">!</button>` : ''}</div>${ask ? `<pre class="dcmd all">${esc(ask.cmd)}</pre><div class="denyask"><span>${_t('用 ! 在这个任务的终端里跑，输出它也看得到')}</span><button class="icon-btn" data-deny-no aria-label="${_t('取消')}" data-tip="${_t('取消')}">${icon('x')}</button><button class="icon-btn go" data-deny-go aria-label="${_t('执行')}" data-tip="${_t('执行')}">${icon('play')}</button></div>` : st.cmd ? `<div class="stepbox"><pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>${stepCopy(st)}</div>` : ''}${editsHtml([st])}${st.out ? `<div class="stepbox"><pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>${stepCopy(st, true)}</div>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
+// 没成的几步，为什么：被拦下的先说；「Exit code 1」这种只有编号的往下找一行
+function failWhy(bad) {
+  const whys = bad.map(s => (s.out ?? '').split('\n').map(l => l.trim()).find(l => l && !/^Exit code \d+$/.test(l)) ?? '').filter(Boolean);
+  return _tb(whys.find(w => /拦下|没有执行/.test(w)) ?? whys[0] ?? '');
+}
 // 对话里：做过的步骤收成一行，写一句总结（ADE 用便宜模型写的），点开看每一步和原命令；总结还没写好先列每步的说明
 function ranHtml(ran) {
   if (!ran?.length) return '';
-  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
+  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed);
   (S.ranSets ??= new Map()).set(key, ran);
   const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')).map(t => t.length > 48 ? t.slice(0, 46).trim() + '…' : t))].slice(0, 6).join('、');
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}<button class="icon-btn ranfold" data-ran-open="${esc(key)}" aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('up')}</button></div>` : ''}</div>`;
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad.length ? `<em class="ranbad"${failWhy(bad) ? ` data-tip="${esc(failWhy(bad))}"` : ''}>${bad.length} ${_t('步没成')}${!open && failWhy(bad) ? '：' + esc(failWhy(bad)) : ''}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}<button class="icon-btn ranfold" data-ran-open="${esc(key)}" aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('up')}</button></div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');
@@ -5910,6 +5967,7 @@ document.addEventListener('click', async e => {
   if (stb) { try { localStorage.setItem('statsTab', stb.dataset.statsTab); } catch {} return renderPop(); }
   const ghm = e.target.closest('[data-gh-more]');
   if (ghm) { ghCommits.get(ghm.dataset.ghMore).shown += 100; return renderPop(); }
+  if (e.target.closest('[data-gh-all]')) { S.ghAll = !S.ghAll; return renderPop(); }
   const ghc = e.target.closest('[data-gh-commit]');
   if (ghc) return invoke('open_link', {url: 'https://github.com/' + ghc.dataset.ghCommit}).catch(err => toast(String(err), true));
   const sr = e.target.closest('[data-stats-range]');
