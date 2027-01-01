@@ -780,20 +780,57 @@ svg.vlogo{width:14px;height:14px;flex:none;display:block}
 .stats2 .kpi .kl{font-size:12px;color:var(--muted)}
 .stats2 .kpi b{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
 .stats2 .kpi.main b{font-size:30px;color:var(--blue-ink)}
-.gh .ctitle .spin{width:11px;height:11px;margin-right:5px}
-.ghs{display:flex;align-items:baseline;gap:22px;margin:2px 0 8px;font-size:12px;color:var(--weak)}
-.ghs b{font-size:22px;font-weight:600;margin-right:4px;color:var(--ink);font-variant-numeric:tabular-nums}
-.ghs .sub{margin-left:auto}
-.ghr{display:grid;grid-template-columns:minmax(0,1fr) 80px 96px 96px;align-items:center;padding:5px 0;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.ghx{display:flex;flex-direction:column;gap:12px;container-type:inline-size}
+.stats2 .gh-at{font-size:12px;color:var(--weak)}
+.gh-at .spin{width:11px;height:11px;margin-right:5px}
+.gh-at + .snote{margin-top:-8px}
+.ghx .kl{display:flex;align-items:center;gap:7px}
+.ghx .kic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--muted);background:var(--hover)}
+.ghx .kic svg{width:14px;height:14px}
+.ghx .main .kic{color:var(--blue-ink);background:color-mix(in srgb,var(--blue) 18%,transparent)}
+.ghx .add .kic{color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+.ghx .del .kic{color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent)}
+.ghx .kpi b{margin-top:4px}
+.gh-two{display:grid;gap:12px}
+/* 每天一列：提交次数在上，新增、删除的行数从同一条线往上往下 */
+.gt{display:flex}
+.gt-c{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:6px}
+.gt-c:hover{background:var(--hover)}
+.gt-c i{display:block;width:62%;max-width:22px;min-height:2px;margin:0 auto;background:var(--blue);border-radius:3px 3px 0 0;flex:none}
+.gt-c em{font-style:normal;font-size:11px;line-height:15px;color:var(--muted);text-align:center;white-space:nowrap;align-self:center;font-variant-numeric:tabular-nums}
+.gt-n{height:84px;margin-top:15px;display:flex;flex-direction:column;justify-content:flex-end;border-bottom:1px solid var(--line)}
+.gt-n em{margin-top:-15px}
+.gt-l{display:flex;flex-direction:column;justify-content:flex-end;box-sizing:content-box;padding-top:22px;border-bottom:1px solid var(--line)}
+.gt-l em{margin-top:-15px}
+.gt-l.d{justify-content:flex-start;padding-top:0;border:0}
+.gt-l i.add{background:var(--green)}
+.gt-l i.del{background:var(--red);border-radius:0 0 3px 3px}
+.gt-l i.cut{-webkit-mask:linear-gradient(to top,#000 calc(100% - 14px),transparent calc(100% - 14px) calc(100% - 11px),#000 calc(100% - 11px));mask:linear-gradient(to top,#000 calc(100% - 14px),transparent calc(100% - 14px) calc(100% - 11px),#000 calc(100% - 11px))}
+.gt-l i.del.cut{transform:scaleY(-1);border-radius:3px 3px 0 0}
+.gt-x{height:32px;margin-top:6px;font-size:11px;line-height:15px;color:var(--weak);text-align:center;white-space:nowrap;align-self:center;width:0;display:flex;flex-direction:column;align-items:center}
+.gt-x em{color:inherit}.gt-x em.we{color:var(--ink)}
+.stats2 .legend i.n{background:var(--blue)}.stats2 .legend i.a{background:var(--green)}.stats2 .legend i.d{background:var(--red)}
+/* 一周里几点提交得多 */
+.gp{display:grid;grid-template-columns:auto repeat(24,minmax(0,1fr));gap:3px;align-items:center;font-size:11px;color:var(--weak)}
+.gp > span:not(.gp-x){padding-right:5px;white-space:nowrap}
+.gp i{height:26px;border-radius:3px;background:var(--hover)}
+.gp i[style]{background:color-mix(in srgb,var(--blue) var(--v),var(--hover))}
+.gp i:hover{outline:1px solid var(--ink)}
+.gp-x{grid-column:span 6}
+@container (min-width:820px){.gh-two:has(> :nth-child(2)){grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}.gp i{height:33px}}
+.ghr{display:grid;grid-template-columns:minmax(0,1fr) minmax(60px,26%) 72px 90px 90px;gap:0 12px;align-items:center;padding:7px 6px;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 .ghr .sn{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ghr b{font-weight:500}.ghr i{font-style:normal;font-size:12px}
+.ghr .sn small{margin-left:8px;font-size:12px;color:var(--weak)}
+.ghr b{font-weight:500}.ghr > i{font-style:normal;font-size:12px}
+.ghr.thead{padding-top:0;font-size:12px;color:var(--weak)}
+.stats2 .gh-all{margin-top:8px}
 .ghrepo > summary{list-style:none;cursor:pointer;border-radius:6px}
 .ghrepo > summary::-webkit-details-marker{display:none}
 .ghrepo > summary svg{width:14px;height:14px;margin-right:4px;vertical-align:-2px;color:var(--weak);transition:transform .15s}
 .ghrepo[open] > summary svg{transform:rotate(90deg)}
 .ghrepo > summary:hover,.ghc:hover{background:var(--hover)}
 .ghcs{margin:0 0 8px 18px}
-.ghc{width:100%;gap:0;border-radius:6px;padding:5px 0 5px 6px;grid-template-columns:minmax(0,1fr) 110px 96px 96px}
+.ghc{width:100%;border-radius:6px;padding:5px 0 5px 6px;grid-template-columns:minmax(0,1fr) 110px 96px 96px}
 .ghcs > .ghost{margin:6px 0}
 .gh .add{color:var(--green)}.gh .del{color:var(--red)}
 .stats2 .kpi .ks{font-size:11.5px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -89,6 +89,12 @@ struct Sum {
     del: i64,
 }
 
+impl Sum {
+    fn put(&mut self, (add, del): (i64, i64)) {
+        *self = Sum { commits: self.commits + 1, add: self.add + add, del: self.del + del };
+    }
+}
+
 /// 同一次改动搬到了别的分支：编号变了，写的时间和行数不变，只留一个
 fn once<'a>(l: impl Iterator<Item = (&'a String, &'a Commit)>) -> impl Iterator<Item = (&'a String, &'a Commit)> {
     let mut same = HashSet::new();
@@ -108,13 +114,27 @@ fn summary(b: &Book, now: i64, tz_ms: i64) -> Value {
     let today = day_of(now, tz_ms);
     let mut total = [Sum::default(); 3];
     let mut repos: HashMap<&str, [Sum; 3]> = HashMap::new();
+    // 画图用：30 天每天的、今天每小时的、周一到周日每个钟点提交了几次（近 14 天 / 30 天）
+    let (mut by_day, mut by_hour) = ([Sum::default(); 30], [Sum::default(); 24]);
+    let mut punch = [[[0i64; 24]; 7]; 2];
     for (_, c) in once(b.commits.iter()) {
-        let (add, del) = c.lines.unwrap_or_default();
+        let lines = c.lines.unwrap_or_default();
         let day = day_of(c.at, tz_ms);
+        let hour = (c.at + tz_ms).rem_euclid(DAY) as usize / 3_600_000;
+        if let Some(d) = usize::try_from(today - day).ok().filter(|d| *d < by_day.len()) {
+            by_day[29 - d].put(lines);
+            if d == 0 {
+                by_hour[hour].put(lines);
+            }
+            // 1970-01-01 是周四
+            let week = (day + 3).rem_euclid(7) as usize;
+            punch[1][week][hour] += 1;
+            punch[0][week][hour] += i64::from(d < 14);
+        }
         for (i, days) in [1, 14, 30].into_iter().enumerate() {
             if day > today - days {
                 for s in [&mut total[i], &mut repos.entry(&c.repo).or_default()[i]] {
-                    *s = Sum { commits: s.commits + 1, add: s.add + add, del: s.del + del };
+                    s.put(lines);
                 }
             }
         }
@@ -122,7 +142,10 @@ fn summary(b: &Book, now: i64, tz_ms: i64) -> Value {
     let span = |s: [Sum; 3]| json!({"today": s[0], "d14": s[1], "all": s[2]});
     let mut list: Vec<_> = repos.into_iter().collect();
     list.sort_by_key(|(n, s)| (-s[2].commits, *n));
-    json!({"login": b.login, "at": b.at, "total": span(total), "repos": list.into_iter().map(|(n, s)| json!([n, span(s)])).collect::<Vec<_>>()})
+    let start = today * DAY - tz_ms;
+    let at = |l: &[Sum], from: i64, step: i64| l.iter().enumerate().map(|(i, s)| json!([from + i as i64 * step, s])).collect::<Vec<_>>();
+    json!({"days": at(&by_day, start - 29 * DAY, DAY), "hours": at(&by_hour, start, 3_600_000), "punch": {"d14": punch[0], "all": punch[1]},
+        "login": b.login, "at": b.at, "total": span(total), "repos": list.into_iter().map(|(n, s)| json!([n, span(s)])).collect::<Vec<_>>()})
 }
 
 /// 走哪条线连 GitHub：上次通的先用
@@ -334,6 +357,14 @@ mod tests {
         let v = summary(&b, now, 0);
         assert_eq!(v["total"], json!({"today": {"commits": 3, "add": 10, "del": 1}, "d14": {"commits": 4, "add": 15, "del": 2}, "all": {"commits": 5, "add": 22, "del": 3}}));
         assert_eq!(v["repos"][0][0], "x/a");
+        // 画图的跟合计对得上；2023-11-14 22:13 UTC 是周二
+        let sum = |k: &str| v[k].as_array().unwrap().iter().map(|x| x[1]["commits"].as_i64().unwrap()).sum::<i64>();
+        assert_eq!((sum("days"), sum("hours"), v["days"].as_array().unwrap().len()), (5, 3, 30));
+        assert_eq!((&v["days"][29][0], &v["days"][29][1]["commits"], &v["days"][16][1]["add"]), (&json!(1_699_920_000_000i64), &json!(3), &json!(5)));
+        assert_eq!((&v["hours"][22][1]["commits"], &v["punch"]["d14"][1][22], &v["punch"]["all"][1][22]), (&json!(3), &json!(3), &json!(4)));
+        // 东八区已经是第二天早上 6 点
+        let v = summary(&b, now, 8 * 3_600_000);
+        assert_eq!((&v["hours"][6][1]["commits"], &v["punch"]["all"][2][6]), (&json!(3), &json!(4)));
     }
 
     #[test]

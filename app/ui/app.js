@@ -3021,19 +3021,63 @@ function adeTokensHtml() {
   const a = S.stats; if (!a) return '';
   return `<button class="urow tk" data-pop="stats">${icon('chart')}<span class="tkl"><b>${_t(`YOLO ADE 里用掉的 token`)}</b><span class="sub">${_t(`今天`)} ${tok(tokSum(a.total.today))}　${_t(`近 14 天`)} ${tok(tokSum(a.total.d14))}　${_t(`全部`)} ${tok(tokSum(a.total.all))}</span></span>${icon('right')}</button>`;
 }
-// GitHub 上提交了几次、改了多少行。没装 gh 就不显示；没登录、没读成时说清楚
+// 折线、柱子的横轴写哪几格：钟点每 3 小时一个，30 天每 5 天一个，14 天每天一个
+function axisLabel(at, i, n, r) {
+  const d = new Date(at);
+  if (r === 'today') return d.getHours() % 3 ? '' : `${d.getHours()}${_t('点')}`;
+  return r === 'all' && i % 5 && i !== n - 1 ? '' : `${d.getMonth() + 1}-${d.getDate()}<em${d.getDay() % 6 ? '' : ' class="we"'}>${WD()[d.getDay()]}</em>`;
+}
+const slotName = (at, byHour) => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()} ${WD()[d.getDay()]}`; };
+ICONS.commit = '<circle cx="12" cy="12" r="3.6"/><path d="M2.5 12h5.9M15.6 12h5.9"/>';
+ICONS.minus = '<path d="M5 12h14"/>';
+const num = v => v.toLocaleString('en-US');
+// GitHub 上提交了几次、改了多少行：四个数、每天的柱子、一周里几点提交得多、各仓库。没装 gh 就不显示；没登录、没读成时说清楚
 function githubHtml(g, r) {
   if (!g) return '';
-  const t = g.total[r], when0 = r === 'all' ? _t('最近 30 天') : '', n = v => v.toLocaleString('en-US');
   const why = g.err === 'login' ? _t('gh 还没登录：在终端运行 gh auth login，登录后这里会显示') : g.err ? `${_t('这次没读到，稍后会再试：')}${g.err}` : '';
-  const title = `<div class="ctitle">${_t('GitHub 提交')}${when0 ? `<span class="sub">${when0}</span>` : ''}<span class="cmax">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : g.at ? `${esc(g.login)} · ${when(g.at)}${_t('读取')}` : ''}</span></div>`;
-  if (!g.at) return `<div class="card gh">${title}<div class="empty sm">${why ? esc(why) : _t('第一次要读最近 30 天的，大约一分钟')}</div></div>`;
-  const rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits);
-  const repo = ([k, v]) => { const key = 'g:' + k, open = S.statsOpen.get(key); return `<details class="ghrepo" data-key="${esc(key)}"${open ? ' open' : ''}><summary class="ghr"><span class="sn">${icon('right')}${esc(k)}</span><b>${n(v.commits)} ${_t('次')}</b><i class="add">+${n(v.add)}</i><i class="del">−${n(v.del)}</i></summary>${open ? ghCommitsHtml(k, r, g.at) : ''}</details>`; };
-  return `<div class="card gh">${title}
-    <div class="ghs"><span><b>${n(t.commits)}</b>${_t('次提交')}</span><span><b class="add">+${n(t.add)}</b>${_t('行')}</span><span><b class="del">−${n(t.del)}</b>${_t('行')}</span><span class="sub">${rows.length} ${_t('个仓库')}</span></div>
-    ${rows.map(repo).join('') || `<div class="empty sm">${_t('这段时间没有提交')}</div>`}
-    <div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div></div>`;
+  if (!g.at) return `<div class="card"><div class="empty sm">${why ? esc(why) : `${g.busy ? '<i class="spin"></i>' : ''}${_t('第一次要读最近 30 天的，大约一分钟')}`}</div></div>`;
+  const t = g.total[r], rows = g.repos.map(([k, v]) => [k, v[r]]).filter(([, v]) => v.commits).sort((x, y) => y[1].commits - x[1].commits);
+  const state = `<div class="sub gh-at">${g.busy ? `<i class="spin"></i>${_t('正在读取')}` : `${esc(g.login)} · ${when(g.at)}${_t('读取')}`}</div>`;
+  const note = `<div class="sub snote">${why ? `${esc(why)}<br>` : ''}${_t('粗略统计：按你的 GitHub 账号算，每个仓库看最近更新的 20 个分支，不含合并提交；自动生成的文件也算在行数里。')}</div>`;
+  const days = {today: 1, d14: 14, all: 30}[r], top = rows[0];
+  const tile = (ic, cls, name, v, sub) => `<div class="kpi ${cls}"><span class="kl"><i class="kic">${icon(ic)}</i>${name}</span><b>${v}</b><span class="ks">${sub}</span></div>`;
+  const tiles = `<div class="kpis4">${tile('commit', 'main', _t('提交次数'), num(t.commits), r === 'today' ? _t('昨天 {0} 次', num(g.days.at(-2)[1].commits)) : _t('平均每天 {0} 次', num(Math.round(t.commits / days))))}
+    ${tile('plus', 'add', _t('新增行数'), '+' + num(t.add), t.commits ? _t('平均每次提交 {0} 行', num(Math.round(t.add / t.commits))) : '')}
+    ${tile('minus', 'del', _t('删除行数'), '−' + num(t.del), t.add ? _t('是新增的 {0}%', Math.round(t.del / t.add * 100)) : '')}
+    ${tile('folder', '', _t('提交过的仓库'), num(rows.length), top ? esc(`${top[0].split('/').pop()} ${_t('占')} ${Math.round(top[1].commits / t.commits * 100)}%`) : '')}</div>`;
+  if (!rows.length) return `<div class="ghx">${tiles}<div class="card"><div class="empty sm">${_t('这段时间没有提交')}</div></div>${state}${note}</div>`;
+  return `<div class="ghx">${tiles}<div class="gh-two">${ghTrend(g, r)}${r === 'today' ? '' : ghPunch(g.punch[r])}</div>${ghRepos(rows, r, g.at)}${state}${note}</div>`;
+}
+// 个别日子搬进来几十万行生成的文件，会把别的日子压成一条线：高得太多的截断，数字写在柱子上
+function barTop(list) { const l = list.filter(Boolean).sort((a, b) => a - b), max = l.at(-1) ?? 1, p = l[Math.floor(l.length * .9)] ?? 1; return max > p * 2.5 ? p * 1.25 : max; }
+// 上面是提交次数，下面是行数：新增往上、删除往下，用同一个刻度
+function ghTrend(g, r) {
+  const byHour = r === 'today', series = byHour ? g.hours : g.days.slice(r === 'd14' ? -14 : 0), v = series.map(x => x[1]);
+  const most = Math.max(1, ...v.map(x => x.commits)), up = barTop(v.map(x => x.add)), down = barTop(v.map(x => x.del)), LINES = 130, px = LINES / (up + down);
+  const peak = v.findIndex(x => x.commits === most), high = Math.max(...v.map(x => x.add));
+  const bar = (k, n, h) => n ? `<i class="${k}" style="height:${h}"></i>` : '';
+  const cols = series.map(([at, x], i) => `<div class="gt-c" data-tip="${esc(_t('{0}：{1} 次提交', slotName(at, byHour), num(x.commits)))}" data-tip-sub="+${num(x.add)}　−${num(x.del)}">
+    <div class="gt-n">${i === peak ? `<em>${num(x.commits)}</em>` : ''}${bar('', x.commits, `${x.commits / most * 100}%`)}</div>
+    <div class="gt-l" style="height:${Math.round(up * px)}px">${x.add && (x.add > up || x.add === high) ? `<em>${tok(x.add)}</em>` : ''}${bar(x.add > up ? 'add cut' : 'add', x.add, `${Math.min(1, x.add / up) * 100}%`)}</div>
+    <div class="gt-l d" style="height:${Math.round(down * px)}px">${bar(x.del > down ? 'del cut' : 'del', x.del, `${Math.min(1, x.del / down) * 100}%`)}</div>
+    <span class="gt-x">${axisLabel(at, i, series.length, r)}</span></div>`).join('');
+  return `<div class="card"><div class="ctitle">${byHour ? _t('今天每小时') : r === 'd14' ? _t('最近 14 天（每天）') : _t('最近 30 天（每天）')}<span class="legend"><i class="n"></i>${_t('提交次数')}<i class="a"></i>${_t('新增行数')}<i class="d"></i>${_t('删除行数')}</span></div><div class="gt">${cols}</div></div>`;
+}
+// 一周里几点提交得多：颜色越深越多
+function ghPunch(p) {
+  const all = p.flat(), max = Math.max(1, ...all), at = all.indexOf(max), name = i => `${WD()[(Math.floor(i / 24) + 1) % 7]} ${i % 24} ${_t('点')}`;
+  return `<div class="card"><div class="ctitle">${_t('提交时段')}<span class="cmax">${_t('最多：{0}', name(at))}</span></div><div class="gp">${p.map((row, d) => `<span>${WD()[(d + 1) % 7]}</span>${row.map((n, h) => `<i data-tip="${esc(_t('{0}：{1} 次提交', name(d * 24 + h), num(n)))}"${n ? ` style="--v:${Math.round(14 + (n / max) ** .8 * 86)}%"` : ''}></i>`).join('')}`).join('')}<span></span>${[0, 6, 12, 18].map(h => `<span class="gp-x">${h}${_t('点')}</span>`).join('')}</div></div>`;
+}
+const GH_TOP = 8;
+function ghRepos(rows, r, at) {
+  const most = rows[0][1].commits, more = rows.length - GH_TOP;
+  const repo = ([k, v]) => {
+    const key = 'g:' + k, open = S.statsOpen.get(key), [owner, name] = k.split('/');
+    return `<details class="ghrepo" data-key="${esc(key)}"${open ? ' open' : ''}><summary class="ghr"><span class="sn">${icon('right')}<b>${esc(name)}</b><small>${esc(owner)}</small></span><span class="sbar"><i style="width:${(v.commits / most * 100).toFixed(1)}%"></i></span><b>${num(v.commits)}</b><i class="add">+${num(v.add)}</i><i class="del">−${num(v.del)}</i></summary>${open ? ghCommitsHtml(k, r, at) : ''}</details>`;
+  };
+  return `<div class="card gh"><div class="ctitle">${_t('按仓库')}<span class="cmax">${_t('点开看每次提交')}</span></div>
+    <div class="ghr thead"><span class="sn">${_t('仓库')}</span><span></span><span>${_t('提交次数')}</span><span>${_t('新增行数')}</span><span>${_t('删除行数')}</span></div>
+    ${rows.slice(0, S.ghAll ? undefined : GH_TOP).map(repo).join('')}${more > 0 ? `<button class="ghost sm gh-all" data-gh-all>${S.ghAll ? _t('收起') : _t('显示其余 {0} 个仓库', more)}</button>` : ''}</div>`;
 }
 // 展开一个仓库：每次提交的说明、时间、行数，点了在浏览器里看改动。GitHub 重新读过、换了时间范围就再取
 const ghCommits = new Map();
@@ -3045,7 +3089,7 @@ function ghCommitsHtml(repo, r, at) {
     invoke('github_commits', {repo, days: {today: 1, d14: 14, all: 30}[r], tzMs: -new Date().getTimezoneOffset() * 60000}).catch(() => l ?? []).then(list => { ghCommits.set(key, {at, list, shown: ghCommits.get(key).shown}); if (S.pop?.kind === 'stats') renderPop(); });
   }
   if (!l) return `<div class="ghcs"><div class="empty sm"><i class="spin"></i></div></div>`;
-  const num = v => v.toLocaleString('en-US'), more = l.length - had.shown;
+  const more = l.length - had.shown;
   return `<div class="ghcs">${l.slice(0, had.shown).map(c => `<button class="ghr ghc" data-gh-commit="${esc(`${repo}/commit/${c.oid}`)}" data-tip="${esc(c.title ?? '')}" data-tip-sub="${_t('点击在浏览器中查看改动')}"><span class="sn">${esc(c.title ?? c.oid.slice(0, 7))}</span><span class="sub">${esc(when(c.at))}</span><i class="add">${c.lines ? '+' + num(c.lines[0]) : ''}</i><i class="del">${c.lines ? '−' + num(c.lines[1]) : ''}</i></button>`).join('')}${more > 0 ? `<button class="ghost sm" data-gh-more="${esc(key)}">${_t('显示更多（还有 {0} 次）', num(more))}</button>` : ''}</div>`;
 }
 // 用量统计面板：顶上切 今天 / 近 14 天 / 全部，下面所有数字跟着变
@@ -3075,7 +3119,7 @@ function statsHtml() {
   const byHour = r === 'today';
   const fr = t => t.input + t.output + t.cache_write;
   const max = Math.max(1, ...series.map(([, t]) => tokSum(t))), fmax = Math.max(1, ...series.map(([, t]) => fr(t)));
-  const label = at => { const d = new Date(at); return byHour ? `${d.getHours()} ${_t(`点`)}` : `${d.getMonth() + 1}-${d.getDate()} ${WD()[d.getDay()]}`; };
+  const label = at => slotName(at, byHour);
   const W = 1000, H = 200, n = series.length, x = i => n > 1 ? i / (n - 1) * W : W / 2;
   const ya = v => (H - v / max * (H - 8)).toFixed(1), yf = v => (H - v / fmax * (H - 8)).toFixed(1);
   const drawn = series.filter(([at]) => at <= Date.now()), lastX = x(drawn.length - 1).toFixed(1);
@@ -3084,11 +3128,7 @@ function statsHtml() {
   // 每个点画个圆点（svg 是拉伸的，圆点用 html 放上去才不会变扁）
   const dots = drawn.map(([, t], i) => [[ya(tokSum(t)), ''], [yf(fr(t)), ' f']].map(([y, c]) => `<i class="ld${c}" style="left:${(x(i) / W * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%"></i>`).join('')).join('');
   // 横轴：分隔线 + 钟点或日期
-  const ticks = [];
-  series.forEach(([at], i) => {
-    const d = new Date(at);
-    if (byHour ? d.getHours() % 3 === 0 : r === 'all' ? i % 5 === 0 || i === n - 1 : true) ticks.push([i, r === 'today' ? `${d.getHours()}${_t('点')}` : `${d.getMonth() + 1}-${d.getDate()}<em${d.getDay() % 6 ? '' : ' class="we"'}>${WD()[d.getDay()]}</em>`]);
-  });
+  const ticks = series.map(([at], i) => [i, axisLabel(at, i, n, r)]).filter(x => x[1]);
   const gridl = ticks.map(([i]) => `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}" class="lg"/>`).join('')
     + [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(1)}" y2="${(H * f).toFixed(1)}" class="lg h"/>`).join('');
   const hits = drawn.map(([at, t], i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}" class="hit" data-tip="${esc(`${label(at)}：${tok(tokSum(t))}`)}" data-tip-sub="${esc(`${_t('不算缓存')} ${tok(fr(t))} · ${_t('读缓存')} ${tok(t.cache_read)} · ${_t('输出')} ${tok(t.output)}`)}"/>`).join('');
@@ -5910,6 +5950,7 @@ document.addEventListener('click', async e => {
   if (stb) { try { localStorage.setItem('statsTab', stb.dataset.statsTab); } catch {} return renderPop(); }
   const ghm = e.target.closest('[data-gh-more]');
   if (ghm) { ghCommits.get(ghm.dataset.ghMore).shown += 100; return renderPop(); }
+  if (e.target.closest('[data-gh-all]')) { S.ghAll = !S.ghAll; return renderPop(); }
   const ghc = e.target.closest('[data-gh-commit]');
   if (ghc) return invoke('open_link', {url: 'https://github.com/' + ghc.dataset.ghCommit}).catch(err => toast(String(err), true));
   const sr = e.target.closest('[data-stats-range]');
