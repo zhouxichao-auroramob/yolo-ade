@@ -52,21 +52,50 @@ fn open_feed(raw: &str, pubkey: &[u8]) -> Option<Value> {
     serde_json::from_str(payload).ok()
 }
 
-/// 直连、系统代理、终端里的代理，挨个试（国内直连 GitHub 经常不通）
+/// 系统代理、直连、终端里的代理，挨个试（国内直连 GitHub 经常不通）
 pub(crate) fn routes() -> Vec<(&'static str, Option<String>)> {
     let sys = Command::new("/usr/sbin/scutil").arg("--proxy").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-    let mut out = vec![];
-    if let Some(p) = system_proxy(&sys) {
-        out.push(("proxy", Some(p)));
-    }
+    let mut proxies: Vec<String> = system_proxy(&sys).into_iter().collect();
+    proxies.extend(pac_url(&sys).and_then(|u| Command::new("/usr/bin/curl").args(["-fsSL", "--noproxy", "*", "--max-time", "3", u]).output().ok()).map(|o| pac_proxies(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default());
+    let mut out: Vec<_> = proxies.into_iter().map(|p| ("proxy", Some(p))).collect();
     out.push(("direct", None));
     out.push(("shell", None));
     out
 }
 
-fn system_proxy(text: &str) -> Option<String> {
-    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k)?.trim().strip_prefix(':').map(|v| v.trim().to_string()));
-    (get("HTTPSEnable")? == "1").then(|| Some(format!("http://{}:{}", get("HTTPSProxy")?, get("HTTPSPort")?)))?
+fn setting<'a>(scutil: &'a str, key: &str) -> Option<&'a str> {
+    scutil.lines().find_map(|l| l.trim().strip_prefix(key)?.trim().strip_prefix(':').map(str::trim))
+}
+
+/// 系统设置里手动填的代理
+fn system_proxy(scutil: &str) -> Option<String> {
+    let of = |kind: &str, scheme: &str| (setting(scutil, &format!("{kind}Enable"))? == "1").then(|| Some(format!("{scheme}://{}:{}", setting(scutil, &format!("{kind}Proxy"))?, setting(scutil, &format!("{kind}Port"))?)))?;
+    of("HTTPS", "http").or_else(|| of("SOCKS", "socks5h"))
+}
+
+/// 系统设置里的「自动代理配置」
+fn pac_url(scutil: &str) -> Option<&str> {
+    (setting(scutil, "ProxyAutoConfigEnable")? == "1").then(|| setting(scutil, "ProxyAutoConfigURLString"))?
+}
+
+/// 自动配置脚本里写到的代理，按出现的顺序，最多 3 个。不执行脚本：哪个能用，下载时自然试得出来
+fn pac_proxies(script: &str) -> Vec<String> {
+    let words: Vec<&str> = script.split(|c: char| c.is_whitespace() || "\"';,()".contains(c)).filter(|w| !w.is_empty()).collect();
+    let mut out = vec![];
+    for w in words.windows(2) {
+        let scheme = match w[0] {
+            "PROXY" | "HTTP" => "http",
+            "HTTPS" => "https",
+            "SOCKS" | "SOCKS5" => "socks5h",
+            _ => continue,
+        };
+        let p = format!("{scheme}://{}", w[1]);
+        let port = w[1].rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok());
+        if port && !out.contains(&p) && out.len() < 3 {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// 接着已有的部分下
@@ -437,6 +466,18 @@ mod tests {
         assert_eq!(system_proxy(t).as_deref(), Some("http://127.0.0.1:7890"));
         assert_eq!(system_proxy(&t.replace("Enable : 1", "Enable : 0")), None);
         assert_eq!(system_proxy(""), None);
+        assert_eq!(system_proxy("SOCKSEnable : 1\nSOCKSPort : 1080\nSOCKSProxy : 127.0.0.1").as_deref(), Some("socks5h://127.0.0.1:1080"));
+    }
+
+    #[test]
+    fn reads_the_automatic_proxy_setting() {
+        let t = "  ProxyAutoConfigEnable : 1\n  ProxyAutoConfigURLString : http://127.0.0.1:8070/proxy.pac\n";
+        assert_eq!(pac_url(t), Some("http://127.0.0.1:8070/proxy.pac"));
+        assert_eq!(pac_url(&t.replace("Enable : 1", "Enable : 0")), None);
+        let js = r#"function FindProxyForURL(url, host) { // PROXY goes here
+            var proxy = "SOCKS5 127.0.0.1:1080; PROXY 127.0.0.1:8001"; if (x) return 'PROXY 127.0.0.1:8001'; return "DIRECT"; }"#;
+        assert_eq!(pac_proxies(js), ["socks5h://127.0.0.1:1080", "http://127.0.0.1:8001"]);
+        assert!(pac_proxies("<html>404</html>").is_empty());
     }
 
     #[test]
