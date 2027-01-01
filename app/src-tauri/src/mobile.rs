@@ -11,11 +11,12 @@ use security_framework::passwords::{
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const HOST: &str = "ade.apitonx.com";
+const READ_TIMEOUT: Duration = Duration::from_secs(12);
 const KEYCHAIN: &str = "dev.yoloade.mobile";
 static SERVICE: Mutex<Option<Arc<Service>>> = Mutex::new(None);
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -89,6 +90,69 @@ pub(super) fn changed() {
     CHANGES.fetch_add(1, Ordering::Release);
 }
 
+const MAX_CLIENTS: usize = 12;
+/// 所有手机加起来最多订阅几路（一部手机界面一路、通知一路），剩下的名额留给新连接和写操作。
+/// 手机换网时旧连接没有道别，这边十几分钟都看不出它断了；不清掉就会占满 [`MAX_CLIENTS`]，谁也连不上
+const MAX_WATCHES: usize = 8;
+static WATCHES: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+/// 一路订阅的登记：结束时自己注销
+struct Watching(u64);
+impl Watching {
+    fn begin(phone: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let me = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut all = WATCHES.lock().unwrap();
+        all.push((phone.to_owned(), me));
+        if all.len() > MAX_WATCHES {
+            // 占得最多的那部手机让出最早的一路
+            let count = |p: &str| all.iter().filter(|w| w.0 == p).count();
+            let oldest = (0..all.len()).max_by_key(|i| (count(&all[*i].0), std::cmp::Reverse(*i))).unwrap_or(0);
+            all.remove(oldest);
+        }
+        Self(me)
+    }
+    fn current(&self) -> bool {
+        WATCHES.lock().unwrap().iter().any(|w| w.1 == self.0)
+    }
+}
+impl Drop for Watching {
+    fn drop(&mut self) {
+        WATCHES.lock().unwrap().retain(|w| w.1 != self.0);
+    }
+}
+
+/// 正在服务的一条手机连接：处理时出错退出也要把名额还回来
+struct Client(Arc<Service>);
+impl Client {
+    fn new(svc: &Arc<Service>) -> Self {
+        svc.clients.fetch_add(1, Ordering::Relaxed);
+        Self(svc.clone())
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.0.clients.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// 窗口被挡住、屏幕关了，系统会让 App「小睡」，定时和网络都变慢，手机那边就当电脑离线了。
+/// 手机联动开着时声明一直在干活；不妨碍电脑自己睡眠
+#[cfg(target_os = "macos")]
+fn stay_responsive() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+            &NSString::from_str("手机联动"),
+        );
+        std::mem::forget(activity); // 放掉就失效了
+    });
+}
+#[cfg(not(target_os = "macos"))]
+fn stay_responsive() {}
+
 struct Service {
     stopped: AtomicBool,
     waiting: AtomicUsize,
@@ -114,7 +178,7 @@ fn cloud(body: Value) -> anyhow::Result<Cloud> {
         .unwrap_or("121.43.132.225:443".parse()?);
     let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(6))?;
     socket.set_nodelay(true)?;
-    socket.set_read_timeout(Some(Duration::from_secs(12)))?;
+    socket.set_read_timeout(Some(READ_TIMEOUT))?;
     socket.set_write_timeout(Some(Duration::from_secs(8)))?;
     socket.write_all(b"A")?;
     let mut stream = StreamOwned::new(
@@ -172,6 +236,7 @@ fn start(
         token,
         email,
     });
+    stay_responsive();
     // 一个连接用于订阅，另一个可随时接收写请求。连接被取走后立即补位。
     for _ in 0..2 {
         let (svc, config, app, handle, offer) = (
@@ -183,18 +248,16 @@ fn start(
         );
         std::thread::spawn(move || {
             while !svc.stopped.load(Ordering::Acquire) {
-                if svc.clients.load(Ordering::Relaxed) >= 12 {
+                if svc.clients.load(Ordering::Relaxed) >= MAX_CLIENTS {
                     std::thread::sleep(Duration::from_millis(250));
                     continue;
                 }
                 let result = accept(&svc, &offer);
                 if let Ok(Some(link)) = result {
-                    let (svc, config, app, handle) =
-                        (svc.clone(), config.clone(), app.clone(), handle.clone());
-                    svc.clients.fetch_add(1, Ordering::Relaxed);
+                    let (client, config, app, handle) =
+                        (Client::new(&svc), config.clone(), app.clone(), handle.clone());
                     std::thread::spawn(move || {
-                        let _ = respond(link, config, &svc, &handle, &app);
-                        svc.clients.fetch_sub(1, Ordering::Relaxed);
+                        let _ = respond(link, config, &client.0, &handle, &app);
                     });
                 } else if result.is_err() {
                     std::thread::sleep(Duration::from_secs(1));
@@ -290,12 +353,15 @@ fn accept(svc: &Service, offer: &Value) -> anyhow::Result<Option<BufReader<Cloud
         return Ok(None);
     }
     anyhow::ensure!(initial["waiting"] == true);
+    // 中转每 2 秒报一次平安。电脑换了网、刚睡醒时旧连接已经断了，早点发现早点补上
+    reader.get_ref().sock.set_read_timeout(Some(Duration::from_secs(6)))?;
     svc.waiting.fetch_add(1, Ordering::Relaxed);
     while !svc.stopped.load(Ordering::Acquire) {
         match receive(&mut reader) {
             Ok(v) if v["waiting"] == true => continue,
             Ok(v) if v["connected"] == true => {
                 svc.waiting.fetch_sub(1, Ordering::Relaxed);
+                reader.get_ref().sock.set_read_timeout(Some(READ_TIMEOUT))?;
                 return Ok(Some(reader));
             }
             _ => break,
@@ -599,67 +665,105 @@ fn watch(
     app: &Shared,
     id: &str,
     limit: usize,
-    mut have: Option<Value>,
+    have: Option<Value>,
     zip: bool,
     phone: Option<&str>,
 ) -> anyhow::Result<()> {
-    let mut book = crate::phones::REV.load(Ordering::Acquire);
-    let mut revision = None;
-    let mut last = Value::Null;
-    let mut checked = Instant::now();
-    let mut sent = Instant::now();
-    while !svc.stopped.load(Ordering::Acquire) {
-        // 名单变了：刚被移除的手机马上断开
-        let now_book = crate::phones::REV.load(Ordering::Acquire);
-        if now_book != book {
-            book = now_book;
-            anyhow::ensure!(crate::phones::still(phone), "这部手机不能再连了");
-        }
-        let next = CHANGES.load(Ordering::Acquire);
-        // 终端变化时立即刷新，还要覆盖其他程序直接修改会话记录的情况。
-        if revision != Some(next) || checked.elapsed() >= Duration::from_millis(1500) {
-            revision = Some(next);
-            let mut snapshot =
-                dispatch(handle, app, &json!({"action":"list"})).map_err(anyhow::Error::msg)?;
-            if !id.is_empty() {
-                snapshot["detail"] =
-                    dispatch(handle, app, &json!({"action":"detail","id":id,"limit":limit}))
-                        .unwrap_or(Value::Null);
-            }
-            if snapshot != last && !svc.stopped.load(Ordering::Acquire) {
-                let mut update = match &mut have {
-                    Some(h) => {
-                        let (mut delta, now) = changes_from(h, &snapshot);
-                        if !last.is_null() && last["detail"] == snapshot["detail"] {
-                            delta.as_object_mut().map(|d| d.remove("detail"));
-                        }
-                        *h = now;
-                        delta
+    // 算内容和发数据分开：电脑忙的时候算一次可能要好几秒，这期间照样报平安，手机不会当成断了
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    let over = AtomicBool::new(false);
+    let ended = || over.load(Ordering::Acquire) || svc.stopped.load(Ordering::Acquire);
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let mut revision = None;
+            let mut checked = Instant::now();
+            while !ended() {
+                let next = CHANGES.load(Ordering::Acquire);
+                // 终端变化时立即刷新，还要覆盖其他程序直接修改会话记录的情况。
+                if revision != Some(next) || checked.elapsed() >= Duration::from_millis(1500) {
+                    revision = Some(next);
+                    // 那头不收了（手机断开）就停
+                    if tx.send(snapshot(handle, app, id, limit)).is_err() {
+                        break;
                     }
-                    None => changes_since(&last, &snapshot),
-                };
-                // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
-                if zip {
-                    slim(&mut update, &last, &snapshot);
-                    stream.write_all(format!("{}\n\n", packed(&update)).as_bytes())?;
-                } else {
-                    stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+                    checked = Instant::now();
                 }
-                stream.flush()?;
-                last = snapshot;
-                sent = Instant::now();
+                std::thread::sleep(Duration::from_millis(120));
             }
-            checked = Instant::now();
-        }
-        if sent.elapsed() >= Duration::from_secs(2) {
-            writeln!(stream, ": ping\n")?;
+        });
+        let mut book = crate::phones::REV.load(Ordering::Acquire);
+        let watching = Watching::begin(phone.unwrap_or(""));
+        let done = push(stream, rx, have, zip, || {
+            // 名单变了：刚被移除的手机马上断开
+            let now = crate::phones::REV.load(Ordering::Acquire);
+            if now != book {
+                book = now;
+                anyhow::ensure!(crate::phones::still(phone), "这部手机不能再连了");
+            }
+            Ok(!svc.stopped.load(Ordering::Acquire) && watching.current())
+        });
+        over.store(true, Ordering::Release);
+        done
+    })
+}
+
+/// 手机要看的全部内容：列表，加上打开着的那个任务
+fn snapshot(handle: &tauri::AppHandle, app: &Shared, id: &str, limit: usize) -> Result<Value, String> {
+    let mut all = dispatch(handle, app, &json!({"action":"list"}))?;
+    if !id.is_empty() {
+        all["detail"] = dispatch(handle, app, &json!({"action":"detail","id":id,"limit":limit})).unwrap_or(Value::Null);
+    }
+    Ok(all)
+}
+
+/// 把算好的内容发给手机，只发变了的；没东西发时每 2 秒报一次平安。`go` 说停就停
+fn push(
+    stream: &mut impl Write,
+    rx: std::sync::mpsc::Receiver<Result<Value, String>>,
+    mut have: Option<Value>,
+    zip: bool,
+    mut go: impl FnMut() -> anyhow::Result<bool>,
+) -> anyhow::Result<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut last = Value::Null;
+    let mut sent = Instant::now();
+    while go()? {
+        let snapshot = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(s) => Some(s.map_err(anyhow::Error::msg)?).filter(|s| *s != last),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if let Some(snapshot) = snapshot {
+            let mut update = match &mut have {
+                Some(h) => {
+                    let (mut delta, now) = changes_from(h, &snapshot);
+                    if !last.is_null() && last["detail"] == snapshot["detail"] {
+                        delta.as_object_mut().map(|d| d.remove("detail"));
+                    }
+                    *h = now;
+                    delta
+                }
+                None => changes_since(&last, &snapshot),
+            };
+            // 先序列化再写，避免把每个 JSON 字段封装成单独的 TLS 记录。
+            if zip {
+                slim(&mut update, &last, &snapshot);
+                stream.write_all(format!("{}\n\n", packed(&update)).as_bytes())?;
+            } else {
+                stream.write_all(format!("data: {update}\n\n").as_bytes())?;
+            }
+            stream.flush()?;
+            last = snapshot;
+            sent = Instant::now();
+        } else if sent.elapsed() >= Duration::from_secs(2) {
+            stream.write_all(b": ping\n\n")?;
             stream.flush()?;
             sent = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(120));
     }
     Ok(())
 }
+
 fn decision_preview(text: &str) -> Option<String> {
     let lines: Vec<_> = text.lines().collect();
     let header = crate::ask_head(text)?;
@@ -1760,6 +1864,39 @@ mod tests {
         flate2::read::ZlibDecoder::new(&base64::engine::general_purpose::STANDARD.decode(line.strip_prefix("dataz: ").unwrap()).unwrap()[..]).read_to_string(&mut t).unwrap();
         assert!(t == big.to_string() && line.len() * 5 < t.len());
         assert_eq!(packed(&json!({"a":1})), "data: {\"a\":1}");
+    }
+
+    /// 算内容卡住几秒，手机那头也一直有动静；算好了马上发
+    #[test]
+    fn a_slow_snapshot_still_pings() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        let slow = std::thread::spawn(move || {
+            tx.send(Ok(json!({"tasks":["a"]}))).unwrap();
+            std::thread::sleep(Duration::from_millis(4600));
+            tx.send(Ok(json!({"tasks":["b"]}))).unwrap();
+        });
+        let mut out = Vec::new();
+        push(&mut out, rx, None, false, || Ok(true)).unwrap();
+        slow.join().unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = out.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, [r#"data: {"tasks":["a"]}"#, ": ping", ": ping", r#"data: {"tasks":["b"]}"#]);
+    }
+
+    /// 手机换网留下的旧订阅会被清掉，别的手机不受影响；总数也不会占满名额
+    #[test]
+    fn stale_watches_of_a_phone_give_way_to_new_ones() {
+        let other = Watching::begin("test-other");
+        let mut mine: Vec<_> = (1..MAX_WATCHES).map(|_| Watching::begin("test-me")).collect();
+        assert!(mine.iter().all(Watching::current));
+        // 正常结束的不占名额
+        mine.pop();
+        mine.push(Watching::begin("test-me"));
+        assert!(mine.iter().all(Watching::current));
+        mine.push(Watching::begin("test-me"));
+        assert_eq!(mine.iter().map(Watching::current).collect::<Vec<_>>(), [&[false][..], &[true; MAX_WATCHES - 1]].concat());
+        assert!(WATCHES.lock().unwrap().len() <= MAX_WATCHES && MAX_WATCHES + 2 < MAX_CLIENTS);
+        assert!(other.current());
     }
 
     #[test]
