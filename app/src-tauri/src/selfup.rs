@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 const PUBKEY: &str = "PpsJ25DZMO/76rejfHbcLRxHemnT02nOh1zd0AL3wBo=";
@@ -69,7 +69,12 @@ fn system_proxy(text: &str) -> Option<String> {
     (get("HTTPSEnable")? == "1").then(|| Some(format!("http://{}:{}", get("HTTPSProxy")?, get("HTTPSPort")?)))?
 }
 
-fn curl(route: &(&str, Option<String>), url: &str, to: &Path, secs: u32) -> Option<std::process::Child> {
+/// 接着已有的部分下
+const RESUME: [&str; 2] = ["-C", "-"];
+/// 连续 6 秒低于 200KB/s 就换下一条线路
+const PICKY: [&str; 4] = ["--speed-limit", "200000", "--speed-time", "6"];
+
+fn curl(route: &(&str, Option<String>), url: &str, to: &Path, secs: u32, more: &[&str]) -> Option<std::process::Child> {
     // 太慢的线路（30 秒里平均不到 20KB/s）就换下一条
     let args = ["-fsSL", "--proto", "=https", "--connect-timeout", "10", "--speed-limit", "20000", "--speed-time", "30", "--max-time"];
     let mut c = if route.0 == "shell" {
@@ -87,12 +92,12 @@ fn curl(route: &(&str, Option<String>), url: &str, to: &Path, secs: u32) -> Opti
         c
     };
     use std::process::Stdio;
-    c.args(args).arg(secs.to_string()).arg("-o").arg(to).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
+    c.args(args).arg(secs.to_string()).args(more).arg("-o").arg(to).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
 }
 
 /// 下一个小文件：几条线路挨个试
 pub(crate) fn small_file(url: &str, to: &Path, secs: u32) -> bool {
-    routes().iter().any(|r| curl(r, url, to, secs).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success()))
+    routes().iter().any(|r| curl(r, url, to, secs, &[]).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success()))
 }
 
 fn check() -> Result<(), String> {
@@ -101,7 +106,7 @@ fn check() -> Result<(), String> {
     for r in routes() {
         for url in FEEDS {
             let _ = std::fs::remove_file(&tmp);
-            let ok = curl(&r, url, &tmp, 25).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success());
+            let ok = curl(&r, url, &tmp, 25, &[]).and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success());
             if let Some(v) = ok.then(|| std::fs::read_to_string(&tmp).ok()).flatten().and_then(|t| open_feed(&t, &key)) {
                 STATE.lock().unwrap().feed = Some(v);
                 return Ok(());
@@ -138,28 +143,41 @@ fn fetch(part: &Value, name: &str, progress: impl Fn(u32)) -> Result<PathBuf, St
     if sha256(&out).as_deref() == Some(sum) {
         return Ok(out);
     }
-    let tmp = dir().join(format!("{name}.part"));
-    let routes = routes();
-    for (url, r) in urls.iter().flat_map(|u| routes.iter().map(move |r| (*u, r))) {
-        let _ = std::fs::remove_file(&tmp);
-        let Some(mut c) = curl(r, url, &tmp, 1200) else { continue };
-        let ok = loop {
-            match c.try_wait() {
-                Ok(Some(s)) => break s.success(),
-                Ok(None) => {
-                    let got = tmp.metadata().map(|m| m.len()).unwrap_or(0);
-                    progress((got * 100 / size.max(1)).min(99) as u32);
-                    std::thread::sleep(Duration::from_millis(400));
-                }
-                Err(_) => break false,
-            }
-        };
-        if ok && sha256(&tmp).as_deref() == Some(sum) {
-            std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
-            return Ok(out);
+    // 上次没下完的留着接着下；别的版本没下完的删掉
+    let tmp = dir().join(format!("{name}.{}.part", &sum[..12]));
+    for p in std::fs::read_dir(dir()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| *p != tmp) {
+        if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}.")) && n.to_string_lossy().ends_with("part")) {
+            let _ = std::fs::remove_file(p);
         }
     }
-    let _ = std::fs::remove_file(&tmp);
+    let len = || tmp.metadata().map_or(0, |m| m.len());
+    let routes = routes();
+    let mut ways: Vec<_> = urls.iter().flat_map(|u| routes.iter().map(move |r| (*u, r, 0))).collect();
+    // 第一轮挑快的；都不快，第二轮从刚才最快的开始，能下动就行
+    for picky in [true, false] {
+        for (url, r, speed) in &mut ways {
+            let more = [&RESUME[..], if picky { &PICKY } else { &[] }].concat();
+            let (from, began) = (len(), Instant::now());
+            let Some(mut c) = curl(r, url, &tmp, 1200, &more) else { continue };
+            while let Ok(None) = c.try_wait() {
+                progress((len() * 100 / size.max(1)).min(99) as u32);
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            let _ = c.kill();
+            let whole = c.wait().is_ok_and(|s| s.success());
+            *speed = len().saturating_sub(from) * 1000 / (began.elapsed().as_millis() as u64).max(1);
+            if !whole && len() < size {
+                continue;
+            }
+            if sha256(&tmp).as_deref() == Some(sum) {
+                std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+                return Ok(out);
+            }
+            // 下完了却对不上：这个地址放的是别的文件，别接着它往下拼
+            let _ = std::fs::remove_file(&tmp);
+        }
+        ways.sort_by_key(|w| std::cmp::Reverse(w.2));
+    }
     Err("没下载下来：网络不通，或者文件不完整".into())
 }
 
@@ -437,6 +455,29 @@ mod tests {
         assert!(run());
         assert_eq!(std::fs::read_to_string(app.join("v")).unwrap(), "new");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// 要联网，平时不跑：第一个地址给的是别的文件，换到第二个仍然下得对
+    #[test]
+    #[ignore]
+    fn fetches_from_the_next_address() {
+        let name = format!("test-{}", uuid::Uuid::new_v4());
+        let page = dir().join(format!("{name}-page"));
+        let site = FEEDS[0].replace("latest.json", "index.html");
+        assert!(small_file(&site, &page, 60));
+        let want = std::fs::read(&page).unwrap();
+        let sum = sha256(&page).unwrap();
+        // 上次下到一半的接着下，别的版本的清掉
+        let (half, old) = (dir().join(format!("{name}.{}.part", &sum[..12])), dir().join(format!("{name}.000000000000.part")));
+        for url in [FEEDS[0], &site] {
+            std::fs::write(&half, &want[..want.len() / 2]).unwrap();
+            std::fs::write(&old, "x").unwrap();
+            let out = fetch(&json!({"url": url, "mirror": site, "sha256": sum, "size": want.len()}), &name, |_| {}).unwrap();
+            assert_eq!(std::fs::read(&out).unwrap(), want);
+            assert!(!half.exists() && !old.exists());
+            std::fs::remove_file(out).unwrap();
+        }
+        std::fs::remove_file(page).unwrap();
     }
 
     /// 要有真装着的自签版和一份官网包，平时不跑：YADE_OLD=…app YADE_NEXT=…app cargo test -- --ignored keeps_identity
