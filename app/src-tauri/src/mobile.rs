@@ -1773,10 +1773,7 @@ fn mutate(
         return Ok(json!({"id":task.id}));
     }
     let detail = app.scanner.detail(&app.store, id).ok_or("任务已关闭")?;
-    let last = detail.messages.last().map_or(0, |m| m.at);
-    if req["lastAt"].as_i64() != Some(last) {
-        return Err("电脑会话有更新，请核对后重新发送".into());
-    }
+    // 手机打字时来了新消息也照发，跟在电脑上打字一样：任务在跑时每秒都有新消息，拦着就一直发不出去
     if app.terminals.activity(id).is_some_and(|(alive, _)| alive) {
         send_from_phone(handle, app, id, text)?;
     } else {
