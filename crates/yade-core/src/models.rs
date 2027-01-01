@@ -465,6 +465,17 @@ fn reachable(url: &str) -> Option<bool> {
     Some(TcpStream::connect_timeout(&addr, Duration::from_millis(800)).is_ok())
 }
 
+/// 这家模型现在连得上吗：按检测时记下的地址、代理访问一次。代理带账号的没存下来，测不了
+pub fn online(m: &LocalModel) -> Option<bool> {
+    let claude = m.cli() == "claude";
+    let url = claude.then(claude_base_url).flatten().or_else(|| Some(format!("https://{}", m.endpoint.as_deref()?)))?;
+    let proxy = claude.then(claude_settings_proxy).flatten().or_else(|| m.proxy.clone());
+    if proxy.as_deref().is_some_and(|p| p.ends_with("（带账号）")) {
+        return None;
+    }
+    Some(reach(&url, proxy.as_deref()))
+}
+
 /// KEY=VALUE 格式的环境文件里取代理
 fn proxy_in_env_file(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;

@@ -1254,6 +1254,9 @@ details.pjob[open] .jchips{margin:6px 0 4px 66px}
 .dock .dhead.bad{color:var(--red)}
 .dock .dhead.bad > svg{width:14px;height:14px;flex:none}
 .dock .dhead.bad .dt{color:var(--red)}
+/* 连不上、正在自己重试：提醒一下，不算出错 */
+.dock .dhead.bad.wait,.dock .dhead.bad.wait .dt{color:var(--amber)}
+.item .err.wait{color:var(--amber);border-color:currentColor}
 .dock .dhead.done .dt{color:var(--muted)}
 .dock .dstep{display:flex;align-items:center;gap:8px;height:21px;min-width:0;padding-left:3px}
 .dock .dstep i{width:5px;height:5px;border-radius:50%;background:var(--weak);flex:none}
@@ -2246,6 +2249,8 @@ button.skh-chip.ai.on { border-color: currentColor; }
 .skrow .skh-chip.ai.merge { color: var(--orange, #f59e0b); }
 .skrow .skh-chip.ai.improve { color: var(--accent, #6e9bff); border-color: color-mix(in srgb, var(--accent, #6e9bff) 45%, transparent); }
 .msg.user.pending .pnow { margin-left: 8px; font-size: 12px; }
+.msg.user.pending .pback { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; margin-left:4px; vertical-align:middle; }
+.msg.user.pending .pback:disabled { opacity:.4; }
 
 /* @ 提到的任务：发出去的话里、输入框里都是一块蓝色 */
 .atref { color: var(--blue); background: color-mix(in srgb, var(--blue) 16%, transparent); border-radius: 5px; padding: 0 5px; margin: 0 1px; font-weight: 500; }
@@ -2554,7 +2559,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .sc-body .gtitle{margin-top:12px}
 .dout{margin:0 0 6px;padding-left:12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--weak);white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow-y:auto}
 .dout.bad,.ranbad{color:var(--red,#e5534b)}
-.ranbad{font-style:normal;font-size:12px;flex:none}
+.ranbad{font-style:normal;font-size:12px;flex:0 1 auto;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .edrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;align-items:center}
 .edchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:8px;background:var(--hover);color:var(--ink);font-size:12.5px;max-width:340px}
 .edchip:hover{background:var(--line)}
@@ -2731,7 +2736,7 @@ pre.code .runbang{background:color-mix(in srgb,var(--blue) 14%,var(--bg))}
 .pop.drawer:has(.rvbody){width:min(1240px,80vw)}
 .rvf.open:has(.sdiff){overflow:clip}
 /* 接口报错：一行小字 */
-.msg.apierr{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.msg.apierr{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:6px;font-size:13px;color:var(--muted)}
 .msg.apierr svg{width:14px;height:14px;color:var(--orange,#f59e0b)}.msg.apierr em{font-style:normal;color:var(--weak)}
 /* 接待：正在处理的这条，做到哪一步了 */
 .rcw{align-self:flex-end;width:min(78%,620px);border:1px solid var(--line);border-radius:12px 4px 12px 12px;padding:6px 12px 8px;font-size:13px}

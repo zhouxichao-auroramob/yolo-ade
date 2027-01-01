@@ -35,6 +35,8 @@ mod codex_account;
 mod profile;
 mod progress;
 mod live;
+mod neterr;
+mod recall;
 mod updater;
 mod secret;
 mod selfup;
@@ -2257,12 +2259,18 @@ pub(crate) fn slow_error(err: &str) -> bool {
     live::has_code(&low, "429") || ["quota", "credit", "billing", "rate limit", "usage limit", "resource_exhausted", "capacity", "exhausted"].iter().any(|m| low.contains(m))
 }
 
+/// 停在网络报错上、网络还没恢复的任务
+static DOWN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
 fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
     use std::collections::HashMap;
     static TRIES: std::sync::Mutex<Option<HashMap<String, (u32, i64)>>> = std::sync::Mutex::new(None);
     let now = yade_core::now_ms();
+    let mut down = DOWN.lock().unwrap();
+    let down = down.get_or_insert_with(Default::default);
     let mut tries = TRIES.lock().unwrap();
     let tries = tries.get_or_insert_with(HashMap::new);
+    down.retain(|id| ov.conversations.iter().any(|c| c.terminal && &c.id == id));
     for c in ov.conversations.iter().filter(|c| c.terminal && c.host.is_none()) {
         // 屏幕上的报错；Gemini 的报错只记在它的会话库里（屏幕上不一定有），也看
         let logged = || {
@@ -2282,6 +2290,7 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
         }
         .filter(|e| !needs_human(e));
         let Some(err) = err.filter(|_| c.status != "busy" && !in_menu(app, &c.id)) else {
+            down.remove(&c.id);
             // 重试后它真的接着干起来、5 分钟没再出错，才从头算；刚打完「继续」那一会儿在忙不算好了
             if tries.get(&c.id).is_some_and(|(_, last)| now - last > 300_000) {
                 tries.remove(&c.id);
@@ -2289,9 +2298,17 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
             continue;
         };
         let (n, last) = tries.get(&c.id).copied().unwrap_or((0, 0));
-        // 断流、断网这种多半一下就好：第一次停稳 10 秒就接着做，还不行才越隔越久
+        // 断流、断网这种多半一下就好：第一次停下 2 秒就接着做，还不行才越隔越久
         let slow = slow_error(&err);
-        let wait = if slow { probe_wait(n, true, &c.id) } else if n == 0 { 10_000 } else { probe_wait(n - 1, false, &c.id) };
+        let mut wait = if slow { probe_wait(n, true, &c.id) } else if n == 0 { 2_000 } else { probe_wait(n - 1, false, &c.id) };
+        // 网络断着：发了也白发，盯着网络，一通就接着做，不等下一次的点
+        if !slow && n > 0 && neterr::is_network(&err) {
+            match neterr::online(app, &c.cli) {
+                Some(false) => { down.insert(c.id.clone()); }
+                Some(true) if down.contains(&c.id) => wait = 2_000,
+                _ => {}
+            }
+        }
         let typed = app.terminals.last_input(&c.id).unwrap_or(0);
         let since = stopped.as_ref().map_or(0, |(_, at, _)| *at);
         // 你正在终端里打字：不往你的草稿里插话
@@ -2300,9 +2317,22 @@ fn retry_model_errors(app: &Shared, ov: &yade_core::model::Overview) {
         }
         if submit(app, &c.id, "继续（上一轮模型连不上中断了，接着做）") {
             tries.insert(c.id.clone(), (n + 1, now));
+            down.remove(&c.id);
             log_retry(&c.id, n + 1, &err);
         }
     }
+}
+
+/// 有任务刚停在报错上，或者在等网络恢复：值得马上看一遍，不等 15 秒一轮的
+fn stopped_just_now(app: &Shared) -> bool {
+    if DOWN.lock().unwrap().as_ref().is_some_and(|d| !d.is_empty()) {
+        return true;
+    }
+    let now = std::time::SystemTime::now();
+    app.terminals.list().iter().filter(|t| t.alive).filter_map(|t| transcript_of(&t.id)).any(|p| {
+        let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).is_ok_and(|d| d.as_secs() < 20));
+        fresh && yade_core::transcript::stopped_by_error(&p).is_some_and(|(_, _, human)| !human)
+    })
 }
 
 /// ADE 起的终端（重启接回、你发话接上）起来没多久又关了（多半是网络 / 代理一时不通，CLI 自己退了）：
@@ -2445,6 +2475,14 @@ fn note_sent(id: &str, text: &str, wait: i64) {
     if !e.texts.iter().any(|x| x == t) {
         e.texts.push(t.to_string());
     }
+}
+
+/// 排着的话撤回了：不再盯着它到没到，也不再补送（还要送的会重新记）
+pub(crate) fn forget_sent(app: &App, id: &str) {
+    if let Some(m) = SENT.lock().unwrap().as_mut() {
+        m.remove(id);
+    }
+    let _ = app.store.set_setting(&format!("relaunch:{id}"), "");
 }
 
 /// 该不该重开：送了 45 秒以上，对话里什么新的都没有，屏幕上没在干活也没有确认框，你也没正在它的终端里打字，它手上没有后台命令
@@ -2630,9 +2668,21 @@ fn start_reaper(handle: tauri::AppHandle, app: Shared) {
             revive_hung(&handle, &app);
             rearm_cut_off(&app);
             release_stalled_reviews(&app);
-            let mut ov = app.scanner.overview(&app.store);
-            merge_terminals(&app, &mut ov);
-            retry_model_errors(&app, &ov);
+        });
+    }
+    // 模型连不上停下的：15 秒看一遍；刚停下的、等着网络恢复的 3 秒就看
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            for tick in 1u64.. {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if tick % 5 != 0 && !stopped_just_now(&app) {
+                    continue;
+                }
+                let mut ov = app.scanner.overview(&app.store);
+                merge_terminals(&app, &mut ov);
+                retry_model_errors(&app, &ov);
+            }
         });
     }
     std::thread::spawn(move || loop {
@@ -2958,6 +3008,12 @@ fn with_send_news(app: &App, t: &yade_core::store::Task, text: String) -> String
 fn with_update(app: &App, id: &str, text: &str) -> String {
     let text = with_carry(app, id, text);
     let text = text.as_str();
+    // 上次带着说明的那句撤回了：说明接着带给它
+    let kept = format!("lead-kept:{id}");
+    if let Some(lead) = app.store.setting(&kept).filter(|l| !l.is_empty()) {
+        let _ = app.store.set_setting(&kept, "");
+        return lead + text;
+    }
     let key = format!("brief-ver:{id}");
     let had: u32 = app.store.setting(&key).and_then(|v| v.parse().ok()).unwrap_or(1);
     let Some(t) = app.store.tasks().into_iter().find(|t| t.id == id) else { return text.to_string() };
@@ -3655,6 +3711,11 @@ fn run_and_tell(cmd: &str, cwd: &str, limit: std::time::Duration) -> Result<Stri
 pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     let lock = submit_lock(id);
     let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    submit_locked(app, id, text)
+}
+
+/// 已经占着 submit_lock 的用这个
+pub(crate) fn submit_locked(app: &App, id: &str, text: &str) -> bool {
     // 「!命令」：先单独打一个 !（Claude Code / Gemini / Codex 看到行首敲了 ! 才切到 shell 模式，整段贴进去不认），再贴后面的命令
     let shell = bang_cmd(text).is_some();
     let text = match bang_cmd(text) {
@@ -3674,6 +3735,7 @@ pub(crate) fn submit(app: &App, id: &str, text: &str) -> bool {
     let ok = app.terminals.write(id, "\r").is_ok();
     if ok && !shell {
         note_sent(id, text, 45_000);
+        recall::note(id, text);
     }
     ok
 }
@@ -3691,6 +3753,7 @@ pub(crate) fn submit_clear_of_menu(app: &App, id: &str, text: &str) -> bool {
             let ok = app.terminals.write(id, "\r").is_ok();
             if ok {
                 note_sent(id, text, 45_000);
+                recall::note(id, text);
             }
             return ok;
         }
@@ -3703,7 +3766,11 @@ pub(crate) fn submit_clear_of_menu(app: &App, id: &str, text: &str) -> bool {
         if !in_menu(app, id) {
             std::thread::sleep(std::time::Duration::from_millis(500));
             if !in_menu(app, id) {
-                return app.terminals.write(id, "\r").is_ok();
+                let ok = app.terminals.write(id, "\r").is_ok();
+                if ok {
+                    recall::note(id, text);
+                }
+                return ok;
             }
         }
     }
@@ -5193,10 +5260,16 @@ async fn answer_question(app: State<'_, Shared>, id: String, tool: String, answe
     blocking(move || answer_question_of(&app, &id, &tool, answers)).await?
 }
 
-fn interrupt_of(app: &Shared, id: &str) -> Result<(), String> {
-    app.terminals.write(id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
+/// 记下是你让它停的（页面写「打断了」）
+pub(crate) fn mark_interrupted(id: &str) -> i64 {
     let at = yade_core::now_ms();
     INTERRUPTED.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_owned(), at);
+    at
+}
+
+fn interrupt_of(app: &Shared, id: &str) -> Result<(), String> {
+    app.terminals.write(id, "\x1b").map_err(|_| "它已经没在跑了".to_string())?;
+    let at = mark_interrupted(id);
     // 有的 CLI 正忙时会漏掉这一下 Esc：1.5 秒后屏幕上还是「在干活」的提示，再按一次。
     // 这期间你又发了话（打断记号被清掉了）、或者有人在终端里打字：那是新的一轮，别再按
     let app = app.clone();
@@ -6055,7 +6128,7 @@ pub fn run() {
             schedules::schedules_list, schedules::schedule_set, schedules::schedule_delete, schedules::schedule_undo,
             stop_job_cmd, job_peek, get_review_spec, unify_skills, skill_health, skill_trash, skill_restore, skill_review, skill_review_run, skill_updates, skill_update_do, rules_status, rules_check, rules_apply, rules_skip, rules_undo, phone_decide, voiced, ask_help, ask_help_warm, pilot_start, pilot_next, pilot_warm, pilot_say, pilot_hush, voice_out, voice_out_choose, voice_out_get, pilot_read, asr_start, asr_read,
             asr_live, helpers, helper_choose, asr_session_end, asr_stop, asr_cancel, asr_polish, trash_list, trash_restore, trash_purge, bridge_info, bridge_guide, bridge_people, bridge_send, reception_bots,
-            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_approvals, reception_steps, reception_alive, flush_queued, sync_status, sync_set_peer, sync_now,
+            reception_reply, reception_targets, reception_move, reception_say, reception_warm, reception_answer, reception_push, reception_read, decide_approval, reception_create, reception_get, reception_model, reception_update, reception_stop, reception_start, reception_feed, reception_approvals, reception_steps, reception_alive, flush_queued, recall::recall_queued, sync_status, sync_set_peer, sync_now,
             suggest_next,
             subagent_messages,
             habits_get, habits_page, habits_refresh,

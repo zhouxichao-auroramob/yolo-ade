@@ -630,6 +630,10 @@ const EN_RE = [
   [/^没起来：终端一开就关了$/, `Didn't start: the terminal closed right away`],
   [/^没起来：/, `Didn't start: `],
   [/^出错了：/, 'Error: '], [/^出错：/, 'Error: '],
+  [/^连接被拦下了，可能是代理没开或防火墙拦截/, 'Connection blocked — the proxy may be off, or a firewall is in the way'], [/^代理连不上/, `Can't reach the proxy`], [/^回复到一半断了/, 'The reply was cut off'], [/^模型那边太忙/, 'The model is overloaded'],
+  [/^请求太多，被限流了/, 'Rate limited'], [/^网络不通/, 'No network'], [/^模型服务出错/, 'Model service error'], [/，正在自动重试/, ' — retrying automatically'], [/（第 (\d+)\/(\d+) 次）/, ' ($1 of $2)'], [/（第 (\d+) 次）/, ' (try $1)'],
+  [/^被 Claude 的安全检查拦下了，没有执行$/, `Blocked by Claude's safety check; not run`], [/^自动权限检查没给出结果，没有执行$/, 'The automatic permission check gave no result; not run'],
+  [/^自动权限检查要它重新提交一次，没有执行$/, 'The automatic permission check asked for it to be resubmitted; not run'], [/^会话中途断了，这一步做没做完不清楚$/, 'The session was cut off; unclear whether this step finished'],
   [/（登录或额度的问题，ADE 不会自动重试，要你处理）/, ' (login or quota problem — ADE won\'t retry, needs you)'],
   [/（停下来了，ADE 过一会儿会自动让它接着做）/, ' (stopped — ADE will make it continue shortly)'],
   [/（停下来后 ADE 会自动重试）/, ' (ADE will retry once it stops)'],
@@ -994,9 +998,7 @@ EN["在想下一步"] ??= "Thinking";
 EN["刚接手，还没动手"] ??= "Just picked it up";
 EN["回复到一半断了"] ??= "The reply was cut off";
 EN["电脑睡着，回复断了"] ??= "The computer went to sleep mid-reply";
-EN["没连上网"] ??= "No connection";
 EN["模型那边太忙"] ??= "The model is overloaded";
-EN["马上自动接着做"] ??= "Continuing automatically";
 EN["上一版问的，你答了还没发"] ??= "Asked earlier; your answer isn't sent yet";
 EN["之前问的「"] ??= "Earlier question \"";
 EN["定完会一起回给对方"] ??= "Sent with your decision";
@@ -1256,4 +1258,11 @@ Object.assign(EN, {
   [`昨天 {0} 次`]: `{0} yesterday`, [`平均每天 {0} 次`]: `{0} a day on average`, [`平均每次提交 {0} 行`]: `{0} lines per commit on average`, [`是新增的 {0}%`]: `{0}% of lines added`,
   [`{0}：{1} 次提交`]: `{0}: {1} commits`, [`提交时段`]: `When you commit`, [`最多：{0}`]: `Busiest: {0}`,
   [`按仓库`]: `By repository`, [`仓库`]: `Repository`, [`点开看每次提交`]: `Open one to see its commits`, [`显示其余 {0} 个仓库`]: `Show {0} more repositories`,
+});
+Object.assign(EN, {
+  [`撤回`]: `Take back`, [`放回输入框，改好再发`]: `Puts it back in the box so you can edit and resend`, [`Codex 会先停下手上这一步，这句放回输入框`]: `Codex stops its current step first; this goes back in the box`,
+  [`重连中`]: `Reconnecting`, [`会自动接着做，不用你操作`]: `Continues by itself — nothing to do`,
+  [`连接被拦下了，可能是代理没开或防火墙拦截`]: `Connection blocked — the proxy may be off, or a firewall is in the way`, [`代理连不上`]: `Can't reach the proxy`, [`网络不通`]: `No network`,
+  [`请求太多，被限流了`]: `Rate limited`, [`模型服务出错`]: `Model service error`,
+  [`它已经收到这句了，撤不回来`]: `It already has this message, so it can't be taken back`, [`没撤成，话还在它那边排着，可以打开终端自己改`]: `Couldn't take it back; it's still queued. Open the terminal to edit it`,
 });

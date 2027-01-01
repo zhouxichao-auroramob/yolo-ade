@@ -762,9 +762,13 @@ function saidWillGoOn(c) {
   if (/暂停|先停|停在这|(叫|让|找|喊|通知)我(再)?(接着|继续)|随时(叫|找)我|\b(paused|on hold|let me know when|ping me when|waiting for)\b/i.test(m.text.slice(-400))) return false;
   return true;
 }
-// 出问题的两种：终端报错（「出错了」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
-const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err">${L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
-const probText = L => _tb(L.problem_kind === 'stall' ? L.problem : _t('出错了：') + L.problem);
+// 连不上模型时 CLI 报的英文，换成一句中文；认不出的照原样（跟 neterr.rs 的 why 一致）
+const NET_WHY = [[/firewall|ECONNREFUSED/i, '连接被拦下了，可能是代理没开或防火墙拦截'], [/mid-response|stopped arriving|connection lost/i, '回复到一半断了'], [/went to sleep/i, '电脑睡着，回复断了'], [/proxy/i, '代理连不上'],
+  [/overloaded|\b529\b/i, '模型那边太忙'], [/rate limit|too many requests|\b429\b/i, '请求太多，被限流了'], [/internet|network|ENET|ECONN|ETIMEDOUT|timed? ?out|connection (error|failed|dropped)/i, '网络不通'], [/internal server error|\b50[0234]\b/i, '模型服务出错']];
+const netWhy = t => { const hit = NET_WHY.find(([re]) => re.test(t)); return hit ? _t(hit[1]) : t.replace(/^API Error: /, ''); };
+// 出问题的三种：终端报错（「出错了」）、连不上正在自己重试（「重连中」）、半天没动静（「没动静」，后面写着屏幕停在哪，不用自己去翻终端）
+const probBadge = id => { const L = S.live[id]; return L?.problem ? `<span class="err${L.problem_kind === 'retry' ? ' wait' : ''}">${L.problem_kind === 'retry' ? _t('重连中') : L.problem_kind === 'stall' ? _t('没动静') : _t('出错了')}</span>` : ''; };
+const probText = L => _tb(L.problem_kind === 'error' ? _t('出错了：') + L.problem : L.problem);
 function jobsHtml(c) {
   const jobs = convOf(c.id)?.jobs ?? c.jobs ?? [];
   if (!jobs.length) return '';
@@ -839,6 +843,7 @@ const stIcon = (st, tip) => `<span class="st ${st}" data-tip="${tip ? esc(tip) :
 // 图标统一用 Lucide（vendor/icons.js），24 网格、圆角线头，粗细在 CSS 里统一
 // 学士帽：写成专业 prompt
 ICONS.expert = '<path d="M12 4 2.5 9 12 14l9.5-5L12 4z"/><path d="M6.5 11.3V16c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4v-4.7"/><path d="M21.5 9v5.5"/>';
+ICONS.recall = '<path d="M8.5 5 4 9.5 8.5 14"/><path d="M4.5 9.5h10a5 5 0 0 1 0 10H9"/>';
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
 
 // ---------- 时间 ----------
@@ -4200,8 +4205,8 @@ function renderMsgs(d, c, fresh) {
     if (g.role === 'command') return `<div class="msg cmd"><div class="cmdchip">${icon('terminal')}<code>${esc(g.parts[0].text)}</code></div></div>`;
     // 接口报错：不是它说的话，一行小字；停在这里的，ADE 会自己让它接着做
     if (g.role === 'apierr') {
-      const t = g.parts[0].text, why = /stopped arriving|connection lost/i.test(t) ? _t('回复到一半断了') : /went to sleep/i.test(t) ? _t('电脑睡着，回复断了') : /internet|ENET|ECONN/i.test(t) ? _t('没连上网') : /overloaded|529/i.test(t) ? _t('模型那边太忙') : t.replace(/^API Error: /, '');
-      return `<div class="msg apierr" data-tip="${esc(t)}">${icon('alert')}<span>${esc(why)}</span>${groups.at(-1) === g && c.terminal && !/40[13]|login|auth/i.test(t) ? `<em>${_t('马上自动接着做')}</em>` : ''}</div>`;
+      const t = g.parts[0].text;
+      return `<div class="msg apierr" data-tip="${esc(t)}">${icon('alert')}<span>${esc(netWhy(t))}</span>${groups.at(-1) === g && c.terminal && !/40[13]|login|auth/i.test(t) ? `<em>${_t('会自动接着做，不用你操作')}</em>` : ''}</div>`;
     }
     if (g.role === 'command-out') return `<div class="msg cmdout"><pre>${esc(g.parts.map(p => p.text).join('\n'))}</pre></div>`;
     // 用了某个技能：只写技能名，点了在右边抽屉看技能全文
@@ -4687,7 +4692,7 @@ function feedHtml(c) {
   const stillOn = askers ? `${_t('在等')} ${esc(askers)} ${_t('看完')}` : jobs.some(j => !j.service) ? _t('这一轮说完了，后台命令还在跑') : '';
   let head;
   if (L?.problem) {
-    head = `<div class="dhead bad">${icon('alert')}<span class="dt">${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
+    head = `<div class="dhead bad${L.problem_kind === 'retry' ? ' wait' : ''}">${icon('alert')}<span class="dt"${L.raw ? ` data-tip="${esc(L.raw)}"` : ''}>${esc(probText(L))}</span>${L.problem_kind === 'stall' && !L.problem.startsWith('命令') ? `<button class="stopbtn go" data-nudge="${c.id}">${icon('right')}${_t(`让它继续`)}</button>` : ''}${busy ? `<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}">${icon('stop')}${_t(`打断`)}</button>` : ''}</div>`;
   } else if (busy) {
     head = `<div class="dhead">${stIcon('busy')}<span class="dt shimmer">${esc(convOf(c.id)?.doing || _tb(L?.status) || _t('在想…'))}</span>${clockOf(L) ? `<span class="dn">${_t(`已经跑了 <b data-tick="`)}${L.started}">${dur(now - L.started)}</b></span>` : ''}${count}<button class="stopbtn" data-task-act="interrupt" data-id="${c.id}${_t(`" data-tip="停下手上这一步，对话还在，接着跟它说怎么改">`)}${icon('stop')}${_t(`打断`)}</button></div>`;
   } else if (saidWillGoOn(c)) {
@@ -4788,7 +4793,10 @@ function pendHtml(id) {
     // 最后一条排着的旁边给一个「马上发」：在干活就先打断，再替你按回车（排着的话有的 CLI 打断后会放回输入框等回车）
     const now = !p.stuck && !p.pick && !p.running && !p.tr && i === list.length - 1 && !isSlash(p.text) && (busy || Date.now() - p.at > 8000)
       ? `<button class="link pnow" data-pend-now="${esc(id)}" data-tip="${busy ? _t('打断它手上这一步，排着的话马上发出去') : _t('还没送到：替你在它的终端里按一下回车')}">${busy ? _t('打断，马上发') : _t('马上发')}</button>` : '';
-    return `<div class="msg user pending"><div class="who">${p.voice ? VMARK() : ''}${_t(`你`)}　${st}${now}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
+    // 排着、它还没收到：能撤回来改
+    const cli = convOf(id)?.cli, back = busy && !p.stuck && !p.pick && !p.running && !p.tr && !isSlash(p.text)
+      ? `<button class="icon-btn pback" data-pend-recall="${i}" data-id="${esc(id)}" ${p.recalling ? 'disabled' : ''} aria-label="${_t('撤回')}" data-tip="${_t('撤回')}" data-tip-sub="${cli === 'codex' ? _t('Codex 会先停下手上这一步，这句放回输入框') : _t('放回输入框，改好再发')}">${icon('recall')}</button>` : '';
+    return `<div class="msg user pending"><div class="who">${p.voice ? VMARK() : ''}${_t(`你`)}　${st}${now}${back}</div><div class="bubble">${userBubble(p.text.length > 300 ? p.text.slice(0, 300) + '…' : p.text)}</div>${userImgs(p.text)}</div>`;
   }).join('');
 }
 T.event.listen('send-stuck', ({payload: p}) => {
@@ -4803,14 +4811,18 @@ T.event.listen('send-stuck', ({payload: p}) => {
 document.addEventListener('click', async e => {
   const pn = e.target.closest?.('[data-pend-now]');
   if (pn) { pn.disabled = true; const was = pn.textContent; pn.textContent = _t('正在发…'); const back = () => { pn.disabled = false; pn.textContent = was; }; invoke('flush_queued', {id: pn.dataset.pendNow}).then(() => setTimeout(back, 4000), err => { toast(String(err)); back(); }); return; }
-  const b = e.target.closest?.('[data-pend-back]'); if (!b) return;
-  const id = b.dataset.id, p = pending[id]?.[+b.dataset.pendBack]; if (!p) return;
-  await invoke('cancel_relaunch', {id}).catch(() => {});
-  pending[id] = pending[id].filter(x => x !== p); if (!pending[id].length) delete pending[id];
+  const b = e.target.closest?.('[data-pend-back],[data-pend-recall]'); if (!b) return;
+  const id = b.dataset.id, p = pending[id]?.[+(b.dataset.pendBack ?? b.dataset.pendRecall)]; if (!p || p.recalling) return;
+  if (b.dataset.pendRecall) {
+    p.recalling = true; showPending(id);
+    try { await invoke('recall_queued', {id, text: p.sent ?? p.text}); }
+    catch (err) { p.recalling = false; showPending(id); lastDetail = ''; refreshDetail(); return toast(String(err)); }
+  } else await invoke('cancel_relaunch', {id}).catch(() => {});
+  pending[id] = (pending[id] ?? []).filter(x => x !== p); if (!pending[id].length) delete pending[id];
   showPending(id);
   const ta = $('#reply');
   if (ta && S.sel === id) { ta.value = ta.value ? ta.value + '\n' + p.text : p.text; saveDraft(id, ta.value); autoGrow(ta); syncSendBtn(); syncQuick(); ta.focus(); }
-  else saveDraft(id, p.text);
+  else saveDraft(id, [drafts()[id], p.text].filter(Boolean).join('\n'));
 });
 // 输入框右上角的「常用的话」：你最近 30 天最常发的 5 句，点一下就发出去；开始打字就收起来
 S.quick = null;
@@ -4905,7 +4917,7 @@ async function sendReply(id, fixed, viaTarget, voice) {
   try {
     mine.tr = true; showPending(id);
     const say = await trSend(id, text);
-    mine.tr = false; showPending(id);
+    mine.tr = false; mine.sent = say; showPending(id);
     if (c?.terminal) { await invoke('send_to_task', {id, text: say}); if (mine.running) { mine.running = false; showPending(id); } }
     else {
       // 停了：接上之前的对话，这句话作为第一句
@@ -5531,13 +5543,18 @@ function stepHtml(st, cur, end) {
   return `<div class="dstep${cur ? ' now' : ' past'}${st.failed ? ' bad' : ''}${end - st.at > 120000 ? ' slow' : ''}"><i></i><span>${esc(_tb(st.text))}</span><em${cur ? ` data-tick="${st.at}"` : ''}>${end ? dur(Math.max(0, end - st.at)) : ''}</em>${!st.cmd && /^(运行|Run) /.test(st.text) ? stepCopy(st) : ''}${st.denied && !ask ? `<button class="runbang" data-deny="${esc(st.id)}" data-tip="${_t('自己跑这条命令')}" data-tip-sub="${_t('先看全文，再确定')}">!</button>` : ''}</div>${ask ? `<pre class="dcmd all">${esc(ask.cmd)}</pre><div class="denyask"><span>${_t('用 ! 在这个任务的终端里跑，输出它也看得到')}</span><button class="icon-btn" data-deny-no aria-label="${_t('取消')}" data-tip="${_t('取消')}">${icon('x')}</button><button class="icon-btn go" data-deny-go aria-label="${_t('执行')}" data-tip="${_t('执行')}">${icon('play')}</button></div>` : st.cmd ? `<div class="stepbox"><pre class="dcmd${S.cmdOpen?.has(cmdKey(st)) ? ' all' : ''}" data-cmd-open="${esc(cmdKey(st))}">${esc(st.cmd)}</pre>${stepCopy(st)}</div>` : ''}${editsHtml([st])}${st.out ? `<div class="stepbox"><pre class="dout${st.failed ? ' bad' : ''}">${esc(_tb(st.out))}</pre>${stepCopy(st, true)}</div>` : ''}`;
 }
 const cmdKey = st => st.at + st.text;
+// 没成的几步，为什么：被拦下的先说；「Exit code 1」这种只有编号的往下找一行
+function failWhy(bad) {
+  const whys = bad.map(s => (s.out ?? '').split('\n').map(l => l.trim()).find(l => l && !/^Exit code \d+$/.test(l)) ?? '').filter(Boolean);
+  return _tb(whys.find(w => /拦下|没有执行/.test(w)) ?? whys[0] ?? '');
+}
 // 对话里：做过的步骤收成一行，写一句总结（ADE 用便宜模型写的），点开看每一步和原命令；总结还没写好先列每步的说明
 function ranHtml(ran) {
   if (!ran?.length) return '';
-  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed).length;
+  const key = String(ran[0].at) + ran[0].text, open = S.ranOpen?.has(key), bad = ran.filter(s => s.failed);
   (S.ranSets ??= new Map()).set(key, ran);
   const sum = ran.map(s => s.sum).filter(Boolean).join('；') || [...new Set(ran.map(s => _tb(s.text).replace(/^(运行|Run) /, '')).map(t => t.length > 48 ? t.slice(0, 46).trim() + '…' : t))].slice(0, 6).join('、');
-  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad ? `<em class="ranbad">${bad} ${_t('步没成')}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}<button class="icon-btn ranfold" data-ran-open="${esc(key)}" aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('up')}</button></div>` : ''}</div>`;
+  return `<div class="ran${open ? ' open' : ''}"><button class="ranhead" data-ran-open="${esc(key)}">${icon('terminal')}<span>${esc(sum)}</span><b>${ran.length} ${_t('步')}</b>${bad.length ? `<em class="ranbad"${failWhy(bad) ? ` data-tip="${esc(failWhy(bad))}"` : ''}>${bad.length} ${_t('步没成')}${!open && failWhy(bad) ? '：' + esc(failWhy(bad)) : ''}</em>` : ''}${icon(open ? 'up' : 'down')}</button>${open ? `<div class="ranlist">${ran.map(s => stepHtml(s, false, s.done)).join('')}<button class="icon-btn ranfold" data-ran-open="${esc(key)}" aria-label="${_t('收起')}" data-tip="${_t('收起')}">${icon('up')}</button></div>` : ''}</div>`;
 }
 document.addEventListener('click', e => {
   const r = e.target.closest?.('[data-ran-open]'), k = e.target.closest?.('[data-cmd-open]');

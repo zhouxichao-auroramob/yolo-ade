@@ -922,6 +922,16 @@ fn result_of(b: &Value) -> (String, bool) {
         let why = text.split_once("Reason: ").map(|(_, r)| r.split(". If you have").next().unwrap_or(r).trim().chars().take(200).collect::<String>()).filter(|r| !r.is_empty());
         return (format!("{}{}", crate::model::DENIED, why.map(|w| format!("。原因：{w}")).unwrap_or_default()), true);
     }
+    // 别的没让跑的几种，原话也是写给模型看的
+    const NOT_RUN: [(&str, &str); 4] = [
+        ("Permission for this command was denied by a built-in", "被 Claude 的安全检查拦下了，没有执行"),
+        ("The server-side auto mode classifier gave no verdict", "自动权限检查没给出结果，没有执行"),
+        ("This is not a judgement against", "自动权限检查要它重新提交一次，没有执行"),
+        ("[Tool call interrupted", "会话中途断了，这一步做没做完不清楚"),
+    ];
+    if let Some((_, said)) = NOT_RUN.iter().find(|(head, _)| failed && text.starts_with(head)) {
+        return (said.to_string(), true);
+    }
     (text.replace("<tool_use_error>", "").replace("</tool_use_error>", ""), failed)
 }
 
@@ -1038,6 +1048,19 @@ fn last_sentences(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_steps_say_why_in_plain_words() {
+        let said = |t: &str| result_of(&serde_json::json!({"is_error": true, "content": t}));
+        for (raw, want) in [
+            ("Permission for this command was denied by a built-in Claude Code safety check. Do not retry.", "被 Claude 的安全检查拦下了，没有执行"),
+            ("The server-side auto mode classifier gave no verdict for this call.", "自动权限检查没给出结果，没有执行"),
+        ] {
+            assert_eq!(said(raw), (want.to_string(), true));
+        }
+        // 正常输出里提到这些字的不算
+        assert!(!result_of(&serde_json::json!({"content": "Permission for this command was denied by a built-in check"})).1);
+    }
 
     #[test]
     fn a_model_the_cli_swapped_by_itself_shows_until_it_is_swapped_back() {

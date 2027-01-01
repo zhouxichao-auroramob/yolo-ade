@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tauri::{Emitter, Manager};
 
-use crate::Shared;
+use crate::{neterr, Shared};
 
 const TICK_MS: u64 = 400;
 
@@ -52,8 +52,11 @@ pub(crate) struct Live {
     grew: bool,
     /// 出问题了：终端里的报错原话，或者「多久没动静了、屏幕停在哪」
     problem: Option<String>,
-    /// problem 是哪种："error" 报错、"stall" 没动静（页面上一个写「出错了」，一个写「没动静」）
+    /// problem 是哪种："error" 报错、"stall" 没动静、"retry" 连不上正在自己重试
     problem_kind: Option<&'static str>,
+    /// 重试时 CLI 的英文原话
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw: Option<String>,
 }
 
 /// 页面要一份全量的：下一轮把每个任务的进展都重推一遍
@@ -182,7 +185,10 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                 // 屏幕上在问人（选项、确认）：那是「要你处理」，页面另有提示和按钮，这里不再说出错、没动静
                 // 这一轮是出错停下的（Gemini 的出错记在会话里、屏幕上不一定有）：直接说出错了
                 let failed = ended.is_some() && steps.last().is_some_and(|s| s.text.starts_with("出错："));
-                let (problem, problem_kind) = if failed {
+                let retry = ended.is_none().then(|| neterr::on_screen(&tail).or_else(|| steps.last().and_then(|s| neterr::in_log(s.text.strip_prefix("出错：")?)))).flatten();
+                let (problem, problem_kind) = if let Some(r) = &retry {
+                    (Some(r.text()), Some("retry"))
+                } else if failed {
                     (steps.last().map(|s| {
                         let e = s.text.trim_start_matches("出错：");
                         format!("{e}{}", retry_note(e, true))
@@ -215,7 +221,7 @@ pub fn start(handle: tauri::AppHandle, app: Shared) {
                     (None, None)
                 };
                 let interrupted = ended.is_some() && crate::interrupted_at(&t.id).is_some_and(|at| started.is_none_or(|s| at >= s));
-                let live = Live { id: t.id.clone(), status, steps, started, ended, count, interrupted, grew, problem, problem_kind };
+                let live = Live { id: t.id.clone(), status, steps, started, ended, count, interrupted, grew, problem, problem_kind, raw: retry.map(|r| r.raw) };
                 // 刚发现卡住了，你又没在看 ADE：程序坞图标跳一下（列表上的「要你处理」、手机通知看 attention_of）
                 if stuck(&live) && !last.get(&t.id).is_some_and(stuck) {
                     if let Some(w) = handle.get_webview_window("main").filter(|w| !w.is_focused().unwrap_or(true)) {

@@ -163,7 +163,7 @@ pub(crate) fn cheap_cmd(app: &Shared, cli: &str) -> Option<String> {
 static NEXT: Mutex<Option<HashMap<String, (String, Option<String>)>>> = Mutex::new(None);
 
 pub(crate) fn own(t: &str) -> String {
-    let t = t.split("\n\n[ADE · 提到的任务]").next().unwrap_or(t);
+    let t = t.split(crate::mobile::MENTION_BLOCK).next().unwrap_or(t);
     // ADE 自动发的（重启后接着做、点了取消）、任务之间互相发的：不是你说的
     if ["[ADE · ", "（ADE 刚重启", "（用户在 ADE 里", "<cross-session", "<agent-message"].iter().any(|p| t.trim_start().starts_with(p)) { String::new() } else { t.trim().to_string() }
 }

@@ -203,6 +203,15 @@ impl Terminals {
         Ok(())
     }
 
+    /// 让它把整个屏幕重画一遍：改一下高度再改回来
+    pub fn redraw(&self, id: &str) {
+        let size = self.sessions.lock().unwrap().get(id).and_then(|s| s.master.get_size().ok());
+        let Some(PtySize { rows, cols, .. }) = size else { return };
+        let _ = self.resize(id, cols, rows.saturating_sub(1));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = self.resize(id, cols, rows);
+    }
+
     /// 这个终端到目前为止的输出和对应的 seq，用于界面重放。
     pub fn snapshot(&self, id: &str) -> Option<(String, u64)> {
         let map = self.sessions.lock().unwrap();

@@ -744,6 +744,9 @@ fn active_prompt_for(app: &App, id: &str, is_root: bool) -> (Option<Value>, Opti
     (None, None)
 }
 
+/// @ 了别的任务时，附在你的话后面的那段背景从这里开始
+pub(crate) const MENTION_BLOCK: &str = "\n\n[ADE · 提到的任务]";
+
 /// 话里的 @「标题」：附上被提到的主任务最近的结论和怎么看它（跟电脑上 withMentions 一样的格式）
 fn with_mentions(app: &Shared, text: &str, mentions: &Value) -> String {
     let Some(map) = mentions.as_object() else { return text.to_string() };
@@ -762,7 +765,7 @@ fn with_mentions(app: &Shared, text: &str, mentions: &Value) -> String {
         let where_ = if t.host.is_some() { "在另一台电脑上跑，只能看".to_string() } else { format!("看全文用 `ade read {id}`，确实需要它帮忙时再用 `ade send {id} \"…\"`") };
         lines.push(format!("- 「{title}」（{pname}，id {id}）{}；{where_}", if tail.is_empty() { "还没有结论".to_string() } else { format!("它最近的结论（末尾一段）：{tail}") }));
     }
-    if lines.is_empty() { text.to_string() } else { format!("{text}\n\n[ADE · 提到的任务]\n{}", lines.join("\n")) }
+    if lines.is_empty() { text.to_string() } else { format!("{text}{MENTION_BLOCK}\n{}", lines.join("\n")) }
 }
 
 /// 电脑左栏的项目顺序（rail 设置里的项目，没在里面的新项目按加进来的先后、新的在前，放最上面）
@@ -928,6 +931,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
     if action == "detail" {
         let limit = req["limit"].as_u64().map(|n| (n as usize).clamp(60, 600)).unwrap_or(60);
         let mut d = app.scanner.detail_n(&app.store, id, limit).ok_or("没有找到任务")?;
+        let queued: Vec<Value> = crate::recall::waiting(app, id, &d.messages).into_iter().map(|t| json!({"text": crate::translate::said(id, &t), "sent": t})).collect();
         crate::prefs::fill_swap(app, &mut d);
         crate::stepsum::attach(app, handle, &mut d);
         let (asking, term_menu) = active_prompt_for(app, id, d.conversation.parent.is_none());
@@ -998,6 +1002,8 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             "terminalScreen": terminal_screen,
             // 终端起来又关了、你的话还没送到：手机上写「还没送到」，能取回
             "stuck": crate::stuck_of(app, id),
+            // 它在干活时发的、还排着没收到的：手机上能撤回（sent 是真正送进去的，开了翻译时是英文）
+            "queued": queued,
         }));
     }
     // 只读的几样：交接状态 / 日志、git 情况、Codex 免费重置还有几次、CLI 版本、使用说明
@@ -1193,6 +1199,7 @@ fn dispatch(handle: &tauri::AppHandle, app: &Shared, req: &Value) -> Result<Valu
             | "cross_review"
             | "set_compact_at"
             | "take_back"
+            | "recall"
             | "upload"
             | "upload_part"
             | "rename"
@@ -1480,6 +1487,12 @@ fn mutate(
         let name = req["name"].as_str().unwrap_or("手机的视频.mp4").to_string();
         let path = crate::save_paste_bytes(id, name, all)?;
         return Ok(json!({"id": id, "path": path}));
+    }
+    if action == "recall" {
+        let sent = req["text"].as_str().unwrap_or("");
+        crate::recall::take(app, id, sent)?;
+        let _ = handle.emit("tasks-changed", ());
+        return Ok(json!({"id": id, "text": crate::translate::said(id, sent)}));
     }
     // 「还没送到 · 取回」：不再重试，把那句话还给手机放回输入框
     if action == "take_back" {
