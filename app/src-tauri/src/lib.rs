@@ -187,7 +187,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
                         if cmd.contains("protocol.ext.allow=never") {
                             continue;
                         }
-                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 600), secs: k.2, pid: k.0, service: false, who: asks.unwrap_or_default().into() });
+                        jobs.push(yade_core::model::Job { cmd: yade_core::transcript::shorten(cmd, 600), secs: k.2, pid: k.0, service: false, who: asks.unwrap_or_default().into(), orphan: false });
                     }
                 } else {
                     stack.push(k.0);
@@ -201,7 +201,7 @@ pub(crate) fn terminal_jobs(app: &App) -> std::collections::HashMap<String, Vec<
     // 终端已经不在了（ADE 重启过）、但它让跑的命令还活着的：按进程环境里的 YADE_TASK 认回是谁的
     let roots: Vec<u32> = app.terminals.list().into_iter().filter(|t| t.alive).filter_map(|t| app.terminals.pid(&t.id)).collect();
     for (task, pid, secs, cmd) in orphan_jobs(&procs, &roots) {
-        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 560)), 600), secs, pid, service: false, who: consult_of(&cmd).unwrap_or_default().into() });
+        res.entry(task).or_insert_with(Vec::new).push(yade_core::model::Job { cmd: yade_core::transcript::shorten(&format!("{}（ADE 重启前开的）", yade_core::transcript::shorten(&bare_cmd(&cmd), 560)), 600), secs, pid, service: false, who: consult_of(&cmd).unwrap_or_default().into(), orphan: true });
     }
     if res.values().flatten().any(|j| j.secs >= 60) {
         let ears = listening();
@@ -384,6 +384,11 @@ async fn stop_job_cmd(app: State<'_, Shared>, id: String, pid: u32) -> Result<()
     blocking(move || stop_job(&app, &id, pid)).await?
 }
 
+/// Python 多进程开的帮手，主程序已经不在了：命令早就结束了，它们只是没人收，不算还在跑
+fn leftover(ppid: u32, cmd: &str) -> bool {
+    ppid == 1 && ["multiprocessing.spawn", "multiprocessing.resource_tracker", "multiprocessing.forkserver"].iter().any(|m| cmd.contains(&format!("from {m} import")))
+}
+
 /// 带着 YADE_TASK、又不在任何一个开着的终端底下的进程：只报每条链最上面那个，CLI 自己和包它的 shell 不算
 fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String, u32, i64, String)> {
     use std::collections::HashMap;
@@ -422,9 +427,9 @@ fn orphan_jobs(procs: &[(u32, u32, i64, String)], roots: &[u32]) -> Vec<(String,
     };
     let exe = |cmd: &str| cmd.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-').to_string();
     let mut out = vec![];
-    for (pid, _, secs, cmd) in procs {
+    for (pid, ppid, secs, cmd) in procs {
         let Some(task) = env.get(pid) else { continue };
-        if *secs < 5 || under_terminal(*pid) || cmd.contains(".yolo/ade/bin") || cmd.contains("YADE_") {
+        if *secs < 5 || leftover(*ppid, cmd) || under_terminal(*pid) || cmd.contains(".yolo/ade/bin") || cmd.contains("YADE_") {
             continue;
         }
         // CLI 自己、插件和常驻服务（adb server 之类）不是它在等的命令
@@ -6455,6 +6460,15 @@ mod title_tests {
 
 #[cfg(test)]
 mod bare_cmd_tests {
+    #[test]
+    fn workers_whose_program_is_gone_are_not_running_commands() {
+        let w = "/opt/bin/python3 -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=9, pipe_handle=17) --multiprocessing-fork";
+        assert!(super::leftover(1, w) && super::leftover(1, "python3 -c from multiprocessing.resource_tracker import main;main(8)"));
+        // 主程序还在、或者是别的脚本：照常列出来
+        assert!(!super::leftover(4321, w));
+        assert!(!super::leftover(1, "python3 train.py --multiprocessing") && !super::leftover(1, "python3 -c import time; time.sleep(600)"));
+    }
+
     #[test]
     fn claude_wrapper_is_removed() {
         let w = |c: &str| format!("source /Users/a/.claude/shell-snapshots/snapshot-zsh-x.sh 2>/dev/null || true && \\builtin setopt X && eval {c} < /dev/null && pwd -P >| /tmp/claude-1-cwd");

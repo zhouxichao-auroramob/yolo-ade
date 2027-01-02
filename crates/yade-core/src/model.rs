@@ -92,6 +92,9 @@ pub struct Job {
     /// 在等另一家模型看（ade call）：写是哪家。空 = 普通命令
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub who: String,
+    /// 开它的终端已经不在了（ADE 重启前开的）：现在这一轮等的不是它
+    #[serde(skip)]
+    pub orphan: bool,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
